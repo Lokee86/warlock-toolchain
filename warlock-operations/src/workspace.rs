@@ -263,21 +263,24 @@ impl Workspace {
 
     fn status(&self) -> Result<Value> {
         let state = self.state()?;
-        let (config, setup) = match ::lexicon::status(&self.root) {
-            Ok(status) => (
-                Some(json!({
-                    "enabled_languages": status.enabled_languages,
-                    "detected_languages": status.detected_languages,
-                    "registered_consumers": status.registered_consumers,
-                })),
-                if state["graph_matches_lexicon"] == true {
+        let (config, setup) =
+            if state["lexicon"].is_null() && !::lexicon::config_path(&self.root).try_exists()? {
+                (None, "Run warlock_lexicon_init to index the checkout.")
+            } else {
+                let status = ::lexicon::status(&self.root)
+                    .map_err(|error| Error::new("command_failed", error))?;
+                let setup = if state["graph_matches_lexicon"] == true {
                     "The published snapshots are aligned."
                 } else {
                     "Run warlock_arcana_sync to align the published snapshots."
-                },
-            ),
-            Err(_) => (None, "Run warlock_lexicon_init to index the checkout."),
-        };
+                };
+                let config = json!({
+                    "enabled_languages": status.enabled_languages,
+                    "detected_languages": status.detected_languages,
+                    "registered_consumers": status.registered_consumers,
+                });
+                (Some(config), setup)
+            };
         let adapters = self.adapters();
         Ok(json!({
             "repo": self.root,

@@ -37,8 +37,8 @@ pub use consumer::{
     validate_consumer_name,
 };
 pub use facts::{
-    EdgeRecord, FactHeader, FactRecord, FactStream, NodeRecord, SourceSpan, UnresolvedRecord,
-    ValidationError,
+    EdgeRecord, FACT_SCHEMA_VERSION, FactHeader, FactRecord, FactStream, NodeRecord, SourceSpan,
+    UnresolvedRecord, ValidationError,
 };
 pub use identity::{InvalidSha256Id, content_id, node_id, validate_sha256_id};
 pub use lookup::{
@@ -67,4 +67,3 @@ pub use watch::{WatchNotice, WatchOptions, WatchSource, WatchStop};
 
 pub const PROJECT_NAME: &str = "Lexicon";
 pub const PROJECT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const FACT_SCHEMA_VERSION: u32 = 1;

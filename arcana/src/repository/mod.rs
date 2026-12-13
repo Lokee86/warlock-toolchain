@@ -10,6 +10,7 @@ mod fact_file;
 mod fact_file_error;
 #[cfg(test)]
 mod fact_file_tests;
+mod facts;
 mod graph_compile;
 mod incremental;
 mod incremental_diff;
@@ -63,6 +64,7 @@ pub use compiler::{
 pub use fact_encode::{encode_facts, encode_unresolved_facts};
 pub use fact_file::{FACT_SCHEMA_VERSION, parse_facts};
 pub use fact_file_error::FactFileError;
+pub use facts::RepositoryFacts;
 #[doc(hidden)]
 pub use graph_compile::compile_compact_repository_graph;
 pub use graph_compile::{CompiledRepositoryGraph, compile_repository_graph};
@@ -99,35 +101,7 @@ pub use repository_snapshot_format::{REPOSITORY_MANIFEST_VERSION, RepositorySnap
 pub use repository_update_base::RepositoryUpdateBase;
 pub use unresolved::{UnresolvedReason, UnresolvedReferenceFact};
 
-/// The complete set of facts extracted from one repository.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct RepositoryFacts {
-    pub nodes: Vec<NodeFact>,
-    pub edges: Vec<EdgeFact>,
-    pub unresolved: Vec<UnresolvedReferenceFact>,
-}
-
 impl RepositoryFacts {
-    pub fn new(nodes: Vec<NodeFact>, edges: Vec<EdgeFact>) -> Self {
-        Self {
-            nodes,
-            edges,
-            unresolved: Vec::new(),
-        }
-    }
-
-    pub fn with_unresolved(
-        nodes: Vec<NodeFact>,
-        edges: Vec<EdgeFact>,
-        unresolved: Vec<UnresolvedReferenceFact>,
-    ) -> Self {
-        Self {
-            nodes,
-            edges,
-            unresolved,
-        }
-    }
-
     /// Returns the canonical tab-separated representation of these facts.
     pub fn encode(&self) -> String {
         encode_facts(self)
@@ -136,14 +110,5 @@ impl RepositoryFacts {
     /// Parses a canonical tab-separated fact file.
     pub fn parse(input: &str) -> Result<Self, FactFileError> {
         parse_facts(input)
-    }
-
-    /// Produces a copy with nodes and edges in canonical order.
-    pub fn canonicalized(&self) -> Self {
-        let mut facts = self.clone();
-        facts.nodes.sort_unstable();
-        facts.edges.sort_unstable();
-        facts.unresolved.sort_unstable();
-        facts
     }
 }

@@ -72,7 +72,9 @@ The canonical bounded root suite is:
 python scripts/workflow.py test
 ```
 
-It validates Pitlord policy, documentation governance, `adapters/go-semantic/`, C# and TypeScript adapter tests, and the Rust Lexicon, Lexicon CLI, and Arcana crates.
+It checks the repository policy and documentation, then runs adapter and Rust workspace tests. The standalone Rust adapter has its own lockfile. The root runner tests it explicitly with `cargo test --locked --all-targets --manifest-path lexicon/adapters/rust/Cargo.toml`.
+
+CI runs `test --components-only` on each release target. The separate [architecture job](../../docs/development/architecture-verification.md#rust-imports) checks that Lexicon and the standalone adapter remain independent of other internal packages. Only the CLI may depend on Lexicon within this component.
 
 Use `--jobs N` only when additional concurrency is intentional:
 

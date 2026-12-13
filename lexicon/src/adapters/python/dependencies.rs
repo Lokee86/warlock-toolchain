@@ -5,7 +5,8 @@ use serde_json::json;
 
 use super::facts::Facts;
 use super::model::Repository;
-use super::resolve::bindings::{BindingResolver, resolve_relative_module};
+use super::resolve::bindings::BindingResolver;
+use super::resolve::imports::resolve_relative_module;
 
 pub fn add_dependency_facts(repository: &Repository, facts: &mut Facts) {
     let Some(repository_id) = facts

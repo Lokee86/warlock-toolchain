@@ -24,18 +24,47 @@ pitlord check --repo . --policy tools/pitlord/policy.json
 The current policy protects:
 
 - ADR 0006 and the active retirement decision;
-- independently buildable Rust `lexicon`, `lexicon-cli`, and `arcana` crate roots inside the root Cargo workspace (`Cargo.toml`);
+- presence of the `lexicon`, `lexicon-cli`, and `arcana` crate manifests in the root workspace;
 - Lexicon independence from retired Grimoire implementation packages;
 - timeout-bounded Rust Lexicon external-consumer execution (`lexicon/src/consumer/`);
 - explicit root build/test/release ownership;
 - absence of Grimoire from active build, install, and release surfaces;
 - generated-state ignore ownership.
 
+## Rust imports
+
+[`imports.json`](../../tools/pitlord/imports.json) lists each package's permitted direct internal dependencies. Permission never passes through another crate. For example, MCP can use Warlock operations, but it cannot import Arcana through that permission.
+
+| Package | Internal boundary |
+| --- | --- |
+| Lexicon, standalone Rust adapter, Arcana, Pitlord core | No internal dependencies |
+| Lexicon CLI | Lexicon only |
+| Pitlord | Only `pitlord-arcana` may link Arcana. Each Pitlord crate has a separate list of permitted peers. Calibration depends only on core. |
+| Warlock operations | Integrates the tools and can use their existing CLI library entry points |
+| Warlock MCP | Warlock operations only |
+
+Cargo metadata identifies actual package names for renamed, optional, build, development and target-specific declarations. The checker rejects unknown packages, unclassified manifests, targets outside their owning crate, unapproved internal dependencies and cyclic permission lists. Ordinary third-party dependencies remain outside the internal allowlist.
+
+The checker stages Rust sources and Cargo manifests and lockfiles in a temporary directory. It omits `lexicon/adapters/rust/tests/fixtures/` because those parser inputs include incomplete Cargo projects. The standalone adapter and its tests remain in scope. Lexicon indexes Rust and Arcana builds a fresh snapshot. Each package becomes a Pitlord area, with nested packages assigned to their own areas. Pitlord checks ownership, forbidden relationships and cycles. Every area must contain indexed files. Observed direct links must match the reviewed list, so removing a dependency also requires removing its permission.
+
 ## Workflow integration
 
-`python scripts/workflow.py test` runs the in-repo Rust Pitlord binary before documentation and component tests (including the `pitlord-*` workspace crate tests). Pushes and pull requests build `pitlord-cli` and run the same policy in `.github/workflows/documentation-standard.yml`.
+The [Pitlord architecture job](../../.github/workflows/documentation-standard.yml) builds Lexicon, Arcana and Pitlord from commit `c3887d7007b5c08283d4e2d835860bcb62c68763` in a separate checkout before checking out the proposed code. The proposed checkout supplies the policy, orchestration and source files. Review changes to those files together. To upgrade the checker, review the new commit and run both sides of the comparison with the same binaries.
 
-The root release workflow then builds only Lexicon + Arcana and verifies Arcana's required protocol capabilities before packaging.
+The repository rules and crate boundaries always apply. For scan findings, the comparison uses the PR base commit or the previous push tip. If there is no previous tip, the job records the current findings without a comparison.
+
+- New dependency knots fail the job. Pitlord identifies a knot by its member files. An existing knot may shrink in place if its first member stays the same. Changing that first member can require review of a new finding.
+- Other new findings, including hubs, bypasses, swallowed errors and unobserved outcomes, produce warnings. Growth in the reported direct or transitive dependent count also produces a warning.
+- The job annotates changes and saves the generated policy, area analysis and full SARIF reports in the `pitlord-architecture` artifact. The full scan includes existing findings. Each Pitlord policy check has a two-minute process limit. The complete comparison step has a ten-minute limit.
+
+To reproduce locally, use the directory containing all three binaries from the pinned revision. Pass the full base SHA. For example, on a PR branch with an up-to-date `origin/main`, run the following from the repository root.
+
+```bash
+python -m unittest discover -s scripts -p test_architecture.py
+python scripts/check_architecture.py --bin-dir /path/to/warlock/bin --base "$(git merge-base HEAD origin/main)"
+```
+
+Reports default to `.tmp/pitlord/`. The [platform jobs](release-workflow.md#pull-request-checks) run component tests independently. Local `python scripts/workflow.py test` and release builds still run the repository file policy with the local Pitlord binary.
 
 ### Interpreting Rust findings
 
@@ -58,6 +87,7 @@ A passing Pitlord check does not waive those review requirements.
 | --- | --- | --- |
 | Canonical policy composition | `tools/pitlord/policy.json` | `pitlord validate` in root workflow and CI |
 | Repository architecture rules | `tools/pitlord/repository.json` | `pitlord check` in root workflow and CI |
+| Rust dependency boundaries and scan comparison | `tools/pitlord/imports.json`, `scripts/check_architecture.py` | `scripts/test_architecture.py` and the Pitlord architecture job |
 | Shared release workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Lexicon consumer lifecycle | `lexicon/src/consumer/` | `lexicon/tests/consumer_execution.rs` |
 | Lexicon semantics/publication | `lexicon/` | Lexicon package and adapter tests |

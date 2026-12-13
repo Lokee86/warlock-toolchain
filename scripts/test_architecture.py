@@ -1,0 +1,126 @@
+"""Regression tests for the CI architecture gate, using real Cargo metadata."""
+
+from contextlib import redirect_stdout
+from graphlib import CycleError
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import check_architecture as gate
+
+
+class Imports(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        (self.root / "Cargo.toml").write_text(
+            '[workspace]\nresolver = "3"\nmembers = ["lexicon", "arcana", "app"]\n'
+            'exclude = ["lexicon/adapters/rust"]\n'
+            '[workspace.dependencies]\nother = { package = "arcana", path = "arcana" }\n'
+        )
+        for name in ("lexicon", "arcana", "app", "lexicon/adapters/rust"):
+            crate = self.root / name
+            (crate / "src").mkdir(parents=True)
+            (crate / "src/lib.rs").touch()
+            (crate / "Cargo.toml").write_text(
+                f'[package]\nname = "{crate.name}"\nversion = "0.1.0"\nedition = "2021"\n'
+            )
+        with (self.root / "lexicon/adapters/rust/Cargo.toml").open("a") as f:
+            f.write("[workspace]\n")
+        self.allowed = {"lexicon": [], "arcana": [], "app": ["lexicon"], "rust": []}
+
+    def policy(self):
+        return gate.import_policy(self.root, gate.packages(self.root), self.allowed)
+
+    def test_known_edges_and_exclusive_areas(self):
+        with (self.root / "app/Cargo.toml").open("a") as f:
+            f.write('[dependencies]\nalias = { package = "lexicon", path = "../lexicon" }\n')
+        policy = self.policy()
+        areas = {a["id"]: a for a in policy["areas"]}
+        self.assertEqual(areas["lexicon"]["exclude_paths"], ["lexicon/adapters/rust"])
+        rules = {r["id"]: r for r in policy["rules"]}
+        self.assertEqual(rules["app-imports"]["to_areas"], ["arcana", "rust"])
+        self.assertIn("app", rules["lexicon-imports"]["to_areas"])
+        self.assertEqual(rules["no-crate-cycles"]["type"], "forbid_area_cycles")
+
+    def test_renamed_optional_target_build_and_dev_imports(self):
+        manifest = self.root / "lexicon/Cargo.toml"
+        original = manifest.read_text()
+        for section in ("dependencies", "dev-dependencies", "build-dependencies",
+                        "target.'cfg(windows)'.dependencies"):
+            with self.subTest(section=section):
+                manifest.write_text(original + f'[{section}]\nother.workspace = true\n')
+                with self.assertRaisesRegex(ValueError, "lexicon -> arcana"):
+                    self.policy()
+        manifest.write_text(original + '[dependencies]\nother = { workspace = true, optional = true }\n')
+        with self.assertRaisesRegex(ValueError, "lexicon -> arcana"):
+            self.policy()
+
+    def test_unknown_crate_and_cycle_fail_closed(self):
+        del self.allowed["app"]
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.policy()
+        self.allowed["app"] = ["arcana"]
+        self.allowed["arcana"] = ["app"]
+        with self.assertRaises(CycleError):
+            self.policy()
+
+    def test_shared_source_target_is_rejected(self):
+        with (self.root / "app/Cargo.toml").open("a") as f:
+            f.write('[lib]\npath = "../arcana/src/lib.rs"\n')
+        with self.assertRaisesRegex(ValueError, "outside its own crate"):
+            self.policy()
+
+    def test_tool_boundaries(self):
+        allowed = json.loads((gate.POLICIES / "imports.json").read_text())
+        for leaf in ("lexicon", "arcana", "pitlord-core", "lexicon-rust-adapter"):
+            self.assertEqual(allowed[leaf], [])
+        self.assertEqual(allowed["lexicon-cli"], ["lexicon"])
+        self.assertEqual(allowed["warlock-mcp"], ["warlock-operations"])
+        for name, targets in allowed.items():
+            if name.startswith("pitlord-"):
+                external = [t for t in targets if not t.startswith("pitlord-")]
+                self.assertEqual(external, ["arcana"] if name == "pitlord-arcana" else [])
+            if name != "warlock-operations":
+                self.assertFalse(set(targets) & {"lexicon-cli", "pitlord-cli", "warlock-mcp"})
+
+    def test_missing_graph_data_cannot_pass(self):
+        report = {"areas": [{"id": key, "kind_counts": {"file": 1}} for key in self.allowed],
+                  "dependencies": [{"source_area": "app", "target_area": "lexicon"}],
+                  "summary": {"relationships_scanned": 100}}
+        gate.verify_coverage(report, self.allowed)
+        with self.assertRaisesRegex(ValueError, "Incomplete Rust graph"):
+            gate.verify_coverage(dict(report, areas=[]), self.allowed)
+        with self.assertRaisesRegex(ValueError, "stale import"):
+            gate.verify_coverage(dict(report, dependencies=[]), self.allowed)
+
+
+class Findings(unittest.TestCase):
+    def test_baseline_new_and_shrinking_knots(self):
+        def knot(size):
+            return {"id": str(size), "detector": "dependency-knots", "scope": {"path": "demo.rs"},
+                    "summary": f"{size} files form a cyclic dependency knot"}
+
+        with redirect_stdout(io.StringIO()) as log:
+            self.assertFalse(gate.report_changes([knot(3)], [knot(3)]))
+            self.assertFalse(gate.report_changes([knot(3)], [knot(2)]))
+            self.assertTrue(gate.report_changes([knot(3)], [knot(4)]))
+            self.assertTrue(gate.report_changes([], [knot(2)]))
+        self.assertEqual(log.getvalue().count("::error "), 2)
+
+    def test_increased_impact_and_new_semantic_findings_warn(self):
+        def impact(count):
+            return {"id": "impact", "detector": "impact-blast-radius", "summary": "Broad exposure",
+                    "scope": {"path": "lib.rs"},
+                    "evidence": [{"kind": "transitive-dependents", "message": f"{count} transitive dependents"}]}
+
+        finding = {"id": "handler", "detector": "swallowed-error", "summary": "Unhandled\n::error::",
+                   "location": {"path": "lib.rs", "start_line": 19}}
+        with redirect_stdout(io.StringIO()) as log:
+            self.assertFalse(gate.report_changes([impact(5)], [impact(6), finding]))
+        self.assertIn("(5 to 6)", log.getvalue())
+        self.assertIn("::warning file=lib.rs,line=19::", log.getvalue())
+        self.assertNotIn("\n::error::", log.getvalue())

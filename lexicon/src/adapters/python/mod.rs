@@ -59,10 +59,7 @@ impl LanguageAdapter for PythonAdapter {
                     "resolve/bindings/builtins.rs",
                     include_bytes!("resolve/bindings/builtins.rs"),
                 ),
-                (
-                    "resolve/bindings/imports.rs",
-                    include_bytes!("resolve/bindings/imports.rs"),
-                ),
+                ("resolve/imports.rs", include_bytes!("resolve/imports.rs")),
                 (
                     "resolve/relationships.rs",
                     include_bytes!("resolve/relationships.rs"),

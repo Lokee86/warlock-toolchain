@@ -343,7 +343,7 @@ impl ScanEngine {
 
         let git_state = crate::perf::start();
         let base = git.head_option()?.unwrap_or_default();
-        let commit_required = base.is_empty() || git.has_staged_changes();
+        let commit_required = base.is_empty() || git.try_has_staged_changes()?;
         if let Some(git_state) = git_state {
             crate::perf::emit("scan.publication_git_state", git_state.elapsed(), &[]);
         }

@@ -81,6 +81,8 @@ For bounded semantic lookups directly against the published snapshot, use `lexic
 
 `CURRENT` names the published immutable snapshot. Readers resolve it and then read the referenced manifest and objects. `source-state-v1` tracks racy-stat-guarded file stamps and SHA-256 content hashes directly against the working tree without duplicating source files into `.lexicon/repo/` (legacy `.lexicon/repo/` mirrors upgrade cleanly on the next scan).
 
+Legacy mirror publication uses `StateRepository::try_has_staged_changes`. A failed Git diff stops publication before amendment. The older boolean probe remains conservative for callers that cannot report errors.
+
 ## Scan lifecycle
 
 A normal scan:
@@ -127,6 +129,8 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 | CLI host and command dispatch | `lexicon-cli/src/` | `lexicon-cli/tests/`, module tests |
 | Public library and repository lifecycle | `lexicon/src/api/`, `lexicon/src/repository/`, `lexicon/src/scan/` | `lexicon/tests/public_api.rs`, scan/repository tests |
 | Configuration and repository policy | `lexicon/src/config/`, `lexicon/src/repository/` | config/private-state/repository-policy tests |
+| Fact schema and version | `lexicon/src/facts/model.rs` (re-exported by the crate) | facts contract tests |
+| Python binding lookup and import resolution | `lexicon/src/adapters/python/resolve/bindings.rs`, `lexicon/src/adapters/python/resolve/imports.rs` | Python adapter tests |
 | Immutable objects, snapshots, export, GC | `lexicon/src/storage/` | storage/publication/recovery/export/GC tests |
 | Consumers | `lexicon/src/consumer/`, `lexicon-cli/src/commands_consumer.rs` | consumer execution and CLI tests |
 | Semantic lookup | `lexicon/src/lookup/`, `lexicon-cli/src/commands_lookup.rs` | lookup tests |

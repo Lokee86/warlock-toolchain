@@ -106,14 +106,21 @@ impl StateRepository {
         self.output_bytes(&["show", &spec])
     }
 
+    /// Conservative compatibility probe. Publication must use the fallible check.
     pub fn has_staged_changes(&self) -> bool {
-        match Command::new("git")
-            .args(["diff", "--cached", "--quiet"])
+        self.try_has_staged_changes().unwrap_or(true)
+    }
+
+    pub fn try_has_staged_changes(&self) -> Result<bool, RepositoryError> {
+        let arguments = ["diff", "--cached", "--quiet"];
+        let output = Command::new("git")
+            .args(arguments)
             .current_dir(&self.root)
-            .status()
-        {
-            Ok(status) => !status.success(),
-            Err(_) => true,
+            .output()?;
+        match output.status.code() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err(git_error(&arguments, output)),
         }
     }
 
@@ -121,7 +128,7 @@ impl StateRepository {
         if !self.has_head() {
             return self.run(&["commit", "--quiet", "--allow-empty", "-m", "Lexicon state"]);
         }
-        if !self.has_staged_changes() {
+        if !self.try_has_staged_changes()? {
             return Ok(());
         }
         self.run(&["commit", "--quiet", "--amend", "--no-edit"])?;
@@ -164,17 +171,18 @@ impl StateRepository {
         if output.status.success() {
             return Ok(output.stdout);
         }
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if detail.is_empty() {
-            output.status.to_string()
-        } else {
-            detail
-        };
-        Err(RepositoryError::new(format!(
-            "git {}: {detail}",
-            arguments.join(" ")
-        )))
+        Err(git_error(arguments, output))
     }
+}
+
+fn git_error(arguments: &[&str], output: std::process::Output) -> RepositoryError {
+    let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let detail = if detail.is_empty() {
+        output.status.to_string()
+    } else {
+        detail
+    };
+    RepositoryError::new(format!("git {}: {detail}", arguments.join(" ")))
 }
 
 pub(crate) fn parse_changes(data: &[u8]) -> Vec<Change> {

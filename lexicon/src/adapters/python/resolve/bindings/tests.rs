@@ -1,4 +1,4 @@
-use super::resolve_imports;
+use super::super::imports::resolve_imports;
 use crate::adapters::python::facts::Facts;
 use crate::adapters::python::model::ImportInfo;
 

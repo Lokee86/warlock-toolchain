@@ -4,31 +4,32 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   standards:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v6
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build in-repo Rust Pitlord
-        run: cargo build --release --locked -p pitlord-cli
-      - name: Check architecture with Pitlord
-        run: |
-          ./target/release/pitlord validate --policy tools/pitlord/policy.json
-          ./target/release/pitlord check --repo . --policy tools/pitlord/policy.json --timeout 2m
+      - run: python scripts/check_docs.py
       - name: Check shared Lexicon + Arcana documentation
         run: python .standards/docs_policy/check.py --repo .
       - name: Check Lexicon documentation
         run: python .standards/docs_policy/check.py --repo . --config docs-standard.lexicon.json
       - name: Check Arcana documentation
         run: python .standards/docs_policy/check.py --repo . --config docs-standard.arcana.json
-      - name: Check shared documentation governance
-        run: python scripts/check_docs.py
       - name: Check shared documentation impact
         if: github.event_name == 'pull_request'
         run: python .standards/docs_policy/check.py --repo . --changed-from "${{ github.event.pull_request.base.sha }}"
@@ -38,3 +39,46 @@ jobs:
       - name: Check Arcana documentation impact
         if: github.event_name == 'pull_request'
         run: python .standards/docs_policy/check.py --repo . --config docs-standard.arcana.json --changed-from "${{ github.event.pull_request.base.sha }}"
+
+  architecture:
+    name: Pitlord architecture
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # Build outside the proposed checkout so its Cargo configuration cannot affect the checker.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Lokee86/warlock-toolchain
+          ref: c3887d7007b5c08283d4e2d835860bcb62c68763 # Pitlord Rust scanner fixes (#5)
+          path: checker
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - name: Build pinned Lexicon, Arcana and Pitlord
+        working-directory: checker
+        run: cargo build --locked --release --jobs 4 -p lexicon-cli -p arcana -p pitlord-cli
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Test architecture rules
+        working-directory: source
+        run: python -m unittest discover -s scripts -p test_architecture.py
+      - name: Check imports, cycles and new findings
+        working-directory: source
+        timeout-minutes: 10
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CARGO_NET_OFFLINE: "true"
+        run: python -u scripts/check_architecture.py --bin-dir ../checker/target/release --base "$BASE_SHA" --output ../reports
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: pitlord-architecture
+          path: reports/
+          if-no-files-found: warn

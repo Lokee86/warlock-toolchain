@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::super::bindings::resolve_relative_module;
+use super::super::imports::resolve_relative_module;
 use super::super::shapes::TypeShape;
 use super::Resolver;
 

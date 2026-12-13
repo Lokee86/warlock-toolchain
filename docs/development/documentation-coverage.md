@@ -18,10 +18,11 @@ Current coverage contains two independently usable analysis products plus shared
 | Lexicon Rust migration foundation, storage/publication, materialization, dependency/topology, scan planning, transaction, configuration/repository-state, adapter-host, scope/execution, scan-engine parity, and oracle | `lexicon/src/`, `lexicon/evaluation/rust_migration/` | [Lexicon Rust migration](../../lexicon/docs/RUST_MIGRATION.md) |
 | Lexicon language semantics | `lexicon/adapters/`, `lexicon/spec/` | [Lexicon architecture](../../lexicon/docs/ARCHITECTURE.md), [Lexicon contracts](../../lexicon/spec/README.md) |
 | Arcana application and graph lifecycle | `arcana/src/` | [Arcana documentation](../../arcana/docs/README.md) |
-| Lexicon → Arcana ingestion | `arcana/src/lexicon/`, `arcana/src/repository/` | [Lexicon contract](../../arcana/docs/LEXICON_CONTRACT.md) |
+| Lexicon â†’ Arcana ingestion | `arcana/src/lexicon/`, `arcana/src/repository/` | [Lexicon contract](../../arcana/docs/LEXICON_CONTRACT.md) |
 | Shared L+A build/install/release and production agent skill | `scripts/workflow.py`, `scripts/install.py`, `.github/workflows/release.yml`, `skills/lexicon-arcana/SKILL.md` | [Release workflow](release-workflow.md), [Installation](../reference/installation.md) |
 | Warlock stdio MCP lifecycle, approval, and results | `warlock-mcp/src/main.rs`, `warlock-mcp/tests/stdio.rs` | [Warlock MCP reference](../reference/warlock-mcp.md) |
-| Linked Warlock operations and host tool schemas | `warlock-operations/src/`, `arcana/src/operator.rs`, `pitlord/pitlord-cli/src/lib.rs` | [Warlock manual](../../warlock-operations/MANUAL.md) |
+| Linked Warlock operations, setup diagnostics and host tool schemas | `warlock-operations/src/`, `arcana/src/operator.rs`, `pitlord/pitlord-cli/src/lib.rs` | [Warlock manual](../../warlock-operations/MANUAL.md) |
+| Hermes Warlock plugin, release pin, and catalogue entry generation | `integrations/hermes/`, `scripts/hermes_catalog_entry.py`, `.github/workflows/hermes-plugin.yml` | [Hermes plugin manual](../../integrations/hermes/README.md) |
 | Architecture enforcement | `tools/pitlord/` | [Architecture verification](architecture-verification.md) |
 | Repository-analysis benchmark evidence | `evaluation/` | [Testing and benchmarks](testing-and-benchmarks.md), [Agent benchmark findings](agent-benchmark-findings.md) |
 | Snapshot-bound Lexicon dependency topology index, legacy bootstrap and scoped planning | `lexicon/src/storage/dependency_index_*.rs`, `lexicon/src/storage/materialize.rs`, `lexicon/src/storage/store.rs` | [Phase 2 index and acceptance](lexicon-incremental-phase2-2026-10-01.md), [Phase 3 delta and lifecycle](lexicon-incremental-phase3-2026-10-01.md), [Phase 4 isolated legacy bootstrap](lexicon-incremental-phase4-2026-10-01.md), [Lexicon architecture](../../lexicon/docs/ARCHITECTURE.md), [Snapshot contract](../../lexicon/spec/snapshots-v1.md) |
@@ -63,7 +64,8 @@ Current coverage contains two independently usable analysis products plus shared
 | --- | --- | --- |
 | Root Cargo workspace and licensing | `Cargo.toml`, `Cargo.lock`, `LICENSE.md`, `LICENSING.md`, `CONTRIBUTING.md` | `cargo test --workspace --all-targets --locked` |
 | Shared documentation policy | `.standards/docs_policy/`, `docs-standard*.json` | documentation-standard CI and `scripts/check_docs.py` |
-| Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json` | Pitlord validation/check in root workflow and CI |
+| Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json`, `tools/pitlord/imports.json`, `scripts/check_architecture.py` | [Pinned CI and local verification](architecture-verification.md#workflow-integration) and `scripts/test_architecture.py` |
+| Pull request tests | `.github/workflows/ci.yml`, `scripts/workflow.py` | [Linux, Windows, and macOS checks](release-workflow.md#pull-request-checks) |
 | Pitlord Rust workspace crates | `pitlord/` (`pitlord-core`, `pitlord-arcana`, `pitlord-policy`, `pitlord-scan`, `pitlord-docguard`, `pitlord-calibrate`, `pitlord-report`, `pitlord-cli`) | `cargo test -p pitlord-* --all-targets --locked` |
 | Release composition and installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, `skills/lexicon-arcana/SKILL.md` | `scripts/test_workflow.py` and Pitlord policy |
 | Lexicon | `lexicon/` | Lexicon package and adapter tests |

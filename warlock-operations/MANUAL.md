@@ -6,6 +6,8 @@ Use Lexicon to locate declarations and direct relationships, Arcana to traverse 
 
 Open the repository root or an authorized linked worktree. The operator selects a matching Warlock release bundle for language adapters and, when registering it as a Lexicon consumer, the Arcana executable. Use `warlock_status` for the current component versions, adapter location, published snapshots, and next setup action. Use `warlock_lexicon_doctor` for adapter and consumer diagnostics.
 
+If `warlock_status` reports a Lexicon read or decode error, inspect the configuration and published snapshot before initializing. Setup guidance for a new checkout requires both the Lexicon configuration and current snapshot pointer to be absent.
+
 Request `warlock_lexicon_init` to publish the initial Lexicon snapshot and Arcana graph. Review the checkout and effects before approving. Index writes create or update the ignored `.lexicon` and `.arcana` directories. Use `warlock_lexicon_languages` to inspect language selection and `warlock_lexicon_set_languages` to change it.
 
 ## Tool and skill reference

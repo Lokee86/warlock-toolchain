@@ -162,18 +162,6 @@ fn full_plan(language: String) -> AnalysisPlan {
     }
 }
 
-pub(super) fn incremental_plan(language: String) -> AnalysisPlan {
-    AnalysisPlan {
-        language,
-        full: false,
-        known_present: false,
-        changed_files: Vec::new(),
-        added_files: Vec::new(),
-        removed_files: Vec::new(),
-        context_files: Vec::new(),
-    }
-}
-
 pub(super) fn unique_sorted(paths: &[String]) -> Vec<String> {
     paths
         .iter()

@@ -36,6 +36,23 @@ fn private_state_keeps_one_replaceable_commit_and_reports_source_changes() {
 }
 
 #[test]
+fn private_state_propagates_diff_failure_before_amending() {
+    let root = TestDirectory::new("git-diff-failure");
+    let repository = StateRepository::ensure(&root.path).unwrap();
+    repository.commit_state().unwrap();
+    assert!(!repository.try_has_staged_changes().unwrap());
+    fs::write(root.path.join("changed"), "one").unwrap();
+    repository.stage_all().unwrap();
+    assert!(repository.try_has_staged_changes().unwrap());
+
+    let head = repository.head().unwrap();
+    fs::write(root.path.join(".git/index"), b"broken").unwrap();
+    let error = repository.commit_state().unwrap_err();
+    assert!(error.to_string().contains("git diff --cached --quiet"));
+    assert_eq!(repository.head().unwrap(), head);
+}
+
+#[test]
 fn private_state_reports_renames_with_normalized_old_and_new_paths() {
     let root = TestDirectory::new("git-rename");
     let repository = StateRepository::ensure(&root.path).unwrap();

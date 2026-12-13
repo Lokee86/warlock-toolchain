@@ -24,39 +24,16 @@ Historical Grimoire benchmark results, grounding reports, audit logs, and adapte
 
 ## Root verification
 
-Run the bounded active matrix with:
-
-```bash
-python scripts/workflow.py test
-```
-
-The root workflow runs:
-
-1. Pitlord policy validation and repository checks;
-2. root documentation governance;
-3. Lexicon Go tests;
-4. Java and Kotlin adapter Go tests;
-5. the C# adapter test harness;
-6. Arcana Cargo tests.
-
-The workflow defaults to one worker. Increase concurrency deliberately with `--jobs N`.
-
-Packaging/install behavior is covered by:
-
-```bash
-python scripts/workflow.py smoke
-python scripts/test_workflow.py
-```
-
-Those checks verify that active builds and bundles contain Lexicon, Arcana, and Lexicon adapters but no Grimoire executable, MCP surface, installed Grimoire skill, or Lodestone runtime.
+Follow [Contributing](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) to reproduce any of the [four platform jobs](release-workflow.md#pull-request-checks). These cover packaging and installation, the Go, C#, TypeScript and standalone Rust adapters, and the Rust workspace. CI runs [architecture verification](architecture-verification.md) and documentation checks separately.
 
 ## Direct component verification
 
 Lexicon:
 
 ```bash
-cd lexicon
-go test ./...
+cargo test --locked -p lexicon -p lexicon-cli --all-targets
+cargo test --locked --manifest-path lexicon/adapters/rust/Cargo.toml --all-targets
+go -C lexicon/adapters/go-semantic test ./...
 ```
 
 Arcana:

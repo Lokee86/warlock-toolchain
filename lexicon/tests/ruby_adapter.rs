@@ -1,21 +1,13 @@
-use lexicon::{AdapterHost, AdapterRequest, FactRecord, NodeRecord};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
+mod support;
 
-fn repository(files: &[(&str, &str)]) -> PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("lexicon-ruby-{suffix}"));
+use lexicon::{AdapterHost, AdapterRequest, FactRecord, NodeRecord};
+use std::{collections::BTreeMap, path::Path};
+use support::{TestDirectory, scan_adapter::write};
+
+fn repository(files: &[(&str, &str)]) -> TestDirectory {
+    let root = TestDirectory::new("ruby");
     for (name, contents) in files {
-        let path = root.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
+        write(&root.path, name, contents);
     }
     root
 }
@@ -33,9 +25,7 @@ fn analyze_root(root: &Path) -> Vec<FactRecord> {
 
 fn analyze(files: &[(&str, &str)]) -> Vec<FactRecord> {
     let root = repository(files);
-    let records = analyze_root(&root);
-    let _ = fs::remove_dir_all(root);
-    records
+    analyze_root(&root.path)
 }
 
 fn nodes(records: &[FactRecord]) -> BTreeMap<String, NodeRecord> {
@@ -149,8 +139,8 @@ fn ids_and_output_are_deterministic() {
         ("lib/a.rb", "module A\n def x; end\nend\n"),
         ("lib/b.rb", "class B < A\nend\n"),
     ]);
-    let first = analyze_root(&root);
-    let second = analyze_root(&root);
+    let first = analyze_root(&root.path);
+    let second = analyze_root(&root.path);
     assert_eq!(first, second);
     let mut ids = first
         .iter()
@@ -167,7 +157,6 @@ fn ids_and_output_are_deterministic() {
         ids.iter()
             .all(|id| id.starts_with("sha256:") && id.len() == 71)
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]

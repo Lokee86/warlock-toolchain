@@ -54,6 +54,8 @@ cargo test --all-targets --locked --manifest-path lexicon/Cargo.toml
 cargo clippy --manifest-path lexicon/Cargo.toml --all-targets -- -D warnings
 ```
 
+Use `support::TestDirectory` for temporary repositories in parallel adapter tests. It gives each fixture a process ID and sequence number and removes the directory when the guard drops. Run `cargo test --locked -p lexicon --test ruby_adapter -- --test-threads=8` to exercise the Ruby fixtures together.
+
 Lexicon CLI:
 
 ```text

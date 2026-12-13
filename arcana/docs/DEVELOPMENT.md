@@ -186,6 +186,8 @@ Large and stress runs are performance experiments, not routine correctness gates
 
 ## Synthetic workload ownership
 
+Shared node, edge and dataset types live in [the synthetic model](../src/synthetic/model.rs). Generation and mutation consume these types through the existing public exports.
+
 [`src/synthetic/`](../src/synthetic/) owns deterministic graph inputs shared by storage/snapshot tests and the benchmark harness. It is not part of the Lexicon-to-repository production ingestion path.
 
 - `spec.rs` owns `GraphSpec`, scale tiers, topology parameters, and request validation.

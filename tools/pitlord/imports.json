@@ -1,0 +1,16 @@
+{
+  "lexicon": [],
+  "lexicon-cli": ["lexicon"],
+  "lexicon-rust-adapter": [],
+  "arcana": [],
+  "pitlord-core": [],
+  "pitlord-arcana": ["arcana", "pitlord-core"],
+  "pitlord-docguard": ["pitlord-core"],
+  "pitlord-scan": ["pitlord-core"],
+  "pitlord-calibrate": ["pitlord-core"],
+  "pitlord-policy": ["pitlord-arcana", "pitlord-core"],
+  "pitlord-report": ["pitlord-core", "pitlord-docguard", "pitlord-policy"],
+  "pitlord-cli": ["pitlord-arcana", "pitlord-calibrate", "pitlord-core", "pitlord-docguard", "pitlord-policy", "pitlord-report", "pitlord-scan"],
+  "warlock-operations": ["arcana", "lexicon", "lexicon-cli", "pitlord-cli", "pitlord-policy", "pitlord-scan"],
+  "warlock-mcp": ["warlock-operations"]
+}

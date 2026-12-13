@@ -29,6 +29,33 @@ fn full_catalog_validates_and_exposes_five_skill_topics() {
 }
 
 #[test]
+fn status_reports_damaged_lexicon_state() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    let profile = fixture.path().join("profile");
+    let state = repo.join(".lexicon");
+    fs::create_dir_all(&state).unwrap();
+    fs::create_dir_all(&profile).unwrap();
+    let ws = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+    let status = || {
+        ws.prepare("warlock_status", &json!({}))
+            .unwrap()
+            .execute(true)
+    };
+
+    fs::write(state.join("config.json"), "{").unwrap();
+    let error = status().unwrap_err();
+    assert_eq!(error.code, "command_failed");
+    assert!(error.message.contains("decode Lexicon configuration"));
+
+    fs::remove_file(state.join("config.json")).unwrap();
+    fs::write(state.join("CURRENT"), format!("sha256:{}", "a".repeat(64))).unwrap();
+    let error = status().unwrap_err();
+    assert_eq!(error.code, "command_failed");
+    assert!(error.message.contains("read Lexicon configuration"));
+}
+
+#[test]
 fn native_index_graph_refactor_and_policy_workflow() {
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path().join("repo");
@@ -62,7 +89,14 @@ fn native_index_graph_refactor_and_policy_workflow() {
         },
     )
     .unwrap();
-    assert!(call(&ws, "warlock_status", json!({}))["state"]["lexicon"].is_null());
+    let status = call(&ws, "warlock_status", json!({}));
+    assert!(status["state"]["lexicon"].is_null());
+    assert!(
+        status["setup"]
+            .as_str()
+            .unwrap()
+            .contains("warlock_lexicon_init")
+    );
     let init = || {
         ws.prepare("warlock_lexicon_init", &json!({"languages":["rust"]}))
             .unwrap()

@@ -8,11 +8,13 @@ This repository is licensed under the [Apache License, Version 2.0](LICENSE.md).
 
 ## Verification before submitting a pull request
 
-Run the Rust workspace tests and root repository verification checks:
+GitHub Actions tests every pull request and push to `main` on Linux x86-64, Windows x86-64, and both Apple Silicon and Intel Macs. To reproduce a job locally, install the [build prerequisites](docs/development/release-workflow.md#requirements) and run these commands from the repository root.
 
-```text
-cargo test --workspace --all-targets --locked
-python scripts/workflow.py test
+```bash
+python scripts/workflow.py smoke
+python -u scripts/workflow.py test --components-only --jobs 4
 ```
 
-See [Development documentation](docs/INDEX.md) and [Architecture verification](docs/development/architecture-verification.md) for documentation-coverage and Pitlord policy requirements.
+Use `--jobs 3` to match the Apple Silicon runner. On Windows, use a short temporary directory for `TEMP` and `TMP` if the dependency index tests report a missing path. The Linux job also runs `cargo clippy --workspace --all-targets --locked`.
+
+Before adding a dependency between tools, check the [approved direct imports](tools/pitlord/imports.json). Explain any proposed change to those boundaries in the PR. The separate [architecture job](docs/development/architecture-verification.md#workflow-integration) checks both Cargo declarations and the Rust graph. See [documentation verification](docs/documentation-procedure.md#verification) for the change-impact checks.

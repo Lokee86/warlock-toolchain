@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::super::super::facts::Facts;
-use super::super::super::model::ImportInfo;
-use super::BindingResolver;
+use super::super::facts::Facts;
+use super::super::model::ImportInfo;
+use super::bindings::BindingResolver;
 
 pub fn resolve_imports(facts: &mut Facts) {
     let imports = std::mem::take(&mut facts.imports);

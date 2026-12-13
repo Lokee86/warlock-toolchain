@@ -1,5 +1,4 @@
 mod builtins;
-mod imports;
 #[cfg(test)]
 mod tests;
 
@@ -7,8 +6,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::facts::Facts;
-
-pub use imports::{resolve_imports, resolve_relative_module};
 
 type ReferenceKey = (String, Option<String>, Option<String>, Option<String>);
 type Resolution = (Option<String>, String);

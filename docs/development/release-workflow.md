@@ -20,7 +20,7 @@ Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legac
 A complete source build expects:
 
 - Python 3.12 or newer;
-- Go 1.26 or newer (for Pitlord and `lexicon/adapters/go-semantic/`);
+- Go 1.26 or newer for `lexicon/adapters/go-semantic/`;
 - Rust 1.90 or newer;
 - .NET 8 SDK (for `lexicon/adapters/csharp/`);
 - Node.js 22 (for `lexicon/adapters/typescript/`).
@@ -56,18 +56,7 @@ Only `lexicon` and `arcana` are valid active components.
 
 ## Tests
 
-`python scripts/workflow.py test` runs:
-
-1. the repository Pitlord policy;
-2. documentation validation;
-3. `go-semantic` helper Go tests (`lexicon/adapters/go-semantic/`);
-4. the C# adapter Python test;
-5. the TypeScript adapter tests;
-6. Lexicon Rust library tests;
-7. Lexicon Rust CLI tests;
-8. Arcana Rust tests.
-
-The retired root Grimoire Go module is no longer part of the active test matrix.
+`python scripts/workflow.py test` checks the repository Pitlord policy and documentation, then tests the Go semantic helper and the C# and TypeScript adapters. It runs locked Cargo tests for Lexicon, Lexicon CLI, the standalone Rust adapter, Arcana, Pitlord, Warlock operations, and Warlock MCP. Build Pitlord first with `cargo build --locked -p pitlord-cli`.
 
 The deterministic packaging/install smoke suite is:
 
@@ -76,7 +65,22 @@ python scripts/workflow.py smoke
 python scripts/test_workflow.py
 ```
 
-It verifies component selection, archive layout, checksums, adapter installation, version validation, protocol capability checks, and concurrency bounds.
+It verifies component selection, archive layout, checksums, adapter installation, version validation, protocol capability checks, and concurrency bounds. The Windows bundle fixture uses Windows executable names for both packaging and installation on every runner.
+
+## Pull request checks
+
+[`ci.yml`](../../.github/workflows/ci.yml) runs four independent platform jobs on every pull request and push to `main`. Each job runs the packaging smoke tests and `test --components-only`. Documentation and [pinned architecture checks](architecture-verification.md#workflow-integration) run separately. Local `test` and `release` retain the repository policy and documentation checks. A failure on one platform leaves the other jobs running.
+
+Linux also runs Clippy with the workspace's lint levels. On pull requests, dependency review checks newly introduced dependencies for high and critical vulnerabilities.
+
+| Platform | GitHub runner | Workers | Timeout |
+| --- | --- | ---: | ---: |
+| Linux x86-64 | `ubuntu-latest` | 4 | 25 min |
+| Windows x86-64 | `windows-latest` | 4 | 25 min |
+| macOS Apple Silicon | `macos-15` | 3 | 25 min |
+| macOS Intel | `macos-15-intel` | 4 | 40 min |
+
+See [Contributing](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) for the local commands. The [release workflow](#github-release-workflow) builds the actual bundles and tests the extracted macOS binaries on each architecture.
 
 ## Build layout
 
@@ -190,6 +194,7 @@ Before external publication:
 | --- | --- | --- |
 | Root workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Bundle installer | `scripts/install.py` | workflow smoke checks |
+| Pull request checks | `.github/workflows/ci.yml` | Root smoke and component tests on all four release targets |
 | GitHub release | `.github/workflows/release.yml` | release job |
 | Repository policy/docs | `tools/pitlord/`, `scripts/check_docs.py` | root test workflow |
 | Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |

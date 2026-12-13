@@ -135,6 +135,7 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 | Consumers | `lexicon/src/consumer/`, `lexicon-cli/src/commands_consumer.rs` | consumer execution and CLI tests |
 | Semantic lookup | `lexicon/src/lookup/`, `lexicon-cli/src/commands_lookup.rs` | lookup tests |
 | Language adapters & bridges | `lexicon/src/adapters/` (including Rust bridges for `go-semantic`, Roslyn `csharp`, and `typescript`) | adapter-specific Rust and integration tests |
+| Rust workspace and source filtering | `lexicon/src/adapters/rust/discovery.rs` | Ignore tests use case-only siblings where supported and distinct names on case-insensitive volumes and Windows. |
 | External runtimes & parity suites | `lexicon/adapters/` | external helper and parity suites |
 | Versioned contracts | `lexicon/spec/` | contract/golden compatibility tests |
 

@@ -636,24 +636,31 @@ mod tests {
         let _ = fs::remove_dir_all(&repo);
     }
 
-    #[cfg(not(windows))]
     #[test]
-    fn case_distinct_manifests_and_sources_do_not_collide_on_unix() {
-        let repo = temp_repo("unix-case-distinct");
-        fs::create_dir_all(repo.join("crates/Foo/src")).unwrap();
+    fn ignored_manifests_and_sources_do_not_shadow_retained_paths() {
+        let repo = temp_repo("case-distinct");
         fs::create_dir_all(repo.join("crates/foo/src")).unwrap();
+        // Exercise case-only siblings when the adapter and the volume can distinguish them.
+        let (ignored, shadow) = if cfg!(windows) || repo.join("crates/Foo").try_exists().unwrap() {
+            ("ignored", "ignored.rs")
+        } else {
+            ("Foo", "Lib.rs")
+        };
+        let ignored_crate = repo.join("crates").join(ignored);
+        let ignored_source = format!("crates/foo/src/{shadow}");
+        fs::create_dir_all(ignored_crate.join("src")).unwrap();
         fs::write(
             repo.join("Cargo.toml"),
-            "[workspace]\nmembers = [\"crates/Foo\", \"crates/foo\"]\nresolver = \"2\"\n",
+            "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
         )
         .unwrap();
         fs::write(
-            repo.join("crates/Foo/Cargo.toml"),
+            ignored_crate.join("Cargo.toml"),
             "[package]\nname = \"upper_pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/Lib.rs\"\n",
         )
         .unwrap();
         fs::write(
-            repo.join("crates/Foo/src/Lib.rs"),
+            ignored_crate.join("src/Lib.rs"),
             "pub fn upper() -> i32 { 1 }\n",
         )
         .unwrap();
@@ -668,13 +675,13 @@ mod tests {
         )
         .unwrap();
         fs::write(
-            repo.join("crates/foo/src/Lib.rs"),
+            repo.join(&ignored_source),
             "pub fn shadowed() -> i32 { 3 }\n",
         )
         .unwrap();
         fs::write(
             repo.join(".lexiconignore"),
-            "crates/Foo/Cargo.toml\ncrates/foo/src/Lib.rs\n",
+            format!("crates/{ignored}/Cargo.toml\n{ignored_source}\n"),
         )
         .unwrap();
 
@@ -722,7 +729,7 @@ mod tests {
             })
             .collect();
         assert!(file_paths.contains(&"crates/foo/src/lib.rs"));
-        assert!(!file_paths.contains(&"crates/foo/src/Lib.rs"));
+        assert!(!file_paths.contains(&ignored_source.as_str()));
 
         let _ = fs::remove_dir_all(&repo);
     }

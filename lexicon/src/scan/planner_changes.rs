@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use crate::languages::{for_path, language_enabled, owns_source};
 
-use super::planner::incremental_plan;
 use super::{AnalysisPlan, Change, PlanningInput};
 
 pub(super) fn add_change_plans(plans: &mut BTreeMap<String, AnalysisPlan>, input: &PlanningInput) {
@@ -100,6 +99,18 @@ fn ensure_plan(plans: &mut BTreeMap<String, AnalysisPlan>, language: String) -> 
     plans
         .entry(language.clone())
         .or_insert_with(|| incremental_plan(language))
+}
+
+fn incremental_plan(language: String) -> AnalysisPlan {
+    AnalysisPlan {
+        language,
+        full: false,
+        known_present: false,
+        changed_files: Vec::new(),
+        added_files: Vec::new(),
+        removed_files: Vec::new(),
+        context_files: Vec::new(),
+    }
 }
 
 #[cfg(test)]

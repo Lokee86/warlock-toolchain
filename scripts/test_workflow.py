@@ -23,7 +23,10 @@ def run_smoke() -> None:
 
 class WorkflowSmokeTests(unittest.TestCase):
     def test_windows_package_and_install_layout(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="lexicon-arcana-workflow-") as temporary:
+        with (
+            tempfile.TemporaryDirectory(prefix="lexicon-arcana-workflow-") as temporary,
+            mock.patch("platform.system", return_value="Windows"),
+        ):
             root = Path(temporary)
             build = root / "build"
             (build / "bin").mkdir(parents=True)
@@ -183,7 +186,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 mock.patch.object(workflow, "run", side_effect=record):
             workflow.test()
 
-        self.assertEqual(len(calls), 11)
+        self.assertEqual(len(calls), 12)
         self.assertEqual(calls[0][0], ["pitlord", "validate", "--policy", "tools/pitlord/policy.json"])
         self.assertEqual(calls[2][0], [str(workflow.sys.executable), "scripts/check_docs.py"])
         self.assertEqual(calls[3][1], workflow.ROOT / "lexicon" / "adapters" / "go-semantic")
@@ -194,7 +197,14 @@ class WorkflowSmokeTests(unittest.TestCase):
         self.assertIn("lexicon/Cargo.toml", " ".join(calls[7][0]).replace("\\", "/"))
         self.assertIn("lexicon-cli/Cargo.toml", " ".join(calls[8][0]).replace("\\", "/"))
         self.assertIn("arcana/Cargo.toml", " ".join(calls[9][0]).replace("\\", "/"))
-        self.assertIn("pitlord-cli", " ".join(calls[10][0]))
+        self.assertIn("lexicon/adapters/rust/Cargo.toml", " ".join(calls[10][0]).replace("\\", "/"))
+        self.assertIn("pitlord-cli", " ".join(calls[11][0]))
+        with mock.patch.object(workflow, "cargo_command", return_value="cargo"), \
+                mock.patch.object(workflow, "pitlord_command", side_effect=AssertionError), \
+                mock.patch.object(workflow.shutil, "which", return_value="npm"), \
+                mock.patch.object(workflow, "run") as run:
+            self.assertEqual(workflow.main(["test", "--components-only"]), 0)
+            self.assertEqual([call.args[0] for call in run.call_args_list], [cmd for cmd, _, _ in calls[3:]])
         for _, _, environment in calls:
             self.assertEqual(environment["GOMAXPROCS"], "1")
             self.assertEqual(environment["CARGO_BUILD_JOBS"], "1")

@@ -387,16 +387,17 @@ def verify_lexicon_snapshot_sync(build_root: Path) -> None:
             raise RuntimeError("Arcana did not publish the current Lexicon snapshot")
 
 
-def test(jobs: int = 1) -> None:
+def test(jobs: int = 1, *, components_only: bool = False) -> None:
     """Run policy, documentation, and component suites with bounded parallelism."""
     jobs = validate_jobs(jobs)
     environment = bounded_env(jobs)
     cargo = cargo_command()
-    pitlord = pitlord_command()
-    policy = "tools/pitlord/policy.json"
-    run([pitlord, "validate", "--policy", policy], ROOT, environment)
-    run([pitlord, "check", "--repo", ".", "--policy", policy, "--timeout", "2m"], ROOT, environment)
-    run([sys.executable, "scripts/check_docs.py"], ROOT, environment)
+    if not components_only:
+        pitlord = pitlord_command()
+        policy = "tools/pitlord/policy.json"
+        run([pitlord, "validate", "--policy", policy], ROOT, environment)
+        run([pitlord, "check", "--repo", ".", "--policy", policy, "--timeout", "2m"], ROOT, environment)
+        run([sys.executable, "scripts/check_docs.py"], ROOT, environment)
     go_test = ["go", "test", "-p", str(jobs), "-parallel", str(jobs), "./..."]
     run(go_test, ROOT / "lexicon" / "adapters" / "go-semantic", environment)
     run(
@@ -414,6 +415,7 @@ def test(jobs: int = 1) -> None:
         ROOT / "lexicon" / "Cargo.toml",
         ROOT / "lexicon-cli" / "Cargo.toml",
         ROOT / "arcana" / "Cargo.toml",
+        ROOT / "lexicon" / "adapters" / "rust" / "Cargo.toml",
     ):
         run([
             cargo, "test", "--jobs", str(jobs), "--all-targets", "--locked",
@@ -585,6 +587,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     build_parser.add_argument("--component", action="append", choices=BUILD_COMPONENTS, dest="components", help="component to build; repeatable; defaults to all components")
 
     test_parser = subparsers.add_parser("test", help="run all component-owned test suites")
+    test_parser.add_argument("--components-only", action="store_true", help="run the component suites when CI checks policy and docs separately")
     test_parser.add_argument("--jobs", type=int, default=1, help="maximum package and test workers; defaults to 1")
 
     install_parser = subparsers.add_parser("install", help="install a combined build into a selected bin directory")
@@ -609,7 +612,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "build":
             build(args.version, args.output, args.jobs, args.components or BUILD_COMPONENTS)
         elif args.command == "test":
-            test(args.jobs)
+            test(args.jobs, components_only=args.components_only)
         elif args.command == "install":
             skill_roots = () if args.skip_skills else args.skills_dirs
             install(

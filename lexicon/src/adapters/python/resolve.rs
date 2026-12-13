@@ -1,5 +1,6 @@
 pub(super) mod bindings;
 mod calls;
+pub(super) mod imports;
 mod relationships;
 mod shapes;
 
@@ -8,7 +9,7 @@ use bindings::BindingResolver;
 
 pub fn resolve(facts: &mut Facts, workers: usize) {
     let started = crate::perf::start();
-    bindings::resolve_imports(facts);
+    imports::resolve_imports(facts);
     if let Some(started) = started {
         crate::perf::emit(
             "python.import_resolution",

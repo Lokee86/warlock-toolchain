@@ -3,6 +3,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::analyzer::{Analyzer, AnalyzerContext, AnalyzerMetadata};
 use crate::prepared::normalized_unit_path;
+use crate::source_role::non_production_segment;
 
 pub const DETECTOR_SYMBOL_INTERMEDIARY_BYPASS: &str = "symbol-intermediary-bypass";
 
@@ -102,39 +103,6 @@ pub fn excluded_symbol_bypass_path(file: &str) -> bool {
     normalized.contains("/snippets/docs/") || normalized.starts_with("snippets/docs/")
 }
 
-fn non_production_segment(segment: &str) -> bool {
-    if matches!(
-        segment,
-        "test"
-            | "tests"
-            | "testing"
-            | "testdata"
-            | "fixtures"
-            | "bench"
-            | "benchmark"
-            | "benchmarks"
-            | "generated"
-            | "vendor"
-            | "examples"
-            | "samples"
-            | "tooling"
-            | "devtools"
-    ) {
-        return true;
-    }
-    segment.ends_with(".tests")
-        || segment.ends_with("-tests")
-        || segment.starts_with("test-")
-        || segment.starts_with("test_")
-        || segment.contains(".test.")
-        || segment.contains(".spec.")
-        || segment.contains("_test.")
-        || segment.ends_with("-testing")
-        || segment.ends_with("-samples")
-        || segment.ends_with("-examples")
-        || segment.ends_with("-benchmarks")
-}
-
 pub(crate) fn is_callable_symbol(node: &Node) -> bool {
     matches!(
         node.kind.trim().to_ascii_lowercase().as_str(),
@@ -181,6 +149,10 @@ pub(crate) fn build_symbol_call_graph(graph: &Graph) -> SymbolCallGraph {
 pub(crate) fn symbol_wrappers(graph: &SymbolCallGraph) -> Vec<SymbolWrapper> {
     let mut wrappers = Vec::new();
     for intermediary in graph.nodes.values() {
+        // Lexicon gives inline closures a location, not a callable wrapper name.
+        if intermediary.name.starts_with("closure@") {
+            continue;
+        }
         let Some(targets) = graph.outgoing.get(&intermediary.node_id) else {
             continue;
         };
@@ -609,6 +581,14 @@ mod tests {
     }
 
     #[test]
+    fn anonymous_closure_is_not_a_bypassed_wrapper() {
+        let mut graph = symbol_bypass_fixture(true, 5);
+        let wrapper = graph.sources.iter_mut().find(|n| n.node_id == 12).unwrap();
+        wrapper.name = "closure@42:9".into();
+        assert!(detect_symbol_intermediary_bypass(&graph, ".").is_empty());
+    }
+
+    #[test]
     fn escalates_to_high_severity_with_five_peers() {
         let graph = symbol_bypass_fixture(true, 5);
         let findings = detect_symbol_intermediary_bypass(&graph, ".");
@@ -682,6 +662,8 @@ mod tests {
         assert!(excluded_symbol_bypass_path(
             "services/game-server/internal/devtools/player_counters_test.go"
         ));
+        assert!(excluded_symbol_bypass_path("src/parser_tests.rs"));
+        assert!(!excluded_symbol_bypass_path("src/contests.rs"));
         assert!(excluded_symbol_bypass_path("client/addons/gut/test.gd"));
         assert!(excluded_symbol_bypass_path("snippets/docs/example.rs"));
     }

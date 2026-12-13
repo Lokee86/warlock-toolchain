@@ -65,7 +65,7 @@ python scripts/workflow.py smoke
 python scripts/test_workflow.py
 ```
 
-It verifies component selection, archive layout, checksums, adapter installation, version validation, protocol capability checks, and concurrency bounds.
+It verifies component selection, archive layout, checksums, adapter installation, version validation, protocol capability checks, and concurrency bounds. The Windows bundle fixture uses Windows executable names for both packaging and installation on every runner.
 
 ## Pull request checks
 

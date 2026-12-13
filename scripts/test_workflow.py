@@ -23,7 +23,10 @@ def run_smoke() -> None:
 
 class WorkflowSmokeTests(unittest.TestCase):
     def test_windows_package_and_install_layout(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="lexicon-arcana-workflow-") as temporary:
+        with (
+            tempfile.TemporaryDirectory(prefix="lexicon-arcana-workflow-") as temporary,
+            mock.patch("platform.system", return_value="Windows"),
+        ):
             root = Path(temporary)
             build = root / "build"
             (build / "bin").mkdir(parents=True)

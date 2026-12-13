@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use notify::{RecursiveMode, Watcher};
+use notify::event::{AccessKind, AccessMode};
+use notify::{EventKind, RecursiveMode, Watcher};
 
 use crate::{IgnorePolicy, Lexicon, LexiconError, ScanReport};
 
@@ -17,10 +18,15 @@ impl Lexicon {
         stop: &WatchStop,
         notice: impl FnMut(WatchNotice),
     ) -> Result<(), LexiconError> {
-        self.watch_with_scan(options, stop, |paths| match paths {
-            Some(paths) => self.scan_paths(paths),
-            None => self.scan(),
-        }, notice)
+        self.watch_with_scan(
+            options,
+            stop,
+            |paths| match paths {
+                Some(paths) => self.scan_paths(paths),
+                None => self.scan(),
+            },
+            notice,
+        )
     }
 
     /// Watches the repository while the host controls each scan and its follow-up actions.
@@ -62,16 +68,24 @@ impl Lexicon {
         while !stop.is_stopped() {
             let timeout = wait_duration(debounce_at, reconcile_at);
             match receiver.recv_timeout(timeout) {
+                // Reading the ignore policy can itself emit an open event on Linux.
+                Ok(Ok(event))
+                    if matches!(
+                        event.kind,
+                        EventKind::Access(
+                            AccessKind::Open(_)
+                                | AccessKind::Read
+                                | AccessKind::Close(AccessMode::Read)
+                        )
+                    ) => {}
                 Ok(Ok(event)) => {
                     for path in &event.paths {
                         if is_ignore_file(self.repository(), path) {
                             policy = IgnorePolicy::load(self.repository())?;
-                            pending.clear();
-                            full_scan = true;
-                            debounce_at = Some(Instant::now() + options.debounce);
-                            continue;
-                        }
-                        if ignored(&policy, path) || !relevant(&event, path) {
+                            // Direct scans need the ignore file and its sibling events together
+                            // to rediscover the tree and force hashes for notified files.
+                            full_scan = self.state_repository().is_some();
+                        } else if ignored(&policy, path) || !relevant(&event, path) {
                             continue;
                         }
                         pending.insert(path.clone());
@@ -118,7 +132,10 @@ fn scan_and_notify(
 ) {
     match scan(paths) {
         Ok(report) => notice(WatchNotice::Scan { source, report }),
-        Err(error) => notice(WatchNotice::ScanError { source, error: error.to_string() }),
+        Err(error) => notice(WatchNotice::ScanError {
+            source,
+            error: error.to_string(),
+        }),
     }
 }
 

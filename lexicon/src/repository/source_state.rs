@@ -13,7 +13,7 @@ use crate::scan::python_config::project_analysis_config;
 
 use super::mirror_stat::{FileStamp, RACY_WINDOW_NS, file_stamp, now_ns};
 use super::walk::relevant_files_with_stamps;
-use super::{IGNORE_FILE_NAME, IgnorePolicy, RepositoryError};
+use super::{IgnorePolicy, RepositoryError};
 
 pub(crate) const SOURCE_STATE_FILE: &str = "source-state-v1";
 const MAGIC: &[u8; 8] = b"LEXSRC01";
@@ -207,17 +207,24 @@ impl SourceState {
 
     pub(crate) fn scan_paths(
         repository: &Path,
-        previous: &SourceState,
+        previous: Option<&SourceState>,
         paths: &[PathBuf],
     ) -> Result<SourceScan, RepositoryError> {
         let repository = absolute(repository)?;
         let canonical_root = fs::canonicalize(&repository).unwrap_or_else(|_| repository.clone());
         let policy = IgnorePolicy::load(&repository)?;
-        let mut entries = previous.entries.clone();
+        let mut entries = previous
+            .map(|state| state.entries.clone())
+            .unwrap_or_default();
+        #[cfg(windows)]
+        let folded = std::cell::OnceCell::new();
+        #[cfg(not(windows))]
+        let mut checked_dirs = BTreeSet::new();
 
         let mut to_hash: Vec<(String, PathBuf, Option<FileStamp>)> = Vec::new();
         let mut explicit_paths: BTreeSet<String> = BTreeSet::new();
-        let mut force_full_scan = false;
+        // An unverified baseline still requires validation of every supplied path.
+        let mut force_full_scan = previous.is_none();
 
         for raw in paths {
             let relative = relative_path(&repository, raw)?;
@@ -230,24 +237,36 @@ impl SourceState {
                 force_full_scan = true;
             }
             let normalized = relative.to_string_lossy().replace('\\', "/");
-            if is_ignore_file(&normalized) {
+            if IgnorePolicy::is_ignore_file(&relative) {
                 force_full_scan = true;
             }
-            #[cfg(windows)]
-            if has_case_variant_key(&entries, &normalized) {
-                force_full_scan = true;
+            if !force_full_scan && let Some(state) = previous {
+                // A child event can be the only notice that a tracked file became a directory.
+                force_full_scan = normalized
+                    .match_indices('/')
+                    .any(|(i, _)| state.entries.contains_key(&normalized[..i]));
+                #[cfg(windows)]
+                if !state.entries.contains_key(&normalized) {
+                    let paths = folded.get_or_init(|| folded_paths(&state.entries));
+                    force_full_scan |= path_prefixes(&normalized).any(|path| {
+                        paths
+                            .get(&path.to_lowercase())
+                            .is_some_and(|old| *old != path)
+                    });
+                }
             }
             match check_ancestors(&repository, &canonical_root, &relative, raw)? {
                 AncestorState::Directory => {}
                 AncestorState::MissingOrSymlink(ancestor_rel) => {
                     let ancestor_norm = ancestor_rel.to_string_lossy().replace('\\', "/");
-                    #[cfg(windows)]
-                    if has_case_variant_key(&entries, &ancestor_norm) {
-                        force_full_scan = true;
-                        continue;
-                    }
                     #[cfg(not(windows))]
-                    if ancestor_dir_has_backslash_entry(&repository, &ancestor_rel) {
+                    if !force_full_scan
+                        && ancestor_dir_has_backslash_entry(
+                            &repository,
+                            &ancestor_rel,
+                            &mut checked_dirs,
+                        )
+                    {
                         force_full_scan = true;
                         continue;
                     }
@@ -260,7 +279,9 @@ impl SourceState {
                 }
             }
             #[cfg(not(windows))]
-            if ancestor_dir_has_backslash_entry(&repository, &relative) {
+            if !force_full_scan
+                && ancestor_dir_has_backslash_entry(&repository, &relative, &mut checked_dirs)
+            {
                 force_full_scan = true;
             }
             let full = repository.join(&relative);
@@ -325,9 +346,9 @@ impl SourceState {
             }
         }
 
-        if force_full_scan {
-            return Self::scan_internal(&repository, Some(previous), &explicit_paths);
-        }
+        let Some(previous) = previous.filter(|_| !force_full_scan) else {
+            return Self::scan_internal(&repository, previous, &explicit_paths);
+        };
 
         for (normalized, entry) in hash_files_parallel(&canonical_root, &to_hash)? {
             entries.insert(normalized, entry);
@@ -826,11 +847,17 @@ fn symlink_escapes_root(link_path: &Path, repository: &Path, canonical_root: &Pa
 }
 
 #[cfg(not(windows))]
-fn ancestor_dir_has_backslash_entry(repository: &Path, relative: &Path) -> bool {
+fn ancestor_dir_has_backslash_entry(
+    repository: &Path,
+    relative: &Path,
+    checked: &mut BTreeSet<PathBuf>,
+) -> bool {
     let mut current = repository.to_path_buf();
     let mut components = relative.components().peekable();
     loop {
-        if let Ok(entries) = fs::read_dir(&current) {
+        if checked.insert(current.clone())
+            && let Ok(entries) = fs::read_dir(&current)
+        {
             for entry in entries.flatten() {
                 if entry.file_name().to_string_lossy().contains('\\') {
                     return true;
@@ -861,34 +888,43 @@ fn is_missing_path_error(error: &std::io::Error) -> bool {
     )
 }
 
-fn is_ignore_file(normalized: &str) -> bool {
-    #[cfg(windows)]
-    {
-        normalized.eq_ignore_ascii_case(IGNORE_FILE_NAME)
-    }
-    #[cfg(not(windows))]
-    {
-        normalized == IGNORE_FILE_NAME
-    }
+#[cfg(windows)]
+fn path_prefixes(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .chain(std::iter::once(path))
 }
 
+// Index original file and directory spellings once per batch, only on a lookup miss.
 #[cfg(windows)]
-fn has_case_variant_key(entries: &BTreeMap<String, SourceStateEntry>, normalized: &str) -> bool {
-    let norm_lower = normalized.to_lowercase();
-    let exact_prefix = format!("{normalized}/");
-    let lower_prefix = format!("{norm_lower}/");
-    entries.keys().any(|key| {
-        if key == normalized || key.starts_with(&exact_prefix) {
-            return false;
+fn folded_paths(entries: &BTreeMap<String, SourceStateEntry>) -> HashMap<String, &str> {
+    let mut paths = HashMap::with_capacity(entries.len());
+    for key in entries.keys() {
+        for path in path_prefixes(key) {
+            // Distinct spellings can coexist on case-sensitive Windows volumes.
+            paths
+                .entry(path.to_lowercase())
+                .and_modify(|old| {
+                    if *old != path {
+                        *old = "";
+                    }
+                })
+                .or_insert(path);
         }
-        let key_lower = key.to_lowercase();
-        key_lower == norm_lower || key_lower.starts_with(&lower_prefix)
-    })
+    }
+    paths
 }
 
 fn remove_subtree(entries: &mut BTreeMap<String, SourceStateEntry>, normalized: &str) {
     let prefix = format!("{normalized}/");
-    entries.retain(|key, _| !key.starts_with(&prefix));
+    let descendants = entries
+        .range(prefix.clone()..)
+        .take_while(|(key, _)| key.starts_with(&prefix))
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    for key in descendants {
+        entries.remove(&key);
+    }
 }
 
 fn remove_entry_or_subtree(entries: &mut BTreeMap<String, SourceStateEntry>, normalized: &str) {
@@ -928,6 +964,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, RepositoryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::IGNORE_FILE_NAME;
 
     #[test]
     fn round_trip_encode_decode_preserves_source_state() {
@@ -1198,7 +1235,8 @@ mod tests {
             .unwrap();
 
         let targeted =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("app.py")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from("app.py")])
+                .unwrap();
         assert_eq!(targeted.changes.len(), 1);
         assert_eq!(targeted.changes[0].status, "M");
         assert_eq!(targeted.changes[0].new, "app.py");
@@ -1236,8 +1274,12 @@ mod tests {
 
         let initial = SourceState::scan(&repo, None).unwrap();
         for target in ["link/secret.py", "link"] {
-            let err = SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from(target)])
-                .unwrap_err();
+            let path = PathBuf::from(target);
+            let err =
+                SourceState::scan_paths(&repo, Some(&initial.state), std::slice::from_ref(&path))
+                    .unwrap_err();
+            let recovering = SourceState::scan_paths(&repo, None, &[path]).unwrap_err();
+            assert!(recovering.to_string().contains("outside repository"));
             assert!(
                 err.to_string().contains("outside repository"),
                 "expected outside-repository error for {target}, got: {err}"
@@ -1265,12 +1307,64 @@ mod tests {
             [PathBuf::from("pkg.py"), PathBuf::from("pkg.py/a.py")],
             [PathBuf::from("pkg.py/a.py"), PathBuf::from("pkg.py")],
         ] {
-            let scan = SourceState::scan_paths(&repo, &initial.state, &order).unwrap();
+            let scan = SourceState::scan_paths(&repo, Some(&initial.state), &order).unwrap();
             let keys: Vec<&String> = scan.state.entries.keys().collect();
             assert_eq!(keys, vec!["pkg.py"]);
         }
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn scan_paths_reconciles_file_replaced_by_directory_from_child_event() {
+        let repo = temp_repo("file-to-dir");
+        let pkg = repo.join("pkg.py");
+        fs::write(&pkg, "old = 1\n").unwrap();
+        let initial = SourceState::scan(&repo, None).unwrap();
+        fs::remove_file(&pkg).unwrap();
+        fs::create_dir(&pkg).unwrap();
+        fs::write(pkg.join("child.py"), "new = 2\n").unwrap();
+        fs::write(pkg.join("sibling.py"), "other = 3\n").unwrap();
+        let full = SourceState::scan(&repo, Some(&initial.state)).unwrap();
+
+        for child in [
+            "pkg.py/child.py",
+            "pkg.py/missing.py",
+            "pkg.py/nested/missing.py",
+        ] {
+            let scan =
+                SourceState::scan_paths(&repo, Some(&initial.state), &[child.into()]).unwrap();
+            assert_eq!(scan.state.entries, full.state.entries);
+            assert_eq!(scan.changes, full.changes);
+        }
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn scan_paths_prunes_only_descendants_in_a_mixed_batch() {
+        let repo = temp_repo("prune-prefix");
+        fs::create_dir_all(repo.join("pkg/nested")).unwrap();
+        fs::create_dir_all(repo.join("pkg2")).unwrap();
+        for path in [
+            "pkg/a.py",
+            "pkg/nested/b.py",
+            "pkg2/c.py",
+            "pkg.py",
+            "keep.py",
+        ] {
+            fs::write(repo.join(path), "old = 1\n").unwrap();
+        }
+        let initial = SourceState::scan(&repo, None).unwrap();
+        fs::remove_dir_all(repo.join("pkg")).unwrap();
+        fs::write(repo.join("keep.py"), "new = 2\n").unwrap();
+        let full = SourceState::scan(&repo, Some(&initial.state)).unwrap();
+        // A targeted batch must leave unrelated unreported additions for reconciliation.
+        fs::write(repo.join("unreported.py"), "other = 3\n").unwrap();
+        let paths = ["pkg/a.py".into(), "pkg".into(), "keep.py".into()];
+        let scan = SourceState::scan_paths(&repo, Some(&initial.state), &paths).unwrap();
+        assert_eq!(scan.state.entries, full.state.entries);
+        assert_eq!(scan.state.recorded_at_ns, initial.state.recorded_at_ns);
+        fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]
@@ -1281,7 +1375,7 @@ mod tests {
 
         fs::write(repo.join("b.py"), "b = 2\n").unwrap();
         for root_arg in [PathBuf::from("."), repo.clone()] {
-            let scan = SourceState::scan_paths(&repo, &initial.state, &[root_arg]).unwrap();
+            let scan = SourceState::scan_paths(&repo, Some(&initial.state), &[root_arg]).unwrap();
             assert!(scan.state.entries.contains_key("a.py"));
             assert!(scan.state.entries.contains_key("b.py"));
         }
@@ -1302,7 +1396,8 @@ mod tests {
         fs::remove_dir_all(repo.join(r"pkg\sub")).unwrap();
 
         let targeted =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from(r"pkg\sub")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from(r"pkg\sub")])
+                .unwrap();
         let full = SourceState::scan(&repo, Some(&initial.state)).unwrap();
         assert_eq!(targeted.state.entries, full.state.entries);
         assert!(targeted.state.entries.contains_key("pkg/sub/a.py"));
@@ -1313,7 +1408,7 @@ mod tests {
         let both = SourceState::scan(&repo, None).unwrap();
         fs::remove_dir_all(repo.join("pkg/sub")).unwrap();
         let targeted_rev =
-            SourceState::scan_paths(&repo, &both.state, &[PathBuf::from("pkg/sub")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&both.state), &[PathBuf::from("pkg/sub")]).unwrap();
         let full_rev = SourceState::scan(&repo, Some(&both.state)).unwrap();
         assert_eq!(targeted_rev.state.entries, full_rev.state.entries);
         assert!(targeted_rev.state.entries.contains_key("pkg/sub/b.py"));
@@ -1321,7 +1416,7 @@ mod tests {
         // Top-level deletion of pkg while literal pkg\sub survives must not prune pkg\sub/b.py.
         fs::remove_dir_all(repo.join("pkg")).unwrap();
         let targeted_top =
-            SourceState::scan_paths(&repo, &both.state, &[PathBuf::from("pkg")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&both.state), &[PathBuf::from("pkg")]).unwrap();
         let full_top = SourceState::scan(&repo, Some(&both.state)).unwrap();
         assert_eq!(targeted_top.state.entries, full_top.state.entries);
         assert!(targeted_top.state.entries.contains_key("pkg/sub/b.py"));
@@ -1330,7 +1425,7 @@ mod tests {
         // also fall back rather than pruning pkg\sub/b.py.
         fs::write(repo.join("pkg"), "not a dir\n").unwrap();
         let targeted_file =
-            SourceState::scan_paths(&repo, &both.state, &[PathBuf::from("pkg")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&both.state), &[PathBuf::from("pkg")]).unwrap();
         let full_file = SourceState::scan(&repo, Some(&both.state)).unwrap();
         assert_eq!(targeted_file.state.entries, full_file.state.entries);
         assert!(targeted_file.state.entries.contains_key("pkg/sub/b.py"));
@@ -1357,7 +1452,7 @@ mod tests {
             .unwrap();
         let edited = SourceState::scan_paths(
             &repo,
-            &settled.state,
+            Some(&settled.state),
             &[PathBuf::from(r"pkg\sub").join("b.py")],
         )
         .unwrap();
@@ -1387,7 +1482,7 @@ mod tests {
         // Deleting Pkg while notifying lowercase pkg must still prune Pkg/a.py.
         fs::remove_dir_all(repo.join("Pkg")).unwrap();
         let pruned =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("pkg")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from("pkg")]).unwrap();
         assert!(!pruned.state.entries.contains_key("Pkg/a.py"));
         assert!(pruned.state.entries.contains_key("keep.py"));
 
@@ -1396,7 +1491,8 @@ mod tests {
         fs::create_dir_all(repo.join("Pkg")).unwrap();
         fs::write(repo.join("Pkg/new.py"), "n = 1\n").unwrap();
         let added =
-            SourceState::scan_paths(&repo, &pruned.state, &[PathBuf::from("pkg/new.py")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&pruned.state), &[PathBuf::from("pkg/new.py")])
+                .unwrap();
         assert!(added.state.entries.contains_key("Pkg/new.py"));
         assert!(!added.state.entries.contains_key("pkg/new.py"));
 
@@ -1406,7 +1502,7 @@ mod tests {
         fs::create_dir_all(repo.join("Target")).unwrap();
         fs::write(repo.join("Target/new.py"), "t = 1\n").unwrap();
         let target_added =
-            SourceState::scan_paths(&repo, &added.state, &[PathBuf::from("target/new.py")])
+            SourceState::scan_paths(&repo, Some(&added.state), &[PathBuf::from("target/new.py")])
                 .unwrap();
         assert!(target_added.state.entries.contains_key("Target/new.py"));
 
@@ -1414,7 +1510,7 @@ mod tests {
         fs::write(repo.join(".LEXICONIGNORE"), "keep.py\n").unwrap();
         let ignored = SourceState::scan_paths(
             &repo,
-            &target_added.state,
+            Some(&target_added.state),
             &[PathBuf::from(".LEXICONIGNORE")],
         )
         .unwrap();
@@ -1437,7 +1533,7 @@ mod tests {
         std::os::unix::fs::symlink(Path::new("missing_internal.py"), &internal).unwrap();
         let scan = SourceState::scan_paths(
             &repo,
-            &initial.state,
+            Some(&initial.state),
             &[PathBuf::from("dangling_internal.py")],
         )
         .unwrap();
@@ -1448,7 +1544,7 @@ mod tests {
         std::os::unix::fs::symlink(Path::new("../outside_missing.py"), &external).unwrap();
         let err = SourceState::scan_paths(
             &repo,
-            &initial.state,
+            Some(&initial.state),
             &[PathBuf::from("dangling_external.py")],
         )
         .unwrap_err();
@@ -1463,7 +1559,7 @@ mod tests {
         std::os::unix::fs::symlink(Path::new("../outside_missing.py"), &hop2).unwrap();
         std::os::unix::fs::symlink(Path::new("hop2.py"), &hop1).unwrap();
         let chained_err =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("hop1.py")])
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from("hop1.py")])
                 .unwrap_err();
         assert!(
             chained_err.to_string().contains("outside repository"),
@@ -1477,9 +1573,12 @@ mod tests {
         std::os::unix::fs::symlink(&outside, repo.join("hop")).unwrap();
         std::os::unix::fs::symlink(Path::new("hop/../missing.py"), repo.join("hop_parent.py"))
             .unwrap();
-        let parent_err =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("hop_parent.py")])
-                .unwrap_err();
+        let parent_err = SourceState::scan_paths(
+            &repo,
+            Some(&initial.state),
+            &[PathBuf::from("hop_parent.py")],
+        )
+        .unwrap_err();
         assert!(
             parent_err.to_string().contains("outside repository"),
             "expected outside-repository error for parent-traversing dangling symlink, got: {parent_err}"
@@ -1519,7 +1618,7 @@ mod tests {
 
         let batch = SourceState::scan_paths(
             &repo,
-            &initial.state,
+            Some(&initial.state),
             &[PathBuf::from("app.py"), PathBuf::from(".")],
         )
         .unwrap();
@@ -1536,7 +1635,7 @@ mod tests {
         // Early root fallback must not bypass containment validation of later paths in the batch.
         let err = SourceState::scan_paths(
             &repo,
-            &initial.state,
+            Some(&initial.state),
             &[PathBuf::from("."), PathBuf::from("../outside.py")],
         )
         .unwrap_err();
@@ -1559,13 +1658,15 @@ mod tests {
         // Removing pkg and notifying only pkg/a.py must prune pkg/b.py as well.
         fs::remove_dir_all(repo.join("pkg")).unwrap();
         let removed =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("pkg/a.py")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from("pkg/a.py")])
+                .unwrap();
         assert!(removed.state.entries.is_empty());
 
         // Replacing pkg with a regular file and notifying only pkg/a.py must prune all siblings.
         fs::write(repo.join("pkg"), "not a dir\n").unwrap();
         let replaced =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("pkg/a.py")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from("pkg/a.py")])
+                .unwrap();
         let full = SourceState::scan(&repo, Some(&initial.state)).unwrap();
         assert_eq!(replaced.state.entries, full.state.entries);
         assert!(replaced.state.entries.is_empty());
@@ -1590,8 +1691,9 @@ mod tests {
 
         // Relative traversal must be rejected.
         for escape in ["../outside.py", "../../outside.py", "pkg/../../outside.py"] {
-            let err = SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from(escape)])
-                .unwrap_err();
+            let err =
+                SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from(escape)])
+                    .unwrap_err();
             assert!(
                 err.to_string().contains("outside repository"),
                 "expected outside-repository error for {escape}, got: {err}"
@@ -1600,7 +1702,8 @@ mod tests {
 
         // Unsupported files must not pollute source-state-v1 and must preserve recorded_at_ns.
         let unsupported =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("README.md")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from("README.md")])
+                .unwrap();
         assert!(!unsupported.state.entries.contains_key("README.md"));
         assert!(unsupported.changes.is_empty());
         assert!(unsupported.clean_against_previous);
@@ -1612,7 +1715,7 @@ mod tests {
         // Deleting a directory and passing its path must prune all nested file entries.
         fs::remove_dir_all(repo.join("pkg")).unwrap();
         let pruned =
-            SourceState::scan_paths(&repo, &initial.state, &[PathBuf::from("pkg")]).unwrap();
+            SourceState::scan_paths(&repo, Some(&initial.state), &[PathBuf::from("pkg")]).unwrap();
         assert!(!pruned.state.entries.contains_key("pkg/a.py"));
         assert!(!pruned.state.entries.contains_key("pkg/b.py"));
         assert_eq!(pruned.changes.len(), 2);
@@ -1626,7 +1729,7 @@ mod tests {
         fs::write(repo.join(IGNORE_FILE_NAME), "pkg/skip.py\n").unwrap();
         let after_ignore = SourceState::scan_paths(
             &repo,
-            &before_ignore.state,
+            Some(&before_ignore.state),
             &[PathBuf::from(IGNORE_FILE_NAME)],
         )
         .unwrap();

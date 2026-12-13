@@ -37,6 +37,10 @@ The current policy protects:
 
 The root release workflow then builds only Lexicon + Arcana and verifies Arcana's required protocol capabilities before packaging.
 
+### Interpreting Rust findings
+
+The workspace scanner excludes `tests.rs`, `*_tests.rs`, `*_test_support.rs` and `*_bench.rs` from production counts. Inline test modules can still contribute edges. A location-based `closure@line:column` name identifies an anonymous callback and cannot establish a reusable wrapper.
+
 ## Review requirements
 
 Changes to component ownership, module identities, public protocols, persisted formats, process boundaries, or source-of-truth rules require:

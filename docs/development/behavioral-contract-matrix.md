@@ -81,6 +81,7 @@ Interactive query opening performs no repository compiler invocation or fact rec
 | Lexicon Rust migration parity | `lexicon/src/`, `lexicon/evaluation/rust_migration/` | Rust fmt/test/clippy, facts/storage/publication/recovery/materialization/dependency/topology/scan-planning/config/repository-state/adapter-host/scope/execution/scan-engine parity tests, Arcana Lexicon compatibility tests, Go planner/fingerprint oracles, Go state/config/adapter/scope/scan tests, and migration comparator |
 | Arcana graph publication/traversal | `arcana/src/repository/`, `arcana/src/storage/`, `arcana/src/snapshot/`, `arcana/src/protocol/` | Arcana Cargo test suite |
 | Documentation/change impact | `.standards/docs_policy/`, `scripts/check_docs.py` | documentation-standard workflow |
+| Pitlord Rust test paths and anonymous callback handling | `pitlord/pitlord-scan/src/source_role.rs`, `pitlord/pitlord-scan/src/symbol_intermediary_bypass.rs` | Source role tests, anonymous closure fixture and positive named wrapper fixture |
 | Architecture invariants | `tools/pitlord/` | Pitlord validation/check |
 | Release packaging | `scripts/workflow.py`, `scripts/install.py`, `.github/workflows/release.yml` | workflow smoke and full test gate |
 

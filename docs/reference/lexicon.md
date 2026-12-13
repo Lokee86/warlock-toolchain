@@ -77,7 +77,7 @@ For bounded semantic lookups directly against the published snapshot, use `lexic
   snapshots/
 ```
 
-`.lexicon/` is generated Lexicon state and should normally be ignored by the source repository. A repository-root `.lexiconignore` is different: it is authored repository configuration and may be committed when its exclusions are shared project policy.
+`.lexicon/` is generated Lexicon state and should normally be ignored by the source repository. A repository-root `.lexiconignore` is different: it is authored repository configuration and may be committed when its exclusions are shared project policy. The native Rust adapter honors `.lexiconignore` during both `Cargo.toml` manifest discovery and `.rs` source discovery, and filters `cargo metadata` packages against accepted manifests (note that Cargo itself still reads workspace members declared in an active root `Cargo.toml`, so an invalid ignored workspace member can still fail `cargo metadata`).
 
 `CURRENT` names the published immutable snapshot. Readers resolve it and then read the referenced manifest and objects. `source-state-v1` tracks racy-stat-guarded file stamps and SHA-256 content hashes directly against the working tree without duplicating source files into `.lexicon/repo/` (legacy `.lexicon/repo/` mirrors upgrade cleanly on the next scan).
 
@@ -135,6 +135,7 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 | Consumers | `lexicon/src/consumer/`, `lexicon-cli/src/commands_consumer.rs` | consumer execution and CLI tests |
 | Semantic lookup | `lexicon/src/lookup/`, `lexicon-cli/src/commands_lookup.rs` | lookup tests |
 | Language adapters & bridges | `lexicon/src/adapters/` (including Rust bridges for `go-semantic`, Roslyn `csharp`, and `typescript`) | adapter-specific Rust and integration tests |
+| Rust workspace and source filtering | `lexicon/src/adapters/rust/discovery.rs` | Ignore tests use case-only siblings where supported and distinct names on case-insensitive volumes and Windows. |
 | External runtimes & parity suites | `lexicon/adapters/` | external helper and parity suites |
 | Versioned contracts | `lexicon/spec/` | contract/golden compatibility tests |
 

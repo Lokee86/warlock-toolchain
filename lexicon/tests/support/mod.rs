@@ -13,13 +13,25 @@ pub struct TestDirectory {
 impl TestDirectory {
     pub fn new(name: &str) -> Self {
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "lexicon-rust-{name}-{}-{}",
-            std::process::id(),
-            SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
+        Self::with_sequence(name, &SEQUENCE)
+    }
+
+    pub(super) fn with_sequence(name: &str, sequence: &AtomicU64) -> Self {
+        let temp = std::env::temp_dir();
+        fs::create_dir_all(&temp).unwrap();
+        loop {
+            let path = temp.join(format!(
+                "lexicon-rust-{name}-{}-{}",
+                std::process::id(),
+                sequence.fetch_add(1, Ordering::Relaxed)
+            ));
+            // Drop must only remove a directory this guard created.
+            match fs::create_dir(&path) {
+                Ok(()) => return Self { path },
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("cannot create test directory {}: {error}", path.display()),
+            }
+        }
     }
 }
 

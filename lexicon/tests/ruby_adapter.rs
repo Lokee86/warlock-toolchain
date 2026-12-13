@@ -134,6 +134,22 @@ end
 }
 
 #[test]
+fn restarted_fixture_sequence_preserves_existing_repository() {
+    use std::sync::atomic::AtomicU64;
+
+    // A restarted process may reuse the same PID and start its counter at zero.
+    let start = || TestDirectory::with_sequence("ruby-restart", &AtomicU64::new(0));
+    let previous = start();
+    write(&previous.path, "old.rb", "class Old; end\n");
+
+    let current = start();
+    assert_ne!(current.path, previous.path);
+    assert!(!current.path.join("old.rb").exists());
+    drop(current);
+    assert!(previous.path.join("old.rb").is_file());
+}
+
+#[test]
 fn ids_and_output_are_deterministic() {
     let root = repository(&[
         ("lib/a.rb", "module A\n def x; end\nend\n"),

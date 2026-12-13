@@ -88,7 +88,7 @@ Legacy mirror publication uses `StateRepository::try_has_staged_changes`. A fail
 A normal scan:
 
 1. resolves the repository and configuration;
-2. scans the relevant working tree against `.lexicon/source-state-v1` (skipping racy-stat-verified clean files and hashing changed candidates in parallel);
+2. scans the relevant working tree against `.lexicon/source-state-v1` (skipping racy-stat-verified clean files under monotonic clocks, graduating settled stamps on no-op scans, and hashing changed or explicitly targeted candidates in parallel while enforcing best-effort lexical and symlink/reparse repository boundaries for local non-adversarial working trees, not kernel-enforced `openat2` isolation against concurrent symlink races);
 3. calculates source/configuration changes (`A`/`M`/`D`/`R100`);
 4. selects complete or safely scoped analysis;
 5. executes the registered native Rust and external language adapters;
@@ -128,6 +128,7 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 | --- | --- | --- |
 | CLI host and command dispatch | `lexicon-cli/src/` | `lexicon-cli/tests/`, module tests |
 | Public library and repository lifecycle | `lexicon/src/api/`, `lexicon/src/repository/`, `lexicon/src/scan/` | `lexicon/tests/public_api.rs`, scan/repository tests |
+| Targeted scans, ignore reloads and source state recovery | `lexicon/src/repository/source_state.rs`, `lexicon/src/scan/direct.rs`, `lexicon/src/watch/` | `lexicon/tests/source_state_scan.rs`, `lexicon/tests/watch_daemon.rs`, source state unit tests |
 | Configuration and repository policy | `lexicon/src/config/`, `lexicon/src/repository/` | config/private-state/repository-policy tests |
 | Fact schema and version | `lexicon/src/facts/model.rs` (re-exported by the crate) | facts contract tests |
 | Python binding lookup and import resolution | `lexicon/src/adapters/python/resolve/bindings.rs`, `lexicon/src/adapters/python/resolve/imports.rs` | Python adapter tests |

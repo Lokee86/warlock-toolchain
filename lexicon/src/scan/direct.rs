@@ -39,7 +39,7 @@ impl ScanEngine {
             | RecoveryOutcome::Published(_) => {}
         }
 
-        let (current_id, manifest) = match self.store.current() {
+        let (current_id, mut manifest) = match self.store.current() {
             Ok((id, manifest)) => (Some(id), manifest),
             Err(StorageError::NoCurrentSnapshot) => (
                 None,
@@ -59,16 +59,20 @@ impl ScanEngine {
                 && state.state_digest == manifest.state_commit
         });
 
-        let scan = match (paths, verified_previous.as_ref()) {
-            (Some(paths), Some(previous)) => {
-                SourceState::scan_paths(&self.repository, previous, paths)?
+        let scan = match paths {
+            Some(paths) => {
+                SourceState::scan_paths(&self.repository, verified_previous.as_ref(), paths)?
             }
-            _ => SourceState::scan(&self.repository, verified_previous.as_ref())?,
+            None => SourceState::scan(&self.repository, verified_previous.as_ref())?,
         };
 
         // If we had an existing snapshot (e.g., upgraded from legacy .lexicon/repo) without a
         // matching source-state-v1, trigger a clean baseline refresh so source-state-v1 is anchored.
         let upgrading_state = current_id.is_some() && verified_previous.is_none();
+        if upgrading_state && manifest.state_commit != scan.state.state_digest {
+            // No trustworthy diff exists. Replan every present language from the fresh inventory.
+            manifest.languages = Some(Vec::new());
+        }
 
         let planning_started = crate::perf::start();
         let fingerprints = adapter_fingerprints(&self.host, &manifest)?;

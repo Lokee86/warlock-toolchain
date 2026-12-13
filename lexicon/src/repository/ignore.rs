@@ -56,6 +56,16 @@ impl IgnorePolicy {
         Ok(Self { root, matcher })
     }
 
+    pub(crate) fn is_ignore_file(relative: &Path) -> bool {
+        if cfg!(windows) {
+            relative
+                .as_os_str()
+                .eq_ignore_ascii_case(std::ffi::OsStr::new(IGNORE_FILE_NAME))
+        } else {
+            relative == Path::new(IGNORE_FILE_NAME)
+        }
+    }
+
     pub fn ignored(&self, path: &Path, is_dir: bool) -> bool {
         let Ok(relative) = path.strip_prefix(&self.root) else {
             return true;

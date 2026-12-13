@@ -153,6 +153,51 @@ fn doctor_verifies_source_state_and_fails_closed_on_corruption() {
     );
 }
 
+#[test]
+fn direct_scan_paths_enforces_boundaries_filters_unsupported_and_prunes_deleted_dirs() {
+    let root = TestDirectory::new("source-state-scan-paths-hardening");
+    let repo = root.path.join("repo");
+    let adapters = root.path.join("adapters");
+    fs::create_dir_all(adapters.join("python")).unwrap();
+
+    write(&root.path, "outside.py", "def leaked():\n    return 0\n");
+    write(&repo, "pkg/__init__.py", "");
+    write(&repo, "pkg/mod_a.py", "def mod_a():\n    return 1\n");
+    write(&repo, "README.md", "# readme\n");
+
+    let mut host = AdapterHost::new(&adapters);
+    host.register("python", Arc::new(PythonAdapter));
+    let languages = vec!["python".to_owned()];
+
+    let (lex, init_report) =
+        Lexicon::initialize_with_host_and_languages(&repo, host, &languages).unwrap();
+
+    // Relative path traversal outside repository root must fail closed.
+    let escape_err = lex
+        .scan_paths(&[PathBuf::from("../outside.py")])
+        .unwrap_err();
+    assert!(
+        escape_err.to_string().contains("outside repository"),
+        "expected outside-repository error, got: {escape_err}"
+    );
+
+    // Unsupported files passed to scan_paths must not pollute source-state-v1 or republish.
+    let readme_report = lex.scan_paths(&[PathBuf::from("README.md")]).unwrap();
+    assert_eq!(readme_report.snapshot_id, init_report.snapshot_id);
+    assert!(readme_report.changed.is_empty());
+
+    // Deleting a directory and notifying scan_paths with that directory path must remove
+    // all nested file entries from the snapshot.
+    fs::remove_dir_all(repo.join("pkg")).unwrap();
+    let deleted_dir = lex.scan_paths(&[PathBuf::from("pkg")]).unwrap();
+    assert_ne!(deleted_dir.snapshot_id, init_report.snapshot_id);
+    let (_, manifest) = lex.store().current().unwrap();
+    assert!(
+        manifest.language("python").is_none(),
+        "deleted pkg/ directory should remove all python files from manifest"
+    );
+}
+
 fn load_python_records(lex: &Lexicon) -> Vec<FactRecord> {
     let (_, manifest) = lex.store().current().unwrap();
     let entry = manifest.language("python").unwrap();
@@ -179,4 +224,105 @@ fn write(root: &Path, relative: &str, content: &str) {
     let path = root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
+}
+
+#[test]
+fn watch_preserves_same_stamp_edit_during_ignore_reload() {
+    use lexicon::{WatchNotice, WatchOptions, WatchSource, WatchStop};
+    use std::time::{Duration, SystemTime};
+
+    let root = TestDirectory::new("watch-ignore-reload");
+    let repo = root.path.join("repo");
+    let adapters = root.path.join("adapters");
+    fs::create_dir_all(adapters.join("python")).unwrap();
+    write(&repo, "app.py", "def old():\n    return 1\n");
+    #[cfg(unix)]
+    let repo = fs::canonicalize(repo).unwrap();
+    let mtime = SystemTime::now() - Duration::from_secs(30);
+    let restore_mtime = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(repo.join("app.py"))
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+    };
+    restore_mtime();
+    let mut host = AdapterHost::new(&adapters);
+    host.register("python", Arc::new(PythonAdapter));
+    let (lex, _) =
+        Lexicon::initialize_with_host_and_languages(&repo, host, &["python".into()]).unwrap();
+
+    let stop = WatchStop::default();
+    lex.watch(
+        WatchOptions {
+            debounce: Duration::from_millis(250),
+            reconcile: Duration::from_secs(10),
+        },
+        &stop,
+        |notice| match notice {
+            WatchNotice::Scan {
+                source: WatchSource::Startup,
+                ..
+            } => {
+                write(&repo, "app.py", "def new():\n    return 1\n");
+                restore_mtime();
+                write(&repo, ".lexiconignore", "unused/\n");
+            }
+            WatchNotice::Scan {
+                source: WatchSource::Watch,
+                ..
+            } => stop.stop(),
+            other => panic!("unexpected watch result {other:?}"),
+        },
+    )
+    .unwrap();
+    assert!(has_node(&load_python_records(&lex), "app.new"));
+    lex.scan().unwrap();
+    assert!(has_node(&load_python_records(&lex), "app.new"));
+}
+
+#[test]
+fn scan_paths_validates_before_recovering_the_source_state() {
+    let root = TestDirectory::new("scan-recovery");
+    let repo = root.path.join("repo");
+    let adapters = root.path.join("adapters");
+    fs::create_dir_all(adapters.join("python")).unwrap();
+    write(&repo, "app.py", "def old():\n    return 1\n");
+    write(&root.path, "outside.py", "x = 1\n");
+    let mut host = AdapterHost::new(&adapters);
+    host.register("python", Arc::new(PythonAdapter));
+    let (lex, initial) =
+        Lexicon::initialize_with_host_and_languages(&repo, host, &["python".into()]).unwrap();
+    let state = lex.state_root().join("source-state-v1");
+    let saved = fs::read(&state).unwrap();
+    write(&repo, "app.py", "def new():\n    return 1\n");
+
+    for contents in [Some(b"truncated".as_slice()), None] {
+        if let Some(bytes) = contents {
+            fs::write(&state, bytes).unwrap();
+        } else {
+            fs::remove_file(&state).unwrap();
+        }
+        let err = lex
+            .scan_paths(&[".".into(), "../outside.py".into()])
+            .unwrap_err();
+        assert!(err.to_string().contains("outside repository"), "{err}");
+        assert_eq!(fs::read(&state).ok().as_deref(), contents);
+        assert_eq!(lex.store().current().unwrap().0, initial.snapshot_id);
+    }
+
+    let recovered = lex.scan_paths(&["app.py".into()]).unwrap();
+    assert_ne!(recovered.snapshot_id, initial.snapshot_id);
+    assert!(has_node(&load_python_records(&lex), "app.new"));
+
+    // Even a decodable state must agree with the published manifest.
+    fs::write(&state, &saved).unwrap();
+    let err = lex.scan_paths(&[root.path.join("outside.py")]).unwrap_err();
+    assert!(err.to_string().contains("outside repository"), "{err}");
+    assert_eq!(fs::read(&state).unwrap(), saved);
+    assert_eq!(
+        lex.scan_paths(&["app.py".into()]).unwrap().snapshot_id,
+        recovered.snapshot_id
+    );
 }

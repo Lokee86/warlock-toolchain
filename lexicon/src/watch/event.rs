@@ -3,11 +3,11 @@ use std::path::Path;
 use notify::event::ModifyKind;
 use notify::{Event, EventKind};
 
-use crate::{IGNORE_FILE_NAME, IgnorePolicy};
+use crate::IgnorePolicy;
 
 pub(super) fn is_ignore_file(repository: &Path, path: &Path) -> bool {
     path.strip_prefix(repository)
-        .is_ok_and(|relative| relative == Path::new(IGNORE_FILE_NAME))
+        .is_ok_and(IgnorePolicy::is_ignore_file)
 }
 
 pub(super) fn ignored(policy: &IgnorePolicy, path: &Path) -> bool {
@@ -42,6 +42,7 @@ mod tests {
     use notify::{Event, EventKind};
 
     use super::*;
+    use crate::IGNORE_FILE_NAME;
 
     #[test]
     fn ignore_filter_uses_loaded_policy_until_reload() {
@@ -84,6 +85,10 @@ mod tests {
             root.path(),
             &root.path().join(IGNORE_FILE_NAME)
         ));
+        assert_eq!(
+            is_ignore_file(root.path(), &root.path().join(".LEXICONIGNORE")),
+            cfg!(windows)
+        );
         assert!(!is_ignore_file(
             root.path(),
             &root.path().join("nested").join(IGNORE_FILE_NAME)

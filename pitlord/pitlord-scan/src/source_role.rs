@@ -28,7 +28,7 @@ pub fn classify_source_role(file_path: &str) -> SourceRole {
     SourceRole::Production
 }
 
-fn non_production_segment(segment: &str) -> bool {
+pub(crate) fn non_production_segment(segment: &str) -> bool {
     if matches!(
         segment,
         "test"
@@ -48,7 +48,11 @@ fn non_production_segment(segment: &str) -> bool {
     ) {
         return true;
     }
-    segment.ends_with(".tests")
+    segment == "tests.rs"
+        || segment.ends_with("_tests.rs")
+        || segment.ends_with("_test_support.rs")
+        || segment.ends_with("_bench.rs")
+        || segment.ends_with(".tests")
         || segment.ends_with("-tests")
         || segment.starts_with("test-")
         || segment.starts_with("test_")
@@ -114,6 +118,11 @@ mod tests {
     fn classify_source_role_separates_common_non_production_trees() {
         let cases = [
             ("src/main/java/example/App.java", SourceRole::Production),
+            ("src/tests.rs", SourceRole::NonProduction),
+            ("src/parser_tests.rs", SourceRole::NonProduction),
+            ("src/parser_test_support.rs", SourceRole::NonProduction),
+            ("src/parser_bench.rs", SourceRole::NonProduction),
+            ("src/contests.rs", SourceRole::Production),
             (
                 "src/test/java/example/AppTest.java",
                 SourceRole::NonProduction,

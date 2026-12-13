@@ -54,6 +54,8 @@ cargo test --all-targets --locked --manifest-path lexicon/Cargo.toml
 cargo clippy --manifest-path lexicon/Cargo.toml --all-targets -- -D warnings
 ```
 
+Use `support::TestDirectory` for temporary repositories in parallel adapter tests. The helper uses the process ID and a sequence number to create a fresh directory. If a name is already in use, it tries the next number. The guard removes only the directory it created. Run `cargo test --locked -p lexicon --test ruby_adapter -- --test-threads=9` to exercise the Ruby fixtures together.
+
 Lexicon CLI:
 
 ```text

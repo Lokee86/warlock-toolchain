@@ -68,7 +68,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Pull request tests | `.github/workflows/ci.yml`, `scripts/workflow.py` | [Linux, Windows, and macOS checks](release-workflow.md#pull-request-checks) |
 | Pitlord Rust workspace crates | `pitlord/` (`pitlord-core`, `pitlord-arcana`, `pitlord-policy`, `pitlord-scan`, `pitlord-docguard`, `pitlord-calibrate`, `pitlord-report`, `pitlord-cli`) | `cargo test -p pitlord-* --all-targets --locked` |
 | Release composition and installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, `skills/lexicon-arcana/SKILL.md` | `scripts/test_workflow.py` and Pitlord policy |
-| Lexicon | `lexicon/` | Lexicon package and adapter tests |
+| Lexicon | `lexicon/` | Lexicon package and adapter tests, including [parallel Ruby fixture checks](../../lexicon/docs/DEVELOPMENT.md#focused-rust-verification) |
 | Arcana | `arcana/` | Arcana Cargo tests and protocol capability check |
 | Benchmark evidence | `evaluation/` | result-local summaries, grounding records, and benchmark reports |
 

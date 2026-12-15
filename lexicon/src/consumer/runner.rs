@@ -3,9 +3,9 @@ use std::path::Path;
 
 use crate::LexiconError;
 
-use super::{ConsumerDefinition, process::invoke};
 use super::registry::{list_consumer_paths, load_consumer_definition, validate_consumer_name};
 use super::state::save_snapshot;
+use super::{ConsumerDefinition, process::invoke};
 
 pub fn run_consumers(
     repository: &Path,
@@ -84,7 +84,15 @@ fn run_consumer_inner(
     output: Option<&mut dyn Write>,
 ) -> Result<(), LexiconError> {
     let definition = load_consumer_definition(&state_root.join("consumers").join(name))?;
-    invoke(&definition, repository, state_root, snapshot_id, output, false)?;
+    super::atomic::validate_target(&state_root.join("consumer-state").join(name))?;
+    invoke(
+        &definition,
+        repository,
+        state_root,
+        snapshot_id,
+        output,
+        false,
+    )?;
     save_snapshot(state_root, name, snapshot_id)
 }
 
@@ -99,6 +107,14 @@ pub fn run_definition(
 ) -> Result<(), LexiconError> {
     let name = validate_consumer_name(name)?;
     definition.validate()?;
-    invoke(definition, repository, state_root, snapshot_id, output, true)?;
+    super::atomic::validate_target(&state_root.join("consumer-state").join(&name))?;
+    invoke(
+        definition,
+        repository,
+        state_root,
+        snapshot_id,
+        output,
+        true,
+    )?;
     save_snapshot(state_root, &name, snapshot_id)
 }

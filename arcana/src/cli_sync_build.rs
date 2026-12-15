@@ -105,7 +105,13 @@ pub(super) fn plan_snapshot(
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
     }
 
-    let previous_directory = snapshot_directory(state, previous_id)?;
+    let previous_directory = match snapshot_directory(state, previous_id) {
+        // A rejected prior generation is optional. Never reuse its contents.
+        Err(SyncError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput => {
+            return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
+        }
+        result => result?,
+    };
     let previous_manifest = previous_directory.join("repository.manifest");
     if !previous_manifest.try_exists()? {
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));

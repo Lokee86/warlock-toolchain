@@ -8,6 +8,7 @@ pub fn prepare_state_directory(
     repository_root: &Path,
     state_dir: &Path,
 ) -> Result<(), RepositoryError> {
+    crate::config::reject_symlink_path(&state_dir.join("config.json"))?;
     let state = absolute(state_dir)?;
     fs::create_dir_all(&state)
         .map_err(|error| RepositoryError::new(format!("create state directory: {error}")))?;
@@ -41,6 +42,7 @@ pub fn prepare_state_directory(
 fn ensure_ignored(root: &Path, relative: &Path) -> Result<(), RepositoryError> {
     let entry = ignore_entry(relative);
     let path = root.join(".gitignore");
+    crate::config::reject_symlink_path(&path)?;
     let data = match fs::read(&path) {
         Ok(data) => data,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),

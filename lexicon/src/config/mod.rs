@@ -9,3 +9,4 @@ pub use model::{
 };
 pub(crate) use path::clean_path;
 pub use path::{config_path, state_root};
+pub(crate) use path::{reject_symlink_path, verify_no_symlink_components};

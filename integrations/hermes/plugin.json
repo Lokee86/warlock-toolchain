@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "warlock",
   "version": "0.1.0",
-  "description": "Local repository intelligence and architecture policy with Lexicon, Arcana, and Pitlord.",
+  "description": "Local repository intelligence, architecture policy, and documentation governance with Lexicon, Arcana, Pitlord, and Archivist.",
   "author": {
     "name": "Lokee86"
   },

@@ -98,7 +98,7 @@ pub(crate) fn analyze(context: &mut Context, emit_files: Option<&BTreeSet<String
                 }
                 let changed = match context.return_values.get(id) {
                     Some(previous) => previous != &value,
-                    None => true,
+                    None => !value.is_empty(),
                 };
                 if changed {
                     context.return_values.insert(id.clone(), value);
@@ -106,6 +106,9 @@ pub(crate) fn analyze(context: &mut Context, emit_files: Option<&BTreeSet<String
                 }
             }
             for ((target_id, param_idx), value) in fragment.parameters {
+                if value.is_empty() {
+                    continue;
+                }
                 let changed = match context
                     .propagated_parameters
                     .entry((target_id.clone(), param_idx))
@@ -121,6 +124,9 @@ pub(crate) fn analyze(context: &mut Context, emit_files: Option<&BTreeSet<String
                 }
             }
             for ((target_id, name), value) in fragment.captures {
+                if value.is_empty() {
+                    continue;
+                }
                 let changed = match context.propagated_captures.entry((target_id.clone(), name)) {
                     Entry::Occupied(mut entry) => entry.get_mut().merge(&value),
                     Entry::Vacant(entry) => {

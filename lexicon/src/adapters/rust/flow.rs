@@ -8,6 +8,7 @@ pub(crate) struct Analyzer<'a> {
     pub(crate) context: &'a Context,
     pub(crate) function: &'a FunctionInfo,
     pub(crate) env: BTreeMap<String, ValueSet>,
+    pub(crate) local_arrays: BTreeMap<String, Vec<ValueSet>>,
     pub(crate) result: AnalysisResult,
     pub(crate) record_calls: bool,
 }
@@ -65,6 +66,7 @@ impl<'a> Analyzer<'a> {
             context,
             function,
             env,
+            local_arrays: BTreeMap::new(),
             result,
             record_calls,
         }
@@ -103,16 +105,50 @@ impl<'a> Analyzer<'a> {
     }
 
     fn eval_local(&mut self, local: Ast<'_>) {
-        let mut value = self.eval_optional(local.field("value"));
+        let pattern = local.field("pattern");
+        let value_node = local.field("value");
+        let is_mut = local
+            .raw_children()
+            .any(|child| child.kind() == "mutable_specifier");
+        let array_binding = (!is_mut)
+            .then_some(pattern)
+            .flatten()
+            .filter(|node| node.kind() == "identifier")
+            .and_then(|ident| {
+                let literal = super::expr_eval::unwrap_shared_ref(value_node?)?;
+                (literal.kind() == "array_expression" && literal.field("length").is_none())
+                    .then_some((ident.text().to_owned(), literal))
+            });
+        let (mut value, mut tracked) = if let Some((name, literal)) = array_binding {
+            let already_bound = self.env.contains_key(&name);
+            let (merged, elements) = super::expr_values::array_elements(self, literal.children());
+            let tracked = (!already_bound)
+                .then_some(elements)
+                .flatten()
+                .map(|items| (name, items));
+            (merged, tracked)
+        } else {
+            (self.eval_optional(value_node), None)
+        };
         if let Some(ty) = local.field("type") {
-            value.merge(&resolve::value_from_type(
-                self.context,
-                &ty.spaced(),
-                self.function,
-            ));
+            let static_value = resolve::value_from_type(self.context, &ty.spaced(), self.function);
+            if let Some((_, items)) = tracked.as_mut()
+                && let Some(static_element) = static_value.contained_values.first()
+            {
+                for item in items.iter_mut() {
+                    if item.callables.is_empty() && item.types.is_empty() && item.traits.is_empty()
+                    {
+                        item.merge(static_element);
+                    }
+                }
+            }
+            value.merge(&static_value);
         }
-        if let Some(pattern) = local.field("pattern") {
+        if let Some(pattern) = pattern {
             self.bind_pattern(pattern, &value);
+        }
+        if let Some((name, elements)) = tracked {
+            self.local_arrays.insert(name, elements);
         }
         self.eval_optional(local.field("alternative"));
     }
@@ -187,6 +223,7 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(crate) fn assign_name(&mut self, name: &str, value: &ValueSet) {
+        self.local_arrays.remove(name);
         self.env.entry(name.into()).or_default().merge(value);
     }
 

@@ -87,6 +87,19 @@ impl ValueSet {
         changed
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.types.is_empty()
+            && self.contained_types.is_empty()
+            && self.traits.is_empty()
+            && self.callables.is_empty()
+            && self.tuple_elements.is_empty()
+            && self.contained_values.is_empty()
+            && !self.builtin
+            && !self.external
+            && !self.unknown
+            && !self.dynamic_callable
+    }
+
     pub(crate) fn accepts_propagated_values(&self) -> bool {
         self.unknown
             || self.dynamic_callable
@@ -202,9 +215,10 @@ pub(crate) struct Context {
     pub(crate) sources: BTreeMap<PathBuf, SourceFile>,
     pub(crate) facts: Facts,
     pub(crate) crates: Vec<CrateContext>,
+    pub(crate) crate_index: HashMap<String, usize>,
     pub(crate) modules: BTreeMap<String, String>,
     pub(crate) symbols: BTreeMap<String, String>,
-    pub(crate) short_names: BTreeMap<String, Vec<(String, String)>>,
+    pub(crate) short_names: HashMap<String, HashMap<String, Vec<String>>>,
     pub(crate) visible_crates: HashMap<String, HashSet<String>>,
     pub(crate) open_parameters: HashMap<String, Vec<bool>>,
     pub(crate) types: BTreeMap<String, String>,
@@ -233,4 +247,12 @@ pub(crate) struct Context {
     pub(crate) propagated_captures: BTreeMap<(String, String), ValueSet>,
     pub(crate) return_values: BTreeMap<String, ValueSet>,
     pub(crate) processed: HashSet<(PathBuf, String)>,
+}
+
+impl Context {
+    pub(crate) fn crate_by_qn(&self, qn: &str) -> Option<&CrateContext> {
+        self.crate_index
+            .get(qn)
+            .and_then(|&index| self.crates.get(index))
+    }
 }

@@ -92,10 +92,16 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
     let builtin = builtin_root(&binding.path);
     let external = !builtin && external_root(context, &binding.path, &item.crate_qn);
     if builtin || external {
+        if binding.glob {
+            return false;
+        }
         let alias = binding
             .alias
             .clone()
             .unwrap_or_else(|| binding.path.split("::").last().unwrap_or_default().into());
+        if alias == "_" {
+            return false;
+        }
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
         return if builtin {
             scope.builtin_aliases.insert(alias)
@@ -104,6 +110,33 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
         };
     }
     let targets = resolve::resolve_any_qns(context, &binding.path, &item.module_qn, &item.crate_qn);
+    if targets.is_empty()
+        && !binding.glob
+        && let Some((parent_path, item_name)) = binding.path.rsplit_once("::")
+    {
+        let parent_modules =
+            resolve::resolve_any_qns(context, parent_path, &item.module_qn, &item.crate_qn);
+        let mut reexported_builtin = false;
+        let mut reexported_external = false;
+        for parent in &parent_modules {
+            if let Some(scope) = context.imports.get(parent) {
+                reexported_builtin |= scope.builtin_aliases.contains(item_name);
+                reexported_external |= scope.external_aliases.contains(item_name);
+            }
+        }
+        if reexported_builtin || reexported_external {
+            let alias = binding.alias.clone().unwrap_or_else(|| item_name.into());
+            if alias == "_" {
+                return false;
+            }
+            let scope = context.imports.entry(item.module_qn.clone()).or_default();
+            return if reexported_builtin {
+                scope.builtin_aliases.insert(alias)
+            } else {
+                scope.external_aliases.insert(alias)
+            };
+        }
+    }
     let mut changed = false;
     if binding.glob {
         for target in &targets {
@@ -264,8 +297,6 @@ fn external_root(context: &Context, path: &str, crate_qn: &str) -> bool {
         .next()
         .unwrap_or_default();
     context
-        .crates
-        .iter()
-        .find(|item| item.qn == crate_qn)
+        .crate_by_qn(crate_qn)
         .is_some_and(|item| item.external_crates.contains(root))
 }

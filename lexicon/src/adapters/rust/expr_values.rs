@@ -138,15 +138,18 @@ pub(crate) fn macro_call(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Va
     }
 }
 
-pub(crate) fn contained<'a>(
+const MAX_LOCAL_ARRAY_ELEMENTS: usize = 32;
+
+pub(crate) fn array_elements<'a>(
     analyzer: &mut Analyzer<'_>,
     values: impl Iterator<Item = Ast<'a>>,
-) -> ValueSet {
+) -> (ValueSet, Option<Vec<ValueSet>>) {
     let mut result = ValueSet {
         builtin: true,
         ..ValueSet::default()
     };
     let mut element: Option<ValueSet> = None;
+    let mut tracked = Some(Vec::new());
     for value in values {
         let item = analyzer.eval_expr(value);
         result.contained_types.extend(item.types.iter().cloned());
@@ -156,11 +159,25 @@ pub(crate) fn contained<'a>(
         result.callables.extend(item.callables.iter().cloned());
         result.dynamic_callable |= item.dynamic_callable;
         element.get_or_insert_with(ValueSet::default).merge(&item);
+        if let Some(items) = tracked.as_mut() {
+            if items.len() < MAX_LOCAL_ARRAY_ELEMENTS {
+                items.push(item);
+            } else {
+                tracked = None;
+            }
+        }
     }
     if let Some(element) = element {
         result.contained_values.push(element);
     }
-    result
+    (result, tracked.filter(|items| !items.is_empty()))
+}
+
+pub(crate) fn contained<'a>(
+    analyzer: &mut Analyzer<'_>,
+    values: impl Iterator<Item = Ast<'a>>,
+) -> ValueSet {
+    array_elements(analyzer, values).0
 }
 
 pub(crate) fn tuple<'a>(

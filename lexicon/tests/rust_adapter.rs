@@ -419,6 +419,52 @@ pub fn index_array_elements(index: usize) {
     callbacks[index]();
 }
 
+pub fn index_array_constant_zero() {
+    let callbacks = [first_cb, second_cb];
+    callbacks[0]();
+}
+
+pub fn index_array_constant_one() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    callbacks[1]();
+}
+
+pub fn index_inline_array_literal() {
+    [first_cb, second_cb][1_usize]();
+}
+
+pub fn index_ref_array_constant() {
+    let callbacks = [first_cb, second_cb];
+    (&callbacks)[0]();
+}
+
+pub fn index_mut_array_stays_sound() {
+    let mut callbacks = [first_cb, second_cb];
+    callbacks[0] = second_cb;
+    callbacks[0]();
+}
+
+pub fn index_shadowed_array_stays_sound() {
+    let callbacks = [first_cb, second_cb];
+    {
+        let callbacks = [second_cb, first_cb];
+        callbacks[0]();
+    }
+}
+
+pub fn index_out_of_bounds_array_falls_back() {
+    let callbacks = [first_cb, second_cb];
+    callbacks[5]();
+}
+
+pub fn returned_callbacks() -> [fn(); 2] {
+    [first_cb, second_cb]
+}
+
+pub fn index_propagated_array() {
+    returned_callbacks()[0]();
+}
+
 pub fn tuple_field_access() {
     let pair = (Alpha::new(), Beta::new());
     pair.0.run_a();
@@ -444,6 +490,10 @@ pub fn wrapped_tuple_destructuring() {
     for caller in [
         "arr_tuple::arr_tuple::iterate_array_elements",
         "arr_tuple::arr_tuple::index_array_elements",
+        "arr_tuple::arr_tuple::index_propagated_array",
+        "arr_tuple::arr_tuple::index_mut_array_stays_sound",
+        "arr_tuple::arr_tuple::index_shadowed_array_stays_sound",
+        "arr_tuple::arr_tuple::index_out_of_bounds_array_falls_back",
     ] {
         assert_edge(
             &analysis.records,
@@ -457,6 +507,30 @@ pub fn wrapped_tuple_destructuring() {
             "arr_tuple::arr_tuple::second_cb",
             "possible-calls",
         );
+    }
+    for caller in [
+        "arr_tuple::arr_tuple::index_array_constant_zero",
+        "arr_tuple::arr_tuple::index_ref_array_constant",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::first_cb",
+            "calls",
+        );
+        assert_no_call_edge(&analysis.records, caller, "arr_tuple::arr_tuple::second_cb");
+    }
+    for caller in [
+        "arr_tuple::arr_tuple::index_array_constant_one",
+        "arr_tuple::arr_tuple::index_inline_array_literal",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::second_cb",
+            "calls",
+        );
+        assert_no_call_edge(&analysis.records, caller, "arr_tuple::arr_tuple::first_cb");
     }
     for caller in [
         "arr_tuple::arr_tuple::tuple_field_access",
@@ -532,6 +606,46 @@ pub fn drive_argument() {
 }
 
 #[test]
+fn rust_generic_self_methods_preserve_propagated_type_arguments() {
+    let repo = TempRepository::new("generic-self");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"gen_self\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct Alpha;
+impl Alpha {
+    pub fn ping(&self) {}
+}
+
+pub struct Boxed<T>(pub T);
+
+impl<T> Boxed<T> {
+    pub fn id(self) -> Self {
+        self
+    }
+}
+
+pub fn round_trip(input: Boxed<Alpha>) {
+    let wrapped = input.id();
+    let Boxed(inner) = wrapped;
+    inner.ping();
+}
+"#,
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "gen_self::gen_self::round_trip",
+        "gen_self::gen_self::Alpha::ping",
+        "possible-calls",
+    );
+}
+
+#[test]
 fn rust_short_names_isolate_unrelated_crates_and_explicit_builtin_imports() {
     let repo = TempRepository::new("short-name-scope");
     repo.write(
@@ -540,24 +654,62 @@ fn rust_short_names_isolate_unrelated_crates_and_explicit_builtin_imports() {
     );
     repo.write(
         "crate_a/Cargo.toml",
-        "[package]\nname = \"crate_a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "[package]\nname = \"crate_a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\next_dep = \"1.0\"\n",
     );
     repo.write(
         "crate_a/src/lib.rs",
         r#"
+pub struct Command;
+impl Command {
+    pub fn new() -> Self { Self }
+    pub fn status(&self) {}
+}
+
+pub struct Client;
+impl Client {
+    pub fn send(&self) {}
+}
+
 pub mod cli {
     pub struct Command;
     impl Command {
         pub fn status(&self) {}
     }
+    pub fn local_only() {}
 }
 
-pub mod runner {
-    use std::process::Command;
+pub mod wrapper {
+    pub use std::process::Command;
+}
+
+pub mod reexported_runner {
+    use crate::wrapper::Command;
 
     pub fn spawn(mut cmd: Command) {
         let _ = cmd.status();
     }
+}
+
+pub mod runner {
+    use crate::cli::local_only;
+    use crate::cli::*;
+    use ext_dep::Client;
+    use std::process::Command;
+
+    pub fn spawn(mut cmd: Command, client: Client) {
+        let _ = cmd.status();
+        let _ = Command::new();
+        let _ = client.send();
+        local_only();
+    }
+}
+
+pub mod facade {
+    pub use crate::cli::local_only;
+}
+
+pub fn call_child_reexport() {
+    facade::local_only();
 }
 
 pub fn probe() {
@@ -572,24 +724,70 @@ pub fn probe() {
     repo.write("crate_b/src/lib.rs", "pub fn only_in_b() {}\n");
 
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
-    let probe = node(&analysis.records, "crate_a::crate_a::probe");
-    let only_in_b = node(&analysis.records, "crate_b::crate_b::only_in_b");
-    assert!(!analysis.records.iter().any(|record| matches!(
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::probe",
+        "crate_b::crate_b::only_in_b",
+    );
+
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::Command::status",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::Command::new",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::cli::Command::status",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::Client::send",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::reexported_runner::spawn",
+        "crate_a::crate_a::Command::status",
+    );
+    let reexported_spawn = node(
+        &analysis.records,
+        "crate_a::crate_a::reexported_runner::spawn",
+    );
+    assert!(analysis.records.iter().any(|record| matches!(
         record,
-        FactRecord::Edge(edge)
-            if edge.source == probe.id
-                && edge.target == only_in_b.id
-                && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+        FactRecord::Unresolved(value)
+            if value.source == reexported_spawn.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+                && value.expression.contains("status")
     )));
+    assert_edge(
+        &analysis.records,
+        "crate_a::crate_a::call_child_reexport",
+        "crate_a::crate_a::cli::local_only",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::cli::local_only",
+        "calls",
+    );
 
     let spawn = node(&analysis.records, "crate_a::crate_a::runner::spawn");
-    let cli_status = node(&analysis.records, "crate_a::crate_a::cli::Command::status");
-    assert!(!analysis.records.iter().any(|record| matches!(
+    assert!(analysis.records.iter().any(|record| matches!(
         record,
-        FactRecord::Edge(edge)
-            if edge.source == spawn.id
-                && edge.target == cli_status.id
-                && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+        FactRecord::Unresolved(value)
+            if value.source == spawn.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+                && value.expression.contains("status")
     )));
     assert!(analysis.records.iter().any(|record| matches!(
         record,
@@ -597,7 +795,151 @@ pub fn probe() {
             if value.source == spawn.id
                 && value.relation == "calls"
                 && value.reason == "builtin-target"
+                && value.expression.replace(' ', "").contains("Command::new")
     )));
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == spawn.id
+                && value.relation == "calls"
+                && value.reason == "external-target"
+                && value.expression.contains("send")
+    )));
+}
+
+#[test]
+fn rust_transitive_dependencies_stay_out_of_bare_name_fallback() {
+    let repo = TempRepository::new("transitive-scope");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    repo.write(
+        "a/src/lib.rs",
+        r#"
+pub fn check() {
+    drop(String::new());
+    b::direct_helper();
+    b::reexported();
+    b::prelude::glob_reexported();
+}
+
+pub mod via_glob {
+    use b::prelude::*;
+
+    pub fn run() {
+        glob_reexported();
+    }
+}
+
+pub fn probe_transitive() {
+    transitive_only();
+    direct_unimported();
+}
+"#,
+    );
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nc = { path = \"../c\" }\n",
+    );
+    repo.write(
+        "b/src/lib.rs",
+        r#"
+pub use c::reexported;
+
+pub mod prelude {
+    pub use c::*;
+}
+
+pub fn direct_helper() {}
+pub fn direct_unimported() {}
+"#,
+    );
+    repo.write(
+        "c/Cargo.toml",
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "c/src/lib.rs",
+        r#"
+pub fn drop(_: String) {}
+pub fn reexported() {}
+pub fn glob_reexported() {}
+pub fn transitive_only() {}
+"#,
+    );
+    repo.write(
+        "d/Cargo.toml",
+        "[package]\nname = \"d\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("d/src/lib.rs", "pub fn drop(_: String) {}\n");
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_no_call_edge(&analysis.records, "a::a::check", "c::c::drop");
+    assert_no_call_edge(&analysis.records, "a::a::check", "d::d::drop");
+    assert_no_call_edge(
+        &analysis.records,
+        "a::a::probe_transitive",
+        "c::c::transitive_only",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "a::a::probe_transitive",
+        "b::b::direct_unimported",
+    );
+    assert_edge(
+        &analysis.records,
+        "a::a::via_glob::run",
+        "c::c::glob_reexported",
+        "calls",
+    );
+
+    let check = node(&analysis.records, "a::a::check");
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == check.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+                && value.expression.contains("drop")
+    )));
+    assert_edge(
+        &analysis.records,
+        "a::a::check",
+        "b::b::direct_helper",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "a::a::check",
+        "c::c::reexported",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "a::a::check",
+        "c::c::glob_reexported",
+        "calls",
+    );
+}
+
+fn assert_no_call_edge(records: &[FactRecord], source: &str, target: &str) {
+    let source = node(records, source);
+    let target = node(records, target);
+    assert!(
+        !records.iter().any(|record| matches!(
+            record,
+            FactRecord::Edge(edge)
+                if edge.source == source.id
+                    && edge.target == target.id
+                    && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+        )),
+        "unexpected call edge: {source:?} -> {target:?}"
+    );
 }
 
 #[test]

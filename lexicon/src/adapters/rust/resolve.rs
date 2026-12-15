@@ -2,7 +2,7 @@ use crate::adapters::rust::model::{Context, FunctionInfo};
 pub(crate) use crate::adapters::rust::type_resolution::{
     is_builtin_path, is_external_path, value_from_type,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) fn resolve_type_ids(
     context: &Context,
@@ -103,19 +103,35 @@ fn resolve_in_scope(
             return imported;
         }
     }
+    let direct_local = format!("{module_qn}::{path}");
+    if has_qn(context, &direct_local) {
+        return BTreeSet::from([direct_local]);
+    }
+    if suffix.is_some()
+        && context
+            .modules
+            .contains_key(&format!("{module_qn}::{first}"))
+    {
+        let reexported = existing(context, [direct_local]);
+        if !reexported.is_empty() {
+            return reexported;
+        }
+    }
+    if context.imports.get(module_qn).is_some_and(|scope| {
+        scope.builtin_aliases.contains(first) || scope.external_aliases.contains(first)
+    }) {
+        return BTreeSet::new();
+    }
     let mut base = module_qn;
-    loop {
-        let local = existing(context, [format!("{base}::{path}")]);
-        if !local.is_empty() {
-            return local;
-        }
-        if base == crate_qn {
-            break;
-        }
+    while base != crate_qn {
         let Some((parent, _)) = base.rsplit_once("::") else {
             break;
         };
         base = parent;
+        let ancestor = existing(context, [format!("{base}::{path}")]);
+        if !ancestor.is_empty() {
+            return ancestor;
+        }
     }
     if let Some(scope) = context.imports.get(module_qn) {
         let globbed = existing(
@@ -130,9 +146,7 @@ fn resolve_in_scope(
         }
     }
     if let Some(libraries) = context
-        .crates
-        .iter()
-        .find(|item| item.qn == crate_qn)
+        .crate_by_qn(crate_qn)
         .and_then(|item| item.local_crates.get(first))
     {
         return existing(
@@ -145,24 +159,89 @@ fn resolve_in_scope(
         );
     }
     if suffix.is_none() {
-        if context.imports.get(module_qn).is_some_and(|scope| {
-            scope.builtin_aliases.contains(&path) || scope.external_aliases.contains(&path)
-        }) {
+        if is_prelude_builtin(&path) {
             return BTreeSet::new();
         }
-        let Some(candidates) = context.short_names.get(&path) else {
+        let Some(by_crate) = context.short_names.get(&path) else {
             return BTreeSet::new();
         };
+        let mut result = BTreeSet::new();
         if let Some(visible) = context.visible_crates.get(crate_qn) {
-            return candidates
-                .iter()
-                .filter(|(owner_crate, _)| visible.contains(owner_crate.as_str()))
-                .map(|(_, qn)| qn.clone())
-                .collect();
+            for owner_crate in visible {
+                if let Some(qns) = by_crate.get(owner_crate) {
+                    result.extend(qns.iter().cloned());
+                }
+            }
+        } else {
+            for qns in by_crate.values() {
+                result.extend(qns.iter().cloned());
+            }
         }
-        return candidates.iter().map(|(_, qn)| qn.clone()).collect();
+        return result;
     }
     BTreeSet::new()
+}
+
+fn is_prelude_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "Some"
+            | "None"
+            | "Ok"
+            | "Err"
+            | "drop"
+            | "size_of"
+            | "align_of"
+            | "String"
+            | "Vec"
+            | "Option"
+            | "Result"
+            | "Box"
+            | "AsMut"
+            | "AsRef"
+            | "Clone"
+            | "Copy"
+            | "Default"
+            | "Drop"
+            | "Eq"
+            | "Extend"
+            | "Fn"
+            | "FnMut"
+            | "FnOnce"
+            | "From"
+            | "FromIterator"
+            | "Into"
+            | "IntoIterator"
+            | "Iterator"
+            | "Ord"
+            | "PartialEq"
+            | "PartialOrd"
+            | "Send"
+            | "Sized"
+            | "Sync"
+            | "ToOwned"
+            | "ToString"
+            | "TryFrom"
+            | "TryInto"
+            | "Unpin"
+            | "bool"
+            | "char"
+            | "str"
+            | "usize"
+            | "isize"
+            | "u8"
+            | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "f32"
+            | "f64"
+    )
 }
 
 fn owner_crate_qn<'a>(qn: &'a str, crate_qns: &HashSet<&str>) -> &'a str {
@@ -177,7 +256,8 @@ fn owner_crate_qn<'a>(qn: &'a str, crate_qns: &HashSet<&str>) -> &'a str {
 }
 
 pub(crate) fn index_symbols(context: &mut Context) {
-    let mut index = BTreeMap::<String, BTreeSet<String>>::new();
+    let crate_qns: HashSet<&str> = context.crates.iter().map(|item| item.qn.as_str()).collect();
+    let mut short_names: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
     for qn in context
         .modules
         .keys()
@@ -190,20 +270,22 @@ pub(crate) fn index_symbols(context: &mut Context) {
         .chain(context.value_types.keys())
     {
         if let Some((_, name)) = qn.rsplit_once("::") {
-            index.entry(name.to_owned()).or_default().insert(qn.clone());
+            let owner = owner_crate_qn(qn, &crate_qns);
+            let list = short_names
+                .entry(name.to_owned())
+                .or_default()
+                .entry(owner.to_owned())
+                .or_default();
+            list.push(qn.clone());
         }
     }
-    let crate_qns: HashSet<&str> = context.crates.iter().map(|item| item.qn.as_str()).collect();
-    context.short_names = index
-        .into_iter()
-        .map(|(name, qns)| {
-            let entries = qns
-                .into_iter()
-                .map(|qn| (owner_crate_qn(&qn, &crate_qns).to_owned(), qn))
-                .collect();
-            (name, entries)
-        })
-        .collect();
+    for by_crate in short_names.values_mut() {
+        for qns in by_crate.values_mut() {
+            qns.sort();
+            qns.dedup();
+        }
+    }
+    context.short_names = short_names;
 
     let mut package_libraries: HashMap<&std::path::Path, Vec<&str>> = HashMap::new();
     for item in &context.crates {
@@ -214,33 +296,14 @@ pub(crate) fn index_symbols(context: &mut Context) {
                 .push(item.qn.as_str());
         }
     }
-    let mut direct: HashMap<&str, Vec<&str>> = HashMap::new();
-    for item in &context.crates {
-        let entry = direct.entry(item.qn.as_str()).or_default();
-        if let Some(libraries) = package_libraries.get(item.package_root.as_path()) {
-            entry.extend(libraries.iter().copied());
-        }
-        for targets in item.local_crates.values() {
-            entry.extend(targets.iter().map(String::as_str));
-        }
-    }
     let mut visible_crates = HashMap::with_capacity(context.crates.len());
     for item in &context.crates {
-        let mut visited: HashSet<String> = HashSet::new();
-        let mut stack = vec![item.qn.as_str()];
-        while let Some(current) = stack.pop() {
-            if !visited.insert(current.to_owned()) {
-                continue;
-            }
-            if let Some(nexts) = direct.get(current) {
-                for &next in nexts {
-                    if !visited.contains(next) {
-                        stack.push(next);
-                    }
-                }
-            }
+        let mut visible = HashSet::new();
+        visible.insert(item.qn.clone());
+        if let Some(libraries) = package_libraries.get(item.package_root.as_path()) {
+            visible.extend(libraries.iter().map(|&qn| qn.to_owned()));
         }
-        visible_crates.insert(item.qn.clone(), visited);
+        visible_crates.insert(item.qn.clone(), visible);
     }
     context.visible_crates = visible_crates;
 }
@@ -265,22 +328,33 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
                 .split_once("::")
                 .map(|(a, b)| (a, Some(b)))
                 .unwrap_or((rest, None));
-            if let Some(targets) = context
-                .imports
-                .get(current)
-                .and_then(|scope| scope.bindings.get(first))
-            {
-                let expanded: BTreeSet<_> = targets
-                    .iter()
-                    .filter_map(|target| {
-                        let qn = suffix
-                            .map(|tail| format!("{target}::{tail}"))
-                            .unwrap_or_else(|| target.clone());
-                        has_qn(context, &qn).then_some(qn)
-                    })
-                    .collect();
-                if !expanded.is_empty() {
-                    return expanded;
+            if let Some(scope) = context.imports.get(current) {
+                if let Some(targets) = scope.bindings.get(first) {
+                    let expanded: BTreeSet<_> = targets
+                        .iter()
+                        .filter_map(|target| {
+                            let qn = suffix
+                                .map(|tail| format!("{target}::{tail}"))
+                                .unwrap_or_else(|| target.clone());
+                            has_qn(context, &qn).then_some(qn)
+                        })
+                        .collect();
+                    if !expanded.is_empty() {
+                        return expanded;
+                    }
+                }
+                if !scope.glob_modules.is_empty() {
+                    let expanded: BTreeSet<_> = scope
+                        .glob_modules
+                        .iter()
+                        .filter_map(|target| {
+                            let qn = format!("{target}::{rest}");
+                            has_qn(context, &qn).then_some(qn)
+                        })
+                        .collect();
+                    if !expanded.is_empty() {
+                        return expanded;
+                    }
                 }
             }
         }

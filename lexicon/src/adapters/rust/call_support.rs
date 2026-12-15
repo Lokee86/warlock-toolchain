@@ -65,7 +65,7 @@ pub(crate) fn propagate_arguments(
             continue;
         };
         for (index, value) in arguments.iter().enumerate().take(open.len()) {
-            if !open[index] {
+            if !open[index] || value.is_empty() {
                 continue;
             }
             output

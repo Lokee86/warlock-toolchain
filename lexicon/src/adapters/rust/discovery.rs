@@ -403,6 +403,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
                 attributes,
             );
             context.modules.insert(qn.clone(), node_id.clone());
+            context.crate_index.insert(qn.clone(), context.crates.len());
             context
                 .crates
                 .push(crate::adapters::rust::model::CrateContext {

@@ -128,6 +128,8 @@ def install(
             raise FileNotFoundError(f"missing install input {src}{hint}")
         if redirected(dst) or (dst.exists() and not dst.is_file()):
             raise ValueError(f"refusing to overwrite a link or non-file: {dst}")
+        if is_workspace and dst.resolve().is_relative_to(adapters.parent.resolve()):
+            raise ValueError(f"installation would be removed on the next build: {dst}")
         if dst.resolve() == src.resolve():
             raise ValueError(f"source and destination are identical: {dst}")
         if any(not parent.is_dir() and (parent.exists() or redirected(parent)) for parent in dst.parents):
@@ -154,7 +156,7 @@ def install(
         destination = target.resolve()
         protected = [adapters, source_bin, skill, *(dst for _, dst in files)]
         if is_workspace:
-            protected.append(adapters.parents[1] / "lexicon" / "adapters")
+            protected.extend([adapters.parent, adapters.parents[1] / "lexicon" / "adapters"])
         if any(overlap(destination, path.resolve()) for path in protected) or any(
             dst.resolve().is_relative_to(adapters.resolve()) for _, dst in files
         ):

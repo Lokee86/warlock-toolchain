@@ -281,7 +281,11 @@ class WorkflowSmokeTests(unittest.TestCase):
                 bundle_installer.install(repo, out, ["lexicon"], adapters_dir=target)
 
             adapter_payload(adapters)
-            for target in [out, root, command, adapters, adapters / "sub", repo / "lexicon/adapters", custom]:
+            with self.assertRaisesRegex(ValueError, "next build"):
+                bundle_installer.install(repo, repo / "build/tools", ["arcana"])
+            for target in [
+                out, root, command, adapters, adapters / "sub", repo / "build/custom", repo / "lexicon/adapters", custom,
+            ]:
                 with self.subTest(target=target), self.assertRaises(ValueError):
                     install(target)
                 self.assertEqual(command.read_bytes(), b"old")

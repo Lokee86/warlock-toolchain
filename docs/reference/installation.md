@@ -16,7 +16,7 @@ Building Lexicon and Arcana from source requires Rust 1.90 or newer (plus any la
 
 ## Recommended installation
 
-From a checkout, build the packaged runtimes and install from the repository root. The build replaces the disposable `build/` directory.
+From a checkout, build the packaged runtimes and install from the repository root. Each build replaces `build/`. Keep all installation destinations outside that directory.
 
 ```bash
 python scripts/workflow.py build
@@ -25,7 +25,7 @@ python scripts/install.py
 
 The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it looks for Cargo binaries in `target/release`. Lexicon requires the packaged Go and C# helpers, Python adapter directory, compiled TypeScript entrypoint and TypeScript runtime dependency. A Cargo build alone does not package them.
 
-Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`. Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters` and use the resolved absolute path printed by the installer when running `lexicon init --adapters /path/to/adapters` in each target repository. Avoid paths combining symbolic links and `..`. Alternatively, set `LEXICON_ADAPTERS` before running `lexicon init`. Scans and the watcher use the saved path. When upgrading, stop watchers, record the former adapter root and back up the Lexicon state directory, including `config.json`. Test the new path in a disposable checkout before repeating initialization in affected repositories. A failed initialization can already have saved the new path. Restore the previous configuration and reinitialize with the former root if necessary. Restart watchers and verify a scan before retiring the old tree.
+Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`. Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters` and use the resolved absolute path printed by the installer when running `lexicon init --adapters /path/to/adapters` in each target repository. Avoid paths combining symbolic links and `..`. Alternatively, set `LEXICON_ADAPTERS` before running `lexicon init`. Scans and the watcher use the saved path. When upgrading, stop watchers, record the former adapter root and back up the Lexicon state directory, including `config.json`. Test the new path in a disposable checkout with `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR` unset in the test shell. An absolute override can otherwise point at live state. Repeat initialization in affected repositories only after the trial succeeds. A failed initialization can already have saved the new path. Restore the previous configuration and reinitialize with the former root if necessary. Restart watchers and verify a scan before retiring the old tree.
 
 The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. For a different release, choose a fresh binary directory or an empty adapter directory. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
@@ -61,7 +61,7 @@ arcana --version
 
 A successful installation reports the requested Lexicon and Arcana versions, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
-Then verify the deterministic repository-analysis path against a repository:
+Verify repository analysis with the intended adapters. If you installed a separate tree, include `--adapters /path/to/adapters` on the following `lexicon init` command or set `LEXICON_ADAPTERS` to that absolute path first. Omitting both can select a different tree and save it in the repository configuration.
 
 ```bash
 lexicon init --repo /path/to/repository

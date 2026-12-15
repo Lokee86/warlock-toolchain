@@ -6,8 +6,7 @@ use archivist_core::markdown::parse_markdown;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-static BACKTICK_TOKEN_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"`([^`\r\n]+)`").unwrap());
+static BACKTICK_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\r\n]+)`").unwrap());
 
 const DEFAULT_CODEMAP_HEADINGS: &[&str] = &[
     "code map",
@@ -20,9 +19,16 @@ const DEFAULT_CODEMAP_HEADINGS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum CodeTarget {
-    File { path: String },
-    Folder { path: String },
-    Symbol { path: Option<String>, symbol: String },
+    File {
+        path: String,
+    },
+    Folder {
+        path: String,
+    },
+    Symbol {
+        path: Option<String>,
+        symbol: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,7 +75,7 @@ pub fn extract_codemap_entries(
         if !headings.iter().any(|h| h == &leaf_heading) {
             continue;
         }
-        for (offset, line) in chunk.body.lines().enumerate() {
+        for (offset, line) in archivist_core::markdown::prose_lines(&chunk.body) {
             let line_no = chunk.line + offset + 1;
             for cap in BACKTICK_TOKEN_RE.captures_iter(line) {
                 let raw = cap[1].trim();
@@ -106,15 +112,15 @@ pub fn parse_code_target(raw: &str) -> Option<CodeTarget> {
         let folder = normalized.trim_end_matches('/').to_owned();
         return (!folder.is_empty()).then_some(CodeTarget::Folder { path: folder });
     }
-    if normalized.contains('/') && normalized.contains('.') {
+    if Path::new(&normalized)
+        .extension()
+        .is_some_and(|ext| !ext.is_empty())
+    {
         return Some(CodeTarget::File { path: normalized });
     }
     if normalized.contains("::") {
         let symbol = normalized.rsplit("::").next()?.to_owned();
-        return (!symbol.is_empty()).then_some(CodeTarget::Symbol {
-            path: None,
-            symbol,
-        });
+        return (!symbol.is_empty()).then_some(CodeTarget::Symbol { path: None, symbol });
     }
     None
 }
@@ -124,8 +130,11 @@ impl CodeTarget {
         match self {
             Self::File { path } => path.clone(),
             Self::Folder { path } => format!("{path}/"),
-            Self::Symbol { path: Some(p), symbol } => format!("{p}#{symbol}"),
-            Self::Symbol { path: None, symbol } => symbol.clone(),
+            Self::Symbol {
+                path: Some(p),
+                symbol,
+            } => format!("{p}#{symbol}"),
+            Self::Symbol { path: None, symbol } => format!("#{symbol}"),
         }
     }
 }
@@ -141,10 +150,7 @@ pub fn rewrite_codemap_block(
 ) -> Option<String> {
     let start_tag = format!("<!-- {marker_prefix}:codemap:start -->");
     let end_tag = format!("<!-- {marker_prefix}:codemap:end -->");
-    let mut kept: Vec<&CodeTarget> = targets
-        .iter()
-        .filter(|t| !stale.contains(t))
-        .collect();
+    let mut kept: Vec<&CodeTarget> = targets.iter().filter(|t| !stale.contains(t)).collect();
     kept.sort();
     kept.dedup();
 
@@ -170,8 +176,6 @@ pub fn rewrite_codemap_block(
     if !out.ends_with('\n') {
         out.push('\n');
     }
-    out.push_str(&format!(
-        "\n## Code map\n\n{start_tag}\n{body}{end_tag}\n"
-    ));
+    out.push_str(&format!("\n## Code map\n\n{start_tag}\n{body}{end_tag}\n"));
     (out != text).then_some(out)
 }

@@ -264,7 +264,8 @@ fn flush_chunk(
     heading_path: &str,
     body_lines: &mut Vec<String>,
 ) {
-    let body = body_lines.join("\n").trim().to_owned();
+    // Preserve leading blank lines for consumers reporting source locations.
+    let body = body_lines.join("\n").trim_end().to_owned();
     body_lines.clear();
     if !heading_path.is_empty() || !body.is_empty() {
         chunks.push(SectionChunk {
@@ -321,6 +322,21 @@ fn parse_atx_heading(line: &str) -> Option<(usize, &str)> {
         text.trim()
     };
     Some((level, text))
+}
+
+/// Yields zero-based line numbers and text outside fenced code blocks.
+pub fn prose_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut fence = None;
+    text.lines().enumerate().filter(move |(_, line)| {
+        if let Some((ch, min)) = fence {
+            if is_closing_fence(line, ch, min) {
+                fence = None;
+            }
+            return false;
+        }
+        fence = opening_fence(line);
+        fence.is_none()
+    })
 }
 
 fn opening_fence(line: &str) -> Option<(char, usize)> {

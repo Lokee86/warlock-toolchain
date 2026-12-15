@@ -12,7 +12,6 @@ arcana = { path = "../../arcana" }
 archivist-core = { path = "../archivist-core" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 [lints]
 workspace = true

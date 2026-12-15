@@ -50,7 +50,6 @@ dependencies = [
  "archivist-core",
  "regex",
  "serde",
- "serde_json",
 ]
 
 [[package]]

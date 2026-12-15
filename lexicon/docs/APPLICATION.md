@@ -67,6 +67,10 @@ lexicon consumer run [--repo PATH] --name NAME [--snapshot ID]
 lexicon version
 ```
 
+Use `lexicon grep -F 'foo=bar' --in src` for literal text. The default pattern is a Rust regex. Use `--fixed` (`-F`), `--ignore-case` (`-i`) and a repository-relative file or directory prefix with `--in` (`--path`). Grep loads `CURRENT` or the selected snapshot without refreshing it. Run `lexicon scan` first to include edits. Only regular UTF-8 sources whose bytes match the manifest are searched, including indexed hidden directories. Unreadable, missing, redirected or changed files count toward `truncated.files`. Path checks presume a stable checkout during the read.
+
+`SnapshotLookup::grep` requires a full lookup with relationships. It selects one hit per matching line, using the narrowest enclosing symbol span or a file-level group with `symbol: null`. It keeps the lines with the most incoming edges to their symbols, breaking ties by path then line. The default is 300 hits. The CLI accepts 1–1000 and the library clamps to that range. Each preview contains up to 160 characters of trimmed text. JSON reports the pattern, `files_searched` (verified files), `total_hits` (returned lines), `groups` with `in_degree` and hits, and `truncated.hits` (matching lines over budget) alongside skipped files.
+
 Direct semantic lookup commands:
 
 ```text
@@ -76,10 +80,6 @@ lexicon refs SELECTOR [--repo PATH] [--snapshot ID] [--limit N] [--json] [--no-r
 lexicon calls SELECTOR [--repo PATH] [--snapshot ID] [--limit N] [--json] [--no-refresh]
 lexicon grep PATTERN [--repo PATH] [--snapshot ID] [--in PATH] [--fixed] [--ignore-case] [--limit N] [--json]
 ```
-
-Use `lexicon grep -F 'foo=bar' --in src` for literal text. The default pattern is a Rust regex. Use `--fixed` (`-F`), `--ignore-case` (`-i`) and a repository-relative file or directory prefix with `--in` (`--path`). Grep loads `CURRENT` or the selected snapshot without refreshing it. Run `lexicon scan` first to include edits. Only regular UTF-8 sources whose bytes match the manifest are searched, including indexed hidden directories. Unreadable, missing, redirected or changed files count toward `truncated.files`. Path checks presume a stable checkout during the read.
-
-`SnapshotLookup::grep` requires a full lookup with relationships. It selects one hit per matching line, using the narrowest enclosing symbol span or a file-level group with `symbol: null`. It keeps the lines with the most incoming edges to their symbols, breaking ties by path then line. The default is 300 hits. The CLI accepts 1–1000 and the library clamps to that range. Each preview contains up to 160 characters of trimmed text. JSON reports the pattern, `files_searched` (verified files), `total_hits` (returned lines), `groups` with `in_degree` and hits, and `truncated.hits` (matching lines over budget) alongside skipped files.
 
 `lexicon init` scans the relevant working tree, records `.lexicon/source-state-v1`, performs complete analysis for the selected detected languages (reusing pre-hashed content IDs during object materialization), and publishes an immutable analysis snapshot without duplicating source files into `.lexicon/repo`. Omitting `--languages` or using `all` enables every supported language.
 

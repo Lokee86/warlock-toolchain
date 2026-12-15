@@ -203,6 +203,7 @@ pub fn validate_frontmatter(
 /// - removes unknown fields when `unknown_fields == "remove"`,
 /// - preserves `immutable = true` existing values, and
 /// - re-serializes as YAML (`---`) or TOML (`+++`) per `default_format`.
+///
 /// Returns `Ok(Some(updated_text))` when changes were made, `Ok(None)` if already canonical.
 pub fn normalize_frontmatter(
     rel_path: &Path,

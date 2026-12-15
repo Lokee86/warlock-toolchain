@@ -39,6 +39,7 @@
   ],
   "warlock-operations": [
     "arcana",
+    "archivist-cli",
     "lexicon",
     "lexicon-cli",
     "pitlord-cli",

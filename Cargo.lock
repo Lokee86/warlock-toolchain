@@ -2204,6 +2204,7 @@ name = "warlock-operations"
 version = "0.4.0"
 dependencies = [
  "arcana",
+ "archivist-cli",
  "lexicon",
  "lexicon-cli",
  "pitlord-cli",

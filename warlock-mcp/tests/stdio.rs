@@ -165,7 +165,7 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
         let mut wire = Wire::start(&checkout, &data, &bundle, false);
         let page = wire.request("tools/list", json!({}));
         let tools = page["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 58);
+        assert_eq!(tools.len(), 67);
         for definition in catalog() {
             let exposed = tools
                 .iter()

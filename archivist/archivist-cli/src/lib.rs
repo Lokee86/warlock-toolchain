@@ -63,6 +63,16 @@ impl ExitClass {
 }
 
 pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    run_with_cache(arguments, stdout, stderr, true)
+}
+
+/// Hosts can keep read-only check and search calls free of filesystem writes.
+pub fn run_with_cache(
+    arguments: Vec<String>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    persist_cache: bool,
+) -> i32 {
     let json_diag = json_diagnostics_enabled(&arguments);
     let Some(command) = arguments.first().map(String::as_str) else {
         if json_diag {
@@ -81,10 +91,20 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
             write_usage(stdout);
             0
         }
-        "check" => finish(cmd_check(tail, stdout), command, stderr, json_diag),
+        "check" => finish(
+            cmd_check(tail, stdout, persist_cache),
+            command,
+            stderr,
+            json_diag,
+        ),
         "sync" => finish(cmd_sync(tail, stdout), command, stderr, json_diag),
         "mv" => finish(cmd_mv(tail, stdout), command, stderr, json_diag),
-        "search" => finish(cmd_search(tail, stdout), command, stderr, json_diag),
+        "search" => finish(
+            cmd_search(tail, stdout, persist_cache),
+            command,
+            stderr,
+            json_diag,
+        ),
         "get" => finish(cmd_get(tail, stdout), command, stderr, json_diag),
         "codemap" => finish(cmd_codemap(tail, stdout), command, stderr, json_diag),
         "review" => finish(cmd_review(tail, stdout), command, stderr, json_diag),
@@ -114,7 +134,11 @@ fn finish(
     }
 }
 
-fn cmd_check(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+fn cmd_check(
+    args: &[String],
+    stdout: &mut dyn Write,
+    persist_cache: bool,
+) -> Result<i32, (ExitClass, String)> {
     let (repo, arcana_snap, json_mode) = parse_common_flags(args)?;
     let (config, _) = Config::load(&repo).map_err(map_err)?;
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
@@ -147,7 +171,9 @@ fn cmd_check(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass,
             }
         }
     }
-    cache.save(&state).map_err(map_err)?;
+    if persist_cache {
+        cache.save(&state).map_err(map_err)?;
+    }
     diagnostics.extend(validate_links(&tree).map_err(map_err)?);
     if let Some(snap) = arcana_snap {
         diagnostics.extend(verify_against_arcana(&snap, &codemap_entries).map_err(map_err)?);
@@ -382,7 +408,11 @@ fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, St
     Ok(0)
 }
 
-fn cmd_search(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+fn cmd_search(
+    args: &[String],
+    stdout: &mut dyn Write,
+    persist_cache: bool,
+) -> Result<i32, (ExitClass, String)> {
     let mut repo = std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
     let mut json_mode = false;
     let mut limit = 10usize;
@@ -423,7 +453,7 @@ fn cmd_search(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass
     let state = state_root(&repo);
     let mut index = SearchIndex::load(&state);
     let stats = index.refresh(&repo, &config, &ignore).map_err(map_err)?;
-    if stats.reindexed > 0 || stats.removed > 0 {
+    if persist_cache && (stats.reindexed > 0 || stats.removed > 0) {
         index.save(&state).map_err(map_err)?;
     }
     let hits = index.search(&query, limit);

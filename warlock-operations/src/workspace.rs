@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::{Arguments, Fields, Handler, operation};
-use crate::{Error, Result, TOOLSET_VERSION, arcana, help, lexicon, pitlord};
+use crate::{Error, Result, TOOLSET_VERSION, arcana, archivist, help, lexicon, pitlord};
 
 const MAX_DOCUMENT: u64 = 1_048_576;
 
@@ -110,6 +110,7 @@ impl PreparedCall {
             Handler::Save => {
                 pitlord::save(workspace, args, self.save.expect("prepared policy review"))
             }
+            Handler::Archivist => archivist::run(workspace, name, args),
         }
     }
 }
@@ -228,6 +229,9 @@ impl Workspace {
         if name == "warlock_pitlord_scan" && pitlord::uses_clippy(&fields) {
             effects.push("run Cargo Clippy in this checkout".into());
         }
+        if name == "warlock_archivist_review" && fields.word("action") == Some("clear") {
+            effects.push("clear the Archivist ambiguous-link review queue".into());
+        }
         if matches!(
             name,
             "warlock_lexicon_init" | "warlock_arcana_sync" | "warlock_lexicon_consumer_add"
@@ -298,7 +302,7 @@ impl Workspace {
         Ok(json!({
             "repo": self.root,
             "versions": {"lexicon": env!("CARGO_PKG_VERSION"), "arcana": ::arcana::PROJECT_VERSION,
-                "pitlord": env!("CARGO_PKG_VERSION")},
+                "pitlord": env!("CARGO_PKG_VERSION"), "archivist": env!("CARGO_PKG_VERSION")},
             "expected_warlock": env!("CARGO_PKG_VERSION"),
             "toolset_version": TOOLSET_VERSION,
             "state": state,

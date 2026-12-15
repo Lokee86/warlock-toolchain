@@ -109,6 +109,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 names = {tool.name for tool in tools}
                 self.assertEqual(len(names), len(tools))
+                # This job runs the pinned v0.4.0 release. The source catalog is tested by warlock-mcp.
                 self.assertEqual(len(names), 58)
                 self.assertTrue(all(len("mcp__warlock__" + name) <= 64 for name in names))
                 self.assertNotIn("warlock_pitlord_docs", names)

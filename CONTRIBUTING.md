@@ -2,7 +2,7 @@
 
 Issues, design proposals, documentation improvements, and pull requests are welcome.
 
-CodeRabbit reviews non-draft pull requests to `main` and follow-up commits. Its [review guidance](.coderabbit.yaml) covers tool dependencies and adapter regressions. Feedback is advisory. Maintainers decide what needs fixing before merge.
+[CodeRabbit](.coderabbit.yaml) gives advisory feedback on non-draft pull requests to `main` and follow-up commits. It checks for dependency cycles and adapter regressions. If CodeRabbit asks for a manual trigger, select **Trigger review** or comment `@coderabbitai review` on the pull request. Maintainers decide what needs fixing before merge.
 
 ## License
 

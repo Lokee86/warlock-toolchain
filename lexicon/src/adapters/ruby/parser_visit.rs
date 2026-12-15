@@ -32,7 +32,8 @@ fn visit(
     let text = node.utf8_text(bytes).unwrap_or("");
     if kind == "do_block" && node.start_position().row < node.end_position().row {
         lines.blocks.entry(node.start_position().row).or_default().push(node.end_position().row);
-    } else if (kind == "string_content" && multiline_literal_part(node))
+    } else if (kind == "string_content" && multiline_literal_part(node)
+        && !node.parent().is_some_and(|parent| parent.kind() == "regex"))
         || (kind == "comment" && text.contains('\n'))
     {
         // Literal text can resemble a scope closer or a method definition.
@@ -51,7 +52,7 @@ fn visit(
             lines.control_ends.insert(start);
         }
     } else if kind == "interpolation"
-        && node.parent().is_some_and(|parent| parent.kind() != "heredoc_body")
+        && node.parent().is_some_and(|parent| !matches!(parent.kind(), "heredoc_body" | "regex"))
         && multiline_literal_part(node)
         && let Some(body) = interpolation_body(node, text)
     {
@@ -60,9 +61,29 @@ fn visit(
         lines.multiline_content.push(node.start_byte()..body.start);
         lines.multiline_content.push(body.end..node.end_byte());
         lines.interpolation_separators.push(node.start_byte());
-    } else if kind == "heredoc_body" {
-        // Keep interpolations in the original source so control and literal
-        // masks inside them apply too. Separate adjacent expressions on a row.
+    } else if kind == "heredoc_body"
+        && !node.named_children(&mut node.walk()).any(|child| {
+            child.kind() == "heredoc_end" && !child.is_missing() && !child.byte_range().is_empty()
+        })
+    {
+        // Recovery after a nested heredoc can put real statements in a
+        // second body with an empty terminator. Keep these rows visible.
+        out.push(FactRecord::Unresolved(UnresolvedRecord {
+            attributes: None,
+            candidate_name: None,
+            candidate_namespace: None,
+            expression: path.into(),
+            owner: None,
+            reason: "incomplete-analysis".into(),
+            relation: "contains".into(),
+            source: file.into(),
+            span: Some(node_span(node, path)),
+        }));
+    } else if kind == "heredoc_body"
+        || (kind == "regex" && node.start_position().row != node.end_position().row)
+    {
+        // Mask delimiters and regex options too. Keep interpolation bodies
+        // visible and separate adjacent expressions on a row.
         let mut start = node.start_byte();
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {

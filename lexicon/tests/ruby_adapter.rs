@@ -873,6 +873,55 @@ end
 }
 
 #[test]
+fn multiline_regex_masks_the_options_and_keeps_interpolation() {
+    let records = analyze(&[(
+        "regex.rb",
+        r##"class Host
+  def im; end
+  def helper; end
+  def run
+    %r{
+      #{helper()}
+noise}im
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let run = id_for(&nodes, "Host#run");
+    assert!(
+        !call_targets(&records, &nodes, &run, "calls")
+            .iter()
+            .any(|target| target == "Host#im")
+    );
+}
+
+#[test]
+fn recovered_nested_heredoc_preserves_calls_and_marks_incomplete_analysis() {
+    let records = analyze(&[(
+        "nested.rb",
+        r##"class Host
+  def helper; end
+  def run
+    x = <<~OUTER
+      #{<<~INNER.strip}
+        inner
+      INNER
+    OUTER
+    helper()
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let file = id_for(&nodes, "nested.rb");
+    assert!(records.iter().any(|record| matches!(record, FactRecord::Unresolved(item)
+        if item.source == file && item.reason == "incomplete-analysis" && item.expression == "nested.rb")));
+}
+
+#[test]
 fn shorthand_interpolation_reads_variables_without_reading_literal_text() {
     let records = analyze(&[(
         "shorthand.rb",

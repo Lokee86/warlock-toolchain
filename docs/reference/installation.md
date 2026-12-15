@@ -16,20 +16,26 @@ Building Lexicon and Arcana from source requires Rust 1.90 or newer (plus any la
 
 ## Recommended installation
 
-Build both executables from the repository root:
+From a checkout, build the packaged runtimes and install from the repository root. The build replaces the disposable `build/` directory.
 
 ```bash
-cargo build --release --locked --manifest-path lexicon-cli/Cargo.toml
-cargo build --release --locked --manifest-path arcana/Cargo.toml
+python scripts/workflow.py build
+python scripts/install.py
 ```
 
-Place `lexicon-cli/target/release/lexicon` and `arcana/target/release/arcana` on `PATH` or invoke them by explicit path. Keep the Lexicon adapter tree available through the checkout, an adjacent packaged layout, `--adapters`, or `LEXICON_ADAPTERS`.
+The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it looks for Cargo binaries in `target/release`. Lexicon requires the packaged Go and C# helpers, Python adapter directory, compiled TypeScript entrypoint and TypeScript runtime dependency. A Cargo build alone does not package them.
+
+Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`. Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters` and select that path with `lexicon init --adapters /path/to/adapters` or `LEXICON_ADAPTERS`.
+
+The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters and preserves other nonempty directories. For a different release, choose a fresh binary directory or an empty adapter directory. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
 ## Combined bundle
 
 The shared `scripts/workflow.py` build and release path packages Lexicon, Arcana, Pitlord, and the Warlock MCP executable with the adapters and production skill. [Warlock MCP setup](warlock-mcp.md)
 
 [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) provides macOS bundles for Apple Silicon (`darwin-aarch64`) and Intel (`darwin-x86_64`), plus Windows and Linux x86-64 bundles.
+
+From an extracted combined bundle, run `python install.py` in the bundle directory. The same destination and component options apply.
 
 ## Component selection
 

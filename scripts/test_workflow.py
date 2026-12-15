@@ -21,6 +21,18 @@ def run_smoke() -> None:
         raise RuntimeError("workflow smoke checks failed")
 
 
+def adapter_payload(root: Path) -> None:
+    (root / "python").mkdir(parents=True, exist_ok=True)
+    for path in (
+        root / "go-semantic" / bundle_installer.executable_name("lexicon-go-semantic"),
+        root / "csharp" / bundle_installer.executable_name("lexicon-csharp"),
+        root / "typescript/dist/cli.js",
+        root / "typescript/node_modules/typescript/lib/typescript.js",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"helper")
+
+
 class WorkflowSmokeTests(unittest.TestCase):
     def test_windows_package_and_install_layout(self) -> None:
         with (
@@ -32,8 +44,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             (build / "bin").mkdir(parents=True)
             (build / "adapters" / "python").mkdir(parents=True)
             (build / "adapters" / "python" / "adapter.py").write_text("pass\n", encoding="utf-8")
-            (build / "adapters" / "go-semantic").mkdir(parents=True)
-            (build / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").write_bytes(b"helper")
+            adapter_payload(build / "adapters")
             (build / "skills" / "lexicon-arcana").mkdir(parents=True)
             (build / "skills" / "lexicon-arcana" / "SKILL.md").write_text(
                 "---\nname: lexicon-arcana\n---\n", encoding="utf-8"
@@ -247,6 +258,66 @@ class WorkflowSmokeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workflow.validate_version("../outside")
 
+    def test_install_preflights_sources_and_preserves_destinations(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo = root / "repo"
+            (repo / "build/bin").mkdir(parents=True)
+            (repo / "Cargo.toml").touch()
+            name = bundle_installer.executable_name("lexicon")
+            (repo / "build/bin" / name).write_bytes(b"new")
+            (repo / "build/bin" / bundle_installer.executable_name("arcana")).touch()
+            adapters = repo / "build/adapters"
+            out = root / "out"
+            out.mkdir()
+            command = out / name
+            command.write_bytes(b"old")
+            custom = root / "custom"
+            custom.mkdir()
+            (custom / "unrelated").write_bytes(b"keep")
+
+            def install(target: Path) -> None:
+                bundle_installer.install(repo, out, ["lexicon"], adapters_dir=target)
+
+            adapter_payload(adapters)
+            for target in [out, root, command, adapters, adapters / "sub", repo / "lexicon/adapters", custom]:
+                with self.subTest(target=target), self.assertRaises(ValueError):
+                    install(target)
+                self.assertEqual(command.read_bytes(), b"old")
+                self.assertEqual((custom / "unrelated").read_bytes(), b"keep")
+
+            with self.assertRaisesRegex(FileNotFoundError, "SKILL"):
+                bundle_installer.install(repo, out, [], [root / "skills"])
+            for missing in (adapters / "typescript/dist/cli.js",
+                            adapters / "go-semantic" / bundle_installer.executable_name("lexicon-go-semantic")):
+                missing.unlink()
+                with self.assertRaisesRegex(FileNotFoundError, "workflow.py build"):
+                    install(out / "adapters")
+                adapter_payload(adapters)
+            self.assertFalse((out / "adapters").exists())
+            self.assertEqual(command.read_bytes(), b"old")
+            install(out / "adapters")
+            install(out / "adapters")
+            self.assertEqual(command.read_bytes(), b"new")
+
+    def test_installer_preserves_a_linked_standalone_command(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            name = bundle_installer.executable_name("arcana")
+            (root / "bin").mkdir()
+            (root / "bin" / name).write_bytes(b"new")
+            standalone = root / "standalone"
+            standalone.write_bytes(b"old")
+            link = root / name
+            try:
+                link.symlink_to(standalone)
+            except OSError as error:
+                self.skipTest(str(error))
+            with self.assertRaisesRegex(ValueError, "link"):
+                bundle_installer.install(root, root, ["arcana"])
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(standalone.read_bytes(), b"old")
+
     def test_installer_supports_workspace_checkout_and_custom_adapters_dir(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -258,8 +329,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             release.mkdir(parents=True)
             for name in ("lexicon", "arcana", "pitlord"):
                 (release / bundle_installer.executable_name(name)).write_bytes(b"bin")
-            (repo / "lexicon" / "adapters" / "csharp").mkdir(parents=True)
-            (repo / "lexicon" / "adapters" / "csharp" / "marker").write_text("ok", encoding="utf-8")
+            adapter_payload(repo / "build" / "adapters")
             skill = repo / "skills" / "lexicon-arcana" / "SKILL.md"
             skill.parent.mkdir(parents=True)
             skill.write_text("# skill\n", encoding="utf-8")
@@ -277,7 +347,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             self.assertTrue((bin_dir / bundle_installer.executable_name("lexicon")).is_file())
             self.assertTrue((bin_dir / bundle_installer.executable_name("arcana")).is_file())
             self.assertTrue((bin_dir / bundle_installer.executable_name("pitlord")).is_file())
-            self.assertTrue((adapters_dir / "csharp" / "marker").is_file())
+            self.assertTrue((adapters_dir / "typescript/dist/cli.js").is_file())
             self.assertFalse((bin_dir / "adapters").exists())
             self.assertTrue((skills_dir / "lexicon-arcana" / "SKILL.md").is_file())
             self.assertEqual(bundle_installer.default_bin_dir().name, "bin")

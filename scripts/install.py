@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import filecmp
+import tempfile
 import os
 import platform
 import shutil
@@ -32,40 +34,40 @@ def default_skill_roots() -> tuple[Path, ...]:
 def resolve_layout(source: Path) -> tuple[Path, Path, Path, bool]:
     """Return `(source_bin, adapters_dir, skill_file, is_workspace)` for a bundle or checkout."""
     source = source.resolve()
-    if (source / "bin").is_dir():
-        return (
-            source / "bin",
-            source / "adapters",
-            source / "skills" / "lexicon-arcana" / "SKILL.md",
-            False,
-        )
-    repo_root = (
-        source
-        if (source / "Cargo.toml").is_file()
-        else source.parent
-        if (source.parent / "Cargo.toml").is_file()
-        else None
-    )
-    if repo_root is not None:
-        return (
-            repo_root / "target" / "release",
-            repo_root / "lexicon" / "adapters",
-            repo_root / "skills" / "lexicon-arcana" / "SKILL.md",
-            True,
-        )
+    if source.name == "scripts" and (source.parent / "Cargo.toml").is_file():
+        source = source.parent
+    workspace = (source / "Cargo.toml").is_file() and not (source / "bin").is_dir()
+    payload = source / "build" if workspace else source
+    binaries = payload / "bin"
+    if workspace and not binaries.is_dir():
+        binaries = source / "target" / "release"
     return (
-        source / "bin",
-        source / "adapters",
+        binaries,
+        payload / "adapters",
         source / "skills" / "lexicon-arcana" / "SKILL.md",
-        False,
+        workspace,
     )
 
 
-def copy_file(source: Path, destination: Path) -> None:
-    if not source.is_file():
-        raise FileNotFoundError(source)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
+def redirected(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def same_payload(source: Path, destination: Path) -> bool:
+    if redirected(destination):
+        return False
+    if source.is_file():
+        return destination.is_file() and filecmp.cmp(source, destination, shallow=False)
+    if not source.is_dir() or not destination.is_dir():
+        return False
+    names = {item.name for item in source.iterdir()}
+    return names == {item.name for item in destination.iterdir()} and all(
+        same_payload(source / name, destination / name) for name in names
+    )
+
+
+def overlap(first: Path, second: Path) -> bool:
+    return first.is_relative_to(second) or second.is_relative_to(first)
 
 
 def resolve_components(components: list[str], source_bin: Path | None = None) -> list[str]:
@@ -108,34 +110,66 @@ def install(
     source_bin, adapters, skill, is_workspace = resolve_layout(source)
     bin_dir = bin_dir.resolve()
     selected = resolve_components(components, source_bin)
-    names = [executable_name(name) for name in selected]
-    for name in names:
-        if not (source_bin / name).is_file():
-            hint = (
-                " (build first with: cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli)"
-                if is_workspace
-                else ""
-            )
-            raise FileNotFoundError(f"missing executable {source_bin / name}{hint}")
-
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        copy_file(source_bin / name, bin_dir / name)
-
-    if "lexicon" in selected and adapters.is_dir():
-        destination = (adapters_dir.resolve() if adapters_dir is not None else bin_dir / "adapters")
-        if destination.exists():
-            shutil.rmtree(destination)
-        shutil.copytree(adapters, destination)
-    elif "lexicon" in selected and not is_workspace:
-        raise FileNotFoundError(f"combined bundle is missing {adapters}")
-
+    files = [(source_bin / executable_name(name), bin_dir / executable_name(name)) for name in selected]
     if {"lexicon", "arcana"}.issubset(selected):
-        if not skill.is_file():
-            raise FileNotFoundError(f"missing skill file {skill}")
-        for skills_dir in default_skill_roots() if skill_roots is None else skill_roots:
-            copy_file(skill, Path(skills_dir) / "lexicon-arcana" / "SKILL.md")
+        roots = default_skill_roots() if skill_roots is None else skill_roots
+        files.extend((skill, root / "lexicon-arcana" / "SKILL.md") for root in roots)
+    hint = " (run python scripts/workflow.py build first)" if is_workspace else ""
+    for src, dst in files:
+        if not src.is_file():
+            raise FileNotFoundError(f"missing install input {src}{hint}")
+        if redirected(dst) or (dst.exists() and not dst.is_file()):
+            raise ValueError(f"refusing to overwrite a link or non-file: {dst}")
+        if dst.resolve() == src.resolve():
+            raise ValueError(f"source and destination are identical: {dst}")
+        if any(not parent.is_dir() and (parent.exists() or redirected(parent)) for parent in dst.parents):
+            raise ValueError(f"invalid installation directory for {dst}")
 
+    if "lexicon" in selected:
+        for entry in (
+            Path("go-semantic") / executable_name("lexicon-go-semantic"),
+            Path("csharp") / executable_name("lexicon-csharp"),
+            Path("typescript/dist/cli.js"),
+            Path("typescript/node_modules/typescript/lib/typescript.js"),
+        ):
+            if not (adapters / entry).is_file():
+                raise FileNotFoundError(f"missing packaged adapter {adapters / entry}{hint}")
+        if not (adapters / "python").is_dir():
+            raise FileNotFoundError(f"missing adapter directory {adapters / 'python'}{hint}")
+
+        target = adapters_dir if adapters_dir is not None else bin_dir / "adapters"
+        if redirected(target):
+            raise ValueError(f"refusing to replace an adapter link: {target}")
+        destination = target.resolve()
+        protected = [adapters, source_bin, skill, *(dst for _, dst in files)]
+        if is_workspace:
+            protected.append(adapters.parents[1] / "lexicon" / "adapters")
+        if any(overlap(destination, path.resolve()) for path in protected) or any(
+            dst.resolve().is_relative_to(adapters.resolve()) for _, dst in files
+        ):
+            raise ValueError(f"adapter destination overlaps source or installation files: {target}")
+        # Never remove a user-provided tree. An identical payload can be reused.
+        if destination.is_dir() and any(destination.iterdir()):
+            if not same_payload(adapters, destination):
+                raise ValueError(f"choose an empty --adapters-dir to preserve {target}")
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
+                staged = Path(stage) / "adapters"
+                shutil.copytree(adapters, staged)
+                if destination.is_dir():
+                    destination.rmdir()  # Only succeeds while still empty.
+                staged.rename(destination)
+
+    for src, dst in files:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dst.parent) as stage:
+            staged = Path(stage) / dst.name
+            shutil.copy2(src, staged)
+            staged.replace(dst)
+
+    if "lexicon" in selected and adapters_dir is not None:
+        print(f"select these adapters with --adapters or LEXICON_ADAPTERS={destination}")
     print(f"installed {', '.join(selected)} to {bin_dir}")
     if not is_on_path(bin_dir):
         print(f"note: add {bin_dir} to your PATH to run commands directly")

@@ -1,5 +1,7 @@
+use atomicwrites::{AllowOverwrite, AtomicFile};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use crate::languages::{language_enabled, supported_languages};
@@ -123,7 +125,26 @@ fn write_config(repository: &Path, state: &Path, value: &Config) -> Result<(), S
     let mut data = serde_json::to_vec_pretty(value)
         .map_err(|error| format!("encode Lexicon configuration: {error}"))?;
     data.push(b'\n');
-    fs::write(state.join("config.json"), data)
+    let path = state.join("config.json");
+    let permissions = match fs::symlink_metadata(&path) {
+        Ok(info) if !info.is_file() || info.permissions().readonly() => {
+            return Err(format!(
+                "refusing to replace linked, read-only or non-file configuration: {}",
+                path.display()
+            ));
+        }
+        Ok(info) => Some(info.permissions()),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("inspect Lexicon configuration: {error}")),
+    };
+    // An interrupted reinitialization must not truncate the previous selection.
+    AtomicFile::new(path, AllowOverwrite)
+        .write(|file| {
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
+            file.write_all(&data)
+        })
         .map_err(|error| format!("write Lexicon configuration: {error}"))
 }
 

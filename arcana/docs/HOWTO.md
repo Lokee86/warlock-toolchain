@@ -81,16 +81,16 @@ For normal validated graph work, prefer `arcana protocol`. It opens the complete
 
 ## 5. Locate the current managed snapshot
 
-`.warlock/arcana/CURRENT` contains the full Lexicon snapshot identity:
+Use the active Arcana directory for `<arcana-store>`. This is the selected state override or the default directory described in step 2. Read `<arcana-store>/CURRENT` to obtain the Lexicon snapshot identity.
 
 ```text
 sha256:<digest>
 ```
 
-The matching Arcana snapshot directory is:
+Remove the leading `sha256:` to find the matching snapshot directory.
 
 ```text
-.warlock/arcana/snapshots/<digest>/
+<arcana-store>/snapshots/<digest>/
 ```
 
 That directory is the argument for `arcana protocol --snapshot`.
@@ -136,7 +136,7 @@ Summarize architecture within a subtree:
 Feed JSON Lines to:
 
 ```text
-arcana protocol --snapshot /path/to/repository/.warlock/arcana/snapshots/<digest>
+arcana protocol --snapshot <arcana-store>/snapshots/<digest>
 ```
 
 The process reads one JSON request per line and writes one JSON response per line until stdin closes.
@@ -199,7 +199,7 @@ If synchronization fails:
 
 1. verify Lexicon first with `lexicon status` and `lexicon doctor`;
 2. rerun explicit `arcana sync` and inspect its mode/warning output;
-3. do not manually repair `.warlock/arcana/CURRENT` or snapshot manifests;
+3. do not manually repair `<arcana-store>/CURRENT` or snapshot manifests;
 4. if a registered consumer fails, remember that the Lexicon snapshot remains valid and Arcana can be retried explicitly;
 5. prefer `protocol` over direct `query` when overlays may exist.
 

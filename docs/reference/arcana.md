@@ -63,7 +63,7 @@ When registered, Arcana can be synchronized automatically after successful Lexic
 
 ## Managed state
 
-Arcana publishes generated state under `.warlock/arcana/`:
+For a new checkout with no override, Arcana creates this directory tree. In the examples below, `<arcana-store>` means the selected `--state` path, `ARCANA_STATE_DIR`, or the default directory. An existing `.arcana` is the default when `.warlock/arcana` is absent.
 
 ```text
 .warlock/arcana/
@@ -82,14 +82,14 @@ Arcana publishes generated state under `.warlock/arcana/`:
   vectors/                        # optional
 ```
 
-`.warlock/arcana/` is generated state and should normally be ignored by the source repository. `CURRENT` contains the full Lexicon snapshot identity; the matching directory under `snapshots/` uses its digest.
+Keep generated state out of version control. Read `<arcana-store>/CURRENT` and remove the leading `sha256:` from its snapshot identity to obtain `<digest>`.
 
 ## Query protocol
 
 The stable machine boundary is `arcana.query.v1`. Start a session with:
 
 ```text
-arcana protocol --snapshot /path/to/repository/.warlock/arcana/snapshots/<digest>
+arcana protocol --snapshot <arcana-store>/snapshots/<digest>
 ```
 
 Then send one JSON object per line. Begin with capabilities:
@@ -125,11 +125,12 @@ See [Lexicon ingestion contract](../../arcana/docs/LEXICON_CONTRACT.md).
 
 ## Optional semantic vectors
 
-Arcana can build an optional graph-entry-point index through a compatible external OpenAI-style embedding endpoint:
+Arcana can build an optional index through a compatible OpenAI-style embedding endpoint. Run both commands with the same environment used for sync. If sync used an explicit `--state`, pass that same option to both commands.
 
 ```text
-arcana vectorize --state /path/to/repository/.warlock/arcana
-arcana semantic-query --state /path/to/repository/.warlock/arcana --query "profile persistence"
+cd /path/to/repository
+arcana vectorize
+arcana semantic-query --query "profile persistence"
 ```
 
 Semantic matches are entry points. Exact relationships, paths, reachability, and impact remain deterministic graph operations.

@@ -8,11 +8,11 @@ Locate the Lexicon index and Arcana graph, and keep existing consumers working w
 
 ## Overview
 
-Run these commands from the target checkout. Use `lexicon init` only for a new index or an intentional rebuild.
+For a CLI-managed workspace, run these commands from the target checkout. Use `lexicon init` only for a new index or an intentional rebuild.
 
 ```bash
 cd /path/to/repository
-lexicon init
+lexicon init --repo .
 arcana sync --register
 lexicon doctor
 ```
@@ -38,9 +38,15 @@ Scans use the saved adapter path. Use a trusted directory and record the previou
 
 ## Moving an existing repository
 
-Keeping the existing directories requires no migration. For a deliberate move, stop writers and back up both complete stores, including Lexicon's `config.json`, enabled languages, consumer definitions, consumer state and pinned snapshots. Retain Arcana's vector data and the embedding settings used to build it. Record custom paths, adapter locations and tool versions.
+Keeping the existing directories requires no migration. Lexicon replaces a writable regular `config.json` atomically and refuses to overwrite a symlink or a read-only file. Initialization can save a new configuration before analysis succeeds, so retain a backup until verification is complete. For a deliberate move, stop writers and back up both complete stores, including Lexicon's `config.json`, enabled languages, consumer definitions, consumer state and pinned snapshots. Retain Arcana's vector data and the embedding settings used to build it. Record custom paths, adapter locations and tool versions.
 
-Copy each complete store into its corresponding absent destination while writers are stopped. Avoid combining two stores. Clear stale overrides or set them to the copied roots. Reopen the checkout and run `lexicon status`, `lexicon doctor` and `arcana sync --register` from the repository root. Registration refreshes absolute paths. Review custom consumer commands and arguments individually. Confirm both `CURRENT` files match and verify a subsequent scan updates Arcana. Rebuild missing vectors with `arcana vectorize` using the original embedding settings.
+Copy each complete store into its corresponding absent destination while writers are stopped. Avoid combining two stores. Clear stale overrides or set them to the copied roots. Review custom consumer commands and arguments individually. Registration refreshes absolute paths.
+
+For CLI-managed repositories, run `lexicon status --repo .`, `lexicon doctor --repo .` and `arcana sync --register` from the repository root. Verify a subsequent `lexicon scan --repo .` updates Arcana after a source change.
+
+For gateway-managed repositories, reopen the gateway against the same approved bundle. Use `warlock_arcana_sync` with `{"register_consumer": true}` so registration records the gateway executable and state paths. A separate CLI can register a different executable that the gateway will reject. After a source change, run `warlock_lexicon_scan` through the gateway and verify that both `CURRENT` files advance to the same identity. Rebuild missing vectors with `arcana vectorize` using the original embedding settings.
+
+Run a full `lexicon scan --repo .` once after upgrading and before restarting watchers. This validates Cargo manifest names in older inventories, including paths outside the first watcher event. If two manifest paths collapse to the same key, rename or exclude one before retrying.
 
 A fresh rebuild can reproduce current facts and graphs. It cannot restore snapshot history, pinned consumers, custom settings or previously computed vectors. Preserve backups until verification succeeds. To roll back, stop writers, select the original roots explicitly, restore the original registration paths and rerun the checks. If a schema is unsupported, keep the stores intact and use compatible binaries. Older CLI releases can return different exit codes.
 

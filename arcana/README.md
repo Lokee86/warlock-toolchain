@@ -142,12 +142,13 @@ The compiled output contains:
 - `repository.arcana` — canonical compact node metadata, occurrence facts, unresolved evidence, ownership, and query indexes;
 - `repository.manifest` — manifest v2 binding the graph and repository store into one verified generation.
 
+Use the active Arcana directory for `<arcana-store>`. Read its `CURRENT` file and omit the `sha256:` prefix to obtain `<digest>`.
+
 ```text
 cd /path/to/repository
 arcana sync
 
-arcana protocol --snapshot \
-  /path/to/repository/.warlock/arcana/snapshots/<lexicon-snapshot-digest>
+arcana protocol --snapshot <arcana-store>/snapshots/<digest>
 {"id":"symbol","op":"resolve_symbol","name":"ExampleFunction"}
 {"id":"chain","op":"shortest_call_chain","from_node_id":12,"to_node_id":42}
 {"id":"impact","op":"impact","node_id":42,"max_depth":8}

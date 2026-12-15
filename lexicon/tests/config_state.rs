@@ -59,8 +59,14 @@ fn save_load_and_update_preserve_enabled_selection() {
     let loaded = load_config(&repository.path).unwrap();
     assert_eq!(loaded.enabled_languages, vec!["python", "typescript"]);
 
+    let config = lexicon::config_path(&repository.path);
+    let backup = repository.path.join("previous.json");
+    fs::hard_link(&config, &backup).unwrap();
+    let original = fs::read(&backup).unwrap();
     let replacement = repository.path.join("replacement-adapters");
     save_config(&repository.path, &replacement).unwrap();
+    assert_eq!(fs::read(backup).unwrap(), original);
+    assert_ne!(fs::read(config).unwrap(), original);
     assert_eq!(
         load_config(&repository.path).unwrap().enabled_languages,
         vec!["python", "typescript"]
@@ -70,6 +76,20 @@ fn save_load_and_update_preserve_enabled_selection() {
     let loaded = load_config(&repository.path).unwrap();
     assert!(loaded.enabled_languages.is_empty());
     assert!(loaded.language_enabled("ruby"));
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_config_preserves_a_linked_selection() {
+    let repo = TestDirectory::new("linked-selection");
+    let path = lexicon::config_path(&repo.path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let target = repo.path.join("original.json");
+    fs::write(&target, b"{}").unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    assert!(save_config_with_languages(&repo.path, &repo.path, &[]).is_err());
+    assert!(path.is_symlink());
+    assert_eq!(fs::read(target).unwrap(), b"{}");
 }
 
 #[test]

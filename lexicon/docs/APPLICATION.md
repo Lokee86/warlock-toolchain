@@ -22,7 +22,7 @@ Lexicon is primarily a one-shot Rust CLI (`lexicon-cli`) backed by the `lexicon`
 
 `lexicon demon` is an optional watch mode. It remains active only to translate filesystem events and periodic reconciliation into the same locked scan transaction used by `lexicon scan`. Snapshot consumers do not depend on the watch process and can read any published snapshot after Lexicon exits.
 
-When `--repo` is omitted, initialized commands walk upward from the current directory until they find `.warlock/lexicon/config.json`. `lexicon init` uses an already initialized ancestor when present; otherwise it initializes the current directory. An explicit `--repo` always selects that directory directly.
+When `--repo` is omitted, initialized commands walk upward from the current directory until they find `config.json` under the active Lexicon state root. `lexicon init` uses an already initialized ancestor when present; otherwise it initializes the current directory. An explicit `--repo` always selects that directory directly.
 
 ## Concurrency
 
@@ -34,13 +34,17 @@ Concurrency must not change output. Identical source, adapter versions, schema, 
 
 ## Post-publication consumers
 
-Lexicon can invoke deterministic one-shot consumers after a successful scan has published or confirmed the current immutable snapshot. Consumer definitions live under `.warlock/lexicon/consumers/*.json`:
+Lexicon can invoke deterministic one-shot consumers after a successful scan has published or confirmed the current immutable snapshot. Consumer definitions belong in `<lexicon-store>/consumers/*.json` under the active Lexicon root. A new checkout normally uses `.warlock/lexicon/consumers/`. A checkout using `.lexicon` must keep its definitions under `.lexicon/consumers/`. Creating an empty preferred tree would hide the legacy configuration.
+
+Run `arcana sync --register` from the checkout to generate the definition using the selected stores. Lexicon and Arcana choose their roots independently. For example, a new Lexicon store can register an existing `.arcana` graph. Use the actual absolute paths for both tools if supplying a definition by hand. For gateway-managed workspaces use [gateway registration](../../docs/reference/state-and-migration.md).
+
+An example CLI consumer with placeholders for both absolute roots follows.
 
 ```json
 {
   "version": 1,
   "command": "/absolute/path/to/arcana",
-  "args": ["sync", "--lexicon", "/repo/.warlock/lexicon", "--state", "/repo/.warlock/arcana"],
+  "args": ["sync", "--lexicon", "<lexicon-store>", "--state", "<arcana-store>"],
   "timeout": "30s"
 }
 ```

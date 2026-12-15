@@ -479,20 +479,29 @@ impl Drop for Watcher {
 }
 
 pub(crate) fn watch(workspace: &Arc<Workspace>, name: &str, args: &Fields) -> Result<Value> {
-    let mut watcher = workspace
-        .watcher
-        .lock()
-        .map_err(|_| Error::new("local_error", "Watcher failed."))?;
+    let lock = || {
+        workspace
+            .watcher
+            .lock()
+            .map_err(|_| Error::new("local_error", "Watcher failed."))
+    };
+    let mut watcher = lock()?;
+    // A stop owns the join handle until the worker has drained. Keep the slot
+    // occupied without holding a lock the worker might need to finish.
+    if watcher.as_ref().is_some_and(|w| w.worker.is_none()) {
+        return Err(Error::new(
+            "watch_stopping",
+            "Wait for the current watcher stop to finish.",
+        ));
+    }
     if name == "warlock_lexicon_watch_stop" {
-        let previous = watcher.take();
-        drop(watcher);
-        if let Some(mut previous) = previous {
+        if let Some(previous) = watcher.as_mut() {
             previous.stop.stop();
-            if let Some(worker) = previous.worker.take() {
-                worker
-                    .join()
-                    .map_err(|_| Error::new("local_error", "Watcher failed."))??;
-            }
+            let worker = previous.worker.take().expect("checked active watcher");
+            drop(watcher);
+            let result = worker.join();
+            *lock()? = None;
+            result.map_err(|_| Error::new("local_error", "Watcher failed."))??;
         }
         return Ok(json!({"running": false, "exit_code": 0}));
     }
@@ -594,6 +603,53 @@ pub(crate) fn watch(workspace: &Arc<Workspace>, name: &str, args: &Fields) -> Re
     Ok(
         json!({"running": watcher.as_ref().is_some_and(running), "exit_code": null, "warning": warning}),
     )
+}
+
+#[test]
+fn overlapping_stop_cannot_acknowledge_a_worker_that_is_still_draining() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    let profile = fixture.path().join("profile");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::create_dir(&profile).unwrap();
+    let ws = Workspace::open(&repo, &profile, crate::Configuration::default()).unwrap();
+    let stop = WatchStop::default();
+    let signal = stop.clone();
+    let (ready, draining) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        while !signal.is_stopped() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ready.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(10)).unwrap();
+        Ok(())
+    });
+    *ws.watcher.lock().unwrap() = Some(Watcher {
+        stop,
+        worker: Some(worker),
+        warning: Arc::new(Mutex::new(None)),
+    });
+    let stopping = ws.clone();
+    let first =
+        std::thread::spawn(move || watch(&stopping, "warlock_lexicon_watch_stop", &Fields::new()));
+    draining.recv_timeout(Duration::from_secs(10)).unwrap();
+    for name in [
+        "warlock_lexicon_watch_stop",
+        "warlock_lexicon_watch_start",
+        "warlock_lexicon_watch_status",
+    ] {
+        assert_eq!(
+            watch(&ws, name, &Fields::new()).unwrap_err().code,
+            "watch_stopping"
+        );
+    }
+    release.send(()).unwrap();
+    assert_eq!(first.join().unwrap().unwrap()["running"], false);
+    assert_eq!(
+        watch(&ws, "warlock_lexicon_watch_stop", &Fields::new()).unwrap()["running"],
+        false
+    );
 }
 
 fn store(workspace: &Workspace) -> Store {

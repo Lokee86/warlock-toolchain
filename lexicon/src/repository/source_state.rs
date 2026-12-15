@@ -802,7 +802,7 @@ fn check_ancestors(
     Ok(AncestorState::Directory)
 }
 
-fn is_symlink_or_reparse(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_symlink_or_reparse(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

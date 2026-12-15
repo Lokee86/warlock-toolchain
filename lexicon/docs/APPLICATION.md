@@ -67,6 +67,10 @@ lexicon consumer run [--repo PATH] --name NAME [--snapshot ID]
 lexicon version
 ```
 
+Use `lexicon grep -F 'foo=bar' --in src` for literal text. The default pattern is a Rust regex. Use `--fixed` (`-F`), `--ignore-case` (`-i`) and a repository-relative file or directory prefix with `--in` (`--path`). Grep loads `CURRENT` or the selected snapshot without refreshing it. To include edits, run `lexicon scan` and search the newly published `CURRENT`. Selecting an older snapshot still skips files that differ from its digests. Only regular UTF-8 sources up to 64 MiB whose bytes match the manifest are searched, including indexed hidden directories. Unreadable, missing, redirected, oversized or changed files count toward `truncated.files`. Path checks presume a stable checkout during the read.
+
+`SnapshotLookup::grep` requires a full lookup with relationships. It selects one hit per matching line, using the narrowest enclosing symbol span or a file-level group with `symbol: null`. It keeps the lines with the most incoming edges to their symbols, breaking ties by path then line. The default is 300 hits. The CLI accepts 1–1000 and the library clamps to that range. Each preview contains up to 160 characters of trimmed text. Terminal output escapes control and bidirectional formatting characters. JSON preserves the preview text for the caller to render safely. JSON reports the pattern, `files_searched` (verified files), `total_hits` (returned lines), `groups` with `in_degree` and hits, and `truncated.hits` (matching lines over budget) alongside skipped files.
+
 Direct semantic lookup commands:
 
 ```text
@@ -74,6 +78,7 @@ lexicon find QUERY [--repo PATH] [--snapshot ID] [--limit N] [--kind KIND] [--la
 lexicon show SELECTOR [--repo PATH] [--snapshot ID] [--json] [--no-refresh]
 lexicon refs SELECTOR [--repo PATH] [--snapshot ID] [--limit N] [--json] [--no-refresh]
 lexicon calls SELECTOR [--repo PATH] [--snapshot ID] [--limit N] [--json] [--no-refresh]
+lexicon grep PATTERN [--repo PATH] [--snapshot ID] [--in PATH] [--fixed] [--ignore-case] [--limit N] [--json]
 ```
 
 `lexicon init` scans the relevant working tree, records `.lexicon/source-state-v1`, performs complete analysis for the selected detected languages (reusing pre-hashed content IDs during object materialization), and publishes an immutable analysis snapshot without duplicating source files into `.lexicon/repo`. Omitting `--languages` or using `all` enables every supported language.

@@ -95,6 +95,15 @@ impl SnapshotLookup {
             edges: Vec::new(),
             unresolved: Vec::new(),
             relationships_loaded,
+            source_files: if relationships_loaded {
+                languages
+                    .into_iter()
+                    .flat_map(|entry| entry.files.unwrap_or_default())
+                    .map(|file| (file.path, file.content_id))
+                    .collect()
+            } else {
+                Vec::new()
+            },
         };
         for item in decoded {
             match item {

@@ -36,9 +36,12 @@ The active command families are:
 | `export` | Reconstruct verified JSONL from an immutable snapshot. |
 | `gc` | Remove unreachable immutable state and orphaned interstack proofs while preserving current, retained and pinned snapshots. Use `--dry-run` to preview proof IDs. |
 | `consumer` | Manage deterministic post-publication consumers such as Arcana. |
+| `grep` | Search verified source lines in the selected snapshot and group matches by enclosing symbol. |
 | `version` | Report build identity. |
 
 Lexicon also provides direct bounded semantic lookup commands (`find`, `show`, `refs`, and `calls`) with automatic pre-query freshness refresh and flat snapshot-bound lookup indexes.
+
+Run `lexicon grep PATTERN [--repo PATH] [--snapshot ID] [--in PATH] [--fixed] [--ignore-case] [--limit N] [--json]` for regex or literal search. Grep reads the selected manifest (default `CURRENT`) without a refresh. It counts mismatched, unavailable and oversized (over 64 MiB) sources in `truncated.files`. To search edits, scan and use the updated `CURRENT`. An older snapshot still requires matching source bytes. The [search contract](../../lexicon/docs/APPLICATION.md#commands) covers ranking, limits and grouping.
 
 Use Arcana for deeper graph traversal, reachability, impact, paths, call chains, and architecture-community analysis.
 

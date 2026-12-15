@@ -1,8 +1,8 @@
 use std::io::Write;
 
 use lexicon::{
-    FindFilter, Lexicon, LookupDirection, LookupNode, LookupReference, SnapshotLookup, Store,
-    state_root,
+    DEFAULT_GREP_LIMIT, FindFilter, GrepOptions, Lexicon, LookupDirection, LookupNode,
+    LookupReference, MAX_GREP_LIMIT, SnapshotLookup, Store, state_root,
 };
 
 use crate::args::{Parser, parse_usize};
@@ -80,6 +80,108 @@ pub fn refs(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
 
 pub fn calls(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     relationships("calls", arguments, stdout, true)
+}
+
+// Paths, symbol names and source previews can all contain terminal controls.
+fn terminal_text(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control()
+            || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            safe.extend(ch.escape_debug());
+        } else {
+            safe.push(ch);
+        }
+    }
+    safe
+}
+
+pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+    let mut repository = None::<String>;
+    let mut snapshot = None::<String>;
+    let mut pattern = None::<String>;
+    let mut path_prefix = None::<String>;
+    let mut fixed = false;
+    let mut ignore_case = false;
+    let mut limit = DEFAULT_GREP_LIMIT;
+    let mut json = false;
+
+    let mut parser = Parser::new(arguments);
+    while let Some(argument) = parser.next() {
+        if parser.is_option() {
+            match argument {
+                "repo" => repository = Some(parser.value("--repo")?.to_owned()),
+                "snapshot" => snapshot = Some(parser.value("--snapshot")?.to_owned()),
+                "in" | "path" => path_prefix = Some(parser.value("--in")?.to_owned()),
+                "fixed" | "F" => fixed = parser.boolean("--fixed")?,
+                "ignore-case" | "i" => ignore_case = parser.boolean("--ignore-case")?,
+                "limit" => {
+                    limit = parse_usize("--limit", parser.value("--limit")?)?;
+                    if limit == 0 || limit > MAX_GREP_LIMIT {
+                        return Err(format!("--limit must be between 1 and {MAX_GREP_LIMIT}"));
+                    }
+                }
+                "json" => json = parser.boolean("--json")?,
+                _ => return Err(format!("unknown flag --{argument} for grep")),
+            }
+            continue;
+        }
+        if pattern.is_none() {
+            pattern = Some(argument.to_owned());
+        } else {
+            return Err(format!("unexpected argument {argument:?}"));
+        }
+    }
+    let Some(pattern) = pattern.filter(|value| !value.is_empty()) else {
+        return Err("grep requires a pattern".to_owned());
+    };
+    let root = resolve_repository(repository.as_deref())?;
+    let store = Store::new(state_root(&root));
+    let lookup = SnapshotLookup::load(&store, snapshot.as_deref().unwrap_or("CURRENT"))
+        .map_err(|error| error.to_string())?;
+    let result = lookup.grep(
+        &root,
+        &GrepOptions {
+            pattern,
+            fixed,
+            ignore_case,
+            path_prefix,
+            max_hits: limit,
+        },
+    )?;
+    if json {
+        let encoded = serde_json::to_string_pretty(&result).map_err(|error| error.to_string())?;
+        writeln!(stdout, "{encoded}").map_err(io_error)?;
+        return Ok(());
+    }
+    for group in &result.groups {
+        let header = match &group.symbol {
+            Some(sym) => format!(
+                "{} ({}, {}:{}-{}, in_degree={})",
+                sym.qualified_name,
+                sym.kind,
+                sym.path,
+                sym.start_line,
+                sym.end_line,
+                group.in_degree
+            ),
+            None => format!("{} (file-level, in_degree=0)", group.path),
+        };
+        writeln!(stdout, "{}", terminal_text(&header)).map_err(io_error)?;
+        for hit in &group.hits {
+            writeln!(stdout, "  L{}: {}", hit.line, terminal_text(&hit.text)).map_err(io_error)?;
+        }
+    }
+    if result.truncated.hits > 0 || result.truncated.files > 0 {
+        writeln!(
+            stdout,
+            "# truncated: {} hit(s) omitted, {} file(s) skipped (changed, unavailable, oversized or unsafe) (searched {} indexed file(s))",
+            result.truncated.hits, result.truncated.files, result.files_searched
+        )
+        .map_err(io_error)?;
+    }
+    Ok(())
 }
 
 fn relationships(

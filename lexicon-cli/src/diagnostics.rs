@@ -62,7 +62,7 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     }
     let command = arguments.first().map(String::as_str).unwrap_or_default();
     let subcommand = arguments.get(1).map(String::as_str).unwrap_or_default();
-    let lookup = matches!(command, "find" | "show" | "refs" | "calls");
+    let lookup = matches!(command, "find" | "show" | "refs" | "calls" | "grep");
     let tail = if command.starts_with('-') {
         arguments
     } else {
@@ -109,6 +109,7 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
                         _ => false,
                     }
             }
+            "grep" => matches!(name, "repo" | "snapshot" | "in" | "path" | "limit"),
             _ if lookup => {
                 matches!(name, "repo" | "snapshot")
                     || (command != "show" && name == "limit")
@@ -142,6 +143,8 @@ pub fn classify_error(message: &str) -> ExitClass {
             || lower.contains("command ")
             || lower.starts_with("unknown flag ")))
         || (lower.starts_with("unexpected ") && lower.contains("argument "))
+        || lower == "grep requires a pattern"
+        || lower.starts_with("invalid grep pattern:")
         || lower.starts_with("invalid consumer name ")
         || lower.starts_with("repository is not a directory:")
         || lower.starts_with("invalid value ")

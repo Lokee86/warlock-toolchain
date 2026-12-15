@@ -15,12 +15,15 @@ use super::{
 pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis> {
     let policy = IgnorePolicy::load(repo)?;
     let phase = crate::perf::start();
-    let metadata = discovery::load_metadata(repo, &policy)?;
+    let (metadata, unloadable_manifests) = discovery::load_metadata(repo, &policy)?;
     if let Some(phase) = phase {
         crate::perf::emit(
             "rust.metadata",
             phase.elapsed(),
-            &[("projects", metadata.len() as u64)],
+            &[
+                ("projects", metadata.len() as u64),
+                ("unloadable_manifests", unloadable_manifests.len() as u64),
+            ],
         );
     }
     let repository = discovery::repository_identity(repo, &metadata);
@@ -81,6 +84,7 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
 
     let phase = crate::perf::start();
     discovery::add_repository_and_files(&mut context);
+    discovery::add_unloadable_manifests(&mut context, &unloadable_manifests);
     discovery::add_crates(&mut context, &metadata);
     if !incremental {
         dependencies::add_dependencies(&mut context, &metadata);

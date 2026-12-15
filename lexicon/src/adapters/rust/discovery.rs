@@ -11,7 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Metadata>> {
+/// Cargo projects that loaded, plus manifests whose `cargo metadata` failed.
+pub(crate) type LoadedMetadata = (Vec<Metadata>, Vec<PathBuf>);
+
+/// Loads every retained Cargo project. A nested manifest that Cargo cannot
+/// load, such as a fixture inside a workspace that does not list it, is
+/// returned as unloadable instead of aborting the scan. A repository-root
+/// manifest failure stays fatal, as does a scan where no manifest loads.
+pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<LoadedMetadata> {
     let mut manifests = Vec::new();
     collect_manifests(repo, repo, policy, &mut manifests)?;
     manifests.sort_by(|left, right| {
@@ -33,6 +40,8 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Me
 
     let mut covered_manifests = BTreeSet::new();
     let mut projects = Vec::new();
+    let mut unloadable = Vec::new();
+    let mut first_error = None;
     let mut index = 0usize;
     while index < manifests.len() {
         let depth = manifests[index].components().count();
@@ -48,8 +57,8 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Me
         if batch.is_empty() {
             continue;
         }
-        let batch_results: Vec<Metadata> = if batch.len() == 1 {
-            vec![exec_cargo_metadata(&batch[0])?]
+        let batch_results: Vec<Result<Metadata>> = if batch.len() == 1 {
+            vec![exec_cargo_metadata(&batch[0])]
         } else {
             let workers = batch
                 .len()
@@ -59,7 +68,8 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Me
                         .unwrap_or(1),
                 )
                 .clamp(1, 8);
-            let mut ordered: Vec<Option<Metadata>> = (0..batch.len()).map(|_| None).collect();
+            let mut ordered: Vec<Option<Result<Metadata>>> =
+                (0..batch.len()).map(|_| None).collect();
             let mut buckets: Vec<Vec<(usize, &Path)>> = (0..workers).map(|_| Vec::new()).collect();
             for (slot, manifest) in batch.iter().enumerate() {
                 buckets[slot % workers].push((slot, manifest.as_path()));
@@ -71,8 +81,8 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Me
                         scope.spawn(move || {
                             bucket
                                 .into_iter()
-                                .map(|(slot, path)| Ok((slot, exec_cargo_metadata(path)?)))
-                                .collect::<Result<Vec<_>>>()
+                                .map(|(slot, path)| (slot, exec_cargo_metadata(path)))
+                                .collect::<Vec<_>>()
                         })
                     })
                     .collect::<Vec<_>>();
@@ -81,7 +91,7 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Me
                     results.extend(
                         handle
                             .join()
-                            .map_err(|_| anyhow::anyhow!("cargo metadata worker panicked"))??,
+                            .map_err(|_| anyhow::anyhow!("cargo metadata worker panicked"))?,
                     );
                 }
                 Ok::<_, anyhow::Error>(results)
@@ -91,7 +101,18 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Me
             }
             ordered.into_iter().flatten().collect()
         };
-        for mut metadata in batch_results {
+        for (manifest, result) in batch.into_iter().zip(batch_results) {
+            let mut metadata = match result {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    if manifest.parent() == Some(repo) {
+                        return Err(error);
+                    }
+                    first_error.get_or_insert(error);
+                    unloadable.push(manifest);
+                    continue;
+                }
+            };
             for package in &metadata.packages {
                 let package_manifest = PathBuf::from(package.manifest_path.as_std_path());
                 let package_manifest =
@@ -109,7 +130,28 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<Me
             }
         }
     }
-    Ok(projects)
+    if projects.is_empty()
+        && let Some(error) = first_error
+    {
+        return Err(error);
+    }
+    Ok((projects, unloadable))
+}
+
+/// Records each unloadable manifest as explicit degradation evidence. Only the
+/// repository-relative path is kept so snapshots stay machine-independent.
+pub(crate) fn add_unloadable_manifests(context: &mut Context, manifests: &[PathBuf]) {
+    let repository = stable_id("rust", "repository", &context.repository);
+    for manifest in manifests {
+        let path = relative_path(&context.repo, manifest);
+        context.facts.add_unresolved(
+            &repository,
+            "contains",
+            &path,
+            "compiler-analysis-failed",
+            None,
+        );
+    }
 }
 
 fn exec_cargo_metadata(manifest: &Path) -> Result<Metadata> {
@@ -419,6 +461,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
 mod tests {
     use super::{is_analyzable_target_kind, load_metadata, metadata_packages, repository_identity};
     use crate::adapters::rust::RustAdapter;
+    use crate::adapters::rust::contract::stable_id;
     use crate::repository::IgnorePolicy;
     use crate::{AdapterMode, AdapterRequest, FactRecord, LanguageAdapter};
     use std::fs;
@@ -484,7 +527,8 @@ mod tests {
 
         let canonical = fs::canonicalize(&repo).unwrap();
         let policy = IgnorePolicy::load(&canonical).unwrap();
-        let metadata = load_metadata(&canonical, &policy).unwrap();
+        let (metadata, unloadable) = load_metadata(&canonical, &policy).unwrap();
+        assert!(unloadable.is_empty());
         let packages = metadata_packages(&metadata);
         assert_eq!(packages.len(), 1);
         assert_eq!(packages[0].name, "demo");
@@ -569,7 +613,8 @@ mod tests {
 
         let canonical = fs::canonicalize(&repo).unwrap();
         let policy = IgnorePolicy::load(&canonical).unwrap();
-        let metadata = load_metadata(&canonical, &policy).unwrap();
+        let (metadata, unloadable) = load_metadata(&canonical, &policy).unwrap();
+        assert!(unloadable.is_empty());
         let packages = metadata_packages(&metadata);
         let package_names: Vec<&str> = packages.iter().map(|pkg| pkg.name.as_str()).collect();
         assert_eq!(package_names, vec!["app"]);
@@ -687,7 +732,8 @@ mod tests {
 
         let canonical = fs::canonicalize(&repo).unwrap();
         let policy = IgnorePolicy::load(&canonical).unwrap();
-        let metadata = load_metadata(&canonical, &policy).unwrap();
+        let (metadata, unloadable) = load_metadata(&canonical, &policy).unwrap();
+        assert!(unloadable.is_empty());
         let packages = metadata_packages(&metadata);
         let package_names: Vec<&str> = packages.iter().map(|pkg| pkg.name.as_str()).collect();
         assert_eq!(package_names, vec!["lower_pkg"]);
@@ -730,6 +776,143 @@ mod tests {
             .collect();
         assert!(file_paths.contains(&"crates/foo/src/lib.rs"));
         assert!(!file_paths.contains(&ignored_source.as_str()));
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn unloadable_nested_manifest_degrades_instead_of_failing_the_scan() {
+        let repo = temp_repo("unloadable-nested");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir_all(repo.join("tests/fixtures/sample/src")).unwrap();
+        // The root workspace does not list the fixture, so Cargo rejects the
+        // fixture manifest as belonging to a workspace it is not a member of.
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(repo.join("src/lib.rs"), "pub fn ok() -> i32 { 1 }\n").unwrap();
+        fs::write(
+            repo.join("tests/fixtures/sample/Cargo.toml"),
+            "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("tests/fixtures/sample/src/lib.rs"),
+            "pub fn fixture() -> i32 { 2 }\n",
+        )
+        .unwrap();
+
+        let canonical = fs::canonicalize(&repo).unwrap();
+        let policy = IgnorePolicy::load(&canonical).unwrap();
+        let (metadata, unloadable) = load_metadata(&canonical, &policy).unwrap();
+        let package_names: Vec<String> = metadata_packages(&metadata)
+            .into_iter()
+            .map(|package| package.name)
+            .collect();
+        assert_eq!(package_names, vec!["demo"]);
+        let fixture = ["tests", "fixtures", "sample", "Cargo.toml"]
+            .iter()
+            .fold(canonical.clone(), |path, part| path.join(part));
+        assert_eq!(unloadable, vec![fixture]);
+
+        let analysis = RustAdapter
+            .analyze(&AdapterRequest {
+                repository: repo.clone(),
+                language: "rust".into(),
+                mode: AdapterMode::Full,
+                changed_files: Vec::new(),
+                removed_files: Vec::new(),
+                workers: 1,
+                shards: 1,
+                merge_fan_in: 2,
+            })
+            .unwrap();
+        let file_paths: Vec<&str> = analysis
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                FactRecord::Node(node) if node.kind == "file" => Some(node.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(file_paths.contains(&"src/lib.rs"));
+        assert!(file_paths.contains(&"tests/fixtures/sample/src/lib.rs"));
+        let degraded: Vec<(&str, &str, &str)> = analysis
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                FactRecord::Unresolved(item) if item.reason == "compiler-analysis-failed" => {
+                    Some((
+                        item.relation.as_str(),
+                        item.expression.as_str(),
+                        item.source.as_str(),
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        let repository = stable_id("rust", "repository", "demo");
+        assert_eq!(
+            degraded,
+            vec![(
+                "contains",
+                "tests/fixtures/sample/Cargo.toml",
+                repository.as_str()
+            )]
+        );
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn root_manifest_failure_stays_fatal() {
+        let repo = temp_repo("unloadable-root");
+        fs::create_dir_all(repo.join("crates/ok/src")).unwrap();
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"broken\"\nversion.workspace = true\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("crates/ok/Cargo.toml"),
+            "[package]\nname = \"ok\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("crates/ok/src/lib.rs"),
+            "pub fn ok() -> i32 { 1 }\n",
+        )
+        .unwrap();
+
+        let canonical = fs::canonicalize(&repo).unwrap();
+        let policy = IgnorePolicy::load(&canonical).unwrap();
+        let error = load_metadata(&canonical, &policy).unwrap_err();
+        assert!(error.to_string().starts_with("cargo metadata failed for "));
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn scan_fails_when_no_manifest_loads() {
+        let repo = temp_repo("unloadable-only");
+        fs::create_dir_all(repo.join("crates/broken/src")).unwrap();
+        fs::write(
+            repo.join("crates/broken/Cargo.toml"),
+            "[package]\nname = \"broken\"\nversion.workspace = true\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("crates/broken/src/lib.rs"),
+            "pub fn ok() -> i32 { 1 }\n",
+        )
+        .unwrap();
+
+        let canonical = fs::canonicalize(&repo).unwrap();
+        let policy = IgnorePolicy::load(&canonical).unwrap();
+        let error = load_metadata(&canonical, &policy).unwrap_err();
+        assert!(error.to_string().starts_with("cargo metadata failed for "));
 
         let _ = fs::remove_dir_all(&repo);
     }

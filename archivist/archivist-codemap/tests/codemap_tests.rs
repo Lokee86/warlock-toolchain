@@ -1,0 +1,146 @@
+use std::fs;
+use std::path::Path;
+
+use arcana::repository::{
+    NodeFact, NodeKey, NodeKind, PublishRepositorySnapshot, RepositoryFacts,
+    compile_repository_facts, publish_repository_snapshot,
+};
+use arcana::repository_store::write_repository_store;
+use arcana::snapshot::publish_snapshot;
+use arcana::storage::write_packed;
+use archivist_codemap::{ReverseIndex, extract_codemap_entries, verify_against_arcana};
+use archivist_core::config::CodemapConfig;
+
+#[test]
+fn verifies_codemap_targets_in_process_against_arcana_and_builds_reverse_index() {
+    let dir = std::env::temp_dir().join(format!("archivist-codemap-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // Build a real Arcana snapshot in-process.
+    let facts = RepositoryFacts::new(
+        vec![
+            NodeFact {
+                key: NodeKey::from_u64(1),
+                kind: NodeKind::File,
+                path: "src/engine.rs".into(),
+                name: "engine.rs".into(),
+                qualified_name: "src/engine.rs".into(),
+                span: None,
+                external_identity: None,
+                content_id: None,
+            },
+            NodeFact {
+                key: NodeKey::from_u64(2),
+                kind: NodeKind::Function,
+                path: "src/engine.rs".into(),
+                name: "run_scan".into(),
+                qualified_name: "engine::run_scan".into(),
+                span: None,
+                external_identity: None,
+                content_id: None,
+            },
+        ],
+        Vec::new(),
+    );
+    let compiled = compile_repository_facts(&facts).unwrap();
+    write_packed(dir.join("graph.arcana"), &compiled.dataset).unwrap();
+    publish_snapshot(dir.join("graph.manifest"), "graph.arcana", None, 1).unwrap();
+    write_repository_store(dir.join("repository.arcana"), &facts).unwrap();
+    publish_repository_snapshot(
+        dir.join("repository.manifest"),
+        PublishRepositorySnapshot {
+            graph_manifest_file: Path::new("graph.manifest"),
+            repository_store_file: Path::new("repository.arcana"),
+            adapter_name: "lexicon",
+            adapter_version: "test",
+            created_unix_seconds: 1,
+        },
+    )
+    .unwrap();
+
+    let doc = r#"
+# Engine Architecture
+
+## Code Map
+
+- `src/engine.rs` — main scan loop
+- `src/engine.rs#run_scan` — primary entrypoint
+- `src/missing.rs#ghost` — stale reference
+"#;
+    let entries = extract_codemap_entries(
+        Path::new("docs/architecture/engine.md"),
+        doc,
+        &CodemapConfig::default(),
+    );
+    assert_eq!(entries.len(), 3);
+
+    let diags = verify_against_arcana(&dir, &entries).unwrap();
+    assert_eq!(diags.len(), 1);
+    assert_eq!(diags[0].code, "CODEMAP_MISSING_TARGET");
+
+    assert_eq!(entries[0].line, 6);
+    let folders = extract_codemap_entries(
+        Path::new("docs/map.md"),
+        "## Code map\n\x60src/\x60\n\x60engine/\x60\n\x60\x60\x60\n\x60example/missing.rs\x60\n\x60\x60\x60\n",
+        &CodemapConfig::default(),
+    );
+    let issues = verify_against_arcana(&dir, &folders).unwrap();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(issues[0].message.contains("engine"));
+    let rev = ReverseIndex::build(&entries);
+    assert_eq!(rev.docs_for_file("src/engine.rs").len(), 1);
+    assert_eq!(rev.docs_for_symbol("run_scan").len(), 1);
+
+    let md = rev.render_markdown("Reverse Code Index");
+    assert!(md.contains("# Reverse Code Index"));
+    assert!(md.contains("- `src/engine.rs`: [docs/architecture/engine.md]"));
+    assert!(md.contains("- `run_scan`: [docs/architecture/engine.md]"));
+
+    // Candidate recommendation from prose mentioning `run_scan`.
+    let recs = archivist_codemap::recommend_codemap_targets(
+        &dir,
+        "The scan orchestrator delegates to run_scan for incremental walks.",
+        5,
+    )
+    .unwrap();
+    assert!(!recs.is_empty());
+    assert!(recs.iter().any(|c| matches!(
+        &c.target,
+        archivist_codemap::CodeTarget::Symbol { symbol, .. } if symbol == "run_scan"
+    )));
+
+    // Managed codemap section rewrite prunes stale targets deterministically.
+    let stale = vec![archivist_codemap::CodeTarget::Symbol {
+        path: Some("src/missing.rs".into()),
+        symbol: "ghost".into(),
+    }];
+    let targets: Vec<_> = entries.iter().map(|e| e.target.clone()).collect();
+    let rewritten = archivist_codemap::rewrite_codemap_block(
+        "# Doc\n\n<!-- archivist:codemap:start -->\n- `src/missing.rs#ghost`\n<!-- archivist:codemap:end -->\n",
+        "archivist",
+        &targets,
+        &stale,
+    )
+    .unwrap();
+    assert!(rewritten.contains("- `src/engine.rs`"));
+    assert!(rewritten.contains("- `src/engine.rs#run_scan`"));
+    assert!(!rewritten.contains("ghost"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn generated_code_targets_round_trip() {
+    use archivist_codemap::parse_code_target;
+    for raw in [
+        "Cargo.toml",
+        "src/",
+        "src/lib.rs#run",
+        "#run_scan",
+        "crate::run_scan",
+    ] {
+        let target = parse_code_target(raw).unwrap();
+        assert_eq!(parse_code_target(&target.display_token()), Some(target));
+    }
+}

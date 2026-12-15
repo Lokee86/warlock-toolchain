@@ -43,6 +43,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "archivist-codemap"
+version = "0.4.0"
+dependencies = [
+ "arcana",
+ "archivist-core",
+ "regex",
+ "serde",
+]
+
+[[package]]
 name = "archivist-core"
 version = "0.4.0"
 dependencies = [

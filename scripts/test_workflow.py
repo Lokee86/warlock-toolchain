@@ -247,6 +247,41 @@ class WorkflowSmokeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workflow.validate_version("../outside")
 
+    def test_installer_supports_workspace_checkout_and_custom_adapters_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo = root / "repo"
+            scripts_dir = repo / "scripts"
+            scripts_dir.mkdir(parents=True)
+            (repo / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            release = repo / "target" / "release"
+            release.mkdir(parents=True)
+            for name in ("lexicon", "arcana", "pitlord"):
+                (release / bundle_installer.executable_name(name)).write_bytes(b"bin")
+            (repo / "lexicon" / "adapters" / "csharp").mkdir(parents=True)
+            (repo / "lexicon" / "adapters" / "csharp" / "marker").write_text("ok", encoding="utf-8")
+            skill = repo / "skills" / "lexicon-arcana" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("# skill\n", encoding="utf-8")
+
+            bin_dir = root / "bin"
+            adapters_dir = root / "share" / "warlock" / "adapters"
+            skills_dir = root / "skills"
+            bundle_installer.install(
+                scripts_dir,
+                bin_dir,
+                [],
+                [skills_dir],
+                adapters_dir=adapters_dir,
+            )
+            self.assertTrue((bin_dir / bundle_installer.executable_name("lexicon")).is_file())
+            self.assertTrue((bin_dir / bundle_installer.executable_name("arcana")).is_file())
+            self.assertTrue((bin_dir / bundle_installer.executable_name("pitlord")).is_file())
+            self.assertTrue((adapters_dir / "csharp" / "marker").is_file())
+            self.assertFalse((bin_dir / "adapters").exists())
+            self.assertTrue((skills_dir / "lexicon-arcana" / "SKILL.md").is_file())
+            self.assertEqual(bundle_installer.default_bin_dir().name, "bin")
+
 
 if __name__ == "__main__":
     run_smoke()

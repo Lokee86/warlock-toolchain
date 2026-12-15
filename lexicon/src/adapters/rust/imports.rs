@@ -189,7 +189,7 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
         values.retain(|qn| {
             targets.contains(qn)
                 && resolve::has_value(context, qn)
-                && resolve::glob_function_visible(context, qn, &item.module_qn)
+                && resolve::value_visible(context, qn, &item.module_qn)
         });
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
         let entries = scope.bindings.entry(alias).or_default();

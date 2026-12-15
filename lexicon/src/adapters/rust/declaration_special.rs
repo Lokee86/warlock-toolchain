@@ -88,6 +88,7 @@ pub(crate) fn macro_decl(
     statement: Ast<'_>,
     owner: &str,
     module: &str,
+    crate_qn: &str,
     source: &SourceFile,
 ) {
     let span = item_span(statement);
@@ -106,7 +107,7 @@ pub(crate) fn macro_decl(
                     .children()
                     .filter(|node| node.kind() == "static_item")
                 {
-                    value_type(context, nested, owner, module, source);
+                    value_type(context, nested, owner, module, crate_qn, source);
                 }
             }
         }

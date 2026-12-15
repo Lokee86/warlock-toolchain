@@ -239,6 +239,7 @@ pub(crate) struct Context {
     pub(crate) constructor_types: BTreeMap<String, String>,
     pub(crate) type_aliases: BTreeMap<String, String>,
     pub(crate) value_types: BTreeMap<String, String>,
+    pub(crate) value_visibility: BTreeMap<String, String>,
     pub(crate) type_qn_by_id: BTreeMap<String, String>,
     pub(crate) trait_qn_by_id: BTreeMap<String, String>,
     pub(crate) function_qn_by_id: BTreeMap<String, String>,

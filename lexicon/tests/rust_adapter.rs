@@ -1020,6 +1020,72 @@ pub fn drive() {
 }
 
 #[test]
+fn rust_globs_respect_private_bindings_and_constructor_fields() {
+    let repo = TempRepository::new("rust-glob-visibility");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"vis\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("src/lib.rs", r#"
+mod origin { pub fn wrong() {} }
+mod parent {
+    use crate::origin::wrong as hidden;
+    pub mod facade {
+        pub use crate::parent::*;
+        pub fn inside() { hidden(); }
+    }
+}
+mod other { pub fn hidden() {} }
+mod consumer {
+    use crate::parent::facade::*;
+    use crate::other::*;
+    pub fn run() { hidden(); }
+}
+mod types {
+    struct Private(pub u8);
+    pub struct Restricted(pub u8, u8);
+    pub struct Public(pub u8);
+    pub fn local() { Private(0); Restricted(1, 2); }
+}
+mod factories {
+    pub fn Private(_: u8) {}
+    pub fn Restricted(_: u8, _: u8) {}
+}
+mod exports {
+    pub use crate::types::*;
+    pub use crate::factories::*;
+}
+pub fn make() { crate::exports::Private(0); crate::exports::Restricted(1, 2); crate::exports::Public(3); }
+"#);
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let records = &analysis.records;
+    let run = "vis::vis::consumer::run";
+    let hidden = "vis::vis::origin::wrong";
+    assert_edge(records, "vis::vis::parent::facade::inside", hidden, "calls");
+    assert_edge(records, run, "vis::vis::other::hidden", "calls");
+    assert_no_call_edge(records, run, hidden);
+
+    let make = "vis::vis::make";
+    for name in ["Private", "Restricted"] {
+        let constructor = format!("vis::vis::types::{name}::constructor");
+        assert_edge(records, "vis::vis::types::local", &constructor, "calls");
+        assert_edge(
+            records,
+            make,
+            &format!("vis::vis::factories::{name}"),
+            "calls",
+        );
+        assert_no_call_edge(records, make, &constructor);
+    }
+    assert_edge(
+        records,
+        make,
+        "vis::vis::types::Public::constructor",
+        "calls",
+    );
+}
+
+#[test]
 fn rust_qualified_names_keep_namespace_and_shadowing_rules() {
     let repo = TempRepository::new("rust-namespaces");
     repo.write(

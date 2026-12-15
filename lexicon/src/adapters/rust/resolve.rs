@@ -159,7 +159,7 @@ fn resolve_in_scope(
                     .map(|(module, _)| format!("{module}::{path}")),
             )
             .into_iter()
-            .filter(|qn| has_value(context, qn) && glob_function_visible(context, qn, module_qn))
+            .filter(|qn| has_value(context, qn) && value_visible(context, qn, module_qn))
             .collect();
         }
         return BTreeSet::new();
@@ -196,7 +196,7 @@ fn resolve_in_scope(
             return globbed
                 .into_iter()
                 .filter(|qn| {
-                    glob_function_visible(context, qn, module_qn)
+                    value_visible(context, qn, module_qn)
                         || (!values_only
                             && (has_type(context, qn) || context.macros.contains_key(qn)))
                 })
@@ -396,9 +396,11 @@ fn existing(
     result
 }
 
-// Check the declaration at each glob hop. A private function in another
-// module is indexed for its own callers but cannot enter a sibling's scope.
-pub(crate) fn glob_function_visible(context: &Context, qn: &str, importing: &str) -> bool {
+// Constructors and constants have no function body to inspect.
+pub(crate) fn value_visible(context: &Context, qn: &str, importing: &str) -> bool {
+    if let Some(scope) = context.value_visibility.get(qn) {
+        return visible_from(scope, importing);
+    }
     let Some(function) = context
         .symbols
         .get(qn)
@@ -446,11 +448,18 @@ pub(crate) fn visibility_scope(
     module_qn: &str,
     crate_qn: &str,
 ) -> String {
-    let visibility = item
+    let modifier = item
         .children()
-        .find(|node| node.kind() == "visibility_modifier")
-        .map(|node| node.normalized())
-        .unwrap_or_default();
+        .find(|node| node.kind() == "visibility_modifier");
+    modifier_scope(modifier, module_qn, crate_qn)
+}
+
+pub(crate) fn modifier_scope(
+    modifier: Option<super::ast::Ast<'_>>,
+    module_qn: &str,
+    crate_qn: &str,
+) -> String {
+    let visibility = modifier.map(|node| node.normalized()).unwrap_or_default();
     if visibility == "pub" {
         return String::new();
     }
@@ -516,7 +525,8 @@ fn expand_module_reexport(
                 let qn = suffix
                     .map(|tail| format!("{target}::{tail}"))
                     .unwrap_or_else(|| target.clone());
-                if has_qn(context, &qn) {
+                if has_qn(context, &qn) && (!values_only || value_visible(context, &qn, &importer))
+                {
                     result.insert(qn);
                     found = true;
                 }
@@ -532,16 +542,22 @@ fn expand_module_reexport(
         {
             continue;
         }
+        // A binding must be visible to the caller and every intervening glob.
+        // The deepest common ancestor captures all those constraints.
+        let mut shared = current;
+        while !visible_from(shared, &importer) {
+            shared = shared.rsplit_once("::").map_or("", |(parent, _)| parent);
+        }
         for (target, visibility) in &scope.glob_modules {
             if !visible_from(visibility, &importer) {
                 continue;
             }
             let qn = format!("{target}::{rest}");
-            // Visibility of a free function does not govern a type or macro
+            // Visibility of a value does not govern a type or macro
             // with the same qualified name.
             let visible = (has_value(context, &qn)
                 && !has_value(context, candidate)
-                && glob_function_visible(context, &qn, current))
+                && value_visible(context, &qn, shared))
                 || (!values_only
                     && ((has_type(context, &qn) && !has_type(context, candidate))
                         || (context.macros.contains_key(&qn)
@@ -549,7 +565,7 @@ fn expand_module_reexport(
             if visible {
                 result.insert(qn);
             } else if !has_qn(context, &qn) {
-                pending.push((qn, current.to_owned()));
+                pending.push((qn, shared.to_owned()));
             }
         }
     }

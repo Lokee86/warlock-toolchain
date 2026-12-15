@@ -94,7 +94,6 @@ pub fn evaluate_measurements(
                     findings.push(build_finding(
                         m,
                         Severity::High,
-                        Disposition::Guard,
                         format!(
                             "function `{}` cyclomatic complexity regressed from ratcheted ceiling {ceiling} to {measured}",
                             m.symbol
@@ -113,7 +112,6 @@ pub fn evaluate_measurements(
                     findings.push(build_finding(
                         m,
                         Severity::High,
-                        Disposition::Guard,
                         format!(
                             "function `{}` has cyclomatic complexity {measured} (exceeds max {max_complexity})",
                             m.symbol
@@ -133,7 +131,6 @@ pub fn evaluate_measurements(
             findings.push(build_finding(
                 m,
                 Severity::High,
-                Disposition::Guard,
                 format!(
                     "function `{}` has cyclomatic complexity {} (exceeds error threshold {err_limit})",
                     m.symbol, m.complexity
@@ -147,7 +144,6 @@ pub fn evaluate_measurements(
             findings.push(build_finding(
                 m,
                 Severity::Warning,
-                Disposition::Advisory,
                 format!(
                     "function `{}` has cyclomatic complexity {} (exceeds warning threshold {warn_limit})",
                     m.symbol, m.complexity
@@ -177,7 +173,6 @@ fn is_excluded_path(path: &str, patterns: &[String]) -> bool {
 fn build_finding(
     m: &ComplexityMeasurement,
     severity: Severity,
-    disposition: Disposition,
     summary: String,
     evidence_msg: String,
 ) -> Finding {
@@ -202,7 +197,7 @@ fn build_finding(
         detector: DETECTOR_CYCLOMATIC_COMPLEXITY.to_owned(),
         language: String::new(),
         category: "complexity".to_owned(),
-        disposition,
+        disposition: Disposition::Advisory,
         severity,
         scope,
         location,
@@ -237,6 +232,11 @@ mod tests {
         let mut cfg = CyclomaticComplexityConfig::default();
         let findings = evaluate_measurements(&methods, &cfg, None);
         assert_eq!(findings.len(), 2);
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.severity == Severity::High && f.disposition == Disposition::Advisory)
+        );
         assert_ne!(findings[0].id, findings[1].id);
         cfg.exclude_paths.push(".".into());
         assert!(evaluate_measurements(&methods, &cfg, None).is_empty());

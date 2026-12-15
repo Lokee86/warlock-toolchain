@@ -33,7 +33,7 @@ The current policy protects:
 
 ## Cyclomatic complexity
 
-For a local estimate, run `pitlord scan --repo . --analyzers cyclomatic-complexity` against a checkout with an up-to-date Arcana snapshot. The scanner counts decision points in callable source spans, starting at one. It reports scores above 15 as warnings and above 25 as high severity. Treat the result as a heuristic. Spans can contain nested functions and language-specific syntax can affect the count.
+For a local estimate, run `pitlord scan --repo . --analyzers cyclomatic-complexity` against a checkout with an up-to-date Arcana snapshot. The scanner counts decision points in callable source spans, starting at one. It reports scores above 15 as warnings and above 25 as high severity. Both are advisory by default. Add `--guard-analyzers cyclomatic-complexity` to fail the scan on findings. Treat the result as a heuristic. Spans can contain nested functions and language-specific syntax can affect the count.
 
 To enforce a limit, add a rule to a policy and use `pitlord check`. For example, this policy checks Rust sources under `src/` and excludes generated code.
 

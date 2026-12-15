@@ -1023,3 +1023,71 @@ fn every_operation_matches_pre_cutover_json_responses() {
         );
     }
 }
+
+#[test]
+fn propagates_multi_hop_inferred_certainty_and_aggregates_file_seeds() {
+    let directory = TestDirectory::new();
+    let snapshot_path = directory.path.join("certainty-and-file-seeds");
+    let facts = RepositoryFacts::new(
+        vec![
+            node(10, NodeKind::File, "a.py", "a.py", None),
+            node(20, NodeKind::Function, "a.py", "target", None),
+            node(30, NodeKind::Function, "b.py", "mid_inferred", None),
+            node(40, NodeKind::Function, "c.py", "top_inferred_only", None),
+            node(50, NodeKind::Function, "b.py", "mid_definite", None),
+            node(60, NodeKind::Function, "c.py", "top_both", None),
+        ],
+        vec![
+            EdgeFact {
+                source: NodeKey::from_u64(30),
+                target: NodeKey::from_u64(20),
+                relation: RelationKind::PossibleCalls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(40),
+                target: NodeKey::from_u64(30),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(50),
+                target: NodeKey::from_u64(20),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(60),
+                target: NodeKey::from_u64(30),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(60),
+                target: NodeKey::from_u64(50),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+        ],
+    );
+
+    write_snapshot(&snapshot_path, facts);
+    let snapshot = ProtocolSnapshot::open(snapshot_path).unwrap();
+
+    // Querying impact on `a.py` (node_id 0, kind=File) must seed `target` inside `a.py` too.
+    let impact = request(
+        &snapshot,
+        r#"{"op":"impact","node_id":0,"max_depth":3}"#,
+    );
+    assert_eq!(impact["result"]["seed_count"], 2);
+    let deps = impact["result"]["dependents"].as_array().unwrap();
+    let by_name = |name: &str| {
+        deps.iter()
+            .find(|item| item["node"]["name"] == name)
+            .unwrap_or_else(|| panic!("missing dependent {name}"))
+    };
+    assert_eq!(by_name("mid_inferred")["inferred"], true);
+    assert_eq!(by_name("top_inferred_only")["inferred"], true);
+    assert_eq!(by_name("mid_definite")["inferred"], false);
+    assert_eq!(by_name("top_both")["inferred"], false);
+}

@@ -125,6 +125,23 @@ impl SnapshotLookup {
         Ok(self.references_for(&node.node.id, limit, is_call_relation))
     }
 
+    /// Counts unresolved records whose `candidate_name` matches `node.node.name`
+    /// (filtered to call relations when `calls_only` is true), enabling callers
+    /// to warn about potential undercounts rather than failing silently.
+    pub fn unresolved_candidate_count(&self, node: &LookupNode, calls_only: bool) -> usize {
+        if !self.relationships_loaded || node.node.name.is_empty() {
+            return 0;
+        }
+        self.unresolved
+            .iter()
+            .filter(|stored| {
+                (!calls_only || is_call_relation(&stored.record.relation))
+                    && stored.record.candidate_name.as_deref() == Some(node.node.name.as_str())
+                    && stored.record.source != node.node.id
+            })
+            .count()
+    }
+
     fn references_for(
         &self,
         id: &str,

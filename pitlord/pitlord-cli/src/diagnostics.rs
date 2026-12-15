@@ -63,6 +63,7 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     {
         return true;
     }
+    let command = arguments.first().map(String::as_str).unwrap_or_default();
     let mut iter = arguments.iter().peekable();
     while let Some(arg) = iter.next() {
         if arg == "--" {
@@ -84,8 +85,8 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
             && arg != "-"
             && !arg.contains('=')
             && !matches!(
-                arg.trim_start_matches('-'),
-                "full" | "fail-on-mismatch" | "skip-revision-check"
+                (command, arg.trim_start_matches('-')),
+                ("diff", "full") | ("calibrate", "fail-on-mismatch" | "skip-revision-check")
             )
         {
             iter.next();

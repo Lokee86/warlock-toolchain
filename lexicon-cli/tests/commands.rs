@@ -224,6 +224,20 @@ fn diagnostic_flags_are_distinct_from_option_values() {
     let failure = run(&["status", "--repo", "--json"]);
     assert_eq!(failure.status.code(), Some(7));
     assert!(String::from_utf8_lossy(&failure.stderr).starts_with("resolve repository"));
+    for args in [
+        ["init", "repo", "--json", "--invalid"],
+        ["find", "term", "--json=false", "--invalid"],
+    ] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(!output.stderr.starts_with(b"{"));
+    }
+    for flag in ["--json=true", "-json=1", "--json=T"] {
+        let output = run(&["find", "term", flag, "--invalid"]);
+        assert_eq!(output.status.code(), Some(2));
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["exit_code"], 2);
+    }
     let positional = run(&["find", "repo", "--json", "--invalid"]);
     let error: serde_json::Value = serde_json::from_slice(&positional.stderr).unwrap();
     assert_eq!(error["exit_code"], 2);

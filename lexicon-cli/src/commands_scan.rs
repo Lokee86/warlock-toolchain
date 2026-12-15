@@ -118,9 +118,8 @@ pub fn demon(
             },
             &stop,
             |notice| {
-                if json_diag {
-                    write_watch_notice(stdout, notice);
-                } else {
+                // A supervisor may stop reading stdout after the startup banner.
+                if !json_diag {
                     write_watch_notice(stderr, notice);
                 }
             },

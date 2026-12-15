@@ -24,3 +24,25 @@ fn a_policy_filename_is_not_a_format_request() {
     assert_eq!(output.status.code(), Some(7));
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("pitlord:"));
 }
+
+#[test]
+fn boolean_flags_are_command_specific() {
+    for (command, option) in [
+        ("diff", "--full"),
+        ("calibrate", "--fail-on-mismatch"),
+        ("calibrate", "--skip-revision-check"),
+    ] {
+        for cmd in ["validate", command] {
+            let output = Command::new(env!("CARGO_BIN_EXE_pitlord"))
+                .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+                .args([cmd, option, "--json"])
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output.stderr).is_ok(),
+                cmd == command
+            );
+        }
+    }
+}

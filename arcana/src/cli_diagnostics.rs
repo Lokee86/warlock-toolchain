@@ -73,7 +73,10 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
             return true;
         }
         if matches!(arg.as_str(), "--format" | "-format") {
-            if iter.next().is_some_and(|value| value == "json") {
+            if iter
+                .next_if(|value| !value.starts_with('-'))
+                .is_some_and(|value| value == "json")
+            {
                 return true;
             }
             continue;
@@ -112,7 +115,11 @@ fn state_or_io(error: &(dyn std::error::Error + 'static)) -> ExitClass {
     let mut cause = Some(error);
     while let Some(current) = cause {
         if let Some(io) = current.downcast_ref::<std::io::Error>() {
-            return io_class(io);
+            return if io.kind() == std::io::ErrorKind::InvalidData {
+                ExitClass::StateError
+            } else {
+                io_class(io)
+            };
         }
         cause = current.source();
     }
@@ -215,6 +222,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_format_value_does_not_hide_a_json_flag() {
+        for flag in ["--json", "-json"] {
+            assert!(json_diagnostics_enabled(&[
+                "query".into(),
+                "--format".into(),
+                flag.into()
+            ]));
+        }
+    }
+
+    #[test]
     fn emits_warlock_diagnostic_envelope_in_json_mode() {
         let mut buf = Vec::new();
         let code = emit_error(
@@ -255,6 +273,12 @@ mod tests {
         );
         assert_eq!(
             sync_class(&SyncError::InvalidState("expected manifest".into())),
+            ExitClass::StateError
+        );
+        let corrupt =
+            arcana::repository::RepositorySnapshotError::Io(ErrorKind::InvalidData.into());
+        assert_eq!(
+            vector_class(&VectorIndexError::Repository(corrupt)),
             ExitClass::StateError
         );
         let packed = arcana::storage::PackedError::Io(ErrorKind::PermissionDenied.into());

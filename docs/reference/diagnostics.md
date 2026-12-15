@@ -17,7 +17,7 @@ Use the process exit code to decide whether a retry or a change to the invocatio
 | `0` | `ok` | Command succeeded cleanly with no blocking findings or errors. | `lexicon`, `arcana`, `pitlord` |
 | `1` | `findings` / `operational_error` | In `pitlord`: policy violations, scan guard findings, or diff regressions. In `lexicon` and `arcana`: general operational/runtime failure (e.g. ambiguous lookup). | `lexicon`, `arcana`, `pitlord` |
 | `2` | `usage_error` | Unknown command/flag, missing required argument, invalid flag value, or malformed command arguments. | `lexicon`, `arcana`, `pitlord` |
-| `3` | `state_error` | Missing/uninitialized/corrupt repository state, snapshot, manifest, graph, malformed Arcana facts file, or policy schema error. | `lexicon`, `arcana`, `pitlord` |
+| `3` | `state_error` | Uninitialized or corrupt repository state, snapshot, manifest, graph, malformed Arcana facts file or policy schema error. An unreadable or missing Arcana manifest file is I/O error 7. | `lexicon`, `arcana`, `pitlord` |
 | `4` | `lock_conflict` | Repository or store lock currently held by another process. | `lexicon`, `arcana` |
 | `5` | `external_error` | External adapter, compiler/runtime helper, Arcana subprocess, or embedding endpoint failure. | `lexicon`, `arcana`, `pitlord` |
 | `6` | `timeout` | Operation exceeded its configured timeout budget. | `lexicon`, `arcana`, `pitlord` |
@@ -32,9 +32,9 @@ CLI failures produce one JSON object on `stderr` when either condition applies.
 - The invocation passes `--json`, `-json`, `--format json`, or `--format=json`.
 - The environment variable `WARLOCK_DIAGNOSTIC_FORMAT=json` is set.
 
-In JSON mode, Lexicon sends ongoing demon notices to stdout and reserves stderr for the terminal diagnostic. Values consumed by options such as `--repo` and `--policy` do not select the diagnostic format.
+In JSON mode, Lexicon suppresses recurring demon notices after startup and reserves stderr for the terminal diagnostic. Use human-readable mode for live scan and watcher notices. Lookup accepts explicit boolean forms such as `--json=true`. Values consumed by options such as `--repo` and `--policy` do not select the diagnostic format.
 
-Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. Pitlord policy findings keep their normal report and exit code 1. They do not produce an error envelope.
+Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. All Pitlord findings (policy, scan guard and diff) keep their normal reports and exit code 1. They do not produce an error envelope.
 
 ### Schema
 

@@ -60,50 +60,67 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     {
         return true;
     }
-    let mut iter = arguments.iter().peekable();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            break;
-        }
-        if matches!(
-            arg.as_str(),
-            "--json" | "-json" | "--format=json" | "-format=json"
-        ) {
-            return true;
-        }
-        if matches!(arg.as_str(), "--format" | "-format") {
-            if iter.next().is_some_and(|value| value == "json") {
-                return true;
+    let command = arguments.first().map(String::as_str).unwrap_or_default();
+    let subcommand = arguments.get(1).map(String::as_str).unwrap_or_default();
+    let lookup = matches!(command, "find" | "show" | "refs" | "calls");
+    let tail = if command.starts_with('-') {
+        arguments
+    } else {
+        arguments.get(1..).unwrap_or_default()
+    };
+    let mut parser = crate::args::Parser::new(tail);
+    let mut json = false;
+    while let Some(name) = parser.next() {
+        if parser.is_option() {
+            match name {
+                "" => break,
+                "json" => {
+                    if let Ok(enabled) = parser.boolean("--json") {
+                        json = enabled;
+                    }
+                    continue;
+                }
+                "format" => {
+                    if parser.value("--format") == Ok("json") {
+                        return true;
+                    }
+                    continue;
+                }
+                _ => {}
             }
+        } else if lookup {
+            // Lookup treats bare names like "repo" as positional search terms.
             continue;
         }
-        if arg.starts_with('-')
-            && matches!(
-                arg.trim_start_matches('-'),
-                "repo"
-                    | "snapshot"
-                    | "limit"
-                    | "kind"
-                    | "lang"
-                    | "language"
-                    | "path"
-                    | "adapters"
-                    | "arg"
-                    | "command"
-                    | "debounce"
-                    | "languages"
-                    | "name"
-                    | "output"
-                    | "reconcile"
-                    | "retain"
-                    | "timeout"
-            )
-        {
-            // Parser::value accepts a separate value even when it starts with '-'.
-            iter.next();
+        let takes_value = match command {
+            "init" => matches!(name, "repo" | "adapters" | "languages"),
+            "rebuild" => matches!(name, "repo" | "languages"),
+            "scan" | "doctor" | "status" => name == "repo",
+            "demon" => matches!(name, "repo" | "debounce" | "reconcile"),
+            "export" => matches!(name, "repo" | "snapshot" | "output" | "languages"),
+            "gc" => matches!(name, "repo" | "retain"),
+            "languages" => name == "repo" || (subcommand == "set" && name == "languages"),
+            "consumer" => {
+                name == "repo"
+                    || match subcommand {
+                        "add" => matches!(name, "name" | "command" | "timeout" | "arg"),
+                        "remove" => name == "name",
+                        "run" => matches!(name, "name" | "snapshot"),
+                        _ => false,
+                    }
+            }
+            _ if lookup => {
+                matches!(name, "repo" | "snapshot")
+                    || (command != "show" && name == "limit")
+                    || (command == "find" && matches!(name, "kind" | "lang" | "language" | "path"))
+            }
+            _ => false,
+        };
+        if takes_value {
+            let _ = parser.value(name);
         }
     }
-    false
+    json
 }
 
 pub fn classify_error(message: &str) -> ExitClass {

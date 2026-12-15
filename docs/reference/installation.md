@@ -51,7 +51,7 @@ Select the newly approved [combined bundle](warlock-mcp.md) in the operator prof
 
 #### Rollback
 
-A failed initialization can already have saved new settings. To roll back, stop writers, restore the earlier binaries, adapters, configuration and stores together, then verify registration and scanning with the original paths.
+A failed initialization can already have saved new settings. To roll back, stop writers, restore the earlier binaries, adapters, configuration and stores together, then follow the [layout and registration rollback steps](state-and-migration.md#moving-an-existing-repository) for your CLI or gateway.
 
 ## Combined bundle
 

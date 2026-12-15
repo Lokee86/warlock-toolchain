@@ -5,9 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use archivist_core::diagnostics::ArchivistError;
 use archivist_core::filetxn::{AppliedReceipt, apply_updates, sha256_hex};
-use archivist_core::model::FileUpdate;
-use archivist_core::pathutil::{create_state_dir_all, reject_symlink_path};
+use archivist_core::markdown::parse_markdown;
+use archivist_core::model::{DocsTree, FileUpdate};
+use archivist_core::pathutil::{clean_path, create_state_dir_all, reject_symlink_path};
 use serde::{Deserialize, Serialize};
+
+use crate::validate::{collect_all_markdown_files, is_external_target};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoBackup {
@@ -117,5 +120,89 @@ impl ReviewLedger {
         let mut file = fs::File::create(&path)?;
         file.write_all(&encoded)?;
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewItem {
+    pub id: String,
+    pub source_file: PathBuf,
+    pub line: usize,
+    pub broken_target: String,
+    pub candidates: Vec<PathBuf>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReviewQueue {
+    pub items: Vec<ReviewItem>,
+}
+
+impl ReviewQueue {
+    pub fn load(state_root: &Path) -> Self {
+        let path = state_root.join("review").join("queue.json");
+        let Ok(bytes) = fs::read(&path) else {
+            return Self::default();
+        };
+        serde_json::from_slice(&bytes).unwrap_or_default()
+    }
+
+    pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
+        let dir = state_root.join("review");
+        create_state_dir_all(&dir)?;
+        let path = dir.join("queue.json");
+        reject_symlink_path(&path)?;
+        let encoded = serde_json::to_vec_pretty(self)
+            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
+        let mut file = fs::File::create(&path)?;
+        file.write_all(&encoded)?;
+        Ok(())
+    }
+
+    /// Scans `tree` for broken local links with zero or multiple filename matches
+    /// (which cannot be repaired deterministically) and queues them for review.
+    pub fn collect_ambiguous_links(tree: &DocsTree) -> Result<Self, ArchivistError> {
+        let all_docs = collect_all_markdown_files(tree);
+        let mut by_name: std::collections::BTreeMap<String, Vec<PathBuf>> =
+            std::collections::BTreeMap::new();
+        for path in &all_docs {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                by_name
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push(clean_path(path));
+            }
+        }
+        let mut items = Vec::new();
+        for path in &all_docs {
+            let text = fs::read_to_string(path)?;
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("doc");
+            let parent_dir = path.parent().unwrap_or_else(|| Path::new("."));
+            for link in parse_markdown(&text, stem).links {
+                if is_external_target(&link.target) || link.target.is_empty() {
+                    continue;
+                }
+                if clean_path(&parent_dir.join(&link.target)).exists() {
+                    continue;
+                }
+                let candidates = Path::new(&link.target)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|name| by_name.get(name))
+                    .cloned()
+                    .unwrap_or_default();
+                if candidates.len() != 1 {
+                    items.push(ReviewItem {
+                        id: format!("rev-{}-{}", items.len() + 1, link.line),
+                        source_file: path.clone(),
+                        line: link.line,
+                        broken_target: link.target,
+                        candidates,
+                        status: "pending".into(),
+                    });
+                }
+            }
+        }
+        Ok(Self { items })
     }
 }

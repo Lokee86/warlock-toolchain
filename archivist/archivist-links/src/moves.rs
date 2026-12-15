@@ -6,7 +6,9 @@ use archivist_core::markdown::parse_markdown;
 use archivist_core::model::{DocsTree, FileUpdate, ReconcileResult};
 use archivist_core::pathutil::clean_path;
 
-use crate::validate::{collect_all_markdown_files, is_external_target, relative_path};
+use crate::validate::{
+    collect_all_markdown_files, is_external_target, relative_path, rewrite_link_in_text,
+};
 
 /// Plans a link-aware move of `from` to `to`, rewriting all inbound relative
 /// links across `tree` and updating relative links inside the moved document.
@@ -31,15 +33,7 @@ pub fn plan_move(
         let target_abs = clean_path(&from_dir.join(&link.target));
         let new_rel = relative_path(to_dir, &target_abs);
         if new_rel != link.target {
-            let old_raw = match &link.fragment {
-                Some(frag) => format!("]({}#{frag})", link.target),
-                None => format!("]({})", link.target),
-            };
-            let new_raw = match &link.fragment {
-                Some(frag) => format!("]({new_rel}#{frag})"),
-                None => format!("]({new_rel})"),
-            };
-            moved_new = moved_new.replace(&old_raw, &new_raw);
+            rewrite_link_in_text(&mut moved_new, &link, &new_rel);
         }
     }
 
@@ -70,16 +64,7 @@ pub fn plan_move(
             }
             if clean_path(&doc_dir.join(&link.target)) == from_clean {
                 let new_rel = relative_path(doc_dir, &to_clean);
-                let old_raw = match &link.fragment {
-                    Some(frag) => format!("]({}#{frag})", link.target),
-                    None => format!("]({})", link.target),
-                };
-                let new_raw = match &link.fragment {
-                    Some(frag) => format!("]({new_rel}#{frag})"),
-                    None => format!("]({new_rel})"),
-                };
-                if new_text.contains(&old_raw) {
-                    new_text = new_text.replace(&old_raw, &new_raw);
+                if rewrite_link_in_text(&mut new_text, &link, &new_rel) {
                     changed = true;
                 }
             }

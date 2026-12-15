@@ -8,5 +8,5 @@ pub mod validate;
 
 pub use index::plan_indexes;
 pub use moves::plan_move;
-pub use review::{ReviewLedger, UndoBackup, UndoEntry};
+pub use review::{ReviewItem, ReviewLedger, ReviewQueue, UndoBackup, UndoEntry};
 pub use validate::{plan_link_repairs, validate_links};

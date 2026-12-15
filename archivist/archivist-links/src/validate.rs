@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
-use archivist_core::markdown::parse_markdown;
+use archivist_core::markdown::{LinkKind, MarkdownLink, parse_markdown};
 use archivist_core::model::{DocsTree, FileUpdate, ReconcileResult};
 use archivist_core::pathutil::clean_path;
 
@@ -128,16 +128,7 @@ pub fn plan_link_repairs(tree: &DocsTree) -> Result<ReconcileResult, ArchivistEr
                 && candidates.len() == 1
             {
                 let rel = relative_path(parent_dir, &candidates[0]);
-                let old_raw = match &link.fragment {
-                    Some(frag) => format!("]({}#{frag})", link.target),
-                    None => format!("]({})", link.target),
-                };
-                let new_raw = match &link.fragment {
-                    Some(frag) => format!("]({rel}#{frag})"),
-                    None => format!("]({rel})"),
-                };
-                if new_text.contains(&old_raw) {
-                    new_text = new_text.replace(&old_raw, &new_raw);
+                if rewrite_link_in_text(&mut new_text, &link, &rel) {
                     changed = true;
                 }
             }
@@ -178,6 +169,52 @@ pub(crate) fn is_external_target(target: &str) -> bool {
         || target.starts_with("https://")
         || target.starts_with("mailto:")
         || target.starts_with("file://")
+}
+
+pub(crate) fn rewrite_link_in_text(
+    text: &mut String,
+    link: &MarkdownLink,
+    new_rel: &str,
+) -> bool {
+    let old_dest = match &link.fragment {
+        Some(frag) => format!("{}#{frag}", link.target),
+        None => link.target.clone(),
+    };
+    let new_dest = match &link.fragment {
+        Some(frag) => format!("{new_rel}#{frag}"),
+        None => new_rel.to_owned(),
+    };
+    match link.kind {
+        LinkKind::Inline => {
+            let old_raw = format!("]({old_dest})");
+            let new_raw = format!("]({new_dest})");
+            if text.contains(&old_raw) {
+                *text = text.replace(&old_raw, &new_raw);
+                return true;
+            }
+            false
+        }
+        LinkKind::Reference | LinkKind::ReferenceDef => {
+            let old_raw = format!("]: {old_dest}");
+            let new_raw = format!("]: {new_dest}");
+            if text.contains(&old_raw) {
+                *text = text.replace(&old_raw, &new_raw);
+                return true;
+            }
+            false
+        }
+        LinkKind::Html => {
+            for quote in ['"', '\''] {
+                let old_raw = format!("href={quote}{old_dest}{quote}");
+                let new_raw = format!("href={quote}{new_dest}{quote}");
+                if text.contains(&old_raw) {
+                    *text = text.replace(&old_raw, &new_raw);
+                    return true;
+                }
+            }
+            false
+        }
+    }
 }
 
 pub(crate) fn relative_path(from_dir: &Path, to_file: &Path) -> String {

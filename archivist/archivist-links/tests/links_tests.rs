@@ -84,3 +84,56 @@ fn indexes_links_repairs_moves_and_guarded_undo_work_end_to_end() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn preserves_index_prose_and_descriptions_rewrites_ref_html_links_and_queues_ambiguity() {
+    let root = temp_repo("parity");
+    fs::create_dir_all(root.join("docs/a")).unwrap();
+    fs::create_dir_all(root.join("docs/b")).unwrap();
+    fs::write(root.join("docs/a/dup.md"), "# Dup A\n").unwrap();
+    fs::write(root.join("docs/b/dup.md"), "# Dup B\n").unwrap();
+    fs::write(
+        root.join("docs/intro.md"),
+        "# Intro\n\nSee [Guide][g] and <a href=\"guides/setup.md\">HTML</a> and [Ambig](missing/dup.md).\n\n[g]: guides/setup.md\n",
+    )
+    .unwrap();
+    fs::write(root.join("docs/guides/setup.md"), "# Setup Guide\n").unwrap();
+    // Pre-existing INDEX.md with custom prose outside markers + custom description.
+    fs::write(
+        root.join("docs/INDEX.md"),
+        "# Custom Docs Header\n\nHand-written intro paragraph.\n\n## Files\n\n<!-- demon-docs:files:start -->\n- [Intro](intro.md) - Keeps this custom summary\n<!-- demon-docs:files:end -->\n\nHand-written footer.\n",
+    )
+    .unwrap();
+
+    let cfg = Config::default();
+    let ignore = IgnoreMatcher::load(&root, &[]).unwrap();
+    let tree = scan_docs_tree(&root, &cfg, &ignore).unwrap();
+
+    // Marker-preserving index update keeps prose and entry description.
+    let idx_plan = plan_indexes(&tree, &cfg).unwrap();
+    apply_updates(&root, &idx_plan.updates).unwrap();
+    let index_after = fs::read_to_string(root.join("docs/INDEX.md")).unwrap();
+    assert!(index_after.contains("Hand-written intro paragraph."));
+    assert!(index_after.contains("Hand-written footer."));
+    assert!(index_after.contains("- [Intro](intro.md) - Keeps this custom summary"));
+
+    // Link-aware move rewrites both reference-style `[g]:` and HTML `<a href>` links.
+    let move_plan = plan_move(
+        &tree,
+        &root.join("docs/guides/setup.md"),
+        &root.join("docs/moved-setup.md"),
+    )
+    .unwrap();
+    apply_updates(&root, &move_plan.updates).unwrap();
+    let intro_after = fs::read_to_string(root.join("docs/intro.md")).unwrap();
+    assert!(intro_after.contains("[g]: moved-setup.md"));
+    assert!(intro_after.contains("href=\"moved-setup.md\""));
+
+    // Ambiguous broken link (`missing/dup.md` matches 2 files) is queued for review.
+    let tree = scan_docs_tree(&root, &cfg, &ignore).unwrap();
+    let queue = archivist_links::ReviewQueue::collect_ambiguous_links(&tree).unwrap();
+    assert_eq!(queue.items.len(), 1);
+    assert_eq!(queue.items[0].candidates.len(), 2);
+
+    let _ = fs::remove_dir_all(&root);
+}

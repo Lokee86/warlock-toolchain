@@ -7,15 +7,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use archivist_codemap::{extract_codemap_entries, verify_against_arcana};
-use archivist_core::{
-    ArchivistError, Config, Diagnostic, IgnoreMatcher, Severity, apply_updates, scan_docs_tree,
-    state_root,
+use archivist_codemap::{
+    ReverseIndex, extract_codemap_entries, recommend_codemap_targets, verify_against_arcana,
 };
-use archivist_links::{ReviewLedger, plan_indexes, plan_link_repairs, plan_move, validate_links};
-use archivist_policy::{DocumentPolicy, ValidationCache, evaluate_document};
+use archivist_core::{
+    ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, apply_updates,
+    scan_docs_tree, state_root,
+};
+use archivist_links::{
+    ReviewLedger, ReviewQueue, plan_indexes, plan_link_repairs, plan_move, validate_links,
+};
+use archivist_policy::{
+    DocumentPolicy, ValidationCache, evaluate_document, normalize_frontmatter,
+};
 use archivist_search::{SearchIndex, read_lines};
-use archivist_watch::{WatchOptions, reconcile_once, watch_loop};
+use archivist_watch::{DaemonStatus, WatchOptions, reconcile_once, watch_loop};
 use serde_json::{Map, Value, json};
 
 pub const DIAGNOSTIC_SCHEMA: &str = "warlock.diagnostic.v1";
@@ -81,6 +87,9 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         "mv" => finish(cmd_mv(tail, stdout), command, stderr, json_diag),
         "search" => finish(cmd_search(tail, stdout), command, stderr, json_diag),
         "get" => finish(cmd_get(tail, stdout), command, stderr, json_diag),
+        "codemap" => finish(cmd_codemap(tail, stdout), command, stderr, json_diag),
+        "review" => finish(cmd_review(tail, stdout), command, stderr, json_diag),
+        "demon" => finish(cmd_demon(tail, stdout), command, stderr, json_diag),
         "undo" => finish(cmd_undo(tail, stdout), command, stderr, json_diag),
         "watch" => finish(cmd_watch(tail, stdout), command, stderr, json_diag),
         "status" => finish(cmd_status(tail, stdout), command, stderr, json_diag),
@@ -113,7 +122,7 @@ fn cmd_check(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass,
     let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
     let state = state_root(&repo);
 
-    let policy = DocumentPolicy::default();
+    let policy = DocumentPolicy::load_from_config(&repo, &config).map_err(map_err)?;
     let fp = policy.fingerprint(&config);
     let mut cache = ValidationCache::load(&state, &fp);
 
@@ -163,7 +172,20 @@ fn cmd_check(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass,
 }
 
 fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
-    let (repo, _, json_mode, dry_run) = parse_common_flags(args)?;
+    let mut fix_frontmatter = false;
+    let filtered: Vec<String> = args
+        .iter()
+        .filter(|a| {
+            if a.as_str() == "--fix-frontmatter" {
+                fix_frontmatter = true;
+                false
+            } else {
+                true
+            }
+        })
+        .cloned()
+        .collect();
+    let (repo, _, json_mode, dry_run) = parse_common_flags(&filtered)?;
     let (config, _) = Config::load(&repo).map_err(map_err)?;
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let state = state_root(&repo);
@@ -194,14 +216,61 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
         return Ok(0);
     }
 
+    let mut fm_fixed = 0usize;
+    if fix_frontmatter && config.frontmatter.enabled {
+        let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
+        let mut updates = Vec::new();
+        for folder in tree.folders.values() {
+            for path in &folder.direct_files {
+                let rel = path.strip_prefix(&repo).unwrap_or(path);
+                let old_text =
+                    fs::read_to_string(path).map_err(|e| (ExitClass::IoError, e.to_string()))?;
+                if let Some(new_text) =
+                    normalize_frontmatter(rel, &old_text, &config.frontmatter, "2026-12-15")
+                        .map_err(|e| (ExitClass::StateError, e))?
+                {
+                    updates.push(FileUpdate {
+                        path: path.clone(),
+                        old_text: Some(old_text),
+                        new_text,
+                    });
+                }
+            }
+        }
+        if !updates.is_empty() {
+            let receipts = apply_updates(&repo, &updates).map_err(map_err)?;
+            fm_fixed = receipts.len();
+            let mut ledger = ReviewLedger::load(&state);
+            ledger.record(
+                "sync: normalize frontmatter",
+                &updates,
+                &receipts,
+                config.review.undo_depth,
+            );
+            ledger.save(&state).map_err(map_err)?;
+        }
+    }
+
     let report = reconcile_once(&repo, &config, &ignore, &state).map_err(map_err)?;
     if json_mode {
-        let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&report).unwrap());
+        let _ = writeln!(
+            stdout,
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "indexes_updated": report.indexes_updated,
+                "links_repaired": report.links_repaired,
+                "search_reindexed": report.search_reindexed,
+                "review_queued": report.review_queued,
+                "frontmatter_fixed": fm_fixed,
+                "diagnostics": report.diagnostics,
+            }))
+            .unwrap()
+        );
     } else {
         let _ = writeln!(
             stdout,
-            "synced: {} index(es) updated, {} link(s) repaired, {} doc(s) reindexed",
-            report.indexes_updated, report.links_repaired, report.search_reindexed
+            "synced: {} index(es) updated, {} link(s) repaired, {} frontmatter fixed, {} doc(s) reindexed",
+            report.indexes_updated, report.links_repaired, fm_fixed, report.search_reindexed
         );
     }
     Ok(0)
@@ -367,6 +436,211 @@ fn cmd_get(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, S
         }
     }
     Ok(0)
+}
+
+fn cmd_codemap(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err((
+            ExitClass::UsageError,
+            "codemap requires a subcommand: verify | recommend | reverse-index".into(),
+        ));
+    };
+    let tail = &args[1..];
+    match sub {
+        "verify" => {
+            let (repo, arcana_snap, json_mode, _) = parse_common_flags(tail)?;
+            let Some(snap) = arcana_snap else {
+                return Err((ExitClass::UsageError, "codemap verify requires --arcana <dir>".into()));
+            };
+            let (config, _) = Config::load(&repo).map_err(map_err)?;
+            let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
+            let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
+            let mut entries = Vec::new();
+            for folder in tree.folders.values() {
+                for path in &folder.direct_files {
+                    let rel = path.strip_prefix(&repo).unwrap_or(path);
+                    if let Ok(text) = fs::read_to_string(path) {
+                        entries.extend(extract_codemap_entries(rel, &text, &config.codemap));
+                    }
+                }
+            }
+            let diags = verify_against_arcana(&snap, &entries).map_err(map_err)?;
+            let has_errors = diags.iter().any(|d| d.severity == Severity::Error);
+            if json_mode {
+                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&diags).unwrap());
+            } else if diags.is_empty() {
+                let _ = writeln!(stdout, "codemap verify: ok ({} target(s))", entries.len());
+            } else {
+                for d in &diags {
+                    let _ = writeln!(stdout, "{d}");
+                }
+            }
+            Ok(if has_errors { 1 } else { 0 })
+        }
+        "recommend" => {
+            let mut repo = std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
+            let mut arcana_snap = None;
+            let mut json_mode = false;
+            let mut doc_rel = None;
+            let mut i = 0;
+            while i < tail.len() {
+                match tail[i].as_str() {
+                    "--repo" => {
+                        i += 1;
+                        repo = PathBuf::from(
+                            tail.get(i).ok_or((ExitClass::UsageError, "--repo requires a value".into()))?,
+                        );
+                    }
+                    "--arcana" => {
+                        i += 1;
+                        arcana_snap = Some(PathBuf::from(
+                            tail.get(i).ok_or((ExitClass::UsageError, "--arcana requires a value".into()))?,
+                        ));
+                    }
+                    "--json" => json_mode = true,
+                    other if other.starts_with('-') => {
+                        return Err((ExitClass::UsageError, format!("unknown flag {other}")));
+                    }
+                    other => doc_rel = Some(other.to_owned()),
+                }
+                i += 1;
+            }
+            let Some(snap) = arcana_snap else {
+                return Err((ExitClass::UsageError, "codemap recommend requires --arcana <dir>".into()));
+            };
+            let Some(doc_rel) = doc_rel else {
+                return Err((ExitClass::UsageError, "codemap recommend requires <doc-path>".into()));
+            };
+            let text = fs::read_to_string(repo.join(&doc_rel))
+                .map_err(|e| (ExitClass::IoError, e.to_string()))?;
+            let recs = recommend_codemap_targets(&snap, &text, 10).map_err(map_err)?;
+            if json_mode {
+                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&recs).unwrap());
+            } else {
+                for rec in &recs {
+                    let _ = writeln!(stdout, "- `{}` (score {:.1})", rec.target.display_token(), rec.score);
+                }
+            }
+            Ok(0)
+        }
+        "reverse-index" => {
+            let (repo, _, json_mode, _) = parse_common_flags(tail)?;
+            let (config, _) = Config::load(&repo).map_err(map_err)?;
+            let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
+            let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
+            let mut entries = Vec::new();
+            for folder in tree.folders.values() {
+                for path in &folder.direct_files {
+                    let rel = path.strip_prefix(&repo).unwrap_or(path);
+                    if let Ok(text) = fs::read_to_string(path) {
+                        entries.extend(extract_codemap_entries(rel, &text, &config.codemap));
+                    }
+                }
+            }
+            let rev = ReverseIndex::build(&entries);
+            if json_mode {
+                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&rev).unwrap());
+            } else {
+                let _ = writeln!(stdout, "{}", rev.render_markdown("Reverse Code Index"));
+            }
+            Ok(0)
+        }
+        other => Err((
+            ExitClass::UsageError,
+            format!("unknown codemap subcommand {other:?}"),
+        )),
+    }
+}
+
+fn cmd_review(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err((
+            ExitClass::UsageError,
+            "review requires a subcommand: list | clear".into(),
+        ));
+    };
+    let (repo, _, json_mode, _) = parse_common_flags(&args[1..])?;
+    let state = state_root(&repo);
+    match sub {
+        "list" => {
+            let queue = ReviewQueue::load(&state);
+            if json_mode {
+                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&queue).unwrap());
+            } else if queue.items.is_empty() {
+                let _ = writeln!(stdout, "review queue: empty");
+            } else {
+                for item in &queue.items {
+                    let _ = writeln!(
+                        stdout,
+                        "{}: {}:{} broken '{}' ({} candidate(s))",
+                        item.id,
+                        item.source_file.display(),
+                        item.line,
+                        item.broken_target,
+                        item.candidates.len()
+                    );
+                }
+            }
+            Ok(0)
+        }
+        "clear" => {
+            ReviewQueue::default().save(&state).map_err(map_err)?;
+            if json_mode {
+                let _ = writeln!(stdout, "{{\"cleared\":true}}");
+            } else {
+                let _ = writeln!(stdout, "review queue cleared");
+            }
+            Ok(0)
+        }
+        other => Err((
+            ExitClass::UsageError,
+            format!("unknown review subcommand {other:?}"),
+        )),
+    }
+}
+
+fn cmd_demon(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err((
+            ExitClass::UsageError,
+            "demon requires a subcommand: status | stop".into(),
+        ));
+    };
+    let (repo, _, json_mode, _) = parse_common_flags(&args[1..])?;
+    let state = state_root(&repo);
+    match sub {
+        "status" => {
+            let status = DaemonStatus::load(&state);
+            if json_mode {
+                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&status).unwrap());
+            } else if let Some(s) = status {
+                let _ = writeln!(
+                    stdout,
+                    "demon: pid={} running={} cycles={}",
+                    s.pid, s.running, s.cycles
+                );
+            } else {
+                let _ = writeln!(stdout, "demon: not running");
+            }
+            Ok(0)
+        }
+        "stop" => {
+            if let Some(mut s) = DaemonStatus::load(&state) {
+                s.running = false;
+                s.save(&state).map_err(map_err)?;
+            }
+            if json_mode {
+                let _ = writeln!(stdout, "{{\"stopped\":true}}");
+            } else {
+                let _ = writeln!(stdout, "demon: marked stopped");
+            }
+            Ok(0)
+        }
+        other => Err((
+            ExitClass::UsageError,
+            format!("unknown demon subcommand {other:?}"),
+        )),
+    }
 }
 
 fn cmd_undo(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
@@ -551,6 +825,6 @@ fn emit_error(
 fn write_usage(out: &mut dyn Write) {
     let _ = writeln!(
         out,
-        "Usage: scribe <check|sync|mv|search|get|undo|watch|status|version|help> [options]"
+        "Usage: scribe <check|sync|mv|search|get|codemap|review|demon|undo|watch|status|version|help> [options]"
     );
 }

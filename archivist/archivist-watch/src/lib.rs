@@ -12,8 +12,11 @@ use archivist_core::config::Config;
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
 use archivist_core::filetxn::apply_updates;
 use archivist_core::ignore::IgnoreMatcher;
+use archivist_core::pathutil::{StateLock, create_state_dir_all, reject_symlink_path};
 use archivist_core::scan::scan_docs_tree;
-use archivist_links::{ReviewLedger, plan_indexes, plan_link_repairs, validate_links};
+use archivist_links::{
+    ReviewLedger, ReviewQueue, plan_indexes, plan_link_repairs, validate_links,
+};
 use archivist_search::SearchIndex;
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +40,44 @@ pub struct WatchCycleReport {
     pub indexes_updated: usize,
     pub links_repaired: usize,
     pub search_reindexed: usize,
+    pub review_queued: usize,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DaemonStatus {
+    pub pid: u32,
+    pub running: bool,
+    pub started_at: u64,
+    pub last_cycle_at: u64,
+    pub cycles: usize,
+    pub repo_root: String,
+}
+
+impl DaemonStatus {
+    pub fn load(state_root: &Path) -> Option<Self> {
+        let path = state_root.join("demon").join("status.json");
+        let bytes = fs::read(path).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
+        let dir = state_root.join("demon");
+        create_state_dir_all(&dir)?;
+        let path = dir.join("status.json");
+        reject_symlink_path(&path)?;
+        let encoded = serde_json::to_vec_pretty(self)
+            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
+        fs::write(&path, encoded)?;
+        Ok(())
+    }
+}
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Runs one fail-closed reconciliation cycle: updates recursive `INDEX.md` files,
@@ -49,6 +89,7 @@ pub fn reconcile_once(
     ignore: &IgnoreMatcher,
     state_root: &Path,
 ) -> Result<WatchCycleReport, ArchivistError> {
+    let _lock = StateLock::acquire(state_root)?;
     let mut report = WatchCycleReport::default();
 
     let tree = scan_docs_tree(repo_root, config, ignore)?;
@@ -89,6 +130,9 @@ pub fn reconcile_once(
     }
 
     let tree = scan_docs_tree(repo_root, config, ignore)?;
+    let queue = ReviewQueue::collect_ambiguous_links(&tree)?;
+    report.review_queued = queue.items.len();
+    queue.save(state_root)?;
     report.diagnostics = validate_links(&tree)?;
     Ok(report)
 }
@@ -105,10 +149,22 @@ pub fn watch_loop(
 ) -> Result<usize, ArchivistError> {
     let mut prev_state = snapshot_mtimes(repo_root, config, ignore)?;
     let mut cycles = 0usize;
+    let mut status = DaemonStatus {
+        pid: std::process::id(),
+        running: true,
+        started_at: unix_now_secs(),
+        last_cycle_at: 0,
+        cycles: 0,
+        repo_root: repo_root.to_string_lossy().into_owned(),
+    };
+    let _ = status.save(state_root);
 
     let initial = reconcile_once(repo_root, config, ignore, state_root)?;
     on_cycle(&initial);
     cycles += 1;
+    status.cycles = cycles;
+    status.last_cycle_at = unix_now_secs();
+    let _ = status.save(state_root);
 
     while !stop.load(Ordering::Relaxed) {
         if options.max_cycles.is_some_and(|max| cycles >= max) {
@@ -124,8 +180,13 @@ pub fn watch_loop(
             on_cycle(&report);
             prev_state = snapshot_mtimes(repo_root, config, ignore)?;
             cycles += 1;
+            status.cycles = cycles;
+            status.last_cycle_at = unix_now_secs();
+            let _ = status.save(state_root);
         }
     }
+    status.running = false;
+    let _ = status.save(state_root);
     Ok(cycles)
 }
 

@@ -1,0 +1,40 @@
+# Archivist Documentation
+
+Parent index: [Component Architecture](../../docs/architecture/components.md)
+
+## Purpose
+
+Archivist is the Rust documentation governance, link reconciliation, codemap verification, and BM25 search engine shipped via the `scribe` CLI.
+
+## Architecture
+
+Archivist is structured as seven workspace crates with strict acyclic dependency boundaries enforced by `tools/pitlord/imports.json`:
+
+- `archivist-core`: config (`archivist.toml` / `demon-docs.toml`), `.docignore`, Markdown AST/slugs/link extraction, section chunking, `.warlock/archivist/` state-root safety, `StateLock`, and hash-guarded atomic file transactions.
+- `archivist-policy`: frontmatter validation & normalization, declarative section/size rules, `schema_dir` loading, and content-hash validation cache.
+- `archivist-links`: marker-preserving recursive `INDEX.md` reconciliation, link/fragment validation, deterministic repair, link-aware moves, `ReviewLedger` hash-guarded undo, and `ReviewQueue` for ambiguous targets.
+- `archivist-codemap`: authored codemap extraction, in-process Arcana snapshot verification & candidate recommendation, managed codemap block rewriting, and deterministic Markdown reverse-index rendering.
+- `archivist-search`: pure-Rust Okapi BM25 section-level documentation search and bounded line retrieval (`get`).
+- `archivist-watch`: debounced reconciliation loop, `StateLock` serialization, and `DaemonStatus` tracking.
+- `archivist-cli`: thin `scribe` binary (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `review`, `demon`, `undo`, `watch`, `status`, `version`) with `warlock.diagnostic.v1` JSON errors.
+
+## State ownership
+
+Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `ARCHIVIST_STATE_DIR`, with read fallback to legacy `.demon-docs/`).
+
+## Code map
+
+| Boundary | Primary implementation | Related tests |
+| --- | --- | --- |
+| Core config, parser, scanner, and file transactions | `archivist/archivist-core/src/` | `archivist/archivist-core/tests/core_parity.rs` |
+| Frontmatter and document policy | `archivist/archivist-policy/src/` | `archivist/archivist-policy/tests/policy_tests.rs` |
+| Indexes, links, moves, and review ledger/queue | `archivist/archivist-links/src/` | `archivist/archivist-links/tests/links_tests.rs` |
+| Codemap verification and reverse index | `archivist/archivist-codemap/src/` | `archivist/archivist-codemap/tests/codemap_tests.rs` |
+| BM25 documentation search | `archivist/archivist-search/src/` | `archivist/archivist-search/tests/search_tests.rs` |
+| Watch daemon and CLI host (`scribe`) | `archivist/archivist-watch/src/`, `archivist/archivist-cli/src/` | `archivist/archivist-cli/tests/cli_tests.rs`, `archivist/archivist-cli/tests/scribe_cli.rs` |
+
+## Tests
+
+```bash
+cargo test -p archivist-core -p archivist-policy -p archivist-links -p archivist-codemap -p archivist-search -p archivist-watch -p archivist-cli --locked
+```

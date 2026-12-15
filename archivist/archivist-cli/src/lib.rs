@@ -749,9 +749,9 @@ fn cmd_status(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass
     Ok(0)
 }
 
-fn parse_common_flags(
-    args: &[String],
-) -> Result<(PathBuf, Option<PathBuf>, bool, bool), (ExitClass, String)> {
+type CommonFlags = (PathBuf, Option<PathBuf>, bool, bool);
+
+fn parse_common_flags(args: &[String]) -> Result<CommonFlags, (ExitClass, String)> {
     let mut repo = std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
     let mut arcana = None;
     let mut json_mode = false;

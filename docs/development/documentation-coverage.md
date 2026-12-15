@@ -34,6 +34,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Direct Lexicon lookup (`find`/`show`/`refs`/`calls`), snapshot-bound lookup index, pre-query auto-refresh, `source-state-v1` scanning and recovery, batched watch events, and Interstack contribution proofs, scoped refresh and garbage collection | `lexicon-cli/src/commands_lookup.rs`, `lexicon/src/lookup/`, `lexicon/src/api/scan.rs`, `lexicon/src/repository/source_state.rs`, `lexicon/src/scan/direct.rs`, `lexicon/src/watch/`, `lexicon/src/interstack/proof.rs` | [Lexicon application](../../lexicon/docs/APPLICATION.md), [Lexicon architecture](../../lexicon/docs/ARCHITECTURE.md), [Lexicon reference](../reference/lexicon.md), [Lexicon operator how-to](../../lexicon/docs/HOWTO.md) |
 | Lexicon source search, snapshot verification and ranked hit limits | `lexicon/src/lookup/grep.rs`, `lexicon-cli/src/commands_lookup.rs` | [Lexicon application](../../lexicon/docs/APPLICATION.md), [Lexicon reference](../reference/lexicon.md) |
 | Documentation governance | `.standards/`, `docs-standard*.json`, `scripts/check_docs.py` | [Documentation policy](../documentation-policy.md), [Documentation procedure](../documentation-procedure.md) |
+| Archivist documentation engine and `scribe` CLI | `archivist/` (`archivist-core`, `archivist-policy`, `archivist-links`, `archivist-codemap`, `archivist-search`, `archivist-watch`, `archivist-cli`) | [Archivist documentation](../../archivist/docs/README.md) |
 
 ## Machine-readable contracts
 
@@ -74,7 +75,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json`, `tools/pitlord/imports.json`, `scripts/check_architecture.py` | [Pinned CI and local verification](architecture-verification.md#workflow-integration) and `scripts/test_architecture.py` |
 | Pull request tests | `.github/workflows/ci.yml`, `scripts/workflow.py` | [Linux, Windows, and macOS checks](release-workflow.md#pull-request-checks) |
 | Pitlord Rust workspace crates | `pitlord/` (`pitlord-core`, `pitlord-arcana`, `pitlord-policy`, `pitlord-scan`, `pitlord-docguard`, `pitlord-calibrate`, `pitlord-report`, `pitlord-cli`) | `cargo test -p pitlord-* --all-targets --locked` |
-| Archivist Rust workspace crates | `archivist/` (`archivist-core`, `archivist-policy`, `archivist-links`, `archivist-codemap`, `archivist-search`) | `cargo test -p archivist-core -p archivist-policy -p archivist-links -p archivist-codemap -p archivist-search --all-targets --locked` |
+| Archivist Rust workspace crates (`scribe`) | `archivist/` (`archivist-core`, `archivist-policy`, `archivist-links`, `archivist-codemap`, `archivist-search`, `archivist-watch`, `archivist-cli`) | `cargo test -p archivist-* --all-targets --locked` |
 | Checkout and release installation, runtime adapter destinations and the installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, `skills/lexicon-arcana/SKILL.md` | `scripts/test_workflow.py` and Pitlord policy |
 | Lexicon | `lexicon/` | Lexicon package and adapter tests, including [parallel Ruby fixture checks](../../lexicon/docs/DEVELOPMENT.md#focused-rust-verification) |
 | Arcana | `arcana/` | Arcana Cargo tests and protocol capability check |

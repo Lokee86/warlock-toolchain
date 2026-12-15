@@ -68,6 +68,7 @@ Existing `.grimoire/` state and historical benchmark artifacts may remain during
 | --- | --- |
 | `.lexicon/` immutable semantic-analysis snapshots | Lexicon |
 | `.arcana/` graph snapshots and optional graph-vector state | Arcana |
+| `.warlock/archivist/` validation cache, search index, review ledger/queue, and daemon status | Archivist (`scribe`) |
 | `.grimoire/` legacy discovery/index/session state | Retired; migration/history only |
 
 No component mutates another component's private state directly. Integration uses immutable snapshots, manifests, exports, and explicit protocols.
@@ -115,6 +116,7 @@ Warlock's linked operations bind a checkout grant and delegate analysis, graph p
 | Arcana executable | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_*.rs` | `arcana/src/cli*_tests.rs` |
 | Arcana graph and snapshots | `arcana/src/repository/`, `arcana/src/storage/`, `arcana/src/snapshot/` | module-local Rust tests |
 | Arcana query protocol | `arcana/src/protocol/` | protocol module tests |
+| Archivist documentation engine (`scribe`) | `archivist/archivist-*/src/` | `archivist/archivist-*/tests/` |
 | Root L+A release composition | `scripts/workflow.py`, `.github/workflows/release.yml` | `scripts/test_workflow.py` |
 
 ## Tests

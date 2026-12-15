@@ -1,7 +1,9 @@
+#[allow(clippy::too_many_arguments)]
 fn discover_semantics(
     root: &Path,
     path: &Path,
     source: &str,
+    lines: &SemanticLines,
     records: &mut Vec<FactRecord>,
     mixins: &mut BTreeMap<String, Vec<String>>,
     return_types: &mut BTreeMap<String, String>,
@@ -10,10 +12,10 @@ fn discover_semantics(
     let rel = relative(root, path);
     let mut frames = Vec::<Frame>::new();
     let mut module_functions = BTreeSet::<String>::new();
-    let mut current_method: Option<(String, String)> = None;
 
     for (line_index, raw) in source.lines().enumerate() {
-        let line = raw.trim();
+        expire_blocks(&mut frames, line_index);
+        let line = SemanticLines::code(raw);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -30,13 +32,17 @@ fn discover_semantics(
                     Some(json!({"generated":"Struct"})),
                 );
             }
-            frames.push(Frame::Namespace(name));
+            if lines.block_ends(line_index).next().is_some() {
+                frames.push(Frame::Namespace(name));
+                push_blocks(lines, line_index, &mut frames, true, None);
+            }
             continue;
         }
 
         if let Some(name) = namespace_open(line, &frames) {
             if !line.contains("; end") {
                 frames.push(Frame::Namespace(name));
+                push_blocks(lines, line_index, &mut frames, false, None);
             }
             continue;
         }
@@ -45,15 +51,15 @@ fn discover_semantics(
             continue;
         }
 
-        let namespace = namespace(&frames);
-        if line == "module_function" && !namespace.is_empty() {
-            module_functions.insert(namespace.clone());
+        let current_namespace = namespace(&frames);
+        if line == "module_function" && !current_namespace.is_empty() {
+            module_functions.insert(current_namespace.clone());
             continue;
         }
         if let Some(module_name) = include_target(line) {
-            if !namespace.is_empty() {
+            if !current_namespace.is_empty() {
                 mixins
-                    .entry(namespace.clone())
+                    .entry(current_namespace.clone())
                     .or_default()
                     .push(module_name);
             }
@@ -63,7 +69,7 @@ fn discover_semantics(
         }
 
         if let Some((name, params, singleton)) = method_open(line) {
-            let owner = namespace.clone();
+            let owner = current_namespace.clone();
             let qualified = if singleton || inside_singleton_class(&frames) {
                 format!("{owner}.{name}")
             } else if owner.is_empty() {
@@ -85,7 +91,6 @@ fn discover_semantics(
                     None,
                 );
             }
-            current_method = Some((qualified.clone(), id.clone()));
             frames.push(Frame::Method {
                 id,
                 qualified,
@@ -93,18 +98,28 @@ fn discover_semantics(
             });
             if line.contains("; end") {
                 frames.pop();
-                current_method = None;
+            } else {
+                push_blocks(lines, line_index, &mut frames, false, None);
             }
             continue;
         }
 
+        let active_line = pop_leading_ends(line, &mut frames);
+        if active_line.is_empty() {
+            continue;
+        }
+        let current_method = frames.iter().rev().find_map(|f| match f {
+            Frame::Method { qualified, id, .. } => Some((qualified.clone(), id.clone())),
+            _ => None,
+        });
+
         if let Some((method_q, _)) = &current_method {
-            if let Some(ty) = constructor_type(line) {
+            if let Some(ty) = constructor_type(active_line) {
                 return_types.entry(method_q.clone()).or_insert(ty);
             }
-        } else if let Some((lhs, _, _)) = assignment(line) {
+        } else if let Some((lhs, _, _)) = assignment(active_line) {
             if lhs.chars().next().is_some_and(|c| c.is_uppercase()) {
-                let owner = namespace.clone();
+                let owner = namespace(&frames);
                 let qualified = if owner.is_empty() {
                     lhs.clone()
                 } else {
@@ -114,8 +129,9 @@ fn discover_semantics(
             }
         }
 
+        push_blocks(lines, line_index, &mut frames, false, None);
         if current_method.is_none() {
-            if let Some((callee, args)) = simple_call(line) {
+            if let Some((callee, args)) = simple_call(active_line) {
                 if let Some(method_q) = find_top_level_method(records, &callee) {
                     let params = method_params(source, &method_q);
                     for (idx, arg) in args.iter().enumerate() {
@@ -133,20 +149,5 @@ fn discover_semantics(
                 }
             }
         }
-
-        if line == "end" {
-            if let Some(frame) = frames.pop() {
-                if matches!(frame, Frame::Method { .. }) {
-                    current_method = frames.iter().rev().find_map(|f| match f {
-                        Frame::Method { qualified, id, .. } => {
-                            Some((qualified.clone(), id.clone()))
-                        }
-                        _ => None,
-                    });
-                }
-            }
-        }
-        let _ = line_index;
     }
 }
-

@@ -56,6 +56,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "archivist-links"
+version = "0.4.0"
+dependencies = [
+ "archivist-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "archivist-policy"
 version = "0.4.0"
 dependencies = [

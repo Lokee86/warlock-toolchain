@@ -16,6 +16,7 @@ members = [
     "pitlord/pitlord-cli",
     "archivist/archivist-core",
     "archivist/archivist-policy",
+    "archivist/archivist-links",
 ]
 # Standalone rust adapter has its own edition-2021 manifest and lockfile for adapter packaging.
 exclude = [

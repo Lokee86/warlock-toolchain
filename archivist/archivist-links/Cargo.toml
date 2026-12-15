@@ -1,0 +1,16 @@
+[package]
+name = "archivist-links"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Recursive INDEX.md reconciliation, local link and fragment validation/repair, link-aware moves, and hash-guarded undo for Archivist"
+publish = false
+
+[dependencies]
+archivist-core = { path = "../archivist-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

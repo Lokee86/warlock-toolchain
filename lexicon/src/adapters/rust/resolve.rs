@@ -127,7 +127,7 @@ fn resolve_in_scope(
                     .map(|module| format!("{module}::{path}")),
             )
             .into_iter()
-            .filter(|qn| has_value(context, qn))
+            .filter(|qn| has_value(context, qn) && glob_function_visible(context, qn, module_qn))
             .collect();
         }
         return BTreeSet::new();
@@ -159,7 +159,10 @@ fn resolve_in_scope(
                 .map(|module| format!("{module}::{path}")),
         );
         if !globbed.is_empty() {
-            return globbed;
+            return globbed
+                .into_iter()
+                .filter(|qn| glob_function_visible(context, qn, module_qn))
+                .collect();
         }
     }
     if let Some(libraries) = context
@@ -336,6 +339,59 @@ fn existing(context: &Context, candidates: impl IntoIterator<Item = String>) -> 
     result
 }
 
+// Check the declaration at each glob hop. A private function in another
+// module is indexed for its own callers but cannot enter a sibling's scope.
+fn glob_function_visible(context: &Context, qn: &str, importing: &str) -> bool {
+    let Some(function) = context
+        .symbols
+        .get(qn)
+        .and_then(|id| context.functions.get(id))
+    else {
+        return true;
+    };
+    let Some(item) = function.body.node().parent() else {
+        return false;
+    };
+    let visibility = item
+        .children()
+        .find(|node| node.kind() == "visibility_modifier")
+        .map(|node| node.normalized())
+        .unwrap_or_default();
+    if visibility == "pub" {
+        return true;
+    }
+    let within = |prefix: &str| {
+        importing == prefix
+            || importing
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.starts_with("::"))
+    };
+    let scope = visibility
+        .strip_prefix("pub(")
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or("self");
+    let scope = scope.strip_prefix("in").unwrap_or(scope);
+    let mut base = function.module_qn.as_str();
+    let mut parts = scope.split("::").peekable();
+    if parts.peek() == Some(&"crate") {
+        base = &function.crate_qn;
+        parts.next();
+    } else if parts.peek() == Some(&"self") {
+        parts.next();
+    } else {
+        while parts.peek() == Some(&"super") {
+            base = base
+                .rsplit_once("::")
+                .map_or(&function.crate_qn, |(parent, _)| parent);
+            parts.next();
+        }
+    }
+    if parts.peek().is_none() {
+        return within(base);
+    }
+    within(&format!("{base}::{}", parts.collect::<Vec<_>>().join("::")))
+}
+
 fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String> {
     let mut result = BTreeSet::new();
     let mut pending = vec![candidate.to_owned()];
@@ -385,6 +441,9 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
         }
         for target in &scope.glob_modules {
             let qn = format!("{target}::{rest}");
+            if !glob_function_visible(context, &qn, current) {
+                continue;
+            }
             // Type and value bindings may coexist under the same name.
             let visible = (has_value(context, &qn) && !has_value(context, candidate))
                 || (has_type(context, &qn) && !has_type(context, candidate))

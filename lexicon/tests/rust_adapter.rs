@@ -1060,6 +1060,10 @@ pub mod boundary {
     pub mod m { pub use crate::indirect::*; }
 }
 pub fn nested() { crate::boundary::m::f(); }
+pub mod hidden { fn select() {} }
+pub mod exposed { pub fn select() {} pub(crate) fn shared() {} }
+pub mod exports { pub use crate::hidden::*; pub use crate::exposed::*; }
+pub fn choose() { crate::exports::select(); crate::exports::shared(); }
 pub mod runner {
     use std::process::Command;
     use crate::values::*;
@@ -1110,6 +1114,19 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     assert_no_call_edge(records, "ns::ns::forwarded::run", "ns::ns::values::Renamed");
     assert_edge(records, "ns::ns::nested", "ns::ns::origin::f", "calls");
     assert_no_call_edge(records, "ns::ns::nested", "ns::ns::other::m::f");
+    assert_edge(
+        records,
+        "ns::ns::choose",
+        "ns::ns::exposed::select",
+        "calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::choose",
+        "ns::ns::exposed::shared",
+        "calls",
+    );
+    assert_no_call_edge(records, "ns::ns::choose", "ns::ns::hidden::select");
     assert_no_call_edge(records, "ns::ns::glob_user::run", "ns::ns::sibling::swap");
     assert_edge(
         records,

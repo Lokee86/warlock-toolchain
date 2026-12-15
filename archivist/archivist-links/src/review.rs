@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,7 +6,7 @@ use archivist_core::diagnostics::ArchivistError;
 use archivist_core::filetxn::{AppliedReceipt, apply_updates, sha256_hex};
 use archivist_core::markdown::parse_markdown;
 use archivist_core::model::{DocsTree, FileUpdate};
-use archivist_core::pathutil::{clean_path, create_state_dir_all, reject_symlink_path};
+use archivist_core::pathutil::{clean_path, verify_no_symlink_components};
 use serde::{Deserialize, Serialize};
 
 use crate::validate::{collect_all_markdown_files, is_external_target};
@@ -25,6 +24,8 @@ pub struct UndoEntry {
     pub timestamp_secs: u64,
     pub description: String,
     pub backups: Vec<UndoBackup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_source: Option<(PathBuf, String)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -33,12 +34,8 @@ pub struct ReviewLedger {
 }
 
 impl ReviewLedger {
-    pub fn load(state_root: &Path) -> Self {
-        let path = state_root.join("review").join("ledger.json");
-        let Ok(bytes) = fs::read(&path) else {
-            return Self::default();
-        };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+    pub fn load(state_root: &Path) -> Result<Self, ArchivistError> {
+        Ok(archivist_core::state::load_json(state_root, "review/ledger.json")?.unwrap_or_default())
     }
 
     pub fn record(
@@ -66,6 +63,7 @@ impl ReviewLedger {
             timestamp_secs: now,
             description: description.into(),
             backups,
+            moved_source: None,
         });
         if max_depth > 0 && self.entries.len() > max_depth {
             let excess = self.entries.len() - max_depth;
@@ -82,8 +80,27 @@ impl ReviewLedger {
         let mut restore_updates = Vec::new();
         let mut remove_paths = Vec::new();
 
+        if let Some((source, original)) = &entry.moved_source {
+            let path = verify_no_symlink_components(trusted_root, source)?;
+            if path.try_exists()? {
+                // An interrupted move may already have left the source in place.
+                if fs::read_to_string(&path)? != *original {
+                    return Err(ArchivistError::Conflict(format!(
+                        "refusing undo: {} was recreated",
+                        path.display()
+                    )));
+                }
+            } else {
+                restore_updates.push(FileUpdate {
+                    path,
+                    old_text: None,
+                    new_text: original.clone(),
+                });
+            }
+        }
         for backup in &entry.backups {
-            let current = fs::read_to_string(&backup.path)?;
+            let path = verify_no_symlink_components(trusted_root, &backup.path)?;
+            let current = fs::read_to_string(&path)?;
             if sha256_hex(&current) != backup.after_sha256 {
                 return Err(ArchivistError::Conflict(format!(
                     "refusing undo: {} was modified after recorded transaction",
@@ -92,11 +109,11 @@ impl ReviewLedger {
             }
             match &backup.before_text {
                 Some(prev) => restore_updates.push(FileUpdate {
-                    path: backup.path.clone(),
+                    path,
                     old_text: Some(current),
                     new_text: prev.clone(),
                 }),
-                None => remove_paths.push(backup.path.clone()),
+                None => remove_paths.push(path),
             }
         }
 
@@ -104,22 +121,14 @@ impl ReviewLedger {
             apply_updates(trusted_root, &restore_updates)?;
         }
         for path in remove_paths {
-            let _ = fs::remove_file(path);
+            fs::remove_file(path)?;
         }
         self.entries.pop();
         Ok(Some(entry))
     }
 
     pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
-        let dir = state_root.join("review");
-        create_state_dir_all(&dir)?;
-        let path = dir.join("ledger.json");
-        reject_symlink_path(&path)?;
-        let encoded = serde_json::to_vec_pretty(self)
-            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
-        let mut file = fs::File::create(&path)?;
-        file.write_all(&encoded)?;
-        Ok(())
+        archivist_core::state::save_json(state_root, "review/ledger.json", self)
     }
 }
 
@@ -139,24 +148,12 @@ pub struct ReviewQueue {
 }
 
 impl ReviewQueue {
-    pub fn load(state_root: &Path) -> Self {
-        let path = state_root.join("review").join("queue.json");
-        let Ok(bytes) = fs::read(&path) else {
-            return Self::default();
-        };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+    pub fn load(state_root: &Path) -> Result<Self, ArchivistError> {
+        Ok(archivist_core::state::load_json(state_root, "review/queue.json")?.unwrap_or_default())
     }
 
     pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
-        let dir = state_root.join("review");
-        create_state_dir_all(&dir)?;
-        let path = dir.join("queue.json");
-        reject_symlink_path(&path)?;
-        let encoded = serde_json::to_vec_pretty(self)
-            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
-        let mut file = fs::File::create(&path)?;
-        file.write_all(&encoded)?;
-        Ok(())
+        archivist_core::state::save_json(state_root, "review/queue.json", self)
     }
 
     /// Scans `tree` for broken local links with zero or multiple filename matches

@@ -21,7 +21,10 @@ impl StateLock {
             .truncate(false)
             .open(lock_path)?;
         file.try_lock_exclusive().map_err(|err| {
-            io::Error::new(io::ErrorKind::WouldBlock, format!("Archivist state lock busy: {err}"))
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                format!("Archivist state lock busy: {err}"),
+            )
         })?;
         Ok(Self { file })
     }
@@ -39,7 +42,10 @@ impl Drop for StateLock {
 /// 3. Legacy `<repo>/.demon-docs` if it already exists
 /// 4. Default `<repo>/.warlock/archivist`
 pub fn state_root(repository: &Path) -> PathBuf {
-    state_root_from(repository, std::env::var_os("ARCHIVIST_STATE_DIR").as_deref())
+    state_root_from(
+        repository,
+        std::env::var_os("ARCHIVIST_STATE_DIR").as_deref(),
+    )
 }
 
 pub(crate) fn state_root_from(repository: &Path, configured: Option<&OsStr>) -> PathBuf {
@@ -103,7 +109,7 @@ fn hide_directory_on_windows(_dir: &Path) {}
 /// `trusted_base` (leaf included). Rejects `..` escapes outside `trusted_base`,
 /// symlink components, and non-directory intermediate components.
 pub fn verify_no_symlink_components(trusted_base: &Path, target: &Path) -> io::Result<PathBuf> {
-    let base = clean_path(trusted_base);
+    let base = clean_path(&std::path::absolute(trusted_base)?);
     let candidate = if target.is_absolute() {
         clean_path(target)
     } else {
@@ -133,61 +139,100 @@ pub fn verify_no_symlink_components(trusted_base: &Path, target: &Path) -> io::R
         ));
     }
 
-    let parts: Vec<&OsStr> = rel
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part),
-            _ => None,
-        })
-        .collect();
-
-    let mut cur = base;
-    for (index, part) in parts.iter().enumerate() {
-        cur.push(part);
-        match fs::symlink_metadata(&cur) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("refusing to write through symlink: {}", cur.display()),
-                    ));
-                }
-                if index + 1 < parts.len() && !meta.is_dir() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!(
-                            "refusing non-directory intermediate path: {}",
-                            cur.display()
-                        ),
-                    ));
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-            Err(error) => return Err(error),
-        }
-    }
+    reject_symlink_path(&candidate)?;
     Ok(candidate)
 }
 
+pub(crate) fn check_destinations<'a>(paths: impl Iterator<Item = &'a Path>) -> io::Result<()> {
+    let mut targets = std::collections::BTreeSet::new();
+    for path in paths {
+        #[cfg(windows)]
+        let key = PathBuf::from(path.to_string_lossy().to_lowercase());
+        #[cfg(not(windows))]
+        let key = path.to_path_buf();
+        if !targets.insert(key) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("duplicate destination: {}", path.display()),
+            ));
+        }
+    }
+    for path in &targets {
+        if path.ancestors().skip(1).any(|p| targets.contains(p)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("file also used as a directory: {}", path.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn reject_symlink_path(path: &Path) -> io::Result<()> {
-    for candidate in [
-        Some(path),
-        path.parent()
-            .filter(|parent| parent.file_name() == Some(OsStr::new(".warlock"))),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        match fs::symlink_metadata(candidate) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("refusing to write through symlink: {}", candidate.display()),
-                ));
+    // Check syntax even below the first missing directory.
+    #[cfg(windows)]
+    if path.components().any(|part| {
+        matches!(part, Component::Normal(name)
+        if name.to_string_lossy().contains(':'))
+    }) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid state path component",
+        ));
+    }
+    let mut current = PathBuf::new();
+    let mut parts = path.components().peekable();
+    while let Some(part) = parts.next() {
+        current.push(part.as_os_str());
+        let Component::Normal(_) = part else { continue };
+        let meta = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // A later ".." could re-enter an existing subtree after mkdir.
+                // Its redirected components cannot be inspected through this gap.
+                if parts.any(|part| part == Component::ParentDir) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "parent traversal after missing directory: {}",
+                            current.display()
+                        ),
+                    ));
+                }
+                break;
             }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
+        };
+        #[cfg(windows)]
+        let redirected = {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        };
+        #[cfg(not(windows))]
+        let redirected = meta.file_type().is_symlink();
+        if redirected {
+            // macOS exposes its system temporary directories through these aliases.
+            #[cfg(target_os = "macos")]
+            if parts.peek().is_some()
+                && (current == Path::new("/var") || current == Path::new("/tmp"))
+                && fs::canonicalize(&current)? == Path::new("/private").join(part.as_os_str())
+            {
+                continue;
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "refusing to write through symlink or reparse point: {}",
+                    current.display()
+                ),
+            ));
+        }
+        if parts.peek().is_some() && !meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("non-directory in state path: {}", current.display()),
+            ));
         }
     }
     Ok(())

@@ -70,7 +70,14 @@ default_from = "frontmatter.default_author"
     assert!(out.contains("\"ok\": true"));
 
     // 3. search & get return ranked section hits and bounded lines.
-    let (code, out, err) = invoke(&["search", "--repo", &root_s, "--json", "BM25", "verification"]);
+    let (code, out, err) = invoke(&[
+        "search",
+        "--repo",
+        &root_s,
+        "--json",
+        "BM25",
+        "verification",
+    ]);
     assert_eq!(code, 0, "stderr: {err}");
     assert!(out.contains("engine.md"));
 
@@ -116,4 +123,47 @@ default_from = "frontmatter.default_author"
     assert!(err.contains("warlock.diagnostic.v1"));
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sync_preview_is_read_only_and_locked_edits_fail_closed() {
+    let root = temp_repo("preview");
+    let repo = root.to_str().unwrap();
+    let doc = root.join("docs/doc.md");
+    fs::write(
+        root.join("archivist.toml"),
+        "[frontmatter]\nenabled=true\n[frontmatter.fields.created]\ntype='date'\ngenerated=true\n",
+    )
+    .unwrap();
+    fs::write(&doc, "# Title\n").unwrap();
+    let (code, out, err) = invoke(&[
+        "sync",
+        "--repo",
+        repo,
+        "--fix-frontmatter",
+        "--dry-run",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("\"frontmatter_fixed\": 1"));
+    let state = root.join(".warlock/archivist");
+    assert!(!state.exists());
+    assert!(!root.join("docs/INDEX.md").exists());
+    assert_eq!(fs::read_to_string(&doc).unwrap(), "# Title\n");
+
+    let lock = archivist_core::StateLock::acquire(&state).unwrap();
+    assert_ne!(invoke(&["sync", "--repo", repo, "--fix-frontmatter"]).0, 0);
+    assert_ne!(
+        invoke(&["mv", "docs/doc.md", "docs/new.md", "--repo", repo]).0,
+        0
+    );
+    drop(lock);
+    assert_eq!(fs::read_to_string(&doc).unwrap(), "# Title\n");
+    assert!(!root.join("docs/new.md").exists());
+    fs::create_dir_all(state.join("review")).unwrap();
+    fs::write(state.join("review/ledger.json"), "{broken").unwrap();
+    assert_ne!(invoke(&["sync", "--repo", repo, "--fix-frontmatter"]).0, 0);
+    assert_eq!(fs::read_to_string(&doc).unwrap(), "# Title\n");
+    assert!(!root.join("docs/INDEX.md").exists());
+    fs::remove_dir_all(root).unwrap();
 }

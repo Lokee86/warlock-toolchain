@@ -373,7 +373,7 @@ impl Config {
     /// Returns defaults when neither file exists.
     pub fn load(repo_root: &Path) -> Result<(Self, Option<PathBuf>), ArchivistError> {
         for name in CONFIG_FILES {
-            let candidate = repo_root.join(name);
+            let candidate = crate::verify_no_symlink_components(repo_root, Path::new(name))?;
             if candidate.is_file() {
                 let raw = fs::read_to_string(&candidate)?;
                 let parsed = Self::parse(&raw)?;

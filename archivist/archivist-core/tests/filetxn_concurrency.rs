@@ -8,10 +8,8 @@ use archivist_core::{
 };
 
 fn temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "archivist-filetxn-{label}-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("archivist-filetxn-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -63,7 +61,10 @@ fn concurrent_200_file_rewrite_is_fast_deterministic_and_cleans_wal() {
         let expected_path = root.join(format!("docs/bucket-{}/doc-{i:03}.md", i % 10));
         assert_eq!(receipt.path, expected_path);
         let on_disk = fs::read_to_string(&expected_path).unwrap();
-        assert_eq!(on_disk, format!("# Doc {i}\n\nUpdated body {i} with links.\n"));
+        assert_eq!(
+            on_disk,
+            format!("# Doc {i}\n\nUpdated body {i} with links.\n")
+        );
         assert_eq!(receipt.after_sha256, sha256_hex(&on_disk));
     }
     eprintln!("200-file create: {create_ms}ms, 200-file rewrite: {rewrite_ms}ms");
@@ -140,12 +141,12 @@ fn recovers_interrupted_transaction_from_pending_wal() {
             {
                 "path": existing,
                 "before_text": "clean original",
-                "expected_after_sha256": "sha256:abc"
+                "expected_after_sha256": sha256_hex("corrupted half-write")
             },
             {
                 "path": created,
                 "before_text": null,
-                "expected_after_sha256": "sha256:def"
+                "expected_after_sha256": sha256_hex("partial new file")
             }
         ]
     });
@@ -155,6 +156,32 @@ fn recovers_interrupted_transaction_from_pending_wal() {
     )
     .unwrap();
 
+    let log = state.join("txn/pending.json");
+    let saved = fs::read(&log).unwrap();
+    let update = FileUpdate {
+        path: root.join("docs/unrelated.md"),
+        old_text: None,
+        new_text: "unrelated".into(),
+    };
+    assert!(
+        apply_updates_with_options(&root, &[update], &WriteOptions::default(), Some(&state))
+            .is_err()
+    );
+    assert!(!root.join("docs/unrelated.md").exists());
+    assert_eq!(fs::read(&log).unwrap(), saved);
+
+    fs::write(&created, "external edit").unwrap();
+    assert!(matches!(
+        recover_pending_txn(&root, &state),
+        Err(ArchivistError::Conflict(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(&existing).unwrap(),
+        "corrupted half-write"
+    );
+    assert_eq!(fs::read_to_string(&created).unwrap(), "external edit");
+    assert_eq!(fs::read(&log).unwrap(), saved);
+    fs::write(&created, "partial new file").unwrap();
     let restored = recover_pending_txn(&root, &state).unwrap();
     assert_eq!(restored, 2);
     assert_eq!(fs::read_to_string(&existing).unwrap(), "clean original");
@@ -181,4 +208,29 @@ batch_yield_ms = 5
     assert_eq!(opts.max_concurrent_writes, 2);
     assert_eq!(opts.retry_attempts, 7);
     assert_eq!(opts.batch_yield_ms, 5);
+}
+
+#[test]
+fn inplace_mode_does_not_modify_hard_link_peers() {
+    let root = temp_dir("hardlinks");
+    let state = root.join(".warlock/archivist");
+    let peer = root.join("peer.md");
+    fs::write(&peer, "original").unwrap();
+    let doc = root.join("doc.md");
+    fs::hard_link(&peer, &doc).unwrap();
+    let u = FileUpdate {
+        path: doc.clone(),
+        old_text: Some("original".into()),
+        new_text: "changed".into(),
+    };
+    let options = WriteOptions {
+        mode: WriteMode::InPlace,
+        retry_attempts: usize::MAX,
+        max_concurrent_writes: usize::MAX,
+        ..Default::default()
+    };
+    apply_updates_with_options(&root, &[u], &options, Some(&state)).unwrap();
+    assert_eq!(fs::read_to_string(&doc).unwrap(), "changed");
+    assert_eq!(fs::read_to_string(&peer).unwrap(), "original");
+    fs::remove_dir_all(&root).unwrap();
 }

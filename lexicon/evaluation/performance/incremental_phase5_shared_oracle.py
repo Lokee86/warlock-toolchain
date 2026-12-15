@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +18,7 @@ def export(binary: Path, repo: Path, folder: Path) -> Counter[str]:
         [str(binary), "export", "--repo", str(repo), "--output", str(folder),
          "--languages", "python"],
         capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, LEXICON_STATE_DIR=".lexicon"),
     )
     if result.returncode:
         raise RuntimeError(f"export failed: {result.stderr[-350:]}")

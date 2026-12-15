@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -12,7 +11,7 @@ use crate::cli_commands::CliCommandError;
 use crate::cli_sync_build::{
     SnapshotWrite, SyncPlan, build_snapshot, plan_snapshot, read_compatibility_warnings,
 };
-use crate::cli_sync_state::{SyncLock, replace_file};
+use crate::cli_sync_state::{SyncLock, reject_symlink_path, replace_file};
 use crate::repository_state;
 
 pub fn run_sync(command: &SyncCommand) -> Result<String, SyncError> {
@@ -29,13 +28,15 @@ pub fn run_sync_with_executable(
             "Registering Arcana requires an absolute Arcana executable".to_owned(),
         ));
     }
-    let lexicon_root = storage_root(&command.lexicon, ".lexicon");
+    let lexicon_root = crate::lexicon::storage_root(&command.lexicon);
     repository_state::prepare(&command.state, &lexicon_root)?;
+    if command.register {
+        reject_symlink_path(&lexicon_root.join("consumers/arcana.json"))?;
+    }
     let _lock = SyncLock::acquire(&command.state)?;
     let current = LexiconSnapshotMetadata::current(&lexicon_root)?;
-    fs::create_dir_all(command.state.join("snapshots"))?;
-
     let output = snapshot_directory(&command.state, current.id())?;
+    fs::create_dir_all(command.state.join("snapshots"))?;
     let previous_id = read_current(&command.state)?;
     let plan = plan_snapshot(
         &lexicon_root,
@@ -79,8 +80,13 @@ pub fn run_sync_with_executable(
     ))
 }
 
-fn register_consumer(lexicon_root: &Path, state: &Path, executable: &Path) -> Result<(), SyncError> {
+fn register_consumer(
+    lexicon_root: &Path,
+    state: &Path,
+    executable: &Path,
+) -> Result<(), SyncError> {
     let consumer_root = lexicon_root.join("consumers");
+    reject_symlink_path(&consumer_root)?;
     fs::create_dir_all(&consumer_root)?;
     let lexicon = absolute(lexicon_root)?;
     let state = absolute(state)?;
@@ -127,19 +133,9 @@ pub(crate) fn snapshot_directory(state: &Path, id: &str) -> Result<PathBuf, Sync
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         })
         .ok_or_else(|| SyncError::InvalidState(format!("invalid Lexicon snapshot ID {id}")))?;
-    Ok(state.join("snapshots").join(digest))
-}
-
-pub(crate) fn storage_root(path: &Path, directory: &str) -> PathBuf {
-    if path
-        .file_name()
-        .is_some_and(|name| name == OsStr::new(directory))
-        || (path.join("CURRENT").is_file() && path.join("snapshots").is_dir())
-    {
-        path.to_owned()
-    } else {
-        path.join(directory)
-    }
+    let output = state.join("snapshots").join(digest);
+    reject_symlink_path(&output)?;
+    Ok(output)
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, SyncError> {

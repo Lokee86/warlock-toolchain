@@ -24,6 +24,37 @@ pub(crate) fn analyze(context: &mut Context, emit_files: Option<&BTreeSet<String
         .map(|(index, id)| (id.clone(), index))
         .collect();
 
+    context.open_parameters.clear();
+    let mut fixed_returns: HashSet<String> = HashSet::new();
+    for function in context.functions.values() {
+        let open: Vec<bool> = function
+            .parameters
+            .iter()
+            .map(|parameter| {
+                if parameter.callable_bound {
+                    true
+                } else if let Some(text) = parameter.type_text.as_deref() {
+                    super::resolve::value_from_type(context, text, function)
+                        .accepts_propagated_values()
+                } else {
+                    true
+                }
+            })
+            .collect();
+        if open.iter().any(|&flag| flag) {
+            context.open_parameters.insert(function.id.clone(), open);
+        }
+        if let Some(return_type) = function.return_type.as_deref() {
+            let static_return = super::resolve::value_from_type(context, return_type, function);
+            if !static_return.accepts_propagated_values() {
+                fixed_returns.insert(function.id.clone());
+            }
+            context
+                .return_values
+                .insert(function.id.clone(), static_return);
+        }
+    }
+
     let mut callers_of: HashMap<String, HashSet<usize>> = HashMap::new();
     let mut dirty: Vec<usize> = (0..function_ids.len()).collect();
     let mut iterations = 0u64;
@@ -62,9 +93,12 @@ pub(crate) fn analyze(context: &mut Context, emit_files: Option<&BTreeSet<String
             }
             for (index, value) in fragment.returns {
                 let id = &function_ids[index];
+                if fixed_returns.contains(id) {
+                    continue;
+                }
                 let changed = match context.return_values.get(id) {
                     Some(previous) => previous != &value,
-                    None => true,
+                    None => !value.is_empty(),
                 };
                 if changed {
                     context.return_values.insert(id.clone(), value);
@@ -72,6 +106,9 @@ pub(crate) fn analyze(context: &mut Context, emit_files: Option<&BTreeSet<String
                 }
             }
             for ((target_id, param_idx), value) in fragment.parameters {
+                if value.is_empty() {
+                    continue;
+                }
                 let changed = match context
                     .propagated_parameters
                     .entry((target_id.clone(), param_idx))

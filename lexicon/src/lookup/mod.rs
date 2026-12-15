@@ -1,3 +1,4 @@
+mod grep;
 mod index;
 mod load;
 mod model;
@@ -7,6 +8,10 @@ use std::collections::BTreeMap;
 
 use crate::{EdgeRecord, UnresolvedRecord};
 
+pub use grep::{
+    DEFAULT_GREP_LIMIT, GrepGroup, GrepHit, GrepOptions, GrepResult, GrepSymbolRef, GrepTruncated,
+    MAX_GREP_LIMIT,
+};
 pub use model::{
     FindFilter, LookupDirection, LookupEdge, LookupError, LookupNode, LookupReference,
     LookupUnresolved,
@@ -19,6 +24,7 @@ pub struct SnapshotLookup {
     edges: Vec<StoredEdge>,
     unresolved: Vec<StoredUnresolved>,
     relationships_loaded: bool,
+    source_files: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]

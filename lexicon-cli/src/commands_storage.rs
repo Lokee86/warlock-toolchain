@@ -52,7 +52,7 @@ pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     parser.finish()?;
 
     let root = resolve_repository(repository.as_deref())?;
-    let store = Store::new(state_root(&root));
+    let store = Store::new(lexicon::config::writable_state_root(&root)?);
     let result = store
         .garbage_collect(
             GcOptions {

@@ -10,7 +10,7 @@ For exact command and state semantics, use [Application and operations](APPLICAT
 
 ## Overview
 
-The normal lifecycle is: prepare Lexicon, synchronize Arcana once, optionally register automatic synchronization, then use the validated protocol for graph-shaped questions. `.arcana/` is generated state and is rebuilt or advanced from immutable Lexicon snapshots rather than hand-maintained.
+The normal lifecycle is: prepare Lexicon, synchronize Arcana once, optionally register automatic synchronization, then use the validated protocol for graph-shaped questions. `.warlock/arcana/` is generated state and is rebuilt or advanced from immutable Lexicon snapshots rather than hand-maintained.
 
 ## 1. Prepare Lexicon first
 
@@ -33,28 +33,25 @@ lexicon init --repo /path/to/repository
 Synchronize the current Lexicon snapshot:
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana
+cd /path/to/repository
+arcana sync
 ```
 
-Arcana publishes generated state under:
+New checkouts use the following Arcana directory. Existing repositories can keep their legacy stores. Use the active paths when inspecting files or opening a snapshot. See [state layout and migration](../../docs/reference/state-and-migration.md).
 
 ```text
-/path/to/repository/.arcana/
+/path/to/repository/.warlock/arcana/
 ```
 
-`.arcana/` contains immutable graph snapshots, manifests, locks, and optional vector state. Do not commit it.
+`.warlock/arcana/` contains immutable graph snapshots, manifests, locks, and optional vector state. Do not commit it.
 
 ## 3. Register automatic synchronization
 
 On the first setup, normally run:
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
-  --register
+cd /path/to/repository
+arcana sync --register
 ```
 
 This writes an Arcana consumer definition into Lexicon. Later successful Lexicon scans can invoke the same one-shot Arcana synchronization automatically.
@@ -84,16 +81,16 @@ For normal validated graph work, prefer `arcana protocol`. It opens the complete
 
 ## 5. Locate the current managed snapshot
 
-`.arcana/CURRENT` contains the full Lexicon snapshot identity:
+Use the active Arcana directory for `<arcana-store>`. This is the selected state override or the default directory described in step 2. Read `<arcana-store>/CURRENT` to obtain the Lexicon snapshot identity.
 
 ```text
 sha256:<digest>
 ```
 
-The matching Arcana snapshot directory is:
+Remove the leading `sha256:` to find the matching snapshot directory.
 
 ```text
-.arcana/snapshots/<digest>/
+<arcana-store>/snapshots/<digest>/
 ```
 
 That directory is the argument for `arcana protocol --snapshot`.
@@ -139,7 +136,7 @@ Summarize architecture within a subtree:
 Feed JSON Lines to:
 
 ```text
-arcana protocol --snapshot /path/to/repository/.arcana/snapshots/<digest>
+arcana protocol --snapshot <arcana-store>/snapshots/<digest>
 ```
 
 The process reads one JSON request per line and writes one JSON response per line until stdin closes.
@@ -169,9 +166,8 @@ lexicon scan --repo /path/to/repository
 If Arcana is registered, synchronization follows successful publication. Otherwise run:
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana
+cd /path/to/repository
+arcana sync
 ```
 
 Arcana chooses reuse, overlay, or rebuild internally. Those modes are diagnostics, not user-selected correctness levels.
@@ -183,15 +179,14 @@ Semantic vectors are explicitly optional and require a compatible external OpenA
 Build the index:
 
 ```text
-arcana vectorize --state /path/to/repository/.arcana
+cd /path/to/repository
+arcana vectorize
 ```
 
 Query it:
 
 ```text
-arcana semantic-query \
-  --state /path/to/repository/.arcana \
-  --query "where is profile persistence handled?"
+arcana semantic-query --query "where is profile persistence handled?"
 ```
 
 Semantic matches are entry points. Use exact graph operations for authoritative relationships, paths, and impact.
@@ -204,7 +199,7 @@ If synchronization fails:
 
 1. verify Lexicon first with `lexicon status` and `lexicon doctor`;
 2. rerun explicit `arcana sync` and inspect its mode/warning output;
-3. do not manually repair `.arcana/CURRENT` or snapshot manifests;
+3. do not manually repair `<arcana-store>/CURRENT` or snapshot manifests;
 4. if a registered consumer fails, remember that the Lexicon snapshot remains valid and Arcana can be retried explicitly;
 5. prefer `protocol` over direct `query` when overlays may exist.
 

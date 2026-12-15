@@ -1,7 +1,7 @@
 use super::ast::{NodeRef, ParsedSource};
 use crate::adapters::rust::contract::Facts;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ pub(crate) struct CrateContext {
     pub(crate) node_id: String,
     pub(crate) root: PathBuf,
     pub(crate) package_root: PathBuf,
+    pub(crate) is_library: bool,
     pub(crate) local_crates: BTreeMap<String, BTreeSet<String>>,
     pub(crate) external_crates: BTreeSet<String>,
 }
@@ -84,6 +85,35 @@ impl ValueSet {
         self.unknown |= other.unknown;
         self.dynamic_callable |= other.dynamic_callable;
         changed
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.types.is_empty()
+            && self.contained_types.is_empty()
+            && self.traits.is_empty()
+            && self.callables.is_empty()
+            && self.tuple_elements.is_empty()
+            && self.contained_values.is_empty()
+            && !self.builtin
+            && !self.external
+            && !self.unknown
+            && !self.dynamic_callable
+    }
+
+    pub(crate) fn accepts_propagated_values(&self) -> bool {
+        self.unknown
+            || self.dynamic_callable
+            || !self.traits.is_empty()
+            || (self.types.is_empty() && !self.builtin && !self.external)
+            || self.contained_values.len() > 1
+            || self
+                .tuple_elements
+                .iter()
+                .any(Self::accepts_propagated_values)
+            || self
+                .contained_values
+                .iter()
+                .any(Self::accepts_propagated_values)
     }
 
     pub(crate) fn callable(id: String, dynamic: bool) -> Self {
@@ -160,16 +190,32 @@ pub(crate) struct PendingImport {
     pub(crate) module_qn: String,
     pub(crate) crate_qn: String,
     pub(crate) item: NodeRef,
+    pub(crate) visibility: String,
     pub(crate) expression: String,
     pub(crate) span: Option<Value>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ImportBinding {
+    pub(crate) path: String,
+    pub(crate) visibility: String,
+    pub(crate) names: BTreeSet<String>,
+    pub(crate) values: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OpaqueImport {
+    BuiltinType,
+    Builtin,
+    External,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ImportScope {
-    pub(crate) bindings: BTreeMap<String, Vec<String>>,
-    pub(crate) glob_modules: BTreeSet<String>,
-    pub(crate) builtin_aliases: BTreeSet<String>,
-    pub(crate) external_aliases: BTreeSet<String>,
+    pub(crate) bindings: BTreeMap<String, Vec<ImportBinding>>,
+    pub(crate) glob_modules: BTreeSet<(String, String)>,
+    pub(crate) has_unindexed_glob: bool,
+    pub(crate) opaque: BTreeMap<String, BTreeSet<(OpaqueImport, String)>>,
 }
 
 #[derive(Clone)]
@@ -185,9 +231,12 @@ pub(crate) struct Context {
     pub(crate) sources: BTreeMap<PathBuf, SourceFile>,
     pub(crate) facts: Facts,
     pub(crate) crates: Vec<CrateContext>,
+    pub(crate) crate_index: HashMap<String, usize>,
     pub(crate) modules: BTreeMap<String, String>,
     pub(crate) symbols: BTreeMap<String, String>,
-    pub(crate) short_names: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) short_names: HashMap<String, HashMap<String, Vec<String>>>,
+    pub(crate) visible_crates: HashMap<String, HashSet<String>>,
+    pub(crate) open_parameters: HashMap<String, Vec<bool>>,
     pub(crate) types: BTreeMap<String, String>,
     pub(crate) traits: BTreeMap<String, String>,
     pub(crate) macros: BTreeMap<String, String>,
@@ -195,6 +244,7 @@ pub(crate) struct Context {
     pub(crate) constructor_types: BTreeMap<String, String>,
     pub(crate) type_aliases: BTreeMap<String, String>,
     pub(crate) value_types: BTreeMap<String, String>,
+    pub(crate) value_visibility: BTreeMap<String, String>,
     pub(crate) type_qn_by_id: BTreeMap<String, String>,
     pub(crate) trait_qn_by_id: BTreeMap<String, String>,
     pub(crate) function_qn_by_id: BTreeMap<String, String>,
@@ -214,4 +264,12 @@ pub(crate) struct Context {
     pub(crate) propagated_captures: BTreeMap<(String, String), ValueSet>,
     pub(crate) return_values: BTreeMap<String, ValueSet>,
     pub(crate) processed: HashSet<(PathBuf, String)>,
+}
+
+impl Context {
+    pub(crate) fn crate_by_qn(&self, qn: &str) -> Option<&CrateContext> {
+        self.crate_index
+            .get(qn)
+            .and_then(|&index| self.crates.get(index))
+    }
 }

@@ -134,6 +134,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
 
                 await call("warlock_lexicon_init", {"languages": ["rust"]}, error="approval_required")
                 self.assertFalse((repo / ".lexicon").exists())
+                self.assertFalse((repo / ".warlock" / "lexicon").exists())
                 allow = True
                 setup = await call("warlock_lexicon_init", {"languages": ["rust"]})
                 self.assertTrue(setup["state"]["graph_matches_lexicon"], setup)
@@ -294,6 +295,7 @@ try:
         declined = json.loads(registry.dispatch(init, args))
     assert "approval_required" in json.dumps(declined), declined
     assert not (repo / ".lexicon").exists()
+    assert not (repo / ".warlock" / "lexicon").exists()
 
     def approve(questions):
         return {"outcome": "submitted", "answers": {questions[0]["qid"]: questions[0]["choices"][0]}}
@@ -327,8 +329,9 @@ class StockHermesDiscovery(unittest.TestCase):
             env = {**os.environ, "HERMES_HOME": str(home), "WARLOCK_REPO": str(repo),
                    "WARLOCK_HOME": BUNDLE, "WARLOCK_TEST_VERSION": WARLOCK_VERSION,
                    "PYTHONDONTWRITEBYTECODE": "1"}
+            # Stock discovery populates a fresh dependency cache in this profile.
             probe = subprocess.run([sys.executable, "-c", PROFILE_PROBE], env=env, capture_output=True,
-                                   encoding="utf-8", errors="replace", timeout=60)
+                                   encoding="utf-8", errors="replace", timeout=240)
             self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
 
 

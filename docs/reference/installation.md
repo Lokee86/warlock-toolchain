@@ -25,9 +25,33 @@ python scripts/install.py
 
 The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it looks for Cargo binaries in `target/release`. Lexicon requires the packaged Go and C# helpers, Python adapter directory, compiled TypeScript entrypoint and TypeScript runtime dependency. A Cargo build alone does not package them.
 
-Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`. Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters` and use the resolved absolute path printed by the installer when running `lexicon init --adapters /path/to/adapters` in each target repository. Avoid paths combining symbolic links and `..`. Alternatively, set `LEXICON_ADAPTERS` before running `lexicon init`. Scans and the watcher use the saved path. When upgrading, stop watchers, record the former adapter root and back up the Lexicon state directory, including `config.json`. In a separate test shell, unset `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR` to avoid writing to live state. Point directly at a disposable checkout with `lexicon init --repo /path/to/trial --adapters /path/to/adapters` so an initialized parent cannot be selected. Confirm `adapter_root` in the trial Lexicon `config.json` resolves to the installed tree before trusting the result. After a successful trial, close the test shell. Return to the production environment and confirm the original state overrides are in effect before repeating initialization, checking the saved path, scanning or restarting watchers. A failed initialization can already have saved the new path. Restore the previous configuration and reinitialize with the former root if necessary. Restart watchers and verify a scan before retiring the old tree.
+Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`.
 
-The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. For a different release, choose a fresh binary directory or an empty adapter directory. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
+Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters`. For CLI-managed repositories, use the resolved absolute path printed by the installer with `lexicon init --repo /path/to/repository --adapters /path/to/adapters` or set `LEXICON_ADAPTERS` before initialization. Scans and watchers use the saved path.
+
+The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
+
+For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli` produces executables in `target/release/`. Select a trusted runtime tree at initialization before analyzing languages with external helpers.
+
+### Upgrade an existing installation
+
+Stop watchers, record the current executable and adapter paths, and back up both state directories, including Lexicon's `config.json`. Keep the previous release for rollback.
+
+#### CLI-managed repositories
+
+Stage the new release in a **fresh binary directory** with its own adapters. Use `--bin-dir /path/to/new/bin --skip-skills` for the trial. If using `--adapters-dir`, also choose a fresh adapter directory.
+
+In a separate test shell, unset `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`. Put the staged binary directory first on `PATH` and verify the executable versions. Run `lexicon init --repo /path/to/trial --adapters /path/to/new/bin/adapters` on a disposable checkout using the actual adapter path printed by the installer. Check the saved `adapter_root` and verify synchronization there. Close the trial shell.
+
+Return to the production shell, confirm the original state overrides and switch to the staged commands. In each target checkout, run `lexicon init --repo . --adapters /path/to/new/bin/adapters` with the actual adapter path. Review the saved consumers and run `arcana sync --register` with the matching CLI. Change a source file and run `lexicon scan --repo .`. Check scan warnings, both stores and each custom consumer before restarting watchers. Install the matching skill if needed.
+
+#### Gateway-managed repositories
+
+Select the newly approved [combined bundle](warlock-mcp.md) in the operator profile. Reopen the gateway using the matching executable and extracted bundle. Run `warlock_lexicon_init` to save the bundle's adapter path, then `warlock_arcana_sync` with `{"register_consumer": true}`. Change a source file and run `warlock_lexicon_scan` through the gateway. Verify both `CURRENT` files advance to the same identity. Check the response for `warnings` and `sync_error` and verify each approved custom consumer before restarting watchers. Keep scans and registration inside the gateway so its consumer approval rules apply.
+
+#### Rollback
+
+A failed initialization can already have saved new settings. To roll back, stop writers, restore the earlier binaries, adapters, configuration and stores together, then follow the [layout and registration rollback steps](state-and-migration.md#moving-an-existing-repository) for your CLI or gateway.
 
 ## Combined bundle
 
@@ -61,20 +85,22 @@ arcana --version
 
 A successful installation reports the requested Lexicon and Arcana versions, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
-Verify repository analysis with the intended adapters. If you installed a separate tree, include `--adapters /path/to/adapters` on the following `lexicon init` command or set `LEXICON_ADAPTERS` to that absolute path first. Omitting both can select a different tree and save it in the repository configuration. Check the saved `adapter_root` before running `arcana sync`.
+For gateway-managed checkouts, use the [approved bundle procedure](#gateway-managed-repositories) above.
+
+The following commands apply to CLI-managed checkouts. If you installed a separate tree, include `--adapters /path/to/adapters` on the following `lexicon init` command or set `LEXICON_ADAPTERS` to that absolute path first. Omitting both can select a different tree and save it in the repository configuration. Check the saved `adapter_root` before running `arcana sync`.
 
 ```bash
-lexicon init --repo /path/to/repository
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
-  --register
+cd /path/to/repository
+lexicon init --repo .
+arcana sync --register
 ```
 
-Later repository changes use the normal Lexicon lifecycle:
+By default, state is stored under the hidden `.warlock/` directory (`<repo>/.warlock/lexicon` and `<repo>/.warlock/arcana`), with automatic fallback to existing legacy `.lexicon/` and `.arcana/` directories. See [state layout and migration](state-and-migration.md) for overrides and moving existing stores.
+
+For later changes in CLI-managed repositories, run the normal Lexicon scan.
 
 ```bash
-lexicon scan --repo /path/to/repository
+lexicon scan
 ```
 
 Arcana can also be synchronized explicitly when needed.
@@ -105,7 +131,7 @@ The retired Grimoire MCP/skill surface is not installed. Agents and higher-level
 - Lexicon semantic facts/snapshots when language-semantic ownership is useful;
 - Arcana protocol queries for bounded graph questions.
 
-The production skill is `skills/lexicon-arcana/SKILL.md`. It discovers normal repository-owned `.lexicon/` and `.arcana/` state through the public component commands, uses Lexicon for semantic facts and Arcana for bounded graph questions, and keeps direct source inspection authoritative. The separate skill under `evaluation/skills/` remains a frozen benchmark condition and may use benchmark-only environment variables; it is not installed.
+The production skill is `skills/lexicon-arcana/SKILL.md`. It discovers repository-owned Lexicon and Arcana state through the public component commands, uses Lexicon for semantic facts and Arcana for bounded graph questions, and keeps direct source inspection authoritative. The separate skill under `evaluation/skills/` remains a frozen benchmark condition and may use benchmark-only environment variables; it is not installed.
 
 ## Optional Arcana semantic vectors
 

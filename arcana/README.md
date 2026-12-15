@@ -112,8 +112,10 @@ fact objects remain readable during migration. Language adapters live in the co-
 
 ### Lexicon synchronization
 
-A one-shot sync reads `.lexicon/CURRENT`, verifies the referenced manifest and
-fact objects, and publishes an immutable graph snapshot under `.arcana/`:
+With no overrides, existing `.lexicon` and `.arcana` stores are selected independently when the corresponding new directory is absent. See [state layout and migration](../docs/reference/state-and-migration.md).
+
+In a fresh checkout, a one-shot sync reads `.warlock/lexicon/CURRENT`, verifies the referenced manifest and
+fact objects, and publishes an immutable graph snapshot under `.warlock/arcana/`:
 
 ```text
 lexicon scan
@@ -129,7 +131,7 @@ language-level shared fact object changed. Neither process must remain resident
 for this event-driven path.
 
 Each Arcana snapshot records the consumed Lexicon snapshot ID. Arcana serializes
-writers through `.arcana/LOCK` and atomically replaces `.arcana/CURRENT` only
+writers through `.warlock/arcana/LOCK` and atomically replaces `.warlock/arcana/CURRENT` only
 after the new graph state verifies, so manual and hook-triggered syncs cannot race
 or expose a partial publication.
 
@@ -140,12 +142,13 @@ The compiled output contains:
 - `repository.arcana` — canonical compact node metadata, occurrence facts, unresolved evidence, ownership, and query indexes;
 - `repository.manifest` — manifest v2 binding the graph and repository store into one verified generation.
 
-```text
-arcana sync --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana
+Use the active Arcana directory for `<arcana-store>`. Read its `CURRENT` file and omit the `sha256:` prefix to obtain `<digest>`.
 
-arcana protocol --snapshot \
-  /path/to/repository/.arcana/snapshots/<lexicon-snapshot-digest>
+```text
+cd /path/to/repository
+arcana sync
+
+arcana protocol --snapshot <arcana-store>/snapshots/<digest>
 {"id":"symbol","op":"resolve_symbol","name":"ExampleFunction"}
 {"id":"chain","op":"shortest_call_chain","from_node_id":12,"to_node_id":42}
 {"id":"impact","op":"impact","node_id":42,"max_depth":8}
@@ -186,8 +189,8 @@ arcana semantic-query --query "where is profile persistence handled?"
 ```
 
 The packed index lives under
-`.arcana/vectors/<snapshot-digest>/<embedding-identity>/`. Immutable graph-document
-vectors live under `.arcana/vector-cache/<embedding-identity>/` and are reused
+`.warlock/arcana/vectors/<snapshot-digest>/<embedding-identity>/`. Immutable graph-document
+vectors live under `.warlock/arcana/vector-cache/<embedding-identity>/` and are reused
 across snapshots when rendered content is byte-identical. Successful concurrent
 embedding batches persist immediately, so interrupted builds resume without
 repeating completed work. Each vector represents an eligible declaration-level

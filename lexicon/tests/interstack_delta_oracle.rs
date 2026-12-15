@@ -68,7 +68,7 @@ fn copy_source_tree(src: &Path, dst: &Path) {
     for entry in fs::read_dir(src).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();
-        if name == ".lexicon" || name == ".git" {
+        if name == ".lexicon" || name == ".warlock" || name == ".git" {
             continue;
         }
         let from = entry.path();

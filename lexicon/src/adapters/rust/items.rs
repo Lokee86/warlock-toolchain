@@ -98,11 +98,15 @@ pub(crate) fn process_items(
     for item in container.children() {
         match item.kind() {
             "mod_item" => module_item(context, item, owner, module, scope, active),
-            "struct_item" => declarations::structure(context, item, owner, module, source),
-            "enum_item" => declarations::enumeration(context, item, owner, module, source),
+            "struct_item" => {
+                declarations::structure(context, item, owner, module, &crate_context.qn, source)
+            }
+            "enum_item" => {
+                declarations::enumeration(context, item, owner, module, &crate_context.qn, source)
+            }
             "type_item" => declarations::alias(context, item, owner, module, source),
             "const_item" | "static_item" => {
-                declarations::value_type(context, item, owner, module, source)
+                declarations::value_type(context, item, owner, module, &crate_context.qn, source)
             }
             "trait_item" => declaration_special::trait_decl(
                 context,
@@ -122,14 +126,30 @@ pub(crate) fn process_items(
                 imports::record(context, item, owner, module, &crate_context.qn, source)
             }
             "macro_definition" | "macro_invocation" => {
-                declaration_special::macro_decl(context, item, item, owner, module, source);
+                declaration_special::macro_decl(
+                    context,
+                    item,
+                    item,
+                    owner,
+                    module,
+                    &crate_context.qn,
+                    source,
+                );
             }
             "expression_statement" => {
                 if let Some(mac) = item
                     .children()
                     .find(|node| node.kind() == "macro_invocation")
                 {
-                    declaration_special::macro_decl(context, mac, item, owner, module, source);
+                    declaration_special::macro_decl(
+                        context,
+                        mac,
+                        item,
+                        owner,
+                        module,
+                        &crate_context.qn,
+                        source,
+                    );
                 }
             }
             "extern_crate_declaration" => context.facts.add_unresolved(

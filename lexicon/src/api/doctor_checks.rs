@@ -58,9 +58,8 @@ pub(super) fn manifest_languages(manifest: &SnapshotManifest) -> Vec<String> {
     languages.into_iter().collect()
 }
 
-pub(super) fn inspect_consumers(repository: &Path, report: &mut DoctorReport) {
-    let root = repository.join(".lexicon");
-    let paths = match list_consumer_paths(&root) {
+pub(super) fn inspect_consumers(root: &Path, report: &mut DoctorReport) {
+    let paths = match list_consumer_paths(root) {
         Ok(paths) => paths,
         Err(error) => {
             report.fail("registered consumer definitions", error.to_string());

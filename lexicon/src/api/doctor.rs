@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::{Store, load_config, state_root};
+use crate::{Store, state_root};
 
 use super::LexiconError;
 use super::doctor_checks::{
@@ -52,7 +52,8 @@ pub fn doctor(repository: impl AsRef<Path>) -> Result<DoctorReport, LexiconError
     let repository = absolute(repository.as_ref())?;
     let mut report = DoctorReport::default();
 
-    let config = match load_config(&repository) {
+    let state_dir = state_root(&repository);
+    let config = match crate::config::load_at(&state_dir) {
         Ok(config) => {
             report.pass("configuration loading");
             Some(config)
@@ -63,7 +64,6 @@ pub fn doctor(repository: impl AsRef<Path>) -> Result<DoctorReport, LexiconError
         }
     };
 
-    let state_dir = state_root(&repository);
     let source_state_path = state_dir.join(crate::repository::SOURCE_STATE_FILE);
     let store = Store::new(&state_dir);
     let (manifest, snapshot_error) = verify_snapshot(&store);
@@ -96,7 +96,9 @@ pub fn doctor(repository: impl AsRef<Path>) -> Result<DoctorReport, LexiconError
     let adapter_root = config
         .as_ref()
         .map(|config| PathBuf::from(&config.adapter_root));
-    let adapter_available = adapter_root.as_ref().is_some_and(|root| root.is_dir());
+    let languages = manifest_languages(&manifest);
+    let adapter_available = !languages.iter().any(|lang| external_adapter(lang))
+        || adapter_root.as_ref().is_some_and(|root| root.is_dir());
     match (&config, &adapter_root, adapter_available) {
         (Some(_), Some(_), true) => report.pass("configured adapter root"),
         (Some(_), Some(root), false) => report.fail(
@@ -107,7 +109,6 @@ pub fn doctor(repository: impl AsRef<Path>) -> Result<DoctorReport, LexiconError
         _ => report.fail("configured adapter root", "adapter root unavailable"),
     }
 
-    let languages = manifest_languages(&manifest);
     if snapshot_error.is_some() && languages.is_empty() {
         report.fail(
             "detected language adapter directories",
@@ -124,8 +125,12 @@ pub fn doctor(repository: impl AsRef<Path>) -> Result<DoctorReport, LexiconError
         );
     }
 
-    inspect_consumers(&repository, &mut report);
+    inspect_consumers(&state_dir, &mut report);
     Ok(report)
+}
+
+fn external_adapter(language: &str) -> bool {
+    matches!(language, "go" | "csharp" | "typescript")
 }
 
 fn inspect_languages(
@@ -135,7 +140,9 @@ fn inspect_languages(
     languages: Vec<String>,
 ) {
     for language in languages {
-        if !adapter_available {
+        if !external_adapter(&language) {
+            report.pass(format!("built-in adapter: {language}"));
+        } else if !adapter_available {
             report.fail(
                 format!("adapter directory: {language}"),
                 "configured adapter root is unavailable",
@@ -161,15 +168,6 @@ fn inspect_languages(
                     Err(error) => report.fail("runtime helper: typescript", error),
                 }
                 continue;
-            }
-            let directory = root.join(&language);
-            if directory.is_dir() {
-                report.pass(format!("adapter directory: {language}"));
-            } else {
-                report.fail(
-                    format!("adapter directory: {language}"),
-                    format!("adapter directory is missing: {}", directory.display()),
-                );
             }
         }
     }

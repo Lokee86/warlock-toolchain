@@ -355,6 +355,1167 @@ fn assert_edge(records: &[FactRecord], source: &str, target: &str, relation: &st
 }
 
 #[test]
+fn rust_array_literals_merge_elements_and_tuples_preserve_destructuring() {
+    let repo = TempRepository::new("array-tuple-values");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"arr_tuple\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct Alpha;
+pub struct Beta;
+
+impl Alpha {
+    pub fn new() -> Self { Self }
+    pub fn run_a(&self) {}
+}
+
+impl Beta {
+    pub fn new() -> Self { Self }
+    pub fn run_b(&self) {}
+}
+
+pub fn first_cb() {}
+pub fn second_cb() {}
+
+pub fn iterate_array_elements() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    for cb in callbacks {
+        cb();
+    }
+}
+
+pub fn index_array_elements(index: usize) {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    callbacks[index]();
+}
+
+pub fn index_named_position() {
+    const FIRST: usize = 0;
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    callbacks[FIRST]();
+}
+
+pub fn index_array_constant_zero() {
+    let callbacks = [first_cb, second_cb];
+    callbacks[0]();
+}
+
+pub fn index_array_constant_one() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    callbacks[1]();
+}
+
+pub fn index_inline_array_literal() {
+    [first_cb, second_cb][1_usize]();
+}
+
+pub fn index_ref_array_constant() {
+    let callbacks = [first_cb, second_cb];
+    (&callbacks)[0]();
+}
+
+pub fn index_mut_array_stays_sound() {
+    let mut callbacks = [first_cb, second_cb];
+    callbacks[0] = second_cb;
+    callbacks[0]();
+}
+
+pub fn index_copied_array() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    let copied = callbacks;
+    let alias = &copied;
+    copied[0]();
+    alias[0]();
+}
+
+pub fn index_conditional_shadow() {
+    let callbacks: [fn(); 2] = [first_cb, first_cb];
+    #[cfg(feature = "alt")]
+    #[allow(unused)]
+    let callbacks: [fn(); 2] = [second_cb, second_cb];
+    callbacks[0]();
+}
+
+pub fn index_disabled_shadow() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    #[cfg(any())]
+    #[cfg(feature = "alt")]
+    let callbacks: [fn(); 2] = [second_cb, first_cb];
+    callbacks[0]();
+}
+
+pub fn index_after_patterns() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    { let (callbacks, _) = (1, 2); let _ = callbacks; }
+    if let Some(callbacks) = Some(1) { let _ = callbacks; }
+    for callbacks in [1] { let _ = callbacks; }
+    match Some(1) { Some(callbacks) => { let _ = callbacks; }, None => {} }
+    callbacks[0]();
+}
+
+pub fn index_array_shadowing_scalar() {
+    let callbacks = 0;
+    {
+        let callbacks: [fn(); 2] = [first_cb, second_cb];
+        callbacks[0]();
+    }
+    let _ = callbacks;
+}
+
+pub fn index_shadowed_array_stays_sound() {
+    let callbacks = [first_cb, second_cb];
+    {
+        let callbacks = [second_cb, first_cb];
+        callbacks[0]();
+    }
+}
+
+pub fn index_out_of_bounds_array_falls_back() {
+    let callbacks = [first_cb, second_cb];
+    callbacks[5]();
+}
+
+pub fn returned_callbacks() -> [fn(); 2] {
+    [first_cb, second_cb]
+}
+
+pub fn index_propagated_array() {
+    returned_callbacks()[0]();
+}
+
+pub fn tuple_field_access() {
+    let pair = (Alpha::new(), Beta::new());
+    pair.0.run_a();
+    pair.1.run_b();
+}
+
+pub fn tuple_pattern_destructuring() {
+    let (a, b) = (Alpha::new(), Beta::new());
+    a.run_a();
+    b.run_b();
+}
+
+pub fn wrapped_tuple_destructuring() {
+    if let Some((wa, wb)) = Some((Alpha::new(), Beta::new())) {
+        wa.run_a();
+        wb.run_b();
+    }
+}
+"#,
+    );
+
+    let mut source = fs::read_to_string(repo.0.join("src/lib.rs")).unwrap();
+    for index in [0, 31, 32] {
+        source.push_str(&format!(
+            "pub fn wide_{index}() {{ let cb: [fn(); 33] = [first_cb, {}]; cb[{index}](); }}\n",
+            "second_cb,".repeat(32)
+        ));
+    }
+    repo.write("src/lib.rs", &source);
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    for caller in [
+        "arr_tuple::arr_tuple::wide_32",
+        "arr_tuple::arr_tuple::index_conditional_shadow",
+        "arr_tuple::arr_tuple::iterate_array_elements",
+        "arr_tuple::arr_tuple::index_array_elements",
+        "arr_tuple::arr_tuple::index_named_position",
+        "arr_tuple::arr_tuple::index_propagated_array",
+        "arr_tuple::arr_tuple::index_mut_array_stays_sound",
+        "arr_tuple::arr_tuple::index_out_of_bounds_array_falls_back",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::first_cb",
+            "possible-calls",
+        );
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::second_cb",
+            "possible-calls",
+        );
+    }
+    for caller in [
+        "arr_tuple::arr_tuple::wide_0",
+        "arr_tuple::arr_tuple::index_disabled_shadow",
+        "arr_tuple::arr_tuple::index_array_constant_zero",
+        "arr_tuple::arr_tuple::index_ref_array_constant",
+        "arr_tuple::arr_tuple::index_array_shadowing_scalar",
+        "arr_tuple::arr_tuple::index_after_patterns",
+        "arr_tuple::arr_tuple::index_copied_array",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::first_cb",
+            "calls",
+        );
+        assert_no_call_edge(&analysis.records, caller, "arr_tuple::arr_tuple::second_cb");
+    }
+    for caller in [
+        "arr_tuple::arr_tuple::wide_31",
+        "arr_tuple::arr_tuple::index_array_constant_one",
+        "arr_tuple::arr_tuple::index_inline_array_literal",
+        "arr_tuple::arr_tuple::index_shadowed_array_stays_sound",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::second_cb",
+            "calls",
+        );
+        assert_no_call_edge(&analysis.records, caller, "arr_tuple::arr_tuple::first_cb");
+    }
+    for caller in [
+        "arr_tuple::arr_tuple::tuple_field_access",
+        "arr_tuple::arr_tuple::tuple_pattern_destructuring",
+        "arr_tuple::arr_tuple::wrapped_tuple_destructuring",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::Alpha::run_a",
+            "calls",
+        );
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::Beta::run_b",
+            "calls",
+        );
+    }
+}
+
+#[test]
+fn rust_concrete_result_err_patterns_resolve_error_methods() {
+    let repo = TempRepository::new("result-err-slot");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"res_err\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct ReportError;
+
+impl ReportError {
+    pub fn report(&self) {}
+}
+
+pub fn fail() -> Result<(), ReportError> {
+    Err(ReportError)
+}
+
+pub fn handle_returned() {
+    if let Err(err) = fail() {
+        err.report();
+    }
+}
+
+pub fn handle_argument(result: Result<(), ReportError>) {
+    if let Err(err) = result {
+        err.report();
+    }
+}
+
+pub fn drive_argument() {
+    handle_argument(Err(ReportError));
+}
+"#,
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "res_err::res_err::handle_returned",
+        "res_err::res_err::ReportError::report",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "res_err::res_err::handle_argument",
+        "res_err::res_err::ReportError::report",
+        "calls",
+    );
+}
+
+#[test]
+fn rust_generic_self_methods_preserve_propagated_type_arguments() {
+    let repo = TempRepository::new("generic-self");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"gen_self\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct Alpha;
+impl Alpha {
+    pub fn ping(&self) {}
+}
+
+pub struct Boxed<T>(pub T);
+
+impl<T> Boxed<T> {
+    pub fn id(self) -> Self {
+        self
+    }
+}
+
+pub fn round_trip(input: Boxed<Alpha>) {
+    let wrapped = input.id();
+    let Boxed(inner) = wrapped;
+    inner.ping();
+}
+"#,
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "gen_self::gen_self::round_trip",
+        "gen_self::gen_self::Alpha::ping",
+        "possible-calls",
+    );
+}
+
+#[test]
+fn rust_short_names_isolate_unrelated_crates_and_explicit_builtin_imports() {
+    let repo = TempRepository::new("short-name-scope");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crate_a\", \"crate_b\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "crate_a/Cargo.toml",
+        "[package]\nname = \"crate_a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\next_dep = \"1.0\"\n",
+    );
+    repo.write(
+        "crate_a/src/lib.rs",
+        r#"
+pub struct Command;
+impl Command {
+    pub fn new() -> Self { Self }
+    pub fn status(&self) {}
+}
+
+pub struct Client;
+impl Client {
+    pub fn send(&self) {}
+}
+
+pub mod cli {
+    pub struct Command;
+    impl Command {
+        pub fn status(&self) {}
+    }
+    pub fn local_only() {}
+}
+
+pub mod wrapper {
+    pub use std::process::Command;
+}
+
+pub mod reexported_runner {
+    use crate::wrapper::Command;
+
+    pub fn spawn(mut cmd: Command) {
+        let _ = cmd.status();
+    }
+}
+
+pub mod runner {
+    use crate::cli::local_only;
+    use crate::cli::*;
+    use ext_dep::Client;
+    use std::process::Command;
+
+    pub fn spawn(mut cmd: Command, client: Client) {
+        let _ = cmd.status();
+        let _ = Command::new();
+        let _ = client.send();
+        local_only();
+    }
+}
+
+pub mod facade {
+    pub use crate::cli::local_only;
+}
+
+pub fn call_child_reexport() {
+    facade::local_only();
+}
+
+pub fn probe() {
+    only_in_b();
+}
+"#,
+    );
+    repo.write(
+        "crate_b/Cargo.toml",
+        "[package]\nname = \"crate_b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("crate_b/src/lib.rs", "pub fn only_in_b() {}\n");
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::probe",
+        "crate_b::crate_b::only_in_b",
+    );
+
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::Command::status",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::Command::new",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::cli::Command::status",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::Client::send",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "crate_a::crate_a::reexported_runner::spawn",
+        "crate_a::crate_a::Command::status",
+    );
+    let reexported_spawn = node(
+        &analysis.records,
+        "crate_a::crate_a::reexported_runner::spawn",
+    );
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == reexported_spawn.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+                && value.expression.contains("status")
+    )));
+    assert_edge(
+        &analysis.records,
+        "crate_a::crate_a::call_child_reexport",
+        "crate_a::crate_a::cli::local_only",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "crate_a::crate_a::runner::spawn",
+        "crate_a::crate_a::cli::local_only",
+        "calls",
+    );
+
+    let spawn = node(&analysis.records, "crate_a::crate_a::runner::spawn");
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == spawn.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+                && value.expression.contains("status")
+    )));
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == spawn.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+                && value.expression.replace(' ', "").contains("Command::new")
+    )));
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == spawn.id
+                && value.relation == "calls"
+                && value.reason == "external-target"
+                && value.expression.contains("send")
+    )));
+}
+
+#[test]
+fn rust_transitive_dependencies_stay_out_of_bare_name_fallback() {
+    let repo = TempRepository::new("transitive-scope");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    repo.write(
+        "a/src/lib.rs",
+        r#"
+pub fn check() {
+    drop(String::new());
+    b::direct_helper();
+    b::reexported();
+    b::prelude::glob_reexported();
+}
+
+pub mod via_glob {
+    use b::prelude::*;
+
+    pub fn run() {
+        glob_reexported();
+    }
+}
+
+pub fn probe_transitive() {
+    transitive_only();
+    direct_unimported();
+}
+"#,
+    );
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nc = { path = \"../c\" }\n",
+    );
+    repo.write(
+        "b/src/lib.rs",
+        r#"
+pub use c::reexported;
+
+pub mod prelude {
+    pub use c::*;
+}
+
+pub fn direct_helper() {}
+pub fn direct_unimported() {}
+"#,
+    );
+    repo.write(
+        "c/Cargo.toml",
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "c/src/lib.rs",
+        r#"
+pub fn drop(_: String) {}
+pub fn reexported() {}
+pub fn glob_reexported() {}
+pub fn transitive_only() {}
+"#,
+    );
+    repo.write(
+        "d/Cargo.toml",
+        "[package]\nname = \"d\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("d/src/lib.rs", "pub fn drop(_: String) {}\n");
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_no_call_edge(&analysis.records, "a::a::check", "c::c::drop");
+    assert_no_call_edge(&analysis.records, "a::a::check", "d::d::drop");
+    assert_no_call_edge(
+        &analysis.records,
+        "a::a::probe_transitive",
+        "c::c::transitive_only",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "a::a::probe_transitive",
+        "b::b::direct_unimported",
+    );
+    assert_edge(
+        &analysis.records,
+        "a::a::via_glob::run",
+        "c::c::glob_reexported",
+        "calls",
+    );
+
+    let check = node(&analysis.records, "a::a::check");
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == check.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+                && value.expression.contains("drop")
+    )));
+    assert_edge(
+        &analysis.records,
+        "a::a::check",
+        "b::b::direct_helper",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "a::a::check",
+        "c::c::reexported",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "a::a::check",
+        "c::c::glob_reexported",
+        "calls",
+    );
+}
+
+fn assert_no_call_edge(records: &[FactRecord], source: &str, target: &str) {
+    let source = node(records, source);
+    let target = node(records, target);
+    assert!(
+        !records.iter().any(|record| matches!(
+            record,
+            FactRecord::Edge(edge)
+                if edge.source == source.id
+                    && edge.target == target.id
+                    && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+        )),
+        "unexpected call edge: {source:?} -> {target:?}"
+    );
+}
+
+#[test]
+fn rust_concrete_parameters_and_returns_stay_isolated_from_generic_wrappers() {
+    let repo = TempRepository::new("concrete-isolation");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"concrete_iso\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct Alpha;
+pub struct Beta;
+
+impl Alpha {
+    pub fn new() -> Self { Self }
+    pub fn check(&self) -> Alpha {
+        self.ping();
+        Alpha::new()
+    }
+    pub fn ping(&self) {}
+}
+
+impl Beta {
+    pub fn new() -> Self { Self }
+    pub fn ping(&self) {}
+}
+
+pub fn with_ctx<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+pub fn drive() {
+    let a = with_ctx(|| Alpha::new());
+    let _b = with_ctx(|| Beta::new());
+    let checked = a.check();
+    checked.ping();
+}
+"#,
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "concrete_iso::concrete_iso::Alpha::check",
+        "concrete_iso::concrete_iso::Alpha::ping",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "concrete_iso::concrete_iso::drive",
+        "concrete_iso::concrete_iso::Alpha::ping",
+        "calls",
+    );
+    let check = node(
+        &analysis.records,
+        "concrete_iso::concrete_iso::Alpha::check",
+    );
+    let beta_ping = node(&analysis.records, "concrete_iso::concrete_iso::Beta::ping");
+    assert!(!analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.source == check.id
+                && edge.target == beta_ping.id
+                && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+    )));
+}
+
+#[test]
+fn rust_globs_respect_private_bindings_and_constructor_fields() {
+    let repo = TempRepository::new("rust-glob-visibility");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"vis\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("src/lib.rs", r#"
+mod origin { pub fn wrong() {} }
+mod parent {
+    use crate::origin::wrong as hidden;
+    pub mod facade {
+        pub use crate::parent::*;
+        pub fn inside() { hidden(); }
+    }
+}
+mod other { pub fn hidden() {} }
+mod consumer {
+    use crate::parent::facade::*;
+    use crate::other::*;
+    pub fn run() { hidden(); }
+}
+mod types {
+    struct Private(pub u8);
+    pub struct Restricted(pub u8, u8);
+    pub struct Public(pub /* one */ u8, pub // two
+        u8);
+    pub fn local() { Private(0); Restricted(1, 2); }
+}
+mod factories {
+    pub fn Private(_: u8) {}
+    pub fn Restricted(_: u8, _: u8) {}
+}
+mod exports {
+    pub use crate::types::*;
+    pub use crate::factories::*;
+}
+pub fn make() { crate::exports::Private(0); crate::exports::Restricted(1, 2); crate::exports::Public(3, 4); }
+"#);
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let records = &analysis.records;
+    let run = "vis::vis::consumer::run";
+    let hidden = "vis::vis::origin::wrong";
+    assert_edge(records, "vis::vis::parent::facade::inside", hidden, "calls");
+    assert_edge(records, run, "vis::vis::other::hidden", "calls");
+    assert_no_call_edge(records, run, hidden);
+
+    let make = "vis::vis::make";
+    for name in ["Private", "Restricted"] {
+        let constructor = format!("vis::vis::types::{name}::constructor");
+        assert_edge(records, "vis::vis::types::local", &constructor, "calls");
+        assert_edge(
+            records,
+            make,
+            &format!("vis::vis::factories::{name}"),
+            "calls",
+        );
+        assert_no_call_edge(records, make, &constructor);
+    }
+    assert_edge(
+        records,
+        make,
+        "vis::vis::types::Public::constructor",
+        "calls",
+    );
+}
+
+#[test]
+fn rust_qualified_names_keep_namespace_and_shadowing_rules() {
+    let repo = TempRepository::new("rust-namespaces");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"ns\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nexternal = \"1.0\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub mod source {
+    pub struct Item { pub n: u8 }
+    impl Item { pub fn ping(&self) {} }
+    pub fn first() {}
+}
+pub mod facade {
+    pub use crate::source::Item;
+    pub use crate::source::*;
+    pub fn Item() {}
+    pub fn first() {}
+}
+pub mod only_glob {
+    pub use crate::source::*;
+    pub fn Item() {}
+}
+pub fn from_glob(x: crate::only_glob::Item) { x.ping(); }
+pub mod mixed {
+    pub struct Token { pub n: u8 }
+    fn Token() {}
+    pub fn run() { crate::combined::Token(); }
+    pub fn through_alias() { crate::named::Make(); }
+    pub fn direct() { Token(); }
+    impl Token { pub fn ping(&self) {} }
+}
+pub mod factory { pub fn Token() {} }
+pub mod named { pub use crate::combined::Token as Make; }
+pub mod combined { pub use crate::mixed::*; pub use crate::factory::*; }
+pub fn use_mixed(x: crate::combined::Token) { x.ping(); crate::combined::Token(); }
+pub mod imported {
+    use crate::mixed::*;
+    use crate::factory::*;
+    pub fn run(x: Token) { x.ping(); Token(); }
+}
+pub mod values { pub fn Command() {} pub fn Renamed(_: u8) {} }
+pub mod fallback {
+    pub fn Data(_: u8) {}
+    pub fn execute() {}
+}
+pub mod outside {
+    pub use external::Event::Data;
+    pub use external::execute;
+    pub use crate::fallback::*;
+    pub fn run() { Data(1); }
+}
+pub fn qualified() { crate::outside::execute(); }
+pub mod early {
+    pub use crate::fallback::*;
+    pub use crate::late::execute;
+}
+pub mod moved { pub use crate::early::execute as through; }
+pub mod relayed { pub use crate::moved::through as alias; }
+pub mod late { pub use external::execute; }
+pub fn reordered() { crate::moved::through(); crate::relayed::alias(); }
+pub mod typed_alias { pub struct Item { pub n: u8 } impl Item { pub fn ping(&self) {} } }
+pub mod builtin_alias { pub use std::mem::drop as Item; }
+pub mod both {
+    pub use crate::typed_alias::Item;
+    pub use std::mem::drop as Item;
+}
+pub mod competing { pub fn Item(_: u8) {} }
+pub mod chained {
+    pub use crate::both::Item;
+    pub use crate::competing::*;
+}
+pub fn call_chained(x: crate::chained::Item) { x.ping(); crate::chained::Item(x); }
+pub mod private_value {
+    pub use crate::typed_alias::Item;
+    use std::mem::drop as Item;
+    pub fn inner() { Item(1); }
+}
+pub mod public_type {
+    use crate::private_value::Item;
+    use crate::competing::*;
+    pub fn run(x: Item) { x.ping(); Item(1); }
+}
+pub mod hidden_glob { pub fn Item(_: u8) {} }
+pub mod private_shadow {
+    pub struct Item { pub n: u8 }
+    use std::mem::drop as Item;
+    pub use crate::hidden_glob::*;
+}
+pub mod import_shadow {
+    use crate::private_shadow::Item;
+    use crate::competing::*;
+    pub fn run() { Item(1); }
+}
+pub mod builtin_type_local {
+    pub use std::process::Command as Item;
+    pub fn Item() {}
+}
+pub mod builtin_type_named {
+    pub use std::process::Command as Item;
+    pub use crate::command_fn::Item;
+}
+pub mod command_fn { pub fn Item() {} }
+pub mod pair_local {
+    use crate::builtin_type_local::Item;
+    pub fn run() { let _ = Item::new("sh"); Item(); }
+}
+pub mod pair_named {
+    use crate::builtin_type_named::Item;
+    pub fn run() { let _ = Item::new("sh"); Item(); }
+}
+pub mod split_alias {
+    pub use std::process::Command as Item;
+    pub use external::execute as Item;
+    pub use crate::competing::*;
+}
+pub fn call_split() { crate::split_alias::Item(1); }
+pub mod type_first {
+    use crate::typed_alias::Item;
+    use crate::builtin_alias::Item;
+    pub fn run(x: Item) { x.ping(); Item(x); }
+}
+pub mod type_last {
+    use crate::builtin_alias::Item;
+    use crate::typed_alias::Item;
+    pub fn run(x: Item) { x.ping(); Item(x); }
+}
+pub mod imported_action { pub use external::execute; }
+pub mod relay_glob { pub use crate::imported_action::*; }
+pub mod through_glob {
+    pub use crate::relay_glob::execute;
+    pub use crate::fallback::*;
+    pub fn inside() { execute(); }
+}
+pub fn outside_glob() { crate::through_glob::execute(); }
+pub mod hidden_origin { pub fn pick() {} }
+pub mod bridge {
+    use crate::hidden_origin::pick;
+    pub fn run() { pick(); }
+    pub mod child { pub fn run() { super::pick(); } }
+}
+pub mod visible_origin { pub fn pick() {} }
+pub mod facade_globs { pub use crate::bridge::*; pub use crate::visible_origin::*; }
+pub fn choose_export() { crate::facade_globs::pick(); }
+pub mod forwarded {
+    use crate::outside::Data as Renamed;
+    use crate::values::*;
+    pub fn run() { Renamed(1); }
+}
+pub mod origin { pub fn f() {} }
+pub mod indirect { pub use crate::origin::*; }
+pub mod other { pub mod m { pub fn f() {} } }
+pub mod boundary {
+    pub use crate::other::*;
+    pub mod m { pub use crate::indirect::*; }
+}
+pub fn nested() { crate::boundary::m::f(); }
+pub mod hidden { fn select() {} }
+pub mod exposed { pub fn select() {} pub(crate) fn shared() {} }
+pub mod exports { pub use crate::hidden::*; pub use crate::exposed::*; }
+pub fn choose() { crate::exports::select(); crate::exports::shared(); }
+pub mod runner {
+    use std::process::Command;
+    use crate::values::*;
+    pub fn run() { Command(); }
+}
+pub mod sibling {
+    pub fn swap() {}
+}
+pub mod glob_user {
+    use std::mem::*;
+    fn local_call() {}
+    pub fn run(a: &mut u32, b: &mut u32) { swap(a, b); local_call(); }
+}
+pub fn typed(x: facade::Item) { x.ping(); }
+pub fn direct() { crate::facade::first(); }
+pub struct T;
+impl T { pub fn run(&self) {} }
+pub struct Alpha;
+impl Alpha { pub fn run(&self) {} }
+fn id<T>(x: T) -> T { x }
+pub fn generic() { id(Alpha).run(); }
+fn first() {}
+fn second() {}
+fn third() {}
+pub fn conditional() { [#[cfg(any())] first as fn(), second as fn(), third][1](); }
+pub fn uncertain() { [#[cfg(unix)] first as fn(), second as fn(), third][1](); }
+pub fn shadowed() {
+    let a: [fn(); 2] = [first, second];
+    { let a = 1; let _ = a; }
+    { let a: [fn(); 2] = [second, first]; a[1](); }
+    a[0]();
+}
+pub fn local() { let a: [fn(); 2] = [#[cfg(all())] first, second]; a[1](); }
+pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
+"#,
+    );
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let records = &analysis.records;
+    assert_edge(
+        records,
+        "ns::ns::typed",
+        "ns::ns::source::Item::ping",
+        "calls",
+    );
+    assert_edge(records, "ns::ns::direct", "ns::ns::facade::first", "calls");
+    assert_no_call_edge(records, "ns::ns::direct", "ns::ns::source::first");
+    assert_no_call_edge(records, "ns::ns::outside::run", "ns::ns::fallback::Data");
+    assert_no_call_edge(records, "ns::ns::qualified", "ns::ns::fallback::execute");
+    assert_no_call_edge(records, "ns::ns::reordered", "ns::ns::fallback::execute");
+    for caller in ["ns::ns::through_glob::inside", "ns::ns::outside_glob"] {
+        assert_no_call_edge(records, caller, "ns::ns::fallback::execute");
+    }
+    let reordered = node(records, "ns::ns::reordered");
+    for expression in ["crate::moved::through()", "crate::relayed::alias()"] {
+        assert!(
+            records.iter().any(|r| matches!(r,
+            FactRecord::Unresolved(u) if u.source == reordered.id
+                && u.relation == "calls" && u.expression.replace(' ', "") == expression)),
+            "{expression}"
+        );
+    }
+    assert_edge(
+        records,
+        "ns::ns::call_chained",
+        "ns::ns::typed_alias::Item::ping",
+        "calls",
+    );
+    assert_no_call_edge(records, "ns::ns::call_chained", "ns::ns::competing::Item");
+    assert_no_call_edge(records, "ns::ns::call_split", "ns::ns::competing::Item");
+    assert_edge(
+        records,
+        "ns::ns::import_shadow::run",
+        "ns::ns::competing::Item",
+        "calls",
+    );
+    assert_no_call_edge(
+        records,
+        "ns::ns::import_shadow::run",
+        "ns::ns::hidden_glob::Item",
+    );
+    assert_edge(
+        records,
+        "ns::ns::public_type::run",
+        "ns::ns::competing::Item",
+        "calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::public_type::run",
+        "ns::ns::typed_alias::Item::ping",
+        "calls",
+    );
+    for (caller, target) in [
+        ("pair_local", "builtin_type_local"),
+        ("pair_named", "command_fn"),
+    ] {
+        let name = format!("ns::ns::{caller}::run");
+        let owner = node(records, &name);
+        assert_edge(records, &name, &format!("ns::ns::{target}::Item"), "calls");
+        assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+            if u.source == owner.id && u.reason == "builtin-target" && u.expression.replace(' ', "").contains("Item::new"))),"{name}");
+    }
+    for user in ["type_first", "type_last"] {
+        assert_edge(
+            records,
+            &format!("ns::ns::{user}::run"),
+            "ns::ns::typed_alias::Item::ping",
+            "calls",
+        );
+    }
+    assert_edge(
+        records,
+        "ns::ns::choose_export",
+        "ns::ns::visible_origin::pick",
+        "calls",
+    );
+    assert_no_call_edge(
+        records,
+        "ns::ns::choose_export",
+        "ns::ns::hidden_origin::pick",
+    );
+    for user in ["bridge", "bridge::child"] {
+        assert_edge(
+            records,
+            &format!("ns::ns::{user}::run"),
+            "ns::ns::hidden_origin::pick",
+            "calls",
+        );
+    }
+    assert_no_call_edge(records, "ns::ns::forwarded::run", "ns::ns::values::Renamed");
+    assert_edge(records, "ns::ns::nested", "ns::ns::origin::f", "calls");
+    assert_no_call_edge(records, "ns::ns::nested", "ns::ns::other::m::f");
+    assert_edge(
+        records,
+        "ns::ns::choose",
+        "ns::ns::exposed::select",
+        "calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::choose",
+        "ns::ns::exposed::shared",
+        "calls",
+    );
+    assert_no_call_edge(records, "ns::ns::choose", "ns::ns::hidden::select");
+    for caller in ["ns::ns::mixed::run", "ns::ns::mixed::through_alias"] {
+        assert_edge(records, caller, "ns::ns::factory::Token", "calls");
+    }
+    let direct = node(records, "ns::ns::mixed::direct");
+    let private = records
+        .iter()
+        .find_map(|record| match record {
+            FactRecord::Node(n)
+                if n.kind == "function" && n.qualified_name == "ns::ns::mixed::Token" =>
+            {
+                Some(n)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.source == direct.id && e.target == private.id && e.relation == "calls")));
+    assert_no_call_edge(records, "ns::ns::mixed::direct", "ns::ns::factory::Token");
+    for caller in ["ns::ns::use_mixed", "ns::ns::imported::run"] {
+        assert_edge(records, caller, "ns::ns::mixed::Token::ping", "calls");
+        assert_edge(records, caller, "ns::ns::factory::Token", "calls");
+    }
+    assert_no_call_edge(records, "ns::ns::glob_user::run", "ns::ns::sibling::swap");
+    assert_edge(
+        records,
+        "ns::ns::glob_user::run",
+        "ns::ns::glob_user::local_call",
+        "calls",
+    );
+    // Propagated values for unconstrained T are possibilities, not fixed return types.
+    assert_edge(
+        records,
+        "ns::ns::generic",
+        "ns::ns::Alpha::run",
+        "possible-calls",
+    );
+    assert_no_call_edge(records, "ns::ns::generic", "ns::ns::T::run");
+    assert_edge(
+        records,
+        "ns::ns::from_glob",
+        "ns::ns::source::Item::ping",
+        "calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::runner::run",
+        "ns::ns::values::Command",
+        "calls",
+    );
+    assert_edge(records, "ns::ns::shadowed", "ns::ns::first", "calls");
+    assert_no_call_edge(records, "ns::ns::shadowed", "ns::ns::second");
+    assert_edge(records, "ns::ns::conditional", "ns::ns::third", "calls");
+    assert_no_call_edge(records, "ns::ns::conditional", "ns::ns::second");
+    assert_edge(
+        records,
+        "ns::ns::uncertain",
+        "ns::ns::third",
+        "possible-calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::uncertain",
+        "ns::ns::second",
+        "possible-calls",
+    );
+    for caller in ["ns::ns::local", "ns::ns::inline"] {
+        assert_edge(records, caller, "ns::ns::second", "calls");
+        assert_no_call_edge(records, caller, "ns::ns::first");
+    }
+}
+
+#[test]
+fn rust_duplicate_crate_names_keep_first_dependency_scope() {
+    let repo = TempRepository::new("rust-duplicate-names");
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    repo.write(
+        "a/Cargo.toml",
+        &format!("{manifest}[dependencies]\nhelper = {{ path = \"../helper\" }}\n"),
+    );
+    repo.write("a/src/lib.rs", "pub fn drive() { helper::run(); }");
+    repo.write("b/Cargo.toml", manifest);
+    repo.write("b/src/lib.rs", "pub fn other() {}");
+    repo.write("helper/Cargo.toml", &manifest.replace("app", "helper"));
+    repo.write("helper/src/lib.rs", "pub fn run() {}");
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "app::app::drive",
+        "helper::helper::run",
+        "calls",
+    );
+}
+
+#[test]
 fn rust_resolves_renamed_imports_from_implicit_workspace_members() {
     let repo = TempRepository::new("verbatim-members");
     repo.write(

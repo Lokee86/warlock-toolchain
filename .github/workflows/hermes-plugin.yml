@@ -62,7 +62,11 @@ jobs:
           archive="lexicon-arcana-bundle-0.4.0-$TARGET.zip"
           gh release download v0.4.0 --repo Lokee86/warlock-toolchain --pattern "$archive" --dir build
           python -c 'import hashlib, pathlib, sys; digest=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); sys.exit(digest != sys.argv[2])' "build/$archive" "$EXPECTED_SHA256"
-          unzip -q "build/$archive" -d build/hermes-warlock
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python -m zipfile -e "build/$archive" build/hermes-warlock
+          else
+            unzip -q "build/$archive" -d build/hermes-warlock
+          fi
       - name: Prepare pinned Hermes
         shell: bash
         run: |

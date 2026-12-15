@@ -49,6 +49,17 @@ fn lookup_commands_use_published_snapshot_facts() {
     ]);
     assert_eq!(code, 0, "{stderr}");
     assert!(incoming.contains("in\tcalls\tpkg.caller"));
+    assert!(incoming.contains("# warning: 1 unresolved call candidate"));
+    assert!(!calls.contains("# warning"));
+    let (code, text, stderr) = invoke(["refs", target, "--repo", repo]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(text.contains("# warning: 1 unresolved reference candidate"));
+    for command in ["calls", "refs"] {
+        let (code, text, stderr) = invoke([command, target, "--repo", repo, "--json"]);
+        assert_eq!(code, 0, "{stderr}");
+        let values: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        assert_eq!(values.len(), 1);
+    }
 }
 
 #[test]
@@ -114,7 +125,9 @@ impl Fixture {
                 edge(&caller, &target, "calls", "a.py"),
                 edge(&caller, &choice, "possible-calls", "a.py"),
                 edge(&caller, &choice, "references", "a.py"),
-                unresolved(&caller, "a.py"),
+                unresolved(&caller, "a.py", "dynamic"),
+                unresolved(&caller, "a.py", "worker.target"),
+                unresolved(&caller, "a.py", "nontarget"),
             ],
         );
         let b = write_object(
@@ -172,12 +185,12 @@ fn edge(source: &str, target: &str, relation: &str, path: &str) -> FactRecord {
     })
 }
 
-fn unresolved(source: &str, path: &str) -> FactRecord {
+fn unresolved(source: &str, path: &str, name: &str) -> FactRecord {
     FactRecord::Unresolved(UnresolvedRecord {
         attributes: None,
-        candidate_name: Some("dynamic".into()),
+        candidate_name: Some(name.into()),
         candidate_namespace: None,
-        expression: "dynamic()".into(),
+        expression: format!("{name}()"),
         owner: Some(path.into()),
         reason: "dynamic-target".into(),
         relation: "calls".into(),
@@ -311,6 +324,165 @@ fn find_supports_filters_json_and_live_pre_query_refresh() {
         stdout.is_empty(),
         "expected --no-refresh to read existing snapshot only: {stdout}"
     );
+}
+
+#[test]
+fn lexicon_grep_groups_by_enclosing_symbol_ranks_by_in_degree_and_tracks_truncation() {
+    let dir = TestDir::new();
+    let repo = dir.path().join("repo");
+    let adapters = dir.path().join("adapters");
+    fs::create_dir_all(repo.join("pkg")).unwrap();
+    fs::create_dir_all(&adapters).unwrap();
+
+    fs::write(
+        repo.join("pkg").join("core.py"),
+        "MARKER = 'top'\n\ndef cold():\n    return 'MATCH_TOKEN'\n\ndef hot():\n    return 'MATCH_TOKEN'\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("pkg").join("a.py"),
+        "from pkg.core import hot\n\ndef caller_one():\n    return hot()\n\ndef caller_two():\n    return hot()\n",
+    )
+    .unwrap();
+
+    let languages = vec!["python".to_owned()];
+    lexicon::Lexicon::initialize_with_host_and_languages(
+        &repo,
+        lexicon::AdapterHost::new(&adapters),
+        &languages,
+    )
+    .unwrap();
+
+    let repo_str = repo.to_str().unwrap();
+    let (code, stdout, stderr) = invoke([
+        "grep",
+        "MATCH_TOKEN",
+        "--repo",
+        repo_str,
+        "--in",
+        "pkg",
+        "--fixed",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(parsed["total_hits"], 2);
+    assert_eq!(parsed["truncated"]["hits"], 0);
+    assert_eq!(parsed["truncated"]["files"], 0);
+    assert_eq!(parsed["files_searched"], 2);
+    let groups = parsed["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    // `hot` has incoming calls from caller_one + caller_two, so it ranks ahead of `cold`.
+    assert!(
+        groups[0]["symbol"]["qualified_name"]
+            .as_str()
+            .unwrap()
+            .ends_with("hot"),
+        "expected `hot` ranked first, got: {groups:?}"
+    );
+    assert!(groups[0]["in_degree"].as_u64().unwrap() > groups[1]["in_degree"].as_u64().unwrap());
+
+    // Limit=1 must report 1 collected hit and 1 truncated hit (never silent).
+    let (code, stdout, stderr) = invoke([
+        "grep",
+        "match_token",
+        "--repo",
+        repo_str,
+        "-i",
+        "--limit",
+        "1",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let limited: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(limited["total_hits"], 1);
+    assert_eq!(limited["truncated"]["hits"], 1);
+    assert_eq!(limited["groups"][0]["symbol"], groups[0]["symbol"]);
+
+    // An oversized replacement sorts before the remaining valid source.
+    fs::File::create(repo.join("pkg/a.py"))
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    let (code, stdout, stderr) = invoke(["grep", "MATCH_TOKEN", "--repo", repo_str, "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let remaining: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(remaining["truncated"]["files"], 1);
+    assert_eq!(remaining["files_searched"], 1);
+    assert_eq!(remaining["total_hits"], 2);
+}
+
+#[test]
+fn grep_preserves_literal_patterns_and_skips_unverified_source() {
+    let dir = TestDir::new();
+    let repo = dir.path().join("repo");
+    let file = repo.join(".config/a.py");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let original = "foo=bar # \x1b[31mred\u{202e}\nfoo=baz\n";
+    fs::write(&file, original).unwrap();
+    lexicon::Lexicon::initialize_with_host_and_languages(
+        &repo,
+        lexicon::AdapterHost::new(dir.path().join("adapters")),
+        &["python".to_owned()],
+    )
+    .unwrap();
+    let (code, _, stderr) = invoke(["grep", "[", "--repo", repo.to_str().unwrap()]);
+    assert_eq!(code, 2, "{stderr}");
+    let run = || {
+        let (code, stdout, stderr) = invoke([
+            "grep",
+            "-F",
+            "foo=bar",
+            "--in=.config",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+    };
+    let result = run();
+    assert_eq!(result["pattern"], "foo=bar");
+    assert_eq!(
+        result["groups"][0]["hits"][0]["text"],
+        original.lines().next().unwrap()
+    );
+    let (code, output, stderr) =
+        invoke(["grep", "-F", "foo=bar", "--repo", repo.to_str().unwrap()]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(output.contains(r"\u{1b}[31mred\u{202e}"), "{output:?}");
+    assert!(!output.contains(['\x1b', '\u{202e}']));
+    assert_eq!(result["total_hits"], 1);
+    assert_eq!(result["files_searched"], 1);
+    assert_eq!(result["truncated"]["files"], 0);
+    fs::write(&file, "foo=bar # edited\n").unwrap();
+    let stale = run();
+    assert_eq!(stale["total_hits"], 0);
+    assert_eq!(stale["files_searched"], 0);
+    assert_eq!(stale["truncated"]["files"], 1);
+
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("other");
+        fs::rename(repo.join(".config"), &outside).unwrap();
+        fs::write(outside.join("a.py"), original).unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join(".config")).unwrap();
+        let redirected = run();
+        assert_eq!(redirected["total_hits"], 0);
+        assert_eq!(redirected["truncated"]["files"], 1);
+    }
+}
+
+#[test]
+fn grep_diagnostics_respect_option_values_and_usage_errors() {
+    for flag in ["--repo", "--snapshot", "--path", "--in"] {
+        let (code, _, stderr) = invoke(["grep", flag, "--json", "token", "--bad"]);
+        assert_eq!(code, 2, "{stderr}");
+        assert!(!stderr.starts_with('{'), "{stderr}");
+    }
+    let (code, _, stderr) = invoke(["grep", "--json"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.starts_with('{'), "{stderr}");
 }
 
 struct TestDir(PathBuf);

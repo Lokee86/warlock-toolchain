@@ -102,6 +102,7 @@ pub fn timeout_for(definition: &ConsumerDefinition) -> Duration {
 fn capture_file(state_root: &Path) -> Result<(PathBuf, File), LexiconError> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let directory = state_root.join("tmp");
+    crate::config::reject_symlink_path(&directory)?;
     std::fs::create_dir_all(&directory)?;
     for _ in 0..32 {
         let path = directory.join(format!(

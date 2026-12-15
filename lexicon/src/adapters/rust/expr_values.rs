@@ -89,8 +89,10 @@ pub(crate) fn assignment(analyzer: &mut Analyzer<'_>, value: Ast<'_>) -> ValueSe
 }
 
 pub(crate) fn conditional(analyzer: &mut Analyzer<'_>, value: Ast<'_>) -> ValueSet {
+    let mark = analyzer.scope_mark();
     analyzer.eval_optional(value.field("condition"));
     let mut result = analyzer.eval_optional(value.field("consequence"));
+    analyzer.restore_scope(mark);
     if let Some(alternative) = value.field("alternative") {
         result.merge(&analyzer.eval_optional(alternative.children().next()));
     }
@@ -102,11 +104,13 @@ pub(crate) fn match_expr(analyzer: &mut Analyzer<'_>, value: Ast<'_>) -> ValueSe
     let mut result = ValueSet::default();
     if let Some(body) = value.field("body") {
         for arm in body.children().filter(|child| child.kind() == "match_arm") {
+            let mark = analyzer.scope_mark();
             if let Some(pattern) = arm.field("pattern") {
-                analyzer.bind_pattern(pattern, &input);
+                analyzer.declare_pattern(pattern, &input);
                 analyzer.eval_optional(pattern.field("condition"));
             }
             result.merge(&analyzer.eval_optional(arm.field("value")));
+            analyzer.restore_scope(mark);
         }
     }
     result
@@ -140,15 +144,43 @@ pub(crate) fn macro_call(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Va
     }
 }
 
-pub(crate) fn contained<'a>(
+const MAX_LOCAL_ARRAY_ELEMENTS: usize = 32;
+
+// Source analysis has no selected Cargo feature set. Only the empty
+// predicates have a known result independent of the target configuration.
+pub(super) fn cfg_enabled(attribute: Ast<'_>) -> Option<bool> {
+    match attribute.normalized().as_str() {
+        "#[cfg(any())]" => Some(false),
+        "#[cfg(all())]" => Some(true),
+        text if text.starts_with("#[cfg") => None,
+        _ => Some(true),
+    }
+}
+
+pub(crate) fn array_elements<'a>(
     analyzer: &mut Analyzer<'_>,
     values: impl Iterator<Item = Ast<'a>>,
-) -> ValueSet {
+) -> (ValueSet, Option<Vec<ValueSet>>) {
     let mut result = ValueSet {
         builtin: true,
         ..ValueSet::default()
     };
+    let mut element: Option<ValueSet> = None;
+    let mut tracked = Vec::new();
+    let mut positions_known = true;
+    let mut excluded = false;
     for value in values {
+        if value.kind() == "attribute_item" {
+            match cfg_enabled(value) {
+                Some(false) => excluded = true,
+                None => positions_known = false,
+                Some(true) => {}
+            }
+            continue;
+        }
+        if std::mem::take(&mut excluded) {
+            continue;
+        }
         let item = analyzer.eval_expr(value);
         result.contained_types.extend(item.types.iter().cloned());
         result
@@ -156,9 +188,22 @@ pub(crate) fn contained<'a>(
             .extend(item.contained_types.iter().cloned());
         result.callables.extend(item.callables.iter().cloned());
         result.dynamic_callable |= item.dynamic_callable;
-        result.contained_values.push(item);
+        element.get_or_insert_with(ValueSet::default).merge(&item);
+        if positions_known && tracked.len() < MAX_LOCAL_ARRAY_ELEMENTS {
+            tracked.push(item);
+        }
     }
-    result
+    if let Some(element) = element {
+        result.contained_values.push(element);
+    }
+    (result, (!tracked.is_empty()).then_some(tracked))
+}
+
+pub(crate) fn contained<'a>(
+    analyzer: &mut Analyzer<'_>,
+    values: impl Iterator<Item = Ast<'a>>,
+) -> ValueSet {
+    array_elements(analyzer, values).0
 }
 
 pub(crate) fn tuple<'a>(
@@ -167,8 +212,7 @@ pub(crate) fn tuple<'a>(
 ) -> ValueSet {
     let tuple_elements: Vec<_> = values.map(|value| analyzer.eval_expr(value)).collect();
     let mut result = ValueSet {
-        tuple_elements: tuple_elements.clone(),
-        contained_values: tuple_elements,
+        tuple_elements,
         builtin: true,
         ..ValueSet::default()
     };

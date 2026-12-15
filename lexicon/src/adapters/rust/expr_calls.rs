@@ -214,6 +214,7 @@ pub(crate) fn closure_value(analyzer: &mut Analyzer<'_>, value: Ast<'_>) -> Valu
         .map(|parameter| parameter.name.as_str())
         .collect();
     for (name, captured) in &analyzer.env {
+        // A captured name shadows outer functions even when its value is empty.
         if !parameter_names.contains(name.as_str()) {
             analyzer
                 .result

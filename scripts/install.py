@@ -100,6 +100,14 @@ def is_on_path(directory: Path) -> bool:
     return False
 
 
+def prepare_executable(path: Path) -> None:
+    if platform.system() != "Windows":
+        # Some ZIP extractors discard executable mode bits.
+        path.chmod(path.stat().st_mode | 0o100)
+        if not os.access(path, os.X_OK):
+            raise ValueError(f"cannot execute {path}; choose a destination that permits execution")
+
+
 def install(
     source: Path,
     bin_dir: Path,
@@ -164,11 +172,8 @@ def install(
             with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
                 staged = Path(stage) / "adapters"
                 shutil.copytree(adapters, staged)
-                # Some ZIP extractors discard executable mode bits.
-                if platform.system() != "Windows":
-                    for helper in helpers:
-                        path = staged / helper
-                        path.chmod(path.stat().st_mode | 0o100)
+                for helper in helpers:
+                    prepare_executable(staged / helper)
                 if destination.is_dir():
                     destination.rmdir()  # Only succeeds while still empty.
                 staged.rename(destination)
@@ -178,13 +183,14 @@ def install(
         with tempfile.TemporaryDirectory(dir=dst.parent) as stage:
             staged = Path(stage) / dst.name
             shutil.copy2(src, staged)
-            if src.parent == source_bin and platform.system() != "Windows":
-                staged.chmod(staged.stat().st_mode | 0o100)
+            if src.parent == source_bin:
+                prepare_executable(staged)
             staged.replace(dst)
 
     if "lexicon" in selected:
         print(f"run lexicon init --adapters \"{destination}\" in each repository to select these adapters")
         print("LEXICON_ADAPTERS also applies at init. Existing scans use the saved adapter path.")
+        print("Before upgrading, back up config.json. A failed init can still change the saved path.")
     print(f"installed {', '.join(selected)} to {bin_dir}")
     if not is_on_path(bin_dir):
         print(f"note: add {bin_dir} to your PATH to run commands directly")

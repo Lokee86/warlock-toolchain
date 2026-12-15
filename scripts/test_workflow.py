@@ -296,6 +296,11 @@ class WorkflowSmokeTests(unittest.TestCase):
                     install(out / "adapters")
                 adapter_payload(adapters)
             self.assertFalse((out / "adapters").exists())
+            if os.name == "posix":
+                # Simulate a noexec mount even on hosts that support execution.
+                with mock.patch("os.access", return_value=False), self.assertRaisesRegex(ValueError, "cannot execute"):
+                    install(out / "adapters")
+            self.assertFalse((out / "adapters").exists())
             self.assertEqual(command.read_bytes(), b"old")
             install(out / "adapters")
             install(out / "adapters")

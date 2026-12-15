@@ -11,6 +11,7 @@ struct LocalBinding {
 }
 
 pub(crate) struct Analyzer<'a> {
+    bindings: Vec<LocalBinding>,
     pub(crate) context: &'a Context,
     pub(crate) function: &'a FunctionInfo,
     pub(crate) env: BTreeMap<String, ValueSet>,
@@ -69,6 +70,7 @@ impl<'a> Analyzer<'a> {
                 .merge(&resolve::value_from_type(context, return_type, function));
         }
         Self {
+            bindings: Vec::new(),
             context,
             function,
             env,
@@ -86,10 +88,10 @@ impl<'a> Analyzer<'a> {
 
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
         let mut last = ValueSet::default();
-        let mut bindings = Vec::new();
+        let mark = self.scope_mark();
         for statement in block.children() {
             match statement.kind() {
-                "let_declaration" => self.eval_local(statement, &mut bindings),
+                "let_declaration" => self.eval_local(statement),
                 "expression_statement" => {
                     if let Some(expression) = statement.children().next() {
                         let has_semicolon = statement.tokens().any(|token| token.kind() == ";");
@@ -108,11 +110,20 @@ impl<'a> Analyzer<'a> {
                 _ => last = self.eval_expr(statement),
             }
         }
+        self.restore_scope(mark);
+        last
+    }
+
+    pub(crate) fn scope_mark(&self) -> usize {
+        self.bindings.len()
+    }
+
+    pub(crate) fn restore_scope(&mut self, mark: usize) {
         for LocalBinding {
             name,
             previous,
             array,
-        } in bindings.into_iter().rev()
+        } in self.bindings.drain(mark..).rev()
         {
             self.local_arrays.remove(&name);
             if let Some(array) = array {
@@ -124,10 +135,26 @@ impl<'a> Analyzer<'a> {
                 self.env.remove(&name);
             }
         }
-        last
     }
 
-    fn eval_local(&mut self, local: Ast<'_>, bindings: &mut Vec<LocalBinding>) {
+    fn declare(&mut self, name: String, value: ValueSet) {
+        self.bindings.push(LocalBinding {
+            previous: self.env.insert(name.clone(), value),
+            array: self.local_arrays.remove(&name),
+            name,
+        });
+    }
+
+    pub(crate) fn declare_pattern(&mut self, pattern: Ast<'_>, value: &ValueSet) {
+        // Collect a pattern's own bindings separately from shadowed names.
+        let outer = std::mem::take(&mut self.env);
+        self.bind_pattern(pattern, value);
+        for (name, local) in std::mem::replace(&mut self.env, outer) {
+            self.declare(name, local);
+        }
+    }
+
+    fn eval_local(&mut self, local: Ast<'_>) {
         let pattern = local.field("pattern");
         let value_node = local.field("value");
         let is_mut = local
@@ -164,28 +191,27 @@ impl<'a> Analyzer<'a> {
             }
             value.merge(&static_value);
         }
+        self.eval_optional(local.field("alternative"));
         if let Some(pattern) = pattern {
             if pattern.kind() == "identifier" {
                 let name = pattern.text();
-                bindings.push(LocalBinding {
-                    name: name.to_owned(),
-                    previous: self.env.insert(name.to_owned(), value),
-                    array: self.local_arrays.remove(name),
-                });
+                self.declare(name.to_owned(), value);
                 if let Some(elements) = tracked {
                     self.local_arrays.insert(name.to_owned(), elements);
                 }
             } else {
-                self.bind_pattern(pattern, &value);
+                self.declare_pattern(pattern, &value);
             }
         }
-        self.eval_optional(local.field("alternative"));
     }
 
     pub(crate) fn bind_pattern(&mut self, pattern: Ast<'_>, value: &ValueSet) {
         match pattern.kind() {
             "identifier" | "shorthand_field_identifier" => {
-                self.assign_name(pattern.text(), value);
+                self.env
+                    .entry(pattern.text().into())
+                    .or_default()
+                    .merge(value);
             }
             "captured_pattern" | "or_pattern" | "slice_pattern" => {
                 for child in pattern.children() {

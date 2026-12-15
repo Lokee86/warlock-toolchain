@@ -88,8 +88,10 @@ pub(crate) fn assignment(analyzer: &mut Analyzer<'_>, value: Ast<'_>) -> ValueSe
 }
 
 pub(crate) fn conditional(analyzer: &mut Analyzer<'_>, value: Ast<'_>) -> ValueSet {
+    let mark = analyzer.scope_mark();
     analyzer.eval_optional(value.field("condition"));
     let mut result = analyzer.eval_optional(value.field("consequence"));
+    analyzer.restore_scope(mark);
     if let Some(alternative) = value.field("alternative") {
         result.merge(&analyzer.eval_optional(alternative.children().next()));
     }
@@ -101,11 +103,13 @@ pub(crate) fn match_expr(analyzer: &mut Analyzer<'_>, value: Ast<'_>) -> ValueSe
     let mut result = ValueSet::default();
     if let Some(body) = value.field("body") {
         for arm in body.children().filter(|child| child.kind() == "match_arm") {
+            let mark = analyzer.scope_mark();
             if let Some(pattern) = arm.field("pattern") {
-                analyzer.bind_pattern(pattern, &input);
+                analyzer.declare_pattern(pattern, &input);
                 analyzer.eval_optional(pattern.field("condition"));
             }
             result.merge(&analyzer.eval_optional(arm.field("value")));
+            analyzer.restore_scope(mark);
         }
     }
     result

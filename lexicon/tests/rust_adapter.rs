@@ -431,6 +431,15 @@ pub fn index_copied_array() {
     alias[0]();
 }
 
+pub fn index_after_patterns() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    { let (callbacks, _) = (1, 2); let _ = callbacks; }
+    if let Some(callbacks) = Some(1) { let _ = callbacks; }
+    for callbacks in [1] { let _ = callbacks; }
+    match Some(1) { Some(callbacks) => { let _ = callbacks; }, None => {} }
+    callbacks[0]();
+}
+
 pub fn index_array_shadowing_scalar() {
     let callbacks = 0;
     {
@@ -508,6 +517,7 @@ pub fn wrapped_tuple_destructuring() {
         "arr_tuple::arr_tuple::index_array_constant_zero",
         "arr_tuple::arr_tuple::index_ref_array_constant",
         "arr_tuple::arr_tuple::index_array_shadowing_scalar",
+        "arr_tuple::arr_tuple::index_after_patterns",
         "arr_tuple::arr_tuple::index_copied_array",
     ] {
         assert_edge(
@@ -1171,6 +1181,23 @@ pub mod import_shadow {
     use crate::competing::*;
     pub fn run() { Item(1); }
 }
+pub mod builtin_type_local {
+    pub use std::process::Command as Item;
+    pub fn Item() {}
+}
+pub mod builtin_type_named {
+    pub use std::process::Command as Item;
+    pub use crate::command_fn::Item;
+}
+pub mod command_fn { pub fn Item() {} }
+pub mod pair_local {
+    use crate::builtin_type_local::Item;
+    pub fn run() { let _ = Item::new("sh"); Item(); }
+}
+pub mod pair_named {
+    use crate::builtin_type_named::Item;
+    pub fn run() { let _ = Item::new("sh"); Item(); }
+}
 pub mod split_alias {
     pub use std::process::Command as Item;
     pub use external::execute as Item;
@@ -1313,6 +1340,16 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
         "ns::ns::typed_alias::Item::ping",
         "calls",
     );
+    for (caller, target) in [
+        ("pair_local", "builtin_type_local"),
+        ("pair_named", "command_fn"),
+    ] {
+        let name = format!("ns::ns::{caller}::run");
+        let owner = node(records, &name);
+        assert_edge(records, &name, &format!("ns::ns::{target}::Item"), "calls");
+        assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+            if u.source == owner.id && u.reason == "builtin-target" && u.expression.replace(' ', "").contains("Item::new"))),"{name}");
+    }
     for user in ["type_first", "type_last"] {
         assert_edge(
             records,

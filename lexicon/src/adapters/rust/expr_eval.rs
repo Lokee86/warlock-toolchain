@@ -56,16 +56,20 @@ pub(crate) fn evaluate(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Valu
         "if_expression" => expr_values::conditional(analyzer, expression),
         "match_expression" => expr_values::match_expr(analyzer, expression),
         "loop_expression" => analyzer.eval_optional(expression.field("body")),
-        "while_expression" => {
-            analyzer.eval_optional(expression.field("condition"));
-            analyzer.eval_optional(expression.field("body"))
-        }
-        "for_expression" => {
-            let iter = analyzer.eval_optional(expression.field("value"));
-            if let Some(pattern) = expression.field("pattern") {
-                analyzer.bind_pattern(pattern, iter.contained_values.first().unwrap_or(&iter));
+        "while_expression" | "for_expression" => {
+            let mark = analyzer.scope_mark();
+            if expression.kind() == "while_expression" {
+                analyzer.eval_optional(expression.field("condition"));
+            } else {
+                let iter = analyzer.eval_optional(expression.field("value"));
+                if let Some(pattern) = expression.field("pattern") {
+                    analyzer
+                        .declare_pattern(pattern, iter.contained_values.first().unwrap_or(&iter));
+                }
             }
-            analyzer.eval_optional(expression.field("body"))
+            let result = analyzer.eval_optional(expression.field("body"));
+            analyzer.restore_scope(mark);
+            result
         }
         "macro_invocation" => expr_values::macro_call(analyzer, expression),
         "binary_expression" | "compound_assignment_expr" => {
@@ -130,7 +134,7 @@ pub(crate) fn evaluate(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Valu
         "let_condition" => {
             let item = analyzer.eval_optional(expression.field("value"));
             if let Some(pattern) = expression.field("pattern") {
-                analyzer.bind_pattern(pattern, &item);
+                analyzer.declare_pattern(pattern, &item);
             }
             builtin()
         }

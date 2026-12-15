@@ -521,6 +521,17 @@ pub(crate) fn expand_module_reexport(
             .split_once("::")
             .map(|(a, b)| (a, Some(b)))
             .unwrap_or((rest, None));
+        // An explicit type can coexist with a local or named value.
+        if suffix.is_none()
+            && let Some(entries) = scope.opaque.get(first)
+        {
+            opaque.extend(
+                entries
+                    .iter()
+                    .filter(|(_, visibility)| visible_from(visibility, &importer))
+                    .map(|(kind, _)| *kind),
+            );
+        }
         if values_only && suffix.is_none() && has_value(context, &path) {
             continue;
         }
@@ -539,16 +550,6 @@ pub(crate) fn expand_module_reexport(
             if found || (values_only && entries.iter().any(|entry| !entry.values.is_empty())) {
                 continue;
             }
-        }
-        if suffix.is_none()
-            && let Some(entries) = scope.opaque.get(first)
-        {
-            opaque.extend(
-                entries
-                    .iter()
-                    .filter(|(_, visibility)| visible_from(visibility, &importer))
-                    .map(|(kind, _)| *kind),
-            );
         }
         // A private explicit import still shadows its module's glob. Visibility
         // governs forwarding the alias itself, not whether the glob survives.

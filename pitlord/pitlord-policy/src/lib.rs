@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod area_cycles;
 pub mod baseline;
 pub mod checker;
+pub mod complexity;
 pub mod dependency;
 pub mod evaluate;
 pub mod evidence;
@@ -33,7 +34,8 @@ pub use model::{
     AreaDependency, AreaStatistics, DEFAULT_RELATIONS, Diagnostic, Document, EXTERNAL_AREA,
     Evidence, Expectation, OwnershipOverlap, OwnershipStatistics, REPORT_SCHEMA_V1,
     RULE_FORBID_AREA_CYCLES, RULE_FORBID_CONTENT, RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH,
-    RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Report, Rule, Summary,
+    RULE_MAX_CYCLOMATIC_COMPLEXITY, RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP,
+    RULE_REQUIRE_PATH, Report, Rule, Summary,
     VERSION,
 };
 pub use schema::{BASELINE_SCHEMA_V1_BYTES, POLICY_SCHEMA_V1_BYTES, schema_bytes};

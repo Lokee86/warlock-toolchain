@@ -74,7 +74,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Shared documentation policy | `.standards/docs_policy/`, `docs-standard*.json` | documentation-standard CI and `scripts/check_docs.py` |
 | Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json`, `tools/pitlord/imports.json`, `scripts/check_architecture.py` | [Pinned CI and local verification](architecture-verification.md#workflow-integration) and `scripts/test_architecture.py` |
 | Pull request tests | `.github/workflows/ci.yml`, `scripts/workflow.py` | [Linux, Windows, and macOS checks](release-workflow.md#pull-request-checks) |
-| Pitlord Rust workspace crates | `pitlord/` (`pitlord-core`, `pitlord-arcana`, `pitlord-policy`, `pitlord-scan`, `pitlord-docguard`, `pitlord-calibrate`, `pitlord-report`, `pitlord-cli`) | `cargo test -p pitlord-* --all-targets --locked` |
+| Pitlord Rust workspace crates | `pitlord/` (`pitlord-core`, `pitlord-arcana`, `pitlord-policy`, `pitlord-scan`, `pitlord-docguard`, `pitlord-calibrate`, `pitlord-report`, `pitlord-cli`), including `cyclomatic-complexity` scanning and `max_cyclomatic_complexity` policy/ratchet rules | `cargo test -p pitlord-* --all-targets --locked` |
 | Checkout and release installation, runtime adapter destinations and the installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, `skills/lexicon-arcana/SKILL.md` | `scripts/test_workflow.py` and Pitlord policy |
 | Lexicon | `lexicon/` | Lexicon package and adapter tests, including [parallel Ruby fixture checks](../../lexicon/docs/DEVELOPMENT.md#focused-rust-verification) |
 | Arcana | `arcana/` | Arcana Cargo tests and protocol capability check |

@@ -4,12 +4,13 @@ use std::path::Path;
 use pitlord_core::Graph;
 
 use crate::area_cycles::evaluate_area_cycle_rule;
+use crate::complexity::evaluate_complexity_rule;
 use crate::dependency::evaluate_dependency_rule;
 use crate::filesystem::evaluate_repository_rules;
 use crate::model::{
     Area, Diagnostic, Document, Expectation, RULE_FORBID_AREA_CYCLES, RULE_FORBID_CONTENT,
-    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP,
-    RULE_REQUIRE_PATH, Summary,
+    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_MAX_CYCLOMATIC_COMPLEXITY,
+    RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Summary,
 };
 use crate::ownership::evaluate_ownership_rule;
 
@@ -42,7 +43,10 @@ pub fn requires_graph(document: &Document) -> bool {
     document.rules.iter().any(|rule| {
         matches!(
             rule.rule_type.as_str(),
-            RULE_FORBID_DEPENDENCY | RULE_REQUIRE_OWNERSHIP | RULE_FORBID_AREA_CYCLES
+            RULE_FORBID_DEPENDENCY
+                | RULE_REQUIRE_OWNERSHIP
+                | RULE_FORBID_AREA_CYCLES
+                | RULE_MAX_CYCLOMATIC_COMPLEXITY
         )
     })
 }
@@ -87,6 +91,14 @@ fn collect_source_prefixes(document: &Document, include_ownership: bool) -> Vec<
                     }
                 }
             }
+            RULE_MAX_CYCLOMATIC_COMPLEXITY => {
+                add(&rule.include_paths);
+                for area_id in &rule.areas {
+                    if let Some(area) = areas.get(area_id) {
+                        add(&area.paths);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -103,6 +115,9 @@ pub fn evaluate(document: &Document, graph: &Graph, repository_root: &Path) -> V
             RULE_FORBID_DEPENDENCY => evaluate_dependency_rule(rule, &areas, graph),
             RULE_REQUIRE_OWNERSHIP => evaluate_ownership_rule(rule, &areas, graph),
             RULE_FORBID_AREA_CYCLES => evaluate_area_cycle_rule(rule, &areas, graph),
+            RULE_MAX_CYCLOMATIC_COMPLEXITY => {
+                evaluate_complexity_rule(rule, &areas, graph, repository_root)
+            }
             _ => None,
         };
         if let Some(d) = diag {

@@ -5,8 +5,8 @@ use pitlord_core::PitlordError;
 
 use crate::model::{
     Area, DEFAULT_RELATIONS, Document, RULE_FORBID_AREA_CYCLES, RULE_FORBID_CONTENT,
-    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP,
-    RULE_REQUIRE_PATH, Rule, VERSION,
+    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_MAX_CYCLOMATIC_COMPLEXITY,
+    RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Rule, VERSION,
 };
 use crate::normalize::{
     normalize_glob, normalize_globs, normalize_includes, normalize_kinds, normalize_names,
@@ -42,6 +42,7 @@ impl Document {
                 RULE_FORBID_AREA_CYCLES => normalize_area_cycle_rule(rule, &areas)?,
                 RULE_FORBID_CONTENT | RULE_REQUIRE_CONTENT => normalize_content_rule(rule)?,
                 RULE_REQUIRE_PATH | RULE_FORBID_PATH => normalize_path_rule(rule)?,
+                RULE_MAX_CYCLOMATIC_COMPLEXITY => normalize_complexity_rule(rule, &areas)?,
                 other => {
                     return Err(PitlordError::policy(format!(
                         "rule \"{}\" has unsupported type \"{other}\"",
@@ -501,6 +502,52 @@ fn validate_go_glob_syntax(pattern: &str) -> Result<(), &'static str> {
             }
             _ => {}
         }
+    }
+    Ok(())
+}
+
+fn normalize_complexity_rule(
+    rule: &mut Rule,
+    areas: &BTreeMap<String, Area>,
+) -> Result<(), PitlordError> {
+    if rule.max_complexity == 0 {
+        return Err(PitlordError::policy(format!(
+            "rule \"{}\" max_complexity must be >= 1",
+            rule.id
+        )));
+    }
+    if rule.warn_complexity > rule.max_complexity {
+        return Err(PitlordError::policy(format!(
+            "rule \"{}\" warn_complexity ({}) cannot exceed max_complexity ({})",
+            rule.id, rule.warn_complexity, rule.max_complexity
+        )));
+    }
+    rule.areas = normalize_names(&rule.areas);
+    for area_id in &rule.areas {
+        if !areas.contains_key(area_id) {
+            return Err(PitlordError::policy(format!(
+                "rule \"{}\" references unknown area \"{area_id}\"",
+                rule.id
+            )));
+        }
+    }
+    rule.include_paths = normalize_prefixes(&rule.include_paths);
+    rule.exclude_paths = normalize_prefixes(&rule.exclude_paths);
+    rule.ignore_functions = rule
+        .ignore_functions
+        .iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+    rule.ratchet_file = rule.ratchet_file.trim().replace('\\', "/");
+    if !rule.ratchet_file.is_empty()
+        && (Path::new(&rule.ratchet_file).is_absolute()
+            || rule.ratchet_file.split('/').any(|part| part == ".."))
+    {
+        return Err(PitlordError::policy(format!(
+            "rule \"{}\" ratchet_file must be a relative path inside the repository",
+            rule.id
+        )));
     }
     Ok(())
 }

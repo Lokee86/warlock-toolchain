@@ -1,9 +1,15 @@
+pub mod complexity;
 pub mod error;
 pub mod graph;
 pub mod path;
 pub mod process;
 pub mod scan_model;
 
+pub use complexity::{
+    COMPLEXITY_RATCHET_VERSION, ComplexityMeasurement, ComplexityRatchet, RatchetDecision,
+    RatchetUpdate, compute_cyclomatic_complexity, is_callable_kind, is_ignored_function,
+    matches_wildcard, measure_graph_complexity,
+};
 pub use error::PitlordError;
 pub use graph::{
     ArchitectureCommunity, ArchitectureSummary, CommunityPath, Graph, GraphSource, InspectOptions,

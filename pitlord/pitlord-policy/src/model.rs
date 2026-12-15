@@ -16,6 +16,7 @@ pub const RULE_FORBID_CONTENT: &str = "forbid_content";
 pub const RULE_REQUIRE_CONTENT: &str = "require_content";
 pub const RULE_REQUIRE_PATH: &str = "require_path";
 pub const RULE_FORBID_PATH: &str = "forbid_path";
+pub const RULE_MAX_CYCLOMATIC_COMPLEXITY: &str = "max_cyclomatic_complexity";
 
 pub const DEFAULT_RELATIONS: &[&str] = &[
     "calls",
@@ -247,6 +248,37 @@ pub struct Rule {
         skip_serializing_if = "String::is_empty"
     )]
     pub path: String,
+
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        skip_serializing_if = "is_zero"
+    )]
+    pub max_complexity: usize,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        skip_serializing_if = "is_zero"
+    )]
+    pub warn_complexity: usize,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub ignore_functions: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub ratchet_file: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub ratchet_tighten: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

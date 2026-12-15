@@ -2,6 +2,7 @@ pub mod analyzer;
 pub mod boundary_bypass;
 pub mod boundary_cohesion;
 pub mod cross_file_intermediary_bypass;
+pub mod cyclomatic_complexity;
 pub mod dependency_depth;
 pub mod dependency_knots;
 pub mod dependency_pressure;
@@ -32,6 +33,11 @@ pub use boundary_cohesion::{
 pub use cross_file_intermediary_bypass::{
     CrossFileIntermediaryBypassAnalyzer, DETECTOR_CROSS_FILE_INTERMEDIARY_BYPASS,
     detect_cross_file_intermediary_bypass,
+};
+pub use cyclomatic_complexity::{
+    CyclomaticComplexityAnalyzer, CyclomaticComplexityConfig, DEFAULT_CC_ERROR_THRESHOLD,
+    DEFAULT_CC_WARN_THRESHOLD, DETECTOR_CYCLOMATIC_COMPLEXITY, detect_cyclomatic_complexity,
+    evaluate_measurements,
 };
 pub use dependency_depth::{
     DETECTOR_DEPENDENCY_DEPTH, DependencyDepthAnalyzer, detect_dependency_depth,

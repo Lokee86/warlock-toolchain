@@ -16,15 +16,38 @@ Building Lexicon and Arcana from source requires Rust 1.90 or newer (plus any la
 
 ## Recommended installation
 
-For a full checkout installation, run `python scripts/workflow.py build` to build the packaged Go, C# and TypeScript runtimes alongside the executables. The workflow replaces the disposable `build/` directory. Install the combined output with `python scripts/install.py --source build --bin-dir /path/on/your/PATH`.
+From a checkout, build the packaged runtimes and install from the repository root. Each build replaces `build/`. Keep all installation destinations outside that directory.
+
+```bash
+python scripts/workflow.py build
+python scripts/install.py
+```
+
+The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it looks for Cargo binaries in `target/release`. Lexicon requires the packaged Go and C# helpers, Python adapter directory, compiled TypeScript entrypoint and TypeScript runtime dependency. A Cargo build alone does not package them.
+
+Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`.
+
+Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters`. Use the resolved absolute path printed by the installer with `lexicon init --repo /path/to/repository --adapters /path/to/adapters` or set `LEXICON_ADAPTERS` before initialization. Scans and watchers use the saved path.
+
+The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
 For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli` produces executables in `target/release/`. Select a trusted runtime tree at initialization before analyzing languages with external helpers.
+
+### Upgrade an existing installation
+
+Stop watchers, record the current executable and adapter paths, and back up both state directories, including Lexicon's `config.json`. Stage the new release in a **fresh binary directory** with its own adapters. Use `--bin-dir /path/to/new/bin --skip-skills` for the trial. If using `--adapters-dir`, also choose a fresh adapter directory. Keep the old executables and matching helpers together for rollback.
+
+In a separate test shell, unset `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`. Put the staged binary directory first on `PATH` and verify the executable versions. Run `lexicon init --repo /path/to/trial --adapters /path/to/new/bin/adapters` on a disposable checkout using the actual adapter path printed by the installer. Check the saved `adapter_root` and verify synchronization there. Close the trial shell.
+
+After a successful trial, confirm the production state overrides, switch to the staged commands and repeat initialization with the selected adapter path for each target repository. Refresh registration using the [appropriate CLI or gateway procedure](state-and-migration.md). Verify a scan updates both stores before restarting watchers. Install the matching skill if needed. A failed initialization can already have saved new settings. To roll back, stop writers, restore the earlier binaries, adapters, configuration and stores together, then verify registration and scanning with the original paths.
 
 ## Combined bundle
 
 The shared `scripts/workflow.py` build and release path packages Lexicon, Arcana, Pitlord, and the Warlock MCP executable with the adapters and production skill. [Warlock MCP setup](warlock-mcp.md)
 
 [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) provides macOS bundles for Apple Silicon (`darwin-aarch64`) and Intel (`darwin-x86_64`), plus Windows and Linux x86-64 bundles.
+
+From an extracted combined bundle, run `python install.py` in the bundle directory. The same destination and component options apply.
 
 ## Component selection
 
@@ -50,7 +73,7 @@ arcana --version
 
 A successful installation reports the requested Lexicon and Arcana versions, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
-Then verify the deterministic repository-analysis path against a repository:
+For a CLI-managed checkout, verify repository analysis with the intended adapters. For gateway-managed checkouts, use the [gateway registration procedure](state-and-migration.md). If you installed a separate tree, include `--adapters /path/to/adapters` on the following `lexicon init` command or set `LEXICON_ADAPTERS` to that absolute path first. Omitting both can select a different tree and save it in the repository configuration. Check the saved `adapter_root` before running `arcana sync`.
 
 ```bash
 cd /path/to/repository

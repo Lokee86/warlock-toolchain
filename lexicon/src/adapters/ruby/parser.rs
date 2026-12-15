@@ -40,17 +40,38 @@ const EXCLUDED: &[&str] = &[
 
 #[derive(Default)]
 pub(super) struct SemanticLines {
+    digest: String,
     pub(super) blocks: BTreeSet<usize>,
+    control_ends: BTreeSet<usize>,
     heredoc: BTreeMap<usize, String>,
 }
 
 impl SemanticLines {
+    pub(super) fn source(&self, path: &Path) -> Result<String, AdapterError> {
+        let source = fs::read_to_string(path).map_err(AdapterError::from)?;
+        if content_id(source.as_bytes()) != self.digest {
+            return Err(AdapterError::new(format!(
+                "Ruby source changed during analysis: {}",
+                path.display()
+            )));
+        }
+        Ok(source)
+    }
+
     pub(super) fn code<'a>(&'a self, row: usize, raw: &'a str) -> &'a str {
-        self.heredoc
+        let line = self
+            .heredoc
             .get(&row)
             .map(String::as_str)
             .unwrap_or(raw)
-            .trim()
+            .trim();
+        // Control flow does not introduce a new Ruby local-variable scope.
+        if self.control_ends.contains(&row)
+            && let Some(rest) = line.strip_prefix("end")
+        {
+            return rest.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+        }
+        line
     }
 }
 
@@ -124,13 +145,12 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
     for path in files {
         let bytes = fs::read(&path).map_err(AdapterError::from)?;
         let lines = parse_file(&root, &repo, &path, &bytes, &mut out)?;
-        // Enrichment must use the exact bytes behind the parser's line annotations.
-        if let Ok(source) = String::from_utf8(bytes) {
-            parsed.push((path, source, lines));
+        if std::str::from_utf8(&bytes).is_ok() {
+            parsed.push((path, lines));
         }
     }
     super::dependencies::add(&root, &mut out);
-    super::semantic::enrich(&root, &mut out, &parsed);
+    super::semantic::enrich(&root, &mut out, &parsed)?;
     let changed =
         (request.mode == AdapterMode::Incremental).then(|| normalized(&request.changed_files));
     let removed =
@@ -194,9 +214,10 @@ fn parse_file(
         end_column: last_line.len() as u64,
     };
     let fid = node_id("ruby", "file", &rel);
+    let digest = content_id(bytes);
     out.push(FactRecord::Node(NodeRecord {
         attributes: None,
-        content_id: Some(content_id(bytes)),
+        content_id: Some(digest.clone()),
         id: fid.clone(),
         kind: "file".into(),
         name: rel.rsplit('/').next().unwrap_or(&rel).into(),
@@ -226,7 +247,10 @@ fn parse_file(
     let tree = parser
         .parse(source.as_bytes(), None)
         .ok_or_else(|| AdapterError::new("Ruby parser returned no tree"))?;
-    let mut lines = SemanticLines::default();
+    let mut lines = SemanticLines {
+        digest,
+        ..Default::default()
+    };
     visit(
         tree.root_node(),
         source.as_bytes(),

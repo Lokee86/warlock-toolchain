@@ -163,7 +163,7 @@ fn call_expressions(line: &str) -> Vec<String> {
             } else if token.ends_with(')') {
                 let name = token.split('(').next().unwrap_or("").trim_end_matches(')');
                 if name.chars().next().is_some_and(|c| {
-                    c.is_lowercase() || c == '_' || (c.is_uppercase() && token.contains('('))
+                    c.is_lowercase() || c == '_' || (c.is_alphabetic() && token.contains('('))
                 }) && !is_non_call_keyword(name)
                 {
                     out.push(name.into());

@@ -712,9 +712,6 @@ fn ruby_block_headers_preserve_explicit_calls_in_the_enclosing_method() {
         "items.each %w[# a] do |x|",
         r#"items.each do |x = "fallback"|"#,
         "items.each do;",
-        "while ready do",
-        "until ready do",
-        "for x in items do",
     ] {
         let source = format!(
             "class Host\n  def Helper; end\n  def run\n    {header}\n      inside\n    end\n    Helper()\n    after_block\n  end\n  def after_block; end\nend\n"
@@ -727,6 +724,33 @@ fn ruby_block_headers_preserve_explicit_calls_in_the_enclosing_method() {
         assert!(
             records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
             if u.source == block && u.expression == "inside")),
+            "{header}"
+        );
+    }
+}
+
+#[test]
+fn control_flow_retains_method_ownership_for_calls_and_locals() {
+    for header in [
+        "while ready",
+        "while ready do",
+        "until ready do",
+        "for item in items do",
+        "if ready",
+        "unless ready",
+        "begin",
+    ] {
+        let source = format!(
+            "class Host\n  def run\n    x = 1\n    {header}\n      x\n      inside()\n    end # comment\n    \u{4f60}\u{597d}()\n  end\n  def inside; end\n  def \u{4f60}\u{597d}; end\nend\n"
+        );
+        let records = analyze(&[("control.rb", &source)]);
+        let nodes = nodes(&records);
+        assert_call(&records, &nodes, "Host#run", "Host#inside");
+        assert_call(&records, &nodes, "Host#run", "Host#\u{4f60}\u{597d}");
+        assert!(
+            !nodes
+                .values()
+                .any(|node| node.qualified_name.contains("#block@")),
             "{header}"
         );
     }

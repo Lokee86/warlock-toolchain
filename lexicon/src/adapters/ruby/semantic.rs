@@ -25,8 +25,8 @@ enum Frame {
 pub(super) fn enrich(
     root: &Path,
     records: &mut Vec<FactRecord>,
-    files: &[(PathBuf, String, SemanticLines)],
-) {
+    files: &[(PathBuf, SemanticLines)],
+) -> Result<(), crate::AdapterError> {
     let mut inheritance = BTreeMap::<String, String>::new();
     for record in records.iter() {
         if let FactRecord::Edge(edge) = record {
@@ -45,11 +45,12 @@ pub(super) fn enrich(
     let mut return_types = BTreeMap::<String, String>::new();
     let mut param_types = BTreeMap::<String, BTreeMap<String, BTreeSet<String>>>::new();
 
-    for (path, source, lines) in files {
+    for (path, lines) in files {
+        let source = lines.source(path)?;
         discover_semantics(
             root,
             path,
-            source,
+            &source,
             lines,
             records,
             &mut mixins,
@@ -58,11 +59,12 @@ pub(super) fn enrich(
         );
     }
 
-    for (path, source, lines) in files {
+    for (path, lines) in files {
+        let source = lines.source(path)?;
         emit_semantics(
             root,
             path,
-            source,
+            &source,
             lines,
             records,
             &inheritance,
@@ -71,6 +73,7 @@ pub(super) fn enrich(
             &param_types,
         );
     }
+    Ok(())
 }
 
 include!("semantic_discovery.rs");

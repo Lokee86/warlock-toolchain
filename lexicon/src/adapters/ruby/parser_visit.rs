@@ -9,10 +9,13 @@ fn visit(
 ) {
     let kind = node.kind();
     let text = node.utf8_text(bytes).unwrap_or("");
-    if matches!(kind, "do_block" | "while" | "until" | "for")
-        && node.start_position().row < node.end_position().row
-    {
+    if kind == "do_block" && node.start_position().row < node.end_position().row {
         lines.blocks.insert(node.start_position().row);
+    } else if matches!(
+        kind, "while" | "until" | "for" | "if" | "unless" | "case" | "case_match" | "begin"
+    ) && node.start_position().row < node.end_position().row
+    {
+        lines.control_ends.insert(node.end_position().row);
     } else if kind == "heredoc_body" {
         // Only interpolation is executable. Preserve its original row numbers.
         for row in node.start_position().row + 1..=node.end_position().row {

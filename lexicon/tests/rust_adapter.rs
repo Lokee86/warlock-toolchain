@@ -1543,6 +1543,29 @@ fn rust_resolves_renamed_imports_from_implicit_workspace_members() {
 }
 
 #[test]
+fn short_macro_calls_do_not_depend_on_byte_offset() {
+    let repo = TempRepository::new("macro-offsets");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let code = format!(
+        "fn f()->i32 {{42}}\nfn start(){{ assert_eq!(f(),42); }}\nfn vector(){{ let _=vec![f()]; }}\n{}\nfn later(){{ assert_eq!(f(),42); }}\nfn last(){{ let _=vec![f()]; }}\n",
+        " ".repeat(350)
+    );
+    repo.write("src/lib.rs", &code);
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    for name in ["start", "vector", "later", "last"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::f",
+            "calls",
+        );
+    }
+}
+
+#[test]
 fn rust_resolves_function_calls_inside_macro_token_trees_and_skips_stringify() {
     let repo = TempRepository::new("macro-body-calls");
     repo.write(

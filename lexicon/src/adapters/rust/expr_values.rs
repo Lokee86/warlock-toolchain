@@ -299,7 +299,16 @@ pub(crate) fn scan_macro_token_tree(
     // Parse the delimited arguments in place, preserving their source spans.
     // Only call expressions count. Tokens in item declarations are not calls.
     if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens) {
-        walk_macro_expression(analyzer, parsed.root(), depth, scope);
+        // A short expression without a semicolon can be wrapped in a
+        // top-level ERROR marked extra, depending on its byte offset.
+        // Unwrap only that full-span wrapper, never arbitrary error nodes.
+        let root = parsed.root();
+        let arguments = root
+            .raw_children()
+            .next()
+            .filter(|child| child.kind() == "ERROR" && child.range() == tokens.range())
+            .unwrap_or(root);
+        walk_macro_expression(analyzer, arguments, depth, scope);
     } else {
         incomplete_macro(analyzer, tokens);
     }

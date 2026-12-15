@@ -122,7 +122,7 @@ Defaults:
 - Arcana writes `.warlock/arcana` by default and independently falls back to an existing `.arcana` if the new directory is absent.
 - Registration: disabled
 
-Explicit `--lexicon` and `--state` paths take priority over `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`, which take priority over defaults. Resolve relative paths from the working directory. Arcana treats a path ending in `.warlock/lexicon` or `.lexicon`, or containing both `CURRENT` and a `snapshots` directory, as a Lexicon store. For a repository root, it selects the default or legacy Lexicon directory there. Arcana uses the selected graph directory directly. See [state layout and migration](../../docs/reference/state-and-migration.md).
+Explicit `--lexicon` and `--state` paths take priority over `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`, which take priority over defaults. Resolve relative paths from the working directory. Arcana treats a path ending in `.warlock/lexicon` or `.lexicon`, or containing both `CURRENT` and a `snapshots` directory, as a Lexicon store. For a repository root with one Lexicon layout, it selects that store. If both exist, the sync CLI requires `--lexicon` or `LEXICON_STATE_DIR` pointing at the specific trusted input store before publication or registration. Arcana uses the selected graph directory directly. See [state layout and migration](../../docs/reference/state-and-migration.md).
 
 Sync is the managed publication command. It reads and verifies Lexicon’s `CURRENT`, content-addressed snapshot manifest, and referenced fact objects before publishing Arcana state. Its success summary includes the Lexicon snapshot ID, selected mode, registration flag, and compatibility-warning count.
 

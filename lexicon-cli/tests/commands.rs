@@ -224,6 +224,33 @@ fn custom_local_state_is_excluded_from_repeat_rust_scans() {
     run(&["doctor"]);
 }
 
+#[test]
+fn nested_configuration_requires_repo_before_implicit_execution() {
+    let dir = TestDir::new("competing-roots");
+    let outer = dir.path();
+    let inner = outer.join("src");
+    for state in [outer.join(".lexicon"), inner.join(".warlock/lexicon")] {
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("config.json"), "{}").unwrap();
+    }
+    for command in ["scan", "init", "demon", "rebuild"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"))
+            .current_dir(&inner)
+            .env_remove("LEXICON_STATE_DIR")
+            .env_remove("LEXICON_ADAPTERS")
+            .arg(command)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("multiple configured repository roots") && stderr.contains("--repo"),
+            "{command}: {stderr}"
+        );
+    }
+    assert!(!inner.join(".warlock/lexicon/LOCK").exists());
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {

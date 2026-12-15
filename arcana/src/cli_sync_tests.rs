@@ -40,6 +40,27 @@ fn repository_and_named_snapshot_roots_agree_without_current() {
 }
 
 #[test]
+fn sync_requires_a_specific_input_with_competing_layouts() {
+    let directory = TestDirectory::new();
+    let root = &directory.path;
+    let preferred = root.join(".warlock/lexicon");
+    let legacy = root.join(".lexicon");
+    fs::create_dir_all(&preferred).unwrap();
+    fs::create_dir_all(&legacy).unwrap();
+    let parse = |path: &Path| {
+        crate::cli::parse([
+            "sync".to_owned(),
+            "--lexicon".to_owned(),
+            path.display().to_string(),
+            "--register".to_owned(),
+        ])
+    };
+    assert!(parse(root).unwrap_err().to_string().contains("--lexicon"));
+    assert!(parse(&preferred).is_ok());
+    assert!(parse(&legacy).is_ok());
+}
+
+#[test]
 fn sync_builds_reuses_and_registers_a_lexicon_snapshot() {
     let directory = TestDirectory::new();
     let lexicon = directory

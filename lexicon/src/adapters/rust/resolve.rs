@@ -337,53 +337,59 @@ fn existing(context: &Context, candidates: impl IntoIterator<Item = String>) -> 
 }
 
 fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String> {
-    let mut module = candidate.rsplit_once("::").map(|(module, _)| module);
-    while let Some(current) = module {
-        if context.modules.contains_key(current) {
-            let rest = &candidate[current.len() + 2..];
-            let (first, suffix) = rest
-                .split_once("::")
-                .map(|(a, b)| (a, Some(b)))
-                .unwrap_or((rest, None));
-            if let Some(scope) = context.imports.get(current) {
-                if let Some(targets) = scope.bindings.get(first) {
-                    let expanded: BTreeSet<_> = targets
-                        .iter()
-                        .filter_map(|target| {
-                            let qn = suffix
-                                .map(|tail| format!("{target}::{tail}"))
-                                .unwrap_or_else(|| target.clone());
-                            has_qn(context, &qn).then_some(qn)
-                        })
-                        .collect();
-                    if !expanded.is_empty() {
-                        return expanded;
-                    }
-                }
-                if !scope.glob_modules.is_empty() {
-                    let expanded: BTreeSet<_> = scope
-                        .glob_modules
-                        .iter()
-                        .filter_map(|target| {
-                            let qn = format!("{target}::{rest}");
-                            // A function can coexist with a named-field struct of the same name.
-                            let visible = (has_value(context, &qn)
-                                && !has_value(context, candidate))
-                                || (has_type(context, &qn) && !has_type(context, candidate))
-                                || (context.macros.contains_key(&qn)
-                                    && !context.macros.contains_key(candidate));
-                            visible.then_some(qn)
-                        })
-                        .collect();
-                    if !expanded.is_empty() {
-                        return expanded;
-                    }
+    let mut result = BTreeSet::new();
+    let mut pending = vec![candidate.to_owned()];
+    let mut visited = BTreeSet::new();
+    while let Some(path) = pending.pop() {
+        if !visited.insert(path.clone()) {
+            continue;
+        }
+        // The deepest local module owns the prefix. An outer glob cannot
+        // supply a different module with the same name.
+        let Some(current) = path
+            .rmatch_indices("::")
+            .map(|(i, _)| &path[..i])
+            .find(|module| context.modules.contains_key(*module))
+        else {
+            continue;
+        };
+        let Some(scope) = context.imports.get(current) else {
+            continue;
+        };
+        let rest = &path[current.len() + 2..];
+        let (first, suffix) = rest
+            .split_once("::")
+            .map(|(a, b)| (a, Some(b)))
+            .unwrap_or((rest, None));
+        if let Some(targets) = scope.bindings.get(first) {
+            let mut found = false;
+            for target in targets {
+                let qn = suffix
+                    .map(|tail| format!("{target}::{tail}"))
+                    .unwrap_or_else(|| target.clone());
+                if has_qn(context, &qn) {
+                    result.insert(qn);
+                    found = true;
                 }
             }
+            if found {
+                continue;
+            }
         }
-        module = current.rsplit_once("::").map(|(parent, _)| parent);
+        for target in &scope.glob_modules {
+            let qn = format!("{target}::{rest}");
+            // Type and value bindings may coexist under the same name.
+            let visible = (has_value(context, &qn) && !has_value(context, candidate))
+                || (has_type(context, &qn) && !has_type(context, candidate))
+                || (context.macros.contains_key(&qn) && !context.macros.contains_key(candidate));
+            if visible {
+                result.insert(qn);
+            } else if !has_qn(context, &qn) {
+                pending.push(qn);
+            }
+        }
     }
-    BTreeSet::new()
+    result
 }
 
 pub(crate) fn resolve_any_qns(

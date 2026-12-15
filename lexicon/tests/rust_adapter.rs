@@ -1014,7 +1014,7 @@ fn rust_qualified_names_keep_namespace_and_shadowing_rules() {
     let repo = TempRepository::new("rust-namespaces");
     repo.write(
         "Cargo.toml",
-        "[package]\nname = \"ns\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "[package]\nname = \"ns\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nexternal = \"1.0\"\n",
     );
     repo.write(
         "src/lib.rs",
@@ -1036,6 +1036,19 @@ pub mod only_glob {
 }
 pub fn from_glob(x: crate::only_glob::Item) { x.ping(); }
 pub mod values { pub fn Command() {} }
+pub mod outside {
+    use external::Client as Command;
+    use crate::values::*;
+    pub fn run() { Command(); }
+}
+pub mod origin { pub fn f() {} }
+pub mod indirect { pub use crate::origin::*; }
+pub mod other { pub mod m { pub fn f() {} } }
+pub mod boundary {
+    pub use crate::other::*;
+    pub mod m { pub use crate::indirect::*; }
+}
+pub fn nested() { crate::boundary::m::f(); }
 pub mod runner {
     use std::process::Command;
     use crate::values::*;
@@ -1081,6 +1094,14 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     );
     assert_edge(records, "ns::ns::direct", "ns::ns::facade::first", "calls");
     assert_no_call_edge(records, "ns::ns::direct", "ns::ns::source::first");
+    assert_edge(
+        records,
+        "ns::ns::outside::run",
+        "ns::ns::values::Command",
+        "calls",
+    );
+    assert_edge(records, "ns::ns::nested", "ns::ns::origin::f", "calls");
+    assert_no_call_edge(records, "ns::ns::nested", "ns::ns::other::m::f");
     assert_no_call_edge(records, "ns::ns::glob_user::run", "ns::ns::sibling::swap");
     assert_edge(
         records,

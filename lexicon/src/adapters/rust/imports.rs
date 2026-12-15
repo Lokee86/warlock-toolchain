@@ -106,12 +106,11 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             return false;
         }
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
-        // Use the original standard-library item name, not a renamed alias.
-        if builtin
-            && binding.path.rsplit("::").next().is_some_and(|name| {
-                name.starts_with(char::is_uppercase) && name.chars().any(char::is_lowercase)
-            })
-        {
+        // For unindexed imports infer the likely namespace from the original
+        // item name. The alias can have entirely different casing.
+        if binding.path.rsplit("::").next().is_some_and(|name| {
+            name.starts_with(char::is_uppercase) && name.chars().any(char::is_lowercase)
+        }) {
             scope.imported_types.insert(alias.clone());
         }
         return if builtin {
@@ -129,10 +128,12 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             resolve::resolve_any_qns(context, parent_path, &item.module_qn, &item.crate_qn);
         let mut reexported_builtin = false;
         let mut reexported_external = false;
+        let mut imported_type = false;
         for parent in &parent_modules {
             if let Some(scope) = context.imports.get(parent) {
                 reexported_builtin |= scope.builtin_aliases.contains(item_name);
                 reexported_external |= scope.external_aliases.contains(item_name);
+                imported_type |= scope.imported_types.contains(item_name);
             }
         }
         if reexported_builtin || reexported_external {
@@ -141,6 +142,9 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                 return false;
             }
             let scope = context.imports.entry(item.module_qn.clone()).or_default();
+            if imported_type {
+                scope.imported_types.insert(alias.clone());
+            }
             return if reexported_builtin {
                 scope.builtin_aliases.insert(alias)
             } else {

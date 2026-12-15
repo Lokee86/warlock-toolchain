@@ -444,6 +444,15 @@ pub fn index_mut_array_stays_sound() {
     callbacks[0]();
 }
 
+pub fn index_array_shadowing_scalar() {
+    let callbacks = 0;
+    {
+        let callbacks: [fn(); 2] = [first_cb, second_cb];
+        callbacks[0]();
+    }
+    let _ = callbacks;
+}
+
 pub fn index_shadowed_array_stays_sound() {
     let callbacks = [first_cb, second_cb];
     {
@@ -492,7 +501,6 @@ pub fn wrapped_tuple_destructuring() {
         "arr_tuple::arr_tuple::index_array_elements",
         "arr_tuple::arr_tuple::index_propagated_array",
         "arr_tuple::arr_tuple::index_mut_array_stays_sound",
-        "arr_tuple::arr_tuple::index_shadowed_array_stays_sound",
         "arr_tuple::arr_tuple::index_out_of_bounds_array_falls_back",
     ] {
         assert_edge(
@@ -511,6 +519,7 @@ pub fn wrapped_tuple_destructuring() {
     for caller in [
         "arr_tuple::arr_tuple::index_array_constant_zero",
         "arr_tuple::arr_tuple::index_ref_array_constant",
+        "arr_tuple::arr_tuple::index_array_shadowing_scalar",
     ] {
         assert_edge(
             &analysis.records,
@@ -523,6 +532,7 @@ pub fn wrapped_tuple_destructuring() {
     for caller in [
         "arr_tuple::arr_tuple::index_array_constant_one",
         "arr_tuple::arr_tuple::index_inline_array_literal",
+        "arr_tuple::arr_tuple::index_shadowed_array_stays_sound",
     ] {
         assert_edge(
             &analysis.records,
@@ -1139,6 +1149,7 @@ pub fn uncertain() { [#[cfg(unix)] first as fn(), second as fn(), third][1](); }
 pub fn shadowed() {
     let a: [fn(); 2] = [first, second];
     { let a = 1; let _ = a; }
+    { let a: [fn(); 2] = [second, first]; a[1](); }
     a[0]();
 }
 pub fn local() { let a: [fn(); 2] = [#[cfg(all())] first, second]; a[1](); }

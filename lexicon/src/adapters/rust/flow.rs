@@ -136,7 +136,7 @@ impl<'a> Analyzer<'a> {
         let array_binding = (!is_mut)
             .then_some(pattern)
             .flatten()
-            .filter(|node| node.kind() == "identifier" && !self.env.contains_key(node.text()))
+            .filter(|node| node.kind() == "identifier")
             .and_then(|_| super::expr_eval::unwrap_shared_ref(value_node?))
             .filter(|literal| {
                 literal.kind() == "array_expression" && literal.field("length").is_none()

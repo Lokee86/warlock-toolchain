@@ -74,19 +74,20 @@ impl<'a> MacroScope<'a> {
         }
         let (first, rest) = path.split_once("::").unwrap_or((path, ""));
         if matches!(first, "crate" | "self" | "super" | "Self") {
-            return Some(path.into());
+            return Some(indexed_path(analyzer, path.into()));
         }
         for scope in self.scopes(analyzer) {
             if !rest.is_empty()
                 && let Some(prefix) = scope.prefixes.get(first.trim_start_matches("r#"))
             {
-                return (!prefix.is_empty()).then(|| format!("{prefix}::{rest}"));
+                return (!prefix.is_empty())
+                    .then(|| indexed_path(analyzer, format!("{prefix}::{rest}")));
             }
             if scope.incomplete {
                 return None;
             }
         }
-        Some(path.into())
+        Some(indexed_path(analyzer, path.into()))
     }
 
     pub(super) fn value(&self, analyzer: &mut Analyzer<'_>, path: Ast<'_>) -> ValueSet {
@@ -297,6 +298,18 @@ impl<'a> MacroScope<'a> {
             };
         }
         None
+    }
+}
+
+// Keep the spelling of raw declarations (e.g. r#type), but allow raw
+// references to a declaration indexed with its plain spelling.
+fn indexed_path(analyzer: &Analyzer<'_>, path: String) -> String {
+    if path.contains("r#")
+        && resolve::resolve_qns(analyzer.context, &path, analyzer.function).is_empty()
+    {
+        path.replace("r#", "")
+    } else {
+        path
     }
 }
 

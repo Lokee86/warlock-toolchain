@@ -1701,6 +1701,29 @@ fn raw_stack() {
     {let r#f = selected; assert!(f() == 2);}
     assert!(f() == 0);
 }
+fn factory() -> fn() -> i32 { selected }
+fn from_result() {
+    use crate::factory;
+    let f = factory();
+    assert!(f() == 2);
+}
+fn from_generic() {
+    use crate::generic as build;
+    let f = build::<i32>;
+    assert!(f() == 3);
+}
+fn raw_plain() {
+    assert!({ use crate::r#selected as f; f() == 2 });
+}
+fn plain_direct() { assert!(r#selected() == 2); }
+fn conditional_import() {
+    let f = ignored;
+    {
+        use crate::selected as f;
+        #[cfg(feature = "alt")] let f = ignored;
+        assert!(f() == if cfg!(feature="alt") {0} else {2});
+    }
+}
 fn named_struct() {
     assert!({ struct helper { x: bool } helper() == 1 });
 }
@@ -1767,6 +1790,45 @@ pub fn caller() -> Vec<i32> {
     repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     let skipped = node(&analysis.records, "demo::demo::ignored");
+    let factory = node(&analysis.records, "demo::demo::factory");
+    let owner = node(&analysis.records, "demo::demo::from_result");
+    assert_eq!(
+        analysis
+            .records
+            .iter()
+            .filter(|r| matches!(r, FactRecord::Edge(e)
+        if e.source == owner.id && e.target == factory.id && e.relation.ends_with("calls")))
+            .count(),
+        1
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::from_result",
+        "demo::demo::selected",
+        "possible-calls",
+    );
+    for name in ["raw_plain", "plain_direct"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::selected",
+            "calls",
+        );
+    }
+    assert_edge(
+        &analysis.records,
+        "demo::demo::from_generic",
+        "demo::demo::generic",
+        "calls",
+    );
+    for target in ["ignored", "selected"] {
+        assert_edge(
+            &analysis.records,
+            "demo::demo::conditional_import",
+            &format!("demo::demo::{target}"),
+            "possible-calls",
+        );
+    }
     for name in ["direct_raw", "imported_raw"] {
         assert_edge(
             &analysis.records,

@@ -134,12 +134,19 @@ impl<'a> Analyzer<'a> {
                     if conditional {
                         for binding in &self.bindings[start..] {
                             let value = self.env.entry(binding.name.clone()).or_default();
-                            if let Some(previous) = &binding.previous {
+                            // A block import can hide the saved outer value.
+                            // Use the lexical alternative if its targets differ.
+                            if let Some(visible) = &fallback
+                                && binding
+                                    .previous
+                                    .as_ref()
+                                    .is_none_or(|saved| saved.callables != visible.callables)
+                            {
+                                value.merge(visible);
+                                value.dynamic_callable |= visible.callables.is_empty();
+                            } else if let Some(previous) = &binding.previous {
                                 value.merge(previous);
                             } else {
-                                if let Some(unshadowed) = &fallback {
-                                    value.merge(unshadowed);
-                                }
                                 value.dynamic_callable = true;
                             }
                             self.local_arrays.remove(&binding.name);
@@ -264,6 +271,9 @@ impl<'a> Analyzer<'a> {
         };
         if !self.macro_imports.is_empty()
             && let Some(source) = value_node.and_then(super::expr_eval::unwrap_shared_ref)
+            // A call initializer already holds its return value. Only a
+            // function path can be rebound here, never the call's callee.
+            && matches!(source.kind(), "identifier" | "scoped_identifier" | "generic_function")
             && self.macro_imports.iter().any(|scope| scope.affects(source))
         {
             // A stored callback uses the same lexical imports as a direct

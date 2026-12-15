@@ -49,14 +49,18 @@ impl ParsedSource {
     }
 
     pub(crate) fn parse_range(&self, range: Range<usize>) -> anyhow::Result<Arc<Self>> {
-        let mut parser = tree_sitter::Parser::new();
-        parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
-        parser.set_included_ranges(&[tree_sitter::Range {
+        self.parse_region(tree_sitter::Range {
             start_byte: range.start,
             end_byte: range.end,
             start_point: point_at(self.text(), range.start),
             end_point: point_at(self.text(), range.end),
-        }])?;
+        })
+    }
+
+    fn parse_region(&self, range: tree_sitter::Range) -> anyhow::Result<Arc<Self>> {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
+        parser.set_included_ranges(&[range])?;
         let tree = parser
             .parse(self.text(), None)
             .ok_or_else(|| anyhow::anyhow!("failed to parse Rust macro item range"))?;
@@ -95,6 +99,10 @@ impl NodeRef {
 
     pub(crate) fn with_node(&self, node: Ast<'_>) -> Self {
         Self::new(&self.source, node)
+    }
+
+    pub(crate) fn parse_tokens(&self, tokens: Ast<'_>) -> anyhow::Result<Arc<ParsedSource>> {
+        self.source.parse_region(tokens.node.range())
     }
 
     pub(crate) fn node(&self) -> Ast<'_> {

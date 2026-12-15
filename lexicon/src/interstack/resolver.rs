@@ -356,7 +356,10 @@ pub(crate) fn resolve_detailed(
 pub(crate) fn extract_file_providers(
     file: &SourceFile,
     library: &Library,
-) -> (BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<HttpProducer>>) {
+) -> (
+    BTreeMap<String, Vec<String>>,
+    BTreeMap<String, Vec<HttpProducer>>,
+) {
     let libraries = std::slice::from_ref(library);
     let index = SourceIndex::new(libraries);
     let mut resolver = Resolver {
@@ -445,7 +448,10 @@ pub(crate) fn resolve_from_contributions(
     let mut ordered: Vec<(&str, &FileInterstackContribution)> = contributions
         .iter()
         .map(|(key, contrib)| {
-            let path = key.split_once(':').map(|(_, path)| path).unwrap_or(key.as_str());
+            let path = key
+                .split_once(':')
+                .map(|(_, path)| path)
+                .unwrap_or(key.as_str());
             (path, contrib)
         })
         .collect();
@@ -488,12 +494,38 @@ pub(crate) fn resolve_from_contributions(
             resolver.nodes.insert(node.id.clone(), node.clone());
         }
         for edge in &contrib.edges {
+            // Full resolution counts detections before edge deduplication.
+            // Protocol bridge calls have no source span and are counted only
+            // through their message edge. HTTP links are resolved below.
+            let summary = &mut resolver.result.summary;
+            match edge.relation.as_str() {
+                "publishes" | "consumes" => summary.message_links += 1,
+                "invokes-process" => summary.process_links += 1,
+                "calls" | "defines" if edge.span.is_some() => summary.command_links += 1,
+                "produces-message" | "consumes-message" => summary.protocol_links += 1,
+                "reads" | "writes" => summary.state_links += 1,
+                _ => {}
+            }
             resolver.edges.insert(edge_sort_key(edge), edge.clone());
         }
         for item in &contrib.unresolved {
             resolver
                 .unresolved
                 .insert(unresolved_sort_key(item), item.clone());
+        }
+    }
+    // Several files can refer to the same contract. Count each node once.
+    let summary = &mut resolver.result.summary;
+    for node in resolver.nodes.values() {
+        match node.kind.as_str() {
+            "http-endpoint" => summary.http_contracts += 1,
+            "message-channel" => summary.message_channels += 1,
+            "config-key" => summary.config_keys += 1,
+            "process" => summary.processes += 1,
+            "cli-command" => summary.commands += 1,
+            "protocol" => summary.protocols += 1,
+            "state-path" => summary.state_paths += 1,
+            _ => {}
         }
     }
     resolver.resolve_http_producers();
@@ -646,4 +678,38 @@ fn unresolved_sort_key(item: &UnresolvedRecord) -> String {
         item.reason,
         span_sort_key(item.span.as_ref())
     )
+}
+
+#[test]
+fn merged_contributions_count_shared_contracts_once() {
+    let key = Node {
+        id: "key".into(),
+        kind: "config-key".into(),
+        name: "API_TOKEN".into(),
+        path: "config".into(),
+        qualified_name: "config:API_TOKEN".into(),
+        span: None,
+        attributes: Default::default(),
+    };
+    let contribution = FileInterstackContribution {
+        nodes: vec![key],
+        edges: vec![EdgeRecord {
+            source: "owner".into(),
+            target: "channel".into(),
+            relation: "publishes".into(),
+            owner: None,
+            attributes: None,
+            span: None,
+        }],
+        ..Default::default()
+    };
+    let merged = resolve_from_contributions(
+        "repo".into(),
+        &BTreeMap::from([
+            ("a.py".into(), contribution.clone()),
+            ("b.py".into(), contribution),
+        ]),
+    );
+    assert_eq!(merged.summary.config_keys, 1);
+    assert_eq!(merged.summary.message_links, 2);
 }

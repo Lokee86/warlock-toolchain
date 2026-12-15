@@ -128,6 +128,15 @@ fn collect_source_prefixes(document: &Document, include_ownership: bool) -> Vec<
 }
 
 pub fn evaluate(document: &Document, graph: &Graph, repository_root: &Path) -> Vec<Diagnostic> {
+    evaluate_with_snapshot(document, graph, repository_root, |_, _| true)
+}
+
+pub(crate) fn evaluate_with_snapshot(
+    document: &Document,
+    graph: &Graph,
+    repository_root: &Path,
+    matches_snapshot: impl Fn(&str, &[u8]) -> bool,
+) -> Vec<Diagnostic> {
     let areas = area_index(document);
     let mut diagnostics = Vec::new();
 
@@ -137,7 +146,7 @@ pub fn evaluate(document: &Document, graph: &Graph, repository_root: &Path) -> V
             RULE_REQUIRE_OWNERSHIP => evaluate_ownership_rule(rule, &areas, graph),
             RULE_FORBID_AREA_CYCLES => evaluate_area_cycle_rule(rule, &areas, graph),
             RULE_MAX_CYCLOMATIC_COMPLEXITY => {
-                evaluate_complexity_rule(rule, &areas, graph, repository_root)
+                evaluate_complexity_rule(rule, &areas, graph, repository_root, &matches_snapshot)
             }
             _ => None,
         };

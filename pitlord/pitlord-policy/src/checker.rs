@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use pitlord_core::{Graph, GraphSource, LoadOptions, PitlordError};
 
 use crate::evaluate::{
-    build_summary, compare_expectation, evaluate as evaluate_policy, relationship_source_prefixes,
+    build_summary, compare_expectation, evaluate_with_snapshot, relationship_source_prefixes,
     required_relations, requires_graph, source_prefixes,
 };
 use crate::homunculus::from_homunculus;
@@ -110,7 +110,21 @@ pub fn evaluate(
         Graph::default()
     };
 
-    let diagnostics = evaluate_policy(&document, &graph, repository_root);
+    let digests = if document
+        .rules
+        .iter()
+        .any(|r| r.rule_type == crate::RULE_MAX_CYCLOMATIC_COMPLEXITY)
+    {
+        source.load_file_digests(snapshot_path)?
+    } else {
+        None
+    };
+    let diagnostics = evaluate_with_snapshot(&document, &graph, repository_root, |path, bytes| {
+        digests
+            .as_ref()
+            .and_then(|files| files.get(path))
+            .is_some_and(|&expected| source.matches_file_digest(expected, bytes))
+    });
     let summary = build_summary(&document, &graph, &diagnostics);
     let snapshot_str = if snapshot_path.as_os_str().is_empty() {
         String::new()

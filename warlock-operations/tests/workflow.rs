@@ -284,6 +284,13 @@ fn native_index_graph_refactor_and_policy_workflow() {
         .unwrap();
     assert!(check.approval().is_none());
     assert_eq!(check.execute(false).unwrap()["passed"], true);
+    // Same-length source edits invalidate the snapshot even if spans still fit.
+    let indexed = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, indexed.replace("route", "other")).unwrap();
+    let stale = call(&ws, "warlock_pitlord_check", json!({"policy":"cc.json"}));
+    assert_eq!(stale["passed"], false, "{stale}");
+    assert!(stale.to_string().contains("stale"), "{stale}");
+    fs::write(&entry, indexed).unwrap();
     call(&ws, "warlock_pitlord_baseline", json!({"policy":"cc.json"}));
     assert_eq!(
         fs::read_to_string(repo.join("limits.json")).unwrap(),

@@ -276,7 +276,7 @@ pub fn measure_graph_complexity(
     path_prefix: &str,
 ) -> Vec<ComplexityMeasurement> {
     // Exploratory scans can run against a detached snapshot without a checkout.
-    measure_sources(graph, repo_root, path_prefix, |_| true, false).unwrap_or_default()
+    measure_sources(graph, repo_root, path_prefix, |_| true, false, |_, _| true).unwrap_or_default()
 }
 
 pub fn measure_sources(
@@ -285,6 +285,7 @@ pub fn measure_sources(
     path_prefix: &str,
     includes: impl Fn(&str) -> bool,
     require_source: bool,
+    matches_snapshot: impl Fn(&str, &[u8]) -> bool,
 ) -> Result<Vec<ComplexityMeasurement>, PitlordError> {
     let prefix = {
         let cleaned = posix_clean(path_prefix);
@@ -324,6 +325,11 @@ pub fn measure_sources(
             Err(err) if require_source => return Err(err),
             Err(_) => continue,
         };
+        if !matches_snapshot(&rel_path, content.as_bytes()) {
+            return Err(PitlordError::policy(format!(
+                "stale or missing snapshot digest for {rel_path}; refresh the index and sync Arcana"
+            )));
+        }
         let lines: Vec<&str> = content.lines().collect();
         let ext = Path::new(&rel_path)
             .extension()
@@ -336,7 +342,7 @@ pub fn measure_sources(
             };
             let start = span.start_line.max(1) as usize;
             let end = span.end_line.max(span.start_line).max(1) as usize;
-            if start > lines.len() {
+            if start > lines.len() || end > lines.len() {
                 if require_source {
                     return Err(PitlordError::policy(format!(
                         "source span is stale: {rel_path}:{start}"
@@ -344,8 +350,7 @@ pub fn measure_sources(
                 }
                 continue;
             }
-            let clamped_end = end.min(lines.len());
-            let slice = lines[start - 1..clamped_end].join("\n");
+            let slice = lines[start - 1..end].join("\n");
             let complexity = compute_cyclomatic_complexity(&slice, ext);
             let symbol = if node.name.is_empty() {
                 node.identity.clone()
@@ -362,7 +367,7 @@ pub fn measure_sources(
                 symbol,
                 qualified_name,
                 start_line: span.start_line.max(1),
-                end_line: clamped_end as u32,
+                end_line: end as u32,
                 complexity,
                 decision_points: complexity.saturating_sub(1),
             });
@@ -413,17 +418,18 @@ pub fn compute_cyclomatic_complexity(source: &str, ext: &str) -> usize {
             let pair = [b, bytes[i + 1]];
             match family {
                 LangFamily::Rust => {
-                    let prev = cleaned[..i].trim_end();
-                    let closure = pair == *b"||"
-                        && (prev.is_empty()
+                    if pair == *b"||" {
+                        let prev = cleaned[..i].trim_end();
+                        if prev.is_empty()
                             || prev.ends_with(['=', '(', '{', '[', ',', ':'])
                             || prev
                                 .split_whitespace()
                                 .next_back()
-                                .is_some_and(|word| matches!(word, "move" | "return" | "async")));
-                    if closure {
-                        i += 2;
-                        continue;
+                                .is_some_and(|word| matches!(word, "move" | "return" | "async"))
+                        {
+                            i += 2;
+                            continue;
+                        }
                     }
                     if pair == *b"&&" || pair == *b"||" || pair == *b"=>" {
                         decisions += 1;

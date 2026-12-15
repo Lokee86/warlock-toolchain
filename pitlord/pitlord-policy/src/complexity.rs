@@ -14,6 +14,7 @@ pub fn evaluate_complexity_rule(
     areas: &BTreeMap<String, Area>,
     graph: &Graph,
     repository_root: &Path,
+    matches_snapshot: impl Fn(&str, &[u8]) -> bool,
 ) -> Option<Diagnostic> {
     let max_cc = rule.max_complexity.max(1);
     let warn_cc = rule.warn_complexity;
@@ -29,6 +30,7 @@ pub fn evaluate_complexity_rule(
         "",
         |path| matches_rule_scope(path, rule, areas),
         true,
+        matches_snapshot,
     ) {
         Ok(measurements) => measurements,
         Err(err) => return Some(failure(err)),

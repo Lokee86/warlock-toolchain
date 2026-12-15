@@ -98,7 +98,7 @@ Interactive query opening performs no repository compiler invocation or fact rec
 | Arcana graph publication/traversal | `arcana/src/repository/`, `arcana/src/storage/`, `arcana/src/snapshot/`, `arcana/src/protocol/` | Arcana Cargo test suite |
 | Documentation/change impact | `.standards/docs_policy/`, `scripts/check_docs.py` | documentation-standard workflow |
 | Pitlord Rust test paths and anonymous callback handling | `pitlord/pitlord-scan/src/source_role.rs`, `pitlord/pitlord-scan/src/symbol_intermediary_bypass.rs` | Source role tests, anonymous closure fixture and positive named wrapper fixture |
-| Pitlord cyclomatic complexity scanning, policy thresholds, file/function ignores, and auto-tightening legacy ratchet | `pitlord/pitlord-core/src/complexity.rs`, `pitlord/pitlord-scan/src/cyclomatic_complexity.rs`, `pitlord/pitlord-policy/src/complexity.rs` | `pitlord/pitlord-policy/tests/complexity_policy.rs` and `pitlord-scan` analyzer tests |
+| Pitlord cyclomatic complexity scanning, policy thresholds, file/function ignores, and snapshot verification before tightening legacy limits | `pitlord/pitlord-core/src/complexity.rs`, `pitlord/pitlord-scan/src/cyclomatic_complexity.rs`, `pitlord/pitlord-policy/src/complexity.rs` | `pitlord/pitlord-policy/tests/complexity_policy.rs`, `pitlord-scan` analyzer tests and `warlock-operations/tests/workflow.rs` |
 | Architecture invariants | `tools/pitlord/`, `scripts/check_architecture.py` | Pitlord repository checks, crate boundaries and comparison with the base commit |
 | Release packaging | `scripts/workflow.py`, `scripts/install.py`, `.github/workflows/release.yml` | [Smoke and component tests on all four release targets](release-workflow.md#pull-request-checks) and native release builds |
 

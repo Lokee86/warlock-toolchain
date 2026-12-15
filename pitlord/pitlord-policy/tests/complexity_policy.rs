@@ -160,16 +160,32 @@ fn policy_enforces_thresholds_ignores_files_and_functions_and_ratchets() {
             .contains("complexity-ratchet-regression")
     );
 
+    // Truncated sources cannot supply a score for a stale span.
+    fs::write(
+        root.join("src/lib.rs"),
+        sample_rust_file()
+            .lines()
+            .take(11)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let path = root.join(&doc.rules[0].ratchet_file);
+    let before = fs::read(&path).unwrap();
+    assert!(evaluate(&doc, &graph, &root)[0].message.contains("stale"));
+    assert_eq!(fs::read(&path).unwrap(), before);
+
     // 6. Improvement: reducing `tangled` from 9 -> 7 auto-tightens ratchet ceiling to 7!
-    let better =
-        sample_rust_file().replace("0 => return 1,\n                    1 => return 2,\n", "");
+    let better = sample_rust_file().replace(
+        "0 => return 1,\n                    1 => return 2,\n",
+        "\n\n",
+    );
     fs::write(root.join("src/lib.rs"), better).unwrap();
     assert!(evaluate(&doc, &graph, &root).is_empty());
     let reloaded = ComplexityRatchet::load(&root.join(&doc.rules[0].ratchet_file)).unwrap();
     assert_eq!(reloaded.entries.get("src/lib.rs#tangled"), Some(&7));
 
     assert_eq!(reloaded.entries.get("other/mod.rs#outside"), Some(&27));
-    let path = root.join(&doc.rules[0].ratchet_file);
     fs::write(&path, "{bad").unwrap();
     assert!(evaluate(&doc, &graph, &root)[0].message.contains("ratchet"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "{bad");

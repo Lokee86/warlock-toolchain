@@ -29,6 +29,9 @@ pub struct ValidationCache {
 impl ValidationCache {
     pub fn load(state_root: &Path, policy_fingerprint: &str) -> Self {
         let path = state_root.join("cache").join("validation.json");
+        if reject_symlink_path(&path).is_err() {
+            return Self::empty(policy_fingerprint);
+        }
         let Ok(bytes) = fs::read(&path) else {
             return Self::empty(policy_fingerprint);
         };
@@ -61,11 +64,19 @@ impl ValidationCache {
             .ok()?
             .as_secs();
         let entry = self.entries.get(rel_path)?;
-        (entry.size == size && entry.mtime_secs == mtime_secs)
-            .then_some(entry.diagnostics.as_slice())
+        (entry.size == size
+            && entry.mtime_secs == mtime_secs
+            && entry.content_sha256 == sha256_hex(&fs::read_to_string(abs_path).ok()?))
+        .then_some(entry.diagnostics.as_slice())
     }
 
-    pub fn record(&mut self, rel_path: &str, abs_path: &Path, text: &str, diagnostics: Vec<Diagnostic>) {
+    pub fn record(
+        &mut self,
+        rel_path: &str,
+        abs_path: &Path,
+        text: &str,
+        diagnostics: Vec<Diagnostic>,
+    ) {
         let Ok(meta) = fs::metadata(abs_path) else {
             return;
         };
@@ -93,8 +104,9 @@ impl ValidationCache {
         reject_symlink_path(&path)?;
         let encoded = serde_json::to_vec_pretty(self)
             .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
-        let mut file = fs::File::create(&path)?;
-        file.write_all(&encoded)?;
+        atomicwrites::AtomicFile::new(&path, atomicwrites::AllowOverwrite)
+            .write(|file| file.write_all(&encoded))
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
         Ok(())
     }
 }

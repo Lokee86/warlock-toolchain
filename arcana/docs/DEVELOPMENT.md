@@ -100,7 +100,7 @@ python scripts/check_docs.py
 python scripts/workflow.py test
 ```
 
-The root test workflow runs the documentation checker, root Go tests, Lexicon Go tests, and the bounded Arcana `cargo test --all-targets --locked` suite. It is broader than direct Arcana verification.
+The root test workflow runs the documentation checker, root Go tests, Lexicon Go tests, and the bounded Arcana `cargo test --all-targets --locked` suite. It also runs the Archivist workspace tests, including any integration with Arcana.
 
 ### Explicit ignored tests
 

@@ -1,0 +1,25 @@
+//! Core models, config, ignore rules, Markdown AST/chunker, state safety, and
+//! hash-guarded atomic file transactions for Archivist.
+
+pub mod config;
+pub mod diagnostics;
+pub mod filetxn;
+pub mod ignore;
+pub mod markdown;
+pub mod model;
+pub mod pathutil;
+pub mod scan;
+
+pub use config::{CONFIG_FILES, Config, DEFAULT_INDEX_FILE};
+pub use diagnostics::{ArchivistError, Diagnostic, Severity};
+pub use filetxn::{AppliedReceipt, apply_updates, sha256_hex};
+pub use ignore::{IGNORE_FILE_NAME, IgnoreMatcher};
+pub use markdown::{
+    Heading, LinkKind, MarkdownLink, ParsedDocument, SectionChunk, github_slug, parse_markdown,
+};
+pub use model::{DocsTree, FileUpdate, FolderInfo, IndexEntry, ReconcileResult};
+pub use pathutil::{
+    StateLock, clean_path, create_state_dir_all, normalize_rel_path, reject_symlink_path,
+    state_root, verify_no_symlink_components,
+};
+pub use scan::scan_docs_tree;

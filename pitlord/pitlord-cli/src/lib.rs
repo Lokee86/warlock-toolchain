@@ -1,4 +1,5 @@
 mod args;
+pub mod diagnostics;
 mod policy_cmds;
 mod scan_cmds;
 
@@ -17,6 +18,9 @@ pub fn run_with_writers(
     stderr: &mut dyn Write,
 ) -> Result<u8, PitlordError> {
     let Some(cmd) = args.first().map(String::as_str) else {
+        if diagnostics::json_diagnostics_enabled(args) {
+            return Err(PitlordError::invalid("missing command"));
+        }
         write_usage(stderr)?;
         return Ok(2);
     };
@@ -45,7 +49,9 @@ pub fn run_with_writers(
         "calibrate" => scan_cmds::run_calibrate(rest, stdout),
         "verify-mutation" => scan_cmds::run_verify_mutation(rest, stdout),
         other => {
-            write_usage(stderr)?;
+            if !diagnostics::json_diagnostics_enabled(args) {
+                write_usage(stderr)?;
+            }
             Err(PitlordError::invalid(format!("unknown command \"{other}\"")))
         }
     }

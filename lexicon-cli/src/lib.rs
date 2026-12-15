@@ -4,21 +4,28 @@ mod commands_diagnostics;
 mod commands_lookup;
 mod commands_scan;
 mod commands_storage;
+pub mod diagnostics;
 mod format;
 mod repository;
 
 use std::io::Write;
 
+use diagnostics::{ExitClass, classify_error, emit_error, json_diagnostics_enabled};
+
 pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let json_diag = json_diagnostics_enabled(&arguments);
     let Some(command) = arguments.first() else {
+        if json_diag {
+            return emit_error(stderr, None, ExitClass::UsageError, "missing command", true);
+        }
         usage(stderr);
-        return 2;
+        return ExitClass::UsageError.exit_code();
     };
     let tail = &arguments[1..];
     let result = match command.as_str() {
         "init" => commands_scan::init(tail, stdout),
         "scan" => commands_scan::scan(tail, stdout),
-        "demon" => commands_scan::demon(tail, stdout, stderr),
+        "demon" => commands_scan::demon(tail, stdout, stderr, json_diag),
         "rebuild" => commands_scan::rebuild(tail, stdout),
         "export" => commands_storage::export(tail, stdout),
         "gc" => commands_storage::gc(tail, stdout),
@@ -36,16 +43,21 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
             return 0;
         }
         _ => {
-            let _ = writeln!(stderr, "unknown command {command:?}");
+            let message = format!("unknown command {command:?}");
+            if json_diag {
+                let name = (!command.starts_with('-')).then_some(command.as_str());
+                return emit_error(stderr, name, ExitClass::UsageError, &message, true);
+            }
+            let _ = writeln!(stderr, "{message}");
             usage(stderr);
-            return 2;
+            return ExitClass::UsageError.exit_code();
         }
     };
     match result {
         Ok(()) => 0,
         Err(error) => {
-            let _ = writeln!(stderr, "{error}");
-            1
+            let class = classify_error(&error);
+            emit_error(stderr, Some(command), class, &error, json_diag)
         }
     }
 }
@@ -103,5 +115,43 @@ mod tests {
             String::from_utf8(stdout).unwrap(),
             format!("lexicon version {}\n", env!("LEXICON_VERSION"))
         );
+    }
+
+    #[test]
+    fn json_flag_emits_structured_diagnostic_envelope_and_exit_class() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run(
+            vec!["wat".into(), "--json".into()],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, 2);
+        let parsed: serde_json::Value = serde_json::from_slice(&stderr).unwrap();
+        assert_eq!(parsed["schema"], "warlock.diagnostic.v1");
+        assert_eq!(parsed["tool"], "lexicon");
+        assert_eq!(parsed["command"], "wat");
+        assert_eq!(parsed["code"], "LEXICON_USAGE_ERROR");
+        assert_eq!(parsed["exit_class"], "usage_error");
+        assert_eq!(parsed["exit_code"], 2);
+    }
+    #[test]
+    fn command_specific_argument_errors_exit_with_usage() {
+        for args in [
+            vec!["init", "--timeout"],
+            vec!["init", "--adapter"],
+            vec!["find"],
+            vec!["consumer"],
+            vec!["consumer", "invalid"],
+            vec!["demon", "--debounce", "bad"],
+        ] {
+            let mut stderr = Vec::new();
+            let code = run(
+                args.iter().map(|s| s.to_string()).collect(),
+                &mut Vec::new(),
+                &mut stderr,
+            );
+            assert_eq!(code, 2, "{args:?}: {}", String::from_utf8_lossy(&stderr));
+        }
     }
 }

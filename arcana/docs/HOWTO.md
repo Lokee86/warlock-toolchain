@@ -193,6 +193,8 @@ Semantic matches are entry points. Use exact graph operations for authoritative 
 
 ## Troubleshooting
 
+Set `WARLOCK_DIAGNOSTIC_FORMAT=json` for scripts that read [diagnostics and exit classes](../../docs/reference/diagnostics.md) from stderr. This leaves successful command output unchanged.
+
 If synchronization fails:
 
 1. verify Lexicon first with `lexicon status` and `lexicon doctor`;

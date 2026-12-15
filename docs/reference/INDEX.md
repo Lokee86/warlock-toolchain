@@ -7,6 +7,7 @@ Reference pages are split into current Lexicon + Arcana contracts and historical
 - [Warlock MCP](warlock-mcp.md) — local stdio configuration and approvals for the shared Warlock operations.
 - [Installation](installation.md) — active L+A bundle installation, source builds, verification, and troubleshooting.
 - [State Layout and Migration Policy](state-and-migration.md) — default `.warlock/` hidden state layout, per-tool overrides, adapter discovery order, and upgrade/migration rules.
+- [Diagnostics and Exit Classes](diagnostics.md) — shared `warlock.diagnostic.v1` JSON error envelope and standardized CLI exit classes across `lexicon`, `arcana`, and `pitlord`.
 - [Lexicon](lexicon.md) — language-analysis commands, state, scan lifecycle, adapters, contracts, consumers, and diagnostics.
 - [Arcana](arcana.md) — graph synchronization, snapshots, protocol operations, semantic vectors, diagnostics, and focused code map.
 

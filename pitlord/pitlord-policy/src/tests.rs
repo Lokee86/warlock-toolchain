@@ -154,6 +154,12 @@ fn embedded_schemas_are_valid_and_match_originals() {
 #[test]
 fn load_flattens_dedupes_includes_and_detects_cycles() {
     let dir = TempDir::new("load-includes");
+    let missing = dir.write_file("missing.json", br#"{"includes":["absent.json"]}"#);
+    assert!(matches!(
+        crate::load(&missing),
+        Err(pitlord_core::PitlordError::Io(message))
+            if message.contains("include") && message.contains("absent.json")
+    ));
     let shared = dir.write_file(
         "shared.json",
         br#"{

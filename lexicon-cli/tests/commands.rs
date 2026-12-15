@@ -100,7 +100,7 @@ fn gc_dry_run_and_required_option_errors_are_host_owned() {
     assert_eq!(stdout, "would delete 0 snapshots and 0 objects\n");
 
     let (code, _, stderr) = invoke(["export", "--repo", fixture.repository.to_str().unwrap()]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("export requires --output"));
 
     let (code, _, stderr) = invoke([
@@ -111,7 +111,7 @@ fn gc_dry_run_and_required_option_errors_are_host_owned() {
         "--name",
         "missing-command",
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("consumer add requires --name and --command"));
 }
 
@@ -247,4 +247,39 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn diagnostic_flags_are_distinct_from_option_values() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"))
+            .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let failure = run(&["status", "--repo", "--json"]);
+    assert_eq!(failure.status.code(), Some(7));
+    assert!(String::from_utf8_lossy(&failure.stderr).starts_with("resolve repository"));
+    for args in [
+        ["init", "repo", "--json", "--invalid"],
+        ["find", "term", "--json=false", "--invalid"],
+    ] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(!output.stderr.starts_with(b"{"));
+    }
+    for flag in ["--json=true", "-json=1", "--json=T"] {
+        let output = run(&["find", "term", flag, "--invalid"]);
+        assert_eq!(output.status.code(), Some(2));
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["exit_code"], 2);
+    }
+    let positional = run(&["find", "repo", "--json", "--invalid"]);
+    let error: serde_json::Value = serde_json::from_slice(&positional.stderr).unwrap();
+    assert_eq!(error["exit_code"], 2);
+    let leading = run(&["--json"]);
+    let diagnostic: serde_json::Value = serde_json::from_slice(&leading.stderr).unwrap();
+    assert_eq!(diagnostic["exit_code"], 2);
+    assert!(diagnostic.get("command").is_none());
 }

@@ -16,7 +16,7 @@ This plan separates current frontend inventory, cancelled C/C++ work, and indepe
 
 ## Status
 
-The mandatory Clang cutover is cancelled as of 2026-10-03. Other frontend proposals remain separately gated; the C/C++ exception takes precedence over universal frontend-removal language in this plan.
+The mandatory Clang cutover was cancelled on 2026-10-03 and CPython restoration on 2026-12-14. C/C++ retains Tree-sitter and Python retains RustPython. These decisions take precedence over general frontend removal goals. Other proposals remain separately gated.
 
 ## Frontend inventory at cancellation
 
@@ -25,7 +25,7 @@ Compared with optimized Go reference `758af9daf6e71fc0a7ebb837875efe366f6403fd`:
 | Language | Go-era frontend | Current Rust-host path |
 | --- | --- | --- |
 | C/C++ | Tree-sitter | Tree-sitter; Clang cutover cancelled |
-| Python | CPython standard-library `ast` | RustPython parser |
+| Python | CPython standard-library `ast` | RustPython parser retained |
 | Ruby | Ruby standard-library `Ripper` | Tree-sitter Ruby |
 | Rust | `syn` and Cargo metadata | Tree-sitter and Cargo metadata |
 | Go | Go parser/types/packages/SSA/VTA | Go semantic helper with Rust normalization |
@@ -179,30 +179,15 @@ The Rust-language adapter uses a pinned Tree-sitter grammar and the Lexicon scan
 
 The native fixtures cover deterministic output across worker counts, module ownership and incomplete-file recovery, call and trait relationships, dependency and dataflow records, and error and outcome facts. Compiler-dependent behavior such as procedural macro expansion remains outside the adapter's static analysis boundary. See [Lexicon Rust migration](../../lexicon/docs/RUST_MIGRATION.md).
 
-## Phase 6 — Python: restore CPython behind the Rust adapter
+## Phase 6 — Python: CPython restoration cancelled (RustPython retained)
 
-Priority decision (2026-10-03): restoring the pre-port CPython standard-library `ast` frontend is the next frontend work item. Keep the Rust host, adapter normalization, facts-v1, immutable storage and publication. Kotlin and GDScript migrations can proceed independently. The phase number does not determine execution order.
+Decision (2026-12-14): CPython `ast` restoration is **cancelled**. The October 3 restoration proposal was motivated by an early September 26 Rust checkpoint (462.842 s on 7,114 Hermes files) versus the pre-port optimized CPython benchmark (134.574 s on 6,694 files), and explicitly gated cutover on demonstrating a material performance benefit without unexplained wall-time or RSS regressions.
 
-Use optimized Go reference `758af9daf6e71fc0a7ebb837875efe366f6403fd` as the historical CPython extraction oracle. Recover its proven extraction and bounded-memory techniques behind ADR 0007's observation seam rather than restoring the Go host or exporting another facts contract. CPython owns syntax and available symbol-table evidence; Lexicon still owns repository-local binding and graph inference.
+The [December Phase 5 measurements](../development/lexicon-phase5-acceptance-2026-12-14.md) recorded **20.136 s** in the RustPython adapter and **54.957 s** for cold initialization on the pinned 7,114-file Hermes checkout (`7798df0a83721df7ff44b9ba023d56b85b351d1e`). The unchanged scan took **0.206 s** and one edit took **1.210 s**. These measurements predate the interstack review fixes. The historical CPython and Rust runs used different inputs and measured different stages, so they cannot establish a speedup ratio. Phase 5 production acceptance remains open.
 
-### Evidence and limits
+Keep RustPython to avoid a separate Python runtime and IPC. Reconsider the frontend if a concrete syntax or semantic gap warrants it. Compare the candidates on identical inputs and verify semantic quality, wall time and peak RSS before switching.
 
-The pre-port Hermes cold scan took 134.574 seconds on 6,694 Python files / 84.3 MB. A September 26 Rust checkpoint took 462.842 seconds on 7,114 files / 88,964,777 bytes. Different corpora and checkpoints prevent a controlled slowdown ratio or attribution to RustPython. Later fixes have not established a matched full-Hermes cold comparison.
-
-The October 1 pinned 544-file sample took 35.406 seconds cold, 1.860 seconds unchanged and 12.531 seconds for one edit. Scoped adapter work took 0.332 seconds while interstack refresh took 6.008 seconds. Parser restoration does not replace diagnosis of resolver, materialization, interstack and publication costs.
-
-### Implementation and acceptance
-
-1. Freeze identical pinned sources, interpreter version, build profile, machine conditions and scan configuration for RustPython and CPython. Retain both current output and the historical oracle with revisions.
-2. Restore batched CPython extraction behind the Rust adapter. Measure startup, parsing/extraction, observation encoding and IPC separately. Avoid per-file subprocesses and bound source/AST lifetimes.
-3. Preserve imports, scopes, source spans, repository-local binding, cross-file calls, callback/value propagation, protocols, higher-order relationships, error/outcome analysis, canonical identities, certainty and unresolved policy. Classify added, missing and changed facts by semantic category; counts and hashes alone cannot prove frontend equivalence.
-4. Compare complete cold, unchanged and one-file-edit scans on identical sources, reporting wall time, peak process-tree RSS, output size and stage costs. Compare edited incremental output with an independent full analysis of the edited source.
-5. Switch production to CPython when equivalent-or-improved useful semantics and a material performance benefit are demonstrated without unexplained wall-time or RSS regressions. Remove RustPython and migration-only comparison scaffolding at the integration gate; retain one production frontend.
-6. If the gates fail, record the measured blocker and revisit the choice before cutover. Tiny fixtures, censored runs and unpaired historical timings cannot establish success.
-
-**Gate:** semantic calibration, deterministic facts-v1/publication checks, matched end-to-end performance and incremental/full equivalence precede cutover. Restoration is planned, not implemented; RustPython remains production until acceptance.
-
-Evidence: [wide performance restoration](../development/lexicon-wide-performance-restoration.md), [cold-path repairs](../development/lexicon-incremental-phase5-repairs-2026-10-01.md), and [scaling/publication checkpoint](../development/lexicon-phase5-scaling-publication-2026-10-01.md).
+Earlier evidence includes [wide performance restoration](../development/lexicon-wide-performance-restoration.md), [cold-path repairs](../development/lexicon-incremental-phase5-repairs-2026-10-01.md), and [scaling/publication checkpoint](../development/lexicon-phase5-scaling-publication-2026-10-01.md).
 
 ## Phase 7 — Ruby: Tree-sitter to Prism
 
@@ -329,7 +314,7 @@ Planned migration order:
 
 1. baseline and shared seam;
 2. C/C++: cancelled Clang cutover; retain Tree-sitter;
-3. Python: restore and calibrate CPython first;
+3. Python retains RustPython. CPython restoration is cancelled.
 4. Kotlin;
 5. GDScript;
 6. Rust Tree-sitter adapter implemented.

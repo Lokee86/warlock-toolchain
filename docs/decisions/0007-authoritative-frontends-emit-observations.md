@@ -262,7 +262,7 @@ The boundary is considered correctly implemented when:
 - Rust owns canonical identity and final relationship/unresolved decisions;
 - the Go semantic oracle and deterministic-output tests still pass after adjudicating any old-adapter mistakes;
 - no universal AST/compiler-observation framework is introduced;
-- the next independently accepted frontend integration, currently planned as CPython restoration, can use the execution seam without adopting Go-specific semantic types.
+- the next independently accepted frontend integration can use the execution seam without adopting Go-specific semantic types.
 
 ## Related docs
 

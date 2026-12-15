@@ -125,6 +125,43 @@ impl SnapshotLookup {
         Ok(self.references_for(&node.node.id, limit, is_call_relation))
     }
 
+    /// Counts possible incoming references by name in the selected language.
+    /// A name match alone cannot establish a target.
+    pub fn unresolved_candidate_count(
+        &self,
+        node: &LookupNode,
+        calls_only: bool,
+    ) -> Result<usize, LookupError> {
+        if !self.relationships_loaded {
+            return Err(LookupError::RelationshipsNotLoaded);
+        }
+        let name = node.node.name.as_str();
+        if name.is_empty() {
+            return Ok(0);
+        }
+        Ok(self
+            .unresolved
+            .iter()
+            .filter(|stored| {
+                (!calls_only || is_call_relation(&stored.record.relation))
+                    && stored.language == node.language
+                    && stored.record.source != node.node.id
+                    && stored
+                        .record
+                        .candidate_name
+                        .as_deref()
+                        .is_some_and(|candidate| {
+                            candidate == name
+                                || candidate.strip_suffix(name).is_some_and(|prefix| {
+                                    prefix.ends_with('.')
+                                        || prefix.ends_with("::")
+                                        || prefix.ends_with('#')
+                                })
+                        })
+            })
+            .count())
+    }
+
     fn references_for(
         &self,
         id: &str,

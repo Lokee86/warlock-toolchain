@@ -61,6 +61,8 @@ lexicon scan --repo /path/to/repository
 
 When registered, Arcana can be synchronized automatically after successful Lexicon publication. Explicit `arcana sync` remains valid.
 
+When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph and file-backed store with the query reader. Valid generations return `mode=existing` without loading all repository facts or rereading Lexicon objects. A manifest count mismatch triggers a rebuild from Lexicon. Keep the source snapshot available for repairs.
+
 ## Managed state
 
 Arcana publishes generated state under `.arcana/`:
@@ -101,6 +103,8 @@ Then send one JSON object per line. Begin with capabilities:
 Common operations include `search_nodes`, `resolve_symbol`, `resolve_file`, `neighbors`, `paths`, `reachability`, `impact`, `shortest_call_chain`, `dead_symbols`, `operational_role`, `architecture_summary`, `unresolved`, `stats`, and `diff`.
 
 The protocol validates the complete repository snapshot and is overlay-aware. Consumers should use it instead of reading packed bytes directly when they need authoritative managed-state graph results.
+
+Read `inferred` on each reachability or impact result to see whether every shortest permitted path includes a possible call. File impact starts from all nodes at the file path. The result reports `seed_count` and omits the seeds from dependents. See [query certainty](../../arcana/docs/APPLICATION.md#reachability-and-impact-certainty).
 
 ## Direct query
 

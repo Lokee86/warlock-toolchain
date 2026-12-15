@@ -49,6 +49,17 @@ fn lookup_commands_use_published_snapshot_facts() {
     ]);
     assert_eq!(code, 0, "{stderr}");
     assert!(incoming.contains("in\tcalls\tpkg.caller"));
+    assert!(incoming.contains("# warning: 1 unresolved call candidate"));
+    assert!(!calls.contains("# warning"));
+    let (code, text, stderr) = invoke(["refs", target, "--repo", repo]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(text.contains("# warning: 1 unresolved reference candidate"));
+    for command in ["calls", "refs"] {
+        let (code, text, stderr) = invoke([command, target, "--repo", repo, "--json"]);
+        assert_eq!(code, 0, "{stderr}");
+        let values: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        assert_eq!(values.len(), 1);
+    }
 }
 
 #[test]
@@ -114,7 +125,9 @@ impl Fixture {
                 edge(&caller, &target, "calls", "a.py"),
                 edge(&caller, &choice, "possible-calls", "a.py"),
                 edge(&caller, &choice, "references", "a.py"),
-                unresolved(&caller, "a.py"),
+                unresolved(&caller, "a.py", "dynamic"),
+                unresolved(&caller, "a.py", "worker.target"),
+                unresolved(&caller, "a.py", "nontarget"),
             ],
         );
         let b = write_object(
@@ -172,12 +185,12 @@ fn edge(source: &str, target: &str, relation: &str, path: &str) -> FactRecord {
     })
 }
 
-fn unresolved(source: &str, path: &str) -> FactRecord {
+fn unresolved(source: &str, path: &str, name: &str) -> FactRecord {
     FactRecord::Unresolved(UnresolvedRecord {
         attributes: None,
-        candidate_name: Some("dynamic".into()),
+        candidate_name: Some(name.into()),
         candidate_namespace: None,
-        expression: "dynamic()".into(),
+        expression: format!("{name}()"),
         owner: Some(path.into()),
         reason: "dynamic-target".into(),
         relation: "calls".into(),

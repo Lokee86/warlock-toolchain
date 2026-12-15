@@ -134,6 +134,12 @@ pub(crate) fn graph_neighbors(
     Ok(result)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct BfsHit {
+    pub(crate) depth: usize,
+    pub(crate) inferred: bool,
+}
+
 pub(crate) fn bfs_distances(
     snapshot: &ProtocolSnapshot,
     starts: &[NodeId],
@@ -141,26 +147,70 @@ pub(crate) fn bfs_distances(
     allowed: Option<RelationMask>,
     max_depth: usize,
 ) -> Result<Vec<Option<usize>>, RequestFailure> {
-    let mut distances = vec![None; snapshot.query.graph().node_count() as usize];
-    let mut queue = VecDeque::new();
+    Ok(
+        bfs_distances_with_certainty(snapshot, starts, direction, allowed, max_depth)?
+            .into_iter()
+            .map(|hit| hit.map(|value| value.depth))
+            .collect(),
+    )
+}
+
+/// Level-by-level BFS that propagates edge certainty: a reached node is marked
+/// `inferred: true` iff every shortest path to it at its first-reached depth
+/// crosses an inferred (`PossibleCalls`) edge.
+pub(crate) fn bfs_distances_with_certainty(
+    snapshot: &ProtocolSnapshot,
+    starts: &[NodeId],
+    direction: QueryDirection,
+    allowed: Option<RelationMask>,
+    max_depth: usize,
+) -> Result<Vec<Option<BfsHit>>, RequestFailure> {
+    let mut reached: Vec<Option<BfsHit>> = vec![None; snapshot.query.graph().node_count() as usize];
+    let mut frontier = Vec::new();
     for start in starts {
-        distances[start.0 as usize] = Some(0);
-        queue.push_back(*start);
-    }
-    while let Some(node) = queue.pop_front() {
-        let depth = distances[node.0 as usize].expect("queued nodes always have a distance");
-        if depth >= max_depth {
-            continue;
+        let index = start.0 as usize;
+        if reached[index].is_none() {
+            reached[index] = Some(BfsHit {
+                depth: 0,
+                inferred: false,
+            });
+            frontier.push(*start);
         }
-        for (neighbor, _) in graph_neighbors(snapshot, node, direction, allowed)? {
-            let index = neighbor.0 as usize;
-            if distances[index].is_none() {
-                distances[index] = Some(depth + 1);
-                queue.push_back(neighbor);
+    }
+    for depth in 1..=max_depth {
+        if frontier.is_empty() {
+            break;
+        }
+        let mut next = Vec::new();
+        for node in frontier {
+            let path_inferred = reached[node.0 as usize]
+                .expect("frontier nodes always have a hit")
+                .inferred;
+            for (neighbor, relation) in graph_neighbors(snapshot, node, direction, allowed)? {
+                let index = neighbor.0 as usize;
+                let uncertain = path_inferred || matches!(relation, RelationKind::PossibleCalls);
+                match reached[index] {
+                    None => {
+                        reached[index] = Some(BfsHit {
+                            depth,
+                            inferred: uncertain,
+                        });
+                        next.push(neighbor);
+                    }
+                    Some(prev) if prev.depth == depth && prev.inferred && !uncertain => {
+                        // A definite path of the same shortest depth upgrades an inferred mark.
+                        reached[index] = Some(BfsHit {
+                            depth,
+                            inferred: false,
+                        });
+                    }
+                    Some(_) => {}
+                }
             }
         }
+        frontier = next;
     }
-    Ok(distances)
+    Ok(reached)
 }
 
 pub(crate) fn shortest_path(

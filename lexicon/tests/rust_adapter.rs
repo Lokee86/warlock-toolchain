@@ -1064,6 +1064,14 @@ pub mod outside {
     pub fn run() { Data(1); }
 }
 pub fn qualified() { crate::outside::execute(); }
+pub mod early {
+    pub use crate::fallback::*;
+    pub use crate::late::execute;
+}
+pub mod moved { pub use crate::early::execute as through; }
+pub mod relayed { pub use crate::moved::through as alias; }
+pub mod late { pub use external::execute; }
+pub fn reordered() { crate::moved::through(); crate::relayed::alias(); }
 pub mod forwarded {
     use crate::outside::Data as Renamed;
     use crate::values::*;
@@ -1128,6 +1136,7 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     assert_no_call_edge(records, "ns::ns::direct", "ns::ns::source::first");
     assert_no_call_edge(records, "ns::ns::outside::run", "ns::ns::fallback::Data");
     assert_no_call_edge(records, "ns::ns::qualified", "ns::ns::fallback::execute");
+    assert_no_call_edge(records, "ns::ns::reordered", "ns::ns::fallback::execute");
     assert_no_call_edge(records, "ns::ns::forwarded::run", "ns::ns::values::Renamed");
     assert_edge(records, "ns::ns::nested", "ns::ns::origin::f", "calls");
     assert_no_call_edge(records, "ns::ns::nested", "ns::ns::other::m::f");

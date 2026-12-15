@@ -142,6 +142,12 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             let scope = context.imports.entry(item.module_qn.clone()).or_default();
             if imported_type {
                 scope.imported_types.insert(alias.clone());
+            } else {
+                // Earlier passes may have copied a glob before the explicit
+                // external re-export was known. Retract the provisional name
+                // in both lookups so subsequent aliases cannot retain it.
+                scope.bindings.remove(&alias);
+                scope.value_bindings.remove(&alias);
             }
             return if reexported_builtin {
                 scope.builtin_aliases.insert(alias)

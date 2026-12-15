@@ -161,7 +161,11 @@ fn resolve_in_scope(
         if !globbed.is_empty() {
             return globbed
                 .into_iter()
-                .filter(|qn| glob_function_visible(context, qn, module_qn))
+                .filter(|qn| {
+                    has_type(context, qn)
+                        || context.macros.contains_key(qn)
+                        || glob_function_visible(context, qn, module_qn)
+                })
                 .collect();
         }
     }
@@ -339,6 +343,13 @@ fn existing(context: &Context, candidates: impl IntoIterator<Item = String>) -> 
     result
 }
 
+// Type or macro lookup may retain a name whose free function was private.
+// Do not turn the retained binding into a callable in the value namespace.
+pub(crate) fn callable_visible(context: &Context, qn: &str, module: &str) -> bool {
+    !(has_type(context, qn) || context.macros.contains_key(qn))
+        || glob_function_visible(context, qn, module)
+}
+
 // Check the declaration at each glob hop. A private function in another
 // module is indexed for its own callers but cannot enter a sibling's scope.
 fn glob_function_visible(context: &Context, qn: &str, importing: &str) -> bool {
@@ -441,11 +452,11 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
         }
         for target in &scope.glob_modules {
             let qn = format!("{target}::{rest}");
-            if !glob_function_visible(context, &qn, current) {
-                continue;
-            }
-            // Type and value bindings may coexist under the same name.
-            let visible = (has_value(context, &qn) && !has_value(context, candidate))
+            // Visibility of a free function does not govern a type or macro
+            // with the same qualified name.
+            let visible = (has_value(context, &qn)
+                && !has_value(context, candidate)
+                && glob_function_visible(context, &qn, current))
                 || (has_type(context, &qn) && !has_type(context, candidate))
                 || (context.macros.contains_key(&qn) && !context.macros.contains_key(candidate));
             if visible {

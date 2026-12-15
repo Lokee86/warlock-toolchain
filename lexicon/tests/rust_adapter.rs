@@ -1035,6 +1035,19 @@ pub mod only_glob {
     pub fn Item() {}
 }
 pub fn from_glob(x: crate::only_glob::Item) { x.ping(); }
+pub mod mixed {
+    pub struct Token { pub n: u8 }
+    fn Token() {}
+    impl Token { pub fn ping(&self) {} }
+}
+pub mod factory { pub fn Token() {} }
+pub mod combined { pub use crate::mixed::*; pub use crate::factory::*; }
+pub fn use_mixed(x: crate::combined::Token) { x.ping(); crate::combined::Token(); }
+pub mod imported {
+    use crate::mixed::*;
+    use crate::factory::*;
+    pub fn run(x: Token) { x.ping(); Token(); }
+}
 pub mod values { pub fn Command() {} pub fn Renamed(_: u8) {} }
 pub mod fallback {
     pub fn Data(_: u8) {}
@@ -1127,6 +1140,10 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
         "calls",
     );
     assert_no_call_edge(records, "ns::ns::choose", "ns::ns::hidden::select");
+    for caller in ["ns::ns::use_mixed", "ns::ns::imported::run"] {
+        assert_edge(records, caller, "ns::ns::mixed::Token::ping", "calls");
+        assert_edge(records, caller, "ns::ns::factory::Token", "calls");
+    }
     assert_no_call_edge(records, "ns::ns::glob_user::run", "ns::ns::sibling::swap");
     assert_edge(
         records,

@@ -10,7 +10,7 @@ Archivist is the Rust documentation governance, link reconciliation, codemap ver
 
 Archivist is structured as seven workspace crates with strict acyclic dependency boundaries enforced by `tools/pitlord/imports.json`:
 
-- `archivist-core`: config (`archivist.toml` / `demon-docs.toml`), `.docignore`, Markdown AST/slugs/link extraction, section chunking, `.warlock/archivist/` state-root safety, `StateLock`, and hash-guarded atomic file transactions.
+- `archivist-core`: config (`archivist.toml` / `demon-docs.toml`, including `[io]` write concurrency/mode/retry controls), `.docignore`, Markdown AST/slugs/link extraction, section chunking, `.warlock/archivist/` state-root safety, `StateLock`, and bounded concurrent AV-safe file transactions with single-file pre-image WAL recovery (`txn/pending.json`).
 - `archivist-policy`: frontmatter validation & normalization, declarative section/size rules, `schema_dir` loading, and content-hash validation cache.
 - `archivist-links`: marker-preserving recursive `INDEX.md` reconciliation, link/fragment validation, deterministic repair, link-aware moves, `ReviewLedger` hash-guarded undo, and `ReviewQueue` for ambiguous targets.
 - `archivist-codemap`: authored codemap extraction, in-process Arcana snapshot verification & candidate recommendation, managed codemap block rewriting, and deterministic Markdown reverse-index rendering.

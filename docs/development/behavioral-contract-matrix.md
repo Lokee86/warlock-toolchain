@@ -72,7 +72,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | Warlock reports unreadable or malformed Lexicon state and offers initialization on a fresh checkout | `warlock-operations/tests/workflow.rs` |
 | A failed staged diff aborts legacy mirror publication before any amend | `lexicon/tests/private_state.rs` |
 | Warlock requires approval for effectful tools, keeps published graph queries snapshot-bound, and rechecks reviewed policy inputs before writing | [Native Warlock workflow fixture](../../warlock-operations/tests/workflow.rs) |
-| Archivist (`scribe`) preserves marker-bounded `INDEX.md` prose, enforces frontmatter/section policy and symlink-safe hash-guarded file transactions, verifies codemaps in-process against Arcana, and serves deterministic BM25 documentation search | `archivist/archivist-core/tests/core_parity.rs`, `archivist-policy/tests/policy_tests.rs`, `archivist-links/tests/links_tests.rs`, `archivist-codemap/tests/codemap_tests.rs`, `archivist-search/tests/search_tests.rs`, `archivist-cli/tests/cli_tests.rs` |
+| Archivist (`scribe`) preserves marker-bounded `INDEX.md` prose, enforces frontmatter/section policy and symlink-safe hash-guarded concurrent file transactions (with single-file pre-image WAL rollback and transient OS-lock retries), verifies codemaps in-process against Arcana, and serves deterministic BM25 documentation search | `archivist/archivist-core/tests/core_parity.rs`, `archivist/archivist-core/tests/filetxn_concurrency.rs`, `archivist-policy/tests/policy_tests.rs`, `archivist-links/tests/links_tests.rs`, `archivist-codemap/tests/codemap_tests.rs`, `archivist-search/tests/search_tests.rs`, `archivist-cli/tests/cli_tests.rs` |
 
 ## Release gates
 

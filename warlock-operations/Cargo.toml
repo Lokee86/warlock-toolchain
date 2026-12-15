@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 arcana = { path = "../arcana" }
+archivist-cli = { path = "../archivist/archivist-cli" }
 lexicon = { path = "../lexicon" }
 lexicon-cli = { path = "../lexicon-cli" }
 pitlord-cli = { path = "../pitlord/pitlord-cli", default-features = false }

@@ -924,5 +924,134 @@
       "required": ["manifest", "before", "after"],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "warlock_archivist_status",
+    "description": "Show Archivist documentation root, state directory, indexed search document count, and undo ledger depth.",
+    "handler": "archivist",
+    "effect": null,
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_check",
+    "description": "Validate documentation frontmatter, section/size policies, local links and heading fragments, and optional Arcana codemap references.",
+    "handler": "archivist",
+    "effect": null,
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "arcana_dir": {"type": "string", "description": "Optional repository-relative Arcana snapshot directory for codemap verification.", "minLength": 1, "maxLength": 1024}
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_search",
+    "description": "Search repository Markdown documentation using Archivist's section-level Okapi BM25 index.",
+    "handler": "archivist",
+    "effect": null,
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {"type": "string", "description": "Search query terms.", "minLength": 1, "maxLength": 512},
+        "limit": {"type": "integer", "description": "Maximum ranked hits returned.", "minimum": 1, "maximum": 100}
+      },
+      "required": ["query"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_get",
+    "description": "Read a bounded line range from a repository documentation file.",
+    "handler": "archivist",
+    "effect": null,
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "Relative path inside the selected checkout. Use forward slashes.", "minLength": 1, "maxLength": 1024},
+        "from": {"type": "integer", "description": "1-based starting line number.", "minimum": 1, "maximum": 1000000},
+        "lines": {"type": "integer", "description": "Maximum number of lines to return.", "minimum": 1, "maximum": 500}
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_codemap",
+    "description": "Verify authored codemap entries, recommend code targets for a doc, or render a reverse code-to-docs index.",
+    "handler": "archivist",
+    "effect": null,
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {"type": "string", "description": "Codemap operation.", "enum": ["verify", "recommend", "reverse-index"]},
+        "path": {"type": "string", "description": "Repository-relative Markdown document path (required for recommend).", "minLength": 1, "maxLength": 1024},
+        "arcana_dir": {"type": "string", "description": "Optional repository-relative Arcana snapshot directory.", "minLength": 1, "maxLength": 1024}
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_review",
+    "description": "List or clear ambiguous broken-link repair items in the Archivist review queue.",
+    "handler": "archivist",
+    "effect": null,
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {"type": "string", "description": "Review queue operation.", "enum": ["list", "clear"]}
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_sync",
+    "description": "Reconcile marker-bounded INDEX.md files, repair uniquely relocated links, optionally normalize frontmatter, and refresh the BM25 search index.",
+    "handler": "archivist",
+    "effect": "reconcile documentation indexes, repair uniquely relocated links, and refresh Archivist state",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "dry_run": {"type": "boolean", "description": "Preview planned updates without modifying files."},
+        "fix_frontmatter": {"type": "boolean", "description": "Normalize and repair frontmatter fields per archivist.toml."}
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_mv",
+    "description": "Move a Markdown document and rewrite inbound and outbound relative links across the documentation tree.",
+    "handler": "archivist",
+    "effect": "move a documentation file and rewrite affected Markdown links",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "from": {"type": "string", "description": "Current repository-relative document path.", "minLength": 1, "maxLength": 1024},
+        "to": {"type": "string", "description": "Destination repository-relative document path.", "minLength": 1, "maxLength": 1024}
+      },
+      "required": ["from", "to"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "warlock_archivist_undo",
+    "description": "Roll back the most recent hash-guarded Archivist file transaction if files are unmodified.",
+    "handler": "archivist",
+    "effect": "restore files from the most recent Archivist undo ledger entry",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
   }
 ]

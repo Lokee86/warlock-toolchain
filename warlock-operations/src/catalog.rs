@@ -30,6 +30,7 @@ pub(crate) enum Handler {
     Watch,
     Pitlord,
     Save,
+    Archivist,
 }
 
 static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {

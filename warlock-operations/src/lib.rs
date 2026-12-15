@@ -1,6 +1,7 @@
 //! Host-neutral Warlock tool definitions and native repository operations.
 
 mod arcana;
+mod archivist;
 mod catalog;
 mod lexicon;
 mod manual;

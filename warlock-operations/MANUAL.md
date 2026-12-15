@@ -1,32 +1,61 @@
-# Warlock 0.4.0
+# Warlock 0.4.0 Operator Manual
 
-Use Lexicon to locate declarations and direct relationships, Arcana to traverse the verified repository graph, and Pitlord to diagnose architecture and evaluate policies.
+Warlock combines four deterministic repository tools behind one approval-gated MCP interface (`warlock-mcp` / `warlock-operations`):
 
-## Setup
+- **Lexicon** parses source files and publishes immutable semantic snapshots (declarations, spans, calls, imports, type relationships, and unresolved evidence).
+- **Arcana** compiles a verified Lexicon snapshot into a packed forward/reverse repository graph for fast traversal, impact analysis, call chains, diffs, and architecture summaries.
+- **Pitlord** evaluates architecture policies, detects structural/semantic issues (dependency cycles, boundary bypasses, hubs, swallowed errors, cyclomatic complexity with legacy ratchets), and compares snapshots.
+- **Archivist (`scribe`)** governs Markdown documentation: marker-preserving `INDEX.md` reconciliation, frontmatter/section validation, link/fragment repair, link-aware moves, hash-guarded undo, in-process Arcana codemap verification, and pure-Rust Okapi BM25 documentation search.
 
-Open the repository root or an authorized linked worktree. The operator selects a matching Warlock release bundle for language adapters and, when registering it as a Lexicon consumer, the Arcana executable. Use `warlock_status` for the current component versions, adapter location, published snapshots, and next setup action. Use `warlock_lexicon_doctor` for adapter and consumer diagnostics.
+For the complete CLI + configuration guide, see `docs/reference/warlock-manual.md`.
 
-If `warlock_status` reports a Lexicon read or decode error, inspect the configuration and published snapshot before initializing. Setup guidance for a new checkout requires both the Lexicon configuration and current snapshot pointer to be absent.
+## Setup and checkout grants
 
-Request `warlock_lexicon_init` to publish the initial Lexicon snapshot and Arcana graph. Review the checkout and effects before approving. Index writes create or update the ignored `.warlock/lexicon` and `.warlock/arcana` directories. Legacy `.lexicon` and `.arcana` directories are used when their corresponding new directories are absent. If both Lexicon stores exist, the gateway refuses to open without an explicit checkout-local `LEXICON_STATE_DIR`. For multiple checkouts, stop writers and keep only the intended Lexicon store in each checkout. Reopen the gateway after changing layouts. Use `warlock_lexicon_languages` to inspect language selection and `warlock_lexicon_set_languages` to change it.
+Open a repository root or authorized linked worktree. Opening a workspace binds a checkout grant and never writes state by itself.
 
-## Tool and skill reference
+1. Call `warlock_status` to inspect component versions (`lexicon`, `arcana`, `pitlord`, `archivist`), adapter bundle discovery, published snapshots, and the recommended next setup step.
+2. Call `warlock_lexicon_doctor` to verify language adapters and registered consumers. If `warlock_status` reports a Lexicon read or decode error, inspect the existing configuration and snapshot before re-initializing.
+3. Call `warlock_lexicon_init` on a fresh checkout to publish the initial Lexicon snapshot and Arcana graph. Review the checkout path and declared effects before approving.
+4. Use `warlock_lexicon_languages` and `warlock_lexicon_set_languages` to inspect or change enabled language adapters.
 
-Call `warlock_help` with `{"topic":"tools"}` for the tool catalog. Pass an exact tool name for its description, input schema, and declared effects. Call it with a skill name for workflow guidance. The five skill topics are `warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, and `pitlord-policy`.
+## Tool catalog, skills, and approval model
 
-## Refactor review
+Warlock exposes **67 typed tools** and **6 workflow skills**:
 
-1. Record the Lexicon and Arcana IDs from `warlock_status`. Find affected declarations with `warlock_lexicon_find` using `{"query":"dispatch","limit":10}`. Inspect the exact selector with `warlock_lexicon_show` or `warlock_lexicon_calls`.
-2. Resolve the symbol with `warlock_arcana_resolve_symbol` and pass the returned snapshot ID and node ID to `warlock_arcana_impact`. Use paths, unresolved edges, and source spans to verify evidence in the checkout.
-3. After editing, approve `warlock_lexicon_scan` and record the new IDs. If Lexicon published and Arcana failed, run `warlock_arcana_sync` before asking about the current graph.
-4. Pass the earlier graph ID as `other_snapshot` to `warlock_arcana_diff`. When a policy exists, pass both snapshot IDs and its relative path to `warlock_pitlord_diff`. Review introduced, resolved, and persistent findings against source.
+- Call `warlock_help` with `{"topic": "tools"}` for the full tool list.
+- Call `warlock_help` with an exact tool name for its description, strict JSON input schema, and declared side effects.
+- Call `warlock_help` with a skill name (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, or `archivist`) for focused workflow instructions.
 
-An omitted snapshot selects the current publication. Select a retained ID to reproduce evidence without refreshing. Arcana node IDs are local to their graph. Use the graph snapshot ID that owns any node ID supplied to a query. A current graph lookup requires the two published generations to match.
+Read-only tools run immediately. Effectful tools — indexing/scanning (`warlock_lexicon_init`, `warlock_lexicon_scan`, `warlock_arcana_sync`), saving policy/baseline files (`warlock_pitlord_save`), running Clippy (`warlock_pitlord_scan` with Clippy enabled), and modifying documentation (`warlock_archivist_sync`, `warlock_archivist_mv`, `warlock_archivist_undo`, `warlock_archivist_review` with `action: "clear"`) — present an explicit approval review and leave the checkout untouched if declined.
 
-## Policy and operator workflows
+## Investigating code and reviewing refactors
 
-Use `warlock_pitlord_schema` and `warlock_pitlord_validate` to inspect or validate inputs. Use `warlock_pitlord_check` to evaluate a policy, `warlock_pitlord_analyze` to inspect areas, and `warlock_pitlord_baseline` to preview baseline JSON. Review the candidate and destination before `warlock_pitlord_save`. Supply the current file's SHA-256 to update it. A completed gate can return `passed: false` with a full report.
+1. Record the current Lexicon and Arcana snapshot IDs from `warlock_status`.
+2. Locate declarations with `warlock_lexicon_find` (for example `{"query": "dispatch", "limit": 10}`), inspect exact definitions with `warlock_lexicon_show`, and trace direct callers/callees with `warlock_lexicon_calls` or `warlock_lexicon_refs`.
+3. Resolve the target symbol with `warlock_arcana_resolve_symbol`, then pass the returned `snapshot` ID and `node_id` to `warlock_arcana_impact`, `warlock_arcana_neighbours`, `warlock_arcana_paths`, or `warlock_arcana_call_chain`. Check `warlock_arcana_unresolved` to see where static analysis has incomplete edges.
+4. After making edits, approve `warlock_lexicon_scan` and record the new snapshot IDs. If Lexicon published but Arcana did not sync, run `warlock_arcana_sync` before querying the current graph.
+5. Compare before and after states with `warlock_arcana_diff` (`other_snapshot`) and `warlock_pitlord_diff` (both snapshot IDs plus the policy path).
 
-Generated exports live in the host profile's Warlock artifacts directory. Pass an `artifact:<id>/<file>` input to reuse an exported fact file, or a standalone graph artifact ID to query that graph. Narrow large queries with filters and pagination. Use `save_report: true` for full Pitlord output and approve the file write.
+Important snapshot rules: omitting `snapshot` selects the current publication; passing a retained ID reproduces earlier evidence without refreshing. Arcana `node_id` values are local to the graph generation that produced them — always pass the matching `snapshot` ID.
 
-Preview garbage collection before applying it. Confirm that the `target` in the preview and approval names the intended Lexicon store. Apply with the same retention count and the preview token. Switching between `.lexicon` and `.warlock/lexicon` requires a fresh preview even for identical copies. The preview lists up to 200 orphaned interstack proof IDs in `delete_interstack_proofs`. Use `next_offset` as `offset` for more. A proof inventory error skips cache cleanup while leaving core GC available. A change to this list invalidates the token. Check `deleted_interstack_proofs` and `proof_cleanup_errors` in the receipt for individual cleanup results. Large receipts include an artifact handle and a cleanup status and error count. Start a watcher only for a session that should scan and sync on changes. Prefer an explicit scan when gathering evidence for a specific edit. Use the operator's configured consumer presets and embedding endpoint. Archive and Demon Docs integrations are deferred.
+## Architecture policies, complexity, and baselines
+
+- Inspect schemas and validate drafts with `warlock_pitlord_schema` and `warlock_pitlord_validate`.
+- Evaluate rules with `warlock_pitlord_check` (supports `forbid_dependency`, `require_ownership`, `forbid_area_cycles`, content/path rules, and `max_cyclomatic_complexity` with file/function ignores and auto-tightening ratchet files). A completed gate can return `passed: false` alongside its full diagnostic report.
+- Inspect area coupling with `warlock_pitlord_analyze` and run structural/semantic detectors with `warlock_pitlord_scan`.
+- Preview baseline JSON with `warlock_pitlord_baseline`, then persist reviewed changes with `warlock_pitlord_save` (supplying the current file's SHA-256 when updating an existing file).
+
+## Documentation governance and BM25 search (Archivist)
+
+- Inspect documentation state with `warlock_archivist_status`.
+- Search docs with `warlock_archivist_search` (`{"query": "...", "limit": 10}`) and inspect exact line ranges with `warlock_archivist_get` (`{"path": "...", "from": 1, "lines": 40}`).
+- Validate frontmatter, section policies, local links, heading fragments, and Arcana codemaps with `warlock_archivist_check` and `warlock_archivist_codemap` (`action: "verify" | "recommend" | "reverse-index"`).
+- Preview documentation updates with `warlock_archivist_sync` (`{"dry_run": true}`), then approve `warlock_archivist_sync` (optionally with `fix_frontmatter: true`) to reconcile marker-bounded `INDEX.md` files, repair uniquely relocated links, and refresh the BM25 index.
+- Relocate documents cleanly with `warlock_archivist_mv`, inspect ambiguous broken links with `warlock_archivist_review`, and roll back unmodified transactions with `warlock_archivist_undo`.
+
+## Artifacts, garbage collection, and watchers
+
+- Generated exports and saved Pitlord reports live in the host profile's Warlock artifacts directory; reference them via `artifact:<id>/<file>` or a returned standalone graph artifact ID.
+- Narrow large queries with filters and pagination, or set `save_report: true` for full Pitlord reports.
+- Preview snapshot pruning with `warlock_lexicon_gc_preview` before approving `warlock_lexicon_gc_apply` with the matching `retain` count and preview token.
+- Start `warlock_lexicon_watch_start` only when a session needs continuous background scanning; prefer explicit `warlock_lexicon_scan` calls when gathering evidence for a specific edit.

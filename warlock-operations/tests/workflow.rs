@@ -18,9 +18,9 @@ fn full_catalog_validates_and_exposes_five_skill_topics() {
         .iter()
         .map(|op| op.name.as_str())
         .collect::<BTreeSet<_>>();
-    assert_eq!(names.len(), 58);
+    assert_eq!(names.len(), 67);
     assert!(!names.contains("warlock_pitlord_docs"));
-    assert_eq!(skills().len(), 5);
+    assert_eq!(skills().len(), 6);
     for op in catalog() {
         let spec = help(&json!({"topic":op.name})).unwrap();
         assert_eq!(spec["input_schema"], op.input_schema);
@@ -427,4 +427,75 @@ fn native_index_graph_refactor_and_policy_workflow() {
         full["deleted_interstack_proofs"].as_array().unwrap().len(),
         700
     );
+}
+
+#[test]
+fn archivist_mcp_tools_enforce_approval_and_execute_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let profile = dir.path().join("profile");
+    fs::create_dir_all(repo.join("docs/guides")).unwrap();
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(
+        repo.join("docs/guides/setup.md"),
+        "# Setup Guide\n\n## Installation\nRun scribe sync to build indexes and BM25 search.\n",
+    )
+    .unwrap();
+
+    let ws = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+
+    // Read-only tools need no approval.
+    let status_prep = ws.prepare("warlock_archivist_status", &json!({})).unwrap();
+    assert!(status_prep.approval().is_none());
+    let status = status_prep.execute(false).unwrap();
+    assert_eq!(status["docs_root"], "docs");
+
+    // Effectful sync requires approval; denied execution leaves checkout untouched.
+    let sync_denied = ws.prepare("warlock_archivist_sync", &json!({})).unwrap();
+    assert!(sync_denied.approval().is_some());
+    assert!(sync_denied.execute(false).is_err());
+    assert!(!repo.join("docs/INDEX.md").exists());
+
+    let sync_prep = ws.prepare("warlock_archivist_sync", &json!({})).unwrap();
+    let synced = sync_prep.execute(true).unwrap();
+    assert_eq!(synced["indexes_updated"], 2);
+    assert!(repo.join("docs/INDEX.md").is_file());
+
+    let rev_list = ws
+        .prepare("warlock_archivist_review", &json!({"action": "list"}))
+        .unwrap();
+    assert!(rev_list.approval().is_none());
+    let rev_clear = ws
+        .prepare("warlock_archivist_review", &json!({"action": "clear"}))
+        .unwrap();
+    assert!(rev_clear.approval().is_some());
+
+    // BM25 search and bounded get work over synced docs.
+    let hits = ws
+        .prepare(
+            "warlock_archivist_search",
+            &json!({"query": "BM25 indexes", "limit": 5}),
+        )
+        .unwrap()
+        .execute(false)
+        .unwrap();
+    assert!(!hits.as_array().unwrap().is_empty());
+
+    let slice = ws
+        .prepare(
+            "warlock_archivist_get",
+            &json!({"path": "docs/guides/setup.md", "from": 1, "lines": 3}),
+        )
+        .unwrap()
+        .execute(false)
+        .unwrap();
+    assert_eq!(slice["from_line"], 1);
+
+    // Check passes cleanly.
+    let check = ws
+        .prepare("warlock_archivist_check", &json!({}))
+        .unwrap()
+        .execute(false)
+        .unwrap();
+    assert_eq!(check["passed"], true);
 }

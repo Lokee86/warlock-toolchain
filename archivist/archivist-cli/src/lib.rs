@@ -12,7 +12,8 @@ use archivist_codemap::{
 };
 use archivist_core::{
     ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, StateLock,
-    apply_updates, scan_docs_tree, state_root, verify_no_symlink_components,
+    WriteOptions, apply_updates_with_options, scan_docs_tree, state_root,
+    verify_no_symlink_components,
 };
 use archivist_links::{
     ReviewLedger, ReviewQueue, plan_indexes, plan_link_repairs, plan_move, validate_links,
@@ -196,7 +197,7 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let _lock = if dry_run {
         None
     } else {
-        Some(StateLock::acquire(&state).map_err(io_err)?)
+        Some(archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?)
     };
     let mut updates = Vec::new();
     if fix_frontmatter && config.frontmatter.enabled {
@@ -254,7 +255,13 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let mut fm_fixed = 0usize;
     if !updates.is_empty() {
         let mut ledger = ReviewLedger::load(&state).map_err(map_err)?;
-        let receipts = apply_updates(&repo, &updates).map_err(map_err)?;
+        let receipts = apply_updates_with_options(
+            &repo,
+            &updates,
+            &WriteOptions::from_io_config(&config.io),
+            Some(&state),
+        )
+        .map_err(map_err)?;
         fm_fixed = receipts.len();
         ledger.record(
             "sync: normalize frontmatter",
@@ -317,7 +324,7 @@ fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, St
     }
     let (config, _) = Config::load(&repo).map_err(map_err)?;
     let state = state_root(&repo);
-    let _lock = StateLock::acquire(&state).map_err(io_err)?;
+    let _lock = archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?;
     let mut ledger = ReviewLedger::load(&state).map_err(map_err)?;
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
@@ -326,7 +333,13 @@ fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, St
     let to = repo.join(&positional[1]);
     let original = fs::read_to_string(&from).map_err(io_err)?;
     let plan = plan_move(&tree, &from, &to).map_err(map_err)?;
-    let receipts = apply_updates(&repo, &plan.updates).map_err(map_err)?;
+    let receipts = apply_updates_with_options(
+        &repo,
+        &plan.updates,
+        &WriteOptions::from_io_config(&config.io),
+        Some(&state),
+    )
+    .map_err(map_err)?;
     ledger.record(
         format!("mv {} -> {}", positional[0], positional[1]),
         &plan.updates,
@@ -726,7 +739,7 @@ fn cmd_undo(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let state = state_root(&repo);
     let (cfg, _) = Config::load(&repo).map_err(map_err)?;
     let docs = verify_no_symlink_components(&repo, Path::new(&cfg.docs_root)).map_err(io_err)?;
-    let _lock = StateLock::acquire(&state).map_err(io_err)?;
+    let _lock = archivist_core::filetxn::lock_documents(&repo, &cfg, &state).map_err(map_err)?;
     let mut ledger = ReviewLedger::load(&state).map_err(map_err)?;
     let undone = ledger.undo_last(&docs).map_err(map_err)?;
     ledger.save(&state).map_err(map_err)?;

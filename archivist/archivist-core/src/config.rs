@@ -292,6 +292,30 @@ impl Default for TemplateConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IoConfig {
+    /// `"auto"` (in-place + WAL on Windows, atomic rename on Unix), `"inplace"`, or `"atomic"`.
+    pub write_mode: String,
+    /// Bounded parallel writer count (`0` = OS-tuned default: 4 on Windows, min(cpus, 8) on Unix).
+    pub max_concurrent_writes: usize,
+    /// Retry attempts on transient OS sharing/access locks (e.g. Windows Defender scan handles).
+    pub retry_attempts: usize,
+    /// Optional inter-file pacing delay in milliseconds for strict EDR environments.
+    pub batch_yield_ms: u64,
+}
+
+impl Default for IoConfig {
+    fn default() -> Self {
+        Self {
+            write_mode: "auto".to_owned(),
+            max_concurrent_writes: 0,
+            retry_attempts: 5,
+            batch_yield_ms: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -314,6 +338,7 @@ pub struct Config {
     pub template: TemplateConfig,
     pub frontmatter: FrontmatterConfig,
     pub format: FormatConfig,
+    pub io: IoConfig,
 }
 
 impl Default for Config {
@@ -338,6 +363,7 @@ impl Default for Config {
             template: TemplateConfig::default(),
             frontmatter: FrontmatterConfig::default(),
             format: FormatConfig::default(),
+            io: IoConfig::default(),
         }
     }
 }

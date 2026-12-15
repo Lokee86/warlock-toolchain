@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use archivist_core::config::Config;
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
-use archivist_core::filetxn::apply_updates;
+use archivist_core::filetxn::{WriteOptions, apply_updates_with_options, lock_documents};
 use archivist_core::ignore::IgnoreMatcher;
 use archivist_core::pathutil::StateLock;
 use archivist_core::scan::scan_docs_tree;
@@ -78,14 +78,16 @@ pub fn reconcile_once(
     ignore: &IgnoreMatcher,
     state_root: &Path,
 ) -> Result<WatchCycleReport, ArchivistError> {
-    let _lock = StateLock::acquire(state_root)?;
+    let _lock = lock_documents(repo_root, config, state_root)?;
+    let options = WriteOptions::from_io_config(&config.io);
     let mut ledger = ReviewLedger::load(state_root)?;
     let mut report = WatchCycleReport::default();
 
     let tree = scan_docs_tree(repo_root, config, ignore)?;
     let idx_plan = plan_indexes(&tree, config)?;
     if !idx_plan.updates.is_empty() {
-        let receipts = apply_updates(repo_root, &idx_plan.updates)?;
+        let receipts =
+            apply_updates_with_options(repo_root, &idx_plan.updates, &options, Some(state_root))?;
         report.indexes_updated = receipts.len();
         ledger.record(
             "watch: reconcile indexes",
@@ -99,7 +101,12 @@ pub fn reconcile_once(
     let tree = scan_docs_tree(repo_root, config, ignore)?;
     let repair_plan = plan_link_repairs(&tree)?;
     if !repair_plan.updates.is_empty() {
-        let receipts = apply_updates(repo_root, &repair_plan.updates)?;
+        let receipts = apply_updates_with_options(
+            repo_root,
+            &repair_plan.updates,
+            &options,
+            Some(state_root),
+        )?;
         report.links_repaired = receipts.len();
         ledger.record(
             "watch: repair links",

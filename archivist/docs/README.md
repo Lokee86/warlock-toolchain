@@ -10,7 +10,7 @@ Archivist is the Rust documentation governance, link reconciliation, codemap ver
 
 Archivist is structured as seven workspace crates with strict acyclic dependency boundaries enforced by `tools/pitlord/imports.json`:
 
-- `archivist-core`: config (`archivist.toml` / `demon-docs.toml`), `.docignore`, Markdown AST/slugs/link extraction, section chunking, `.warlock/archivist/` state-root safety, `StateLock`, and hash-guarded atomic file transactions.
+- `archivist-core`: config (`archivist.toml` / `demon-docs.toml`, including `[io]` write concurrency/mode/retry controls), `.docignore`, Markdown AST/slugs/link extraction, section chunking, `.warlock/archivist/` state-root safety, `StateLock`, and bounded concurrent writes with a recovery log (`txn/pending.json`).
 - `archivist-policy`: frontmatter validation & normalization, declarative section/size rules, `schema_dir` loading, and content-hash validation cache.
 - `archivist-links`: marker-preserving recursive `INDEX.md` reconciliation, link/fragment validation, deterministic repair, link-aware moves, `ReviewLedger` hash-guarded undo, and `ReviewQueue` for ambiguous targets.
 - `archivist-codemap`: authored codemap extraction, in-process Arcana snapshot verification & candidate recommendation, managed codemap block rewriting, and deterministic Markdown reverse-index rendering.
@@ -38,6 +38,12 @@ Run `scribe watch` to keep reconciling after edits. From another terminal, use `
 ## State ownership
 
 Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `ARCHIVIST_STATE_DIR`, with read fallback to legacy `.demon-docs/`).
+
+## Write modes and recovery
+
+In `[io]`, `write_mode = "auto"` uses in-place updates to existing single-link files on Windows with a recovery log. Other platforms default to atomic replacement. Use `"atomic"` to force replacement or `"inplace"` to request direct writes. New files, hard links and operations without a log use atomic writes. The writer caps `max_concurrent_writes` at 32, `retry_attempts` at 32 and `batch_yield_ms` at 60,000.
+
+Before a document batch, Archivist saves original content and intended output hashes in `txn/pending.json` under the state directory. After interruption, the next document edit checks all entries under the documentation root. It restores matching outputs and skips unchanged originals. Unexpected edits or partial writes stop recovery and preserve the log. Back up both files and log, reconcile the conflicting contents manually, then retry. Keep the log private because it contains document text.
 
 ## Code map
 

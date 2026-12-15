@@ -1075,10 +1075,7 @@ fn propagates_multi_hop_inferred_certainty_and_aggregates_file_seeds() {
     let snapshot = ProtocolSnapshot::open(snapshot_path).unwrap();
 
     // Querying impact on `a.py` (node_id 0, kind=File) must seed `target` inside `a.py` too.
-    let impact = request(
-        &snapshot,
-        r#"{"op":"impact","node_id":0,"max_depth":3}"#,
-    );
+    let impact = request(&snapshot, r#"{"op":"impact","node_id":0,"max_depth":3}"#);
     assert_eq!(impact["result"]["seed_count"], 2);
     let deps = impact["result"]["dependents"].as_array().unwrap();
     let by_name = |name: &str| {
@@ -1090,4 +1087,20 @@ fn propagates_multi_hop_inferred_certainty_and_aggregates_file_seeds() {
     assert_eq!(by_name("top_inferred_only")["inferred"], true);
     assert_eq!(by_name("mid_definite")["inferred"], false);
     assert_eq!(by_name("top_both")["inferred"], false);
+    assert_eq!(deps.len(), 4);
+    for (entry_id, expected) in [(3, true), (5, false)] {
+        let reachable = request(
+            &snapshot,
+            &json!({"op":"reachability","entry_node_ids":[entry_id],"include_possible":true})
+                .to_string(),
+        );
+        let target = reachable["result"]["reachable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["node"]["name"] == "target")
+            .unwrap();
+        assert_eq!(target["depth"], 2);
+        assert_eq!(target["inferred"], expected);
+    }
 }

@@ -102,6 +102,8 @@ Common operations include `search_nodes`, `resolve_symbol`, `resolve_file`, `nei
 
 The protocol validates the complete repository snapshot and is overlay-aware. Consumers should use it instead of reading packed bytes directly when they need authoritative managed-state graph results.
 
+Read `inferred` on each reachability or impact result to see whether every shortest permitted path includes a possible call. File impact starts from all nodes at the file path. The result reports `seed_count` and omits the seeds from dependents. See [query certainty](../../arcana/docs/APPLICATION.md#reachability-and-impact-certainty).
+
 ## Direct query
 
 `arcana query` is intentionally narrower:

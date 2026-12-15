@@ -90,22 +90,24 @@ fn relationships(
 ) -> Result<(), String> {
     let options = parse_options(command, arguments, true, false)?;
     let lookup = load(&options, true)?;
-    let node = lookup
-        .resolve(&options.term)
-        .map_err(|error| error.to_string())?;
     let references = if calls_only {
         lookup.calls(&options.term, options.limit)
     } else {
         lookup.refs(&options.term, options.limit)
     }
     .map_err(|error| error.to_string())?;
-    let unresolved_candidates = lookup.unresolved_candidate_count(&node, calls_only);
     if options.json {
         let items: Vec<_> = references.iter().map(reference_json).collect();
         let encoded = serde_json::to_string_pretty(&items).map_err(|error| error.to_string())?;
         writeln!(stdout, "{encoded}").map_err(io_error)?;
         return Ok(());
     }
+    let node = lookup
+        .resolve(&options.term)
+        .map_err(|error| error.to_string())?;
+    let unresolved_candidates = lookup
+        .unresolved_candidate_count(&node, calls_only)
+        .map_err(|error| error.to_string())?;
     for reference in references {
         write_reference(stdout, reference)?;
     }

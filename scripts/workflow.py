@@ -24,7 +24,7 @@ DEFAULT_DIST = ROOT / "dist"
 LEGAL_FILES = ("LICENSE.md", "LICENSING.md", "THIRD_PARTY_NOTICES.md")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
 ARCANA_PROTOCOL = "arcana.query.v1"
-BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp")
+BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe")
 ARCANA_PROTOCOL_VERSION = 1
 ARCANA_REQUIRED_OPERATIONS = {
     "stats", "export_graph", "search_nodes", "neighbors", "impact", "paths", "operational_role"
@@ -150,6 +150,7 @@ def build(
     release_env["ARCANA_RELEASE_VERSION"] = version
     release_env["PITLORD_VERSION"] = version
     release_env["WARLOCK_MCP_VERSION"] = version
+    release_env["SCRIBE_VERSION"] = version
 
     if "lexicon" in selected:
         run(
@@ -181,12 +182,14 @@ def build(
         )
         copy_file(ROOT / "target" / "release" / executable_name("pitlord"), bin_dir / executable_name("pitlord"))
 
-    if "warlock-mcp" in selected:
+    for name, package in (("warlock-mcp", "warlock-mcp"), ("scribe", "archivist-cli")):
+        if name not in selected:
+            continue
         run(
-            [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "-p", "warlock-mcp"],
+            [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "-p", package],
             ROOT, release_env,
         )
-        binary = executable_name("warlock-mcp")
+        binary = executable_name(name)
         copy_file(ROOT / "target" / "release" / binary, bin_dir / binary)
 
     if {"lexicon", "arcana"}.issubset(selected):
@@ -288,6 +291,7 @@ def verify_versions(build_root: Path, version: str, components: Sequence[str] = 
         "arcana": ("--version", f"Arcana {version}"),
         "pitlord": ("version", f"pitlord {version}"),
         "warlock-mcp": ("--version", f"warlock-mcp {version}"),
+        "scribe": ("--version", f"scribe {version}"),
     }
     commands = [
         ([build_root / "bin" / executable_name(name), argument], value)
@@ -455,7 +459,10 @@ def install(
     bin_dir = bin_dir.resolve()
     source_bin = source / "bin"
     if components is None:
-        components = BUILD_COMPONENTS if (source_bin / executable_name("warlock-mcp")).is_file() else BUILD_COMPONENTS[:-1]
+        components = [
+            name for name in BUILD_COMPONENTS
+            if name not in ("warlock-mcp", "scribe") or (source_bin / executable_name(name)).is_file()
+        ]
     selected = resolve_install_components(components)
     required = [executable_name(name) for name in selected]
     for name in required:
@@ -484,10 +491,7 @@ def install(
 
 def _fixed_zip(source: Path, archive: Path) -> None:
     archive.parent.mkdir(parents=True, exist_ok=True)
-    executable_names = {
-        "lexicon", "lexicon.exe", "arcana", "arcana.exe", "pitlord", "pitlord.exe",
-        "warlock-mcp", "warlock-mcp.exe", "install.py",
-    }
+    executable_names = {*BUILD_COMPONENTS, "install.py"}
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
         for path in sorted(source.rglob("*")):
             if not path.is_file():
@@ -579,7 +583,22 @@ def release(version: str, output: Path, jobs: int = 1) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lexicon-arcana-release-build-") as temporary:
         build_root = build(version, Path(temporary) / "build", jobs)
-        return package_artifacts(build_root, output, version)
+        release_root = package_artifacts(build_root, output, version)
+        archive = release_root / f"lexicon-arcana-bundle-{version}-{target_label()}.zip"
+        unpacked = Path(temporary) / "unpacked"
+        installed = Path(temporary) / "installed"
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(unpacked)
+        subprocess.run(
+            [sys.executable, unpacked / "install.py", "--bin-dir", installed / "bin",
+             "--skills-dir", installed / "skills"],
+            check=True,
+        )
+        verify_versions(installed, version)
+        skill = Path("skills/lexicon-arcana/SKILL.md")
+        if (installed / skill).read_bytes() != (ROOT / skill).read_bytes():
+            raise RuntimeError("installed Lexicon + Arcana skill differs from the release source")
+        return release_root
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -599,7 +618,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     install_parser = subparsers.add_parser("install", help="install a combined build into a selected bin directory")
     install_parser.add_argument("--source", type=Path, default=DEFAULT_BUILD)
     install_parser.add_argument("--bin-dir", type=Path, required=True)
-    install_parser.add_argument("--component", action="append", choices=BUILD_COMPONENTS, dest="components", help="component to install; repeatable; includes MCP when bundled by default")
+    install_parser.add_argument("--component", action="append", choices=BUILD_COMPONENTS, dest="components", help="component to install; repeatable; includes MCP and scribe when bundled by default")
     install_parser.add_argument("--skills-dir", action="append", type=Path, dest="skills_dirs", help="agent skills root receiving lexicon-arcana/SKILL.md; repeatable; defaults to ~/.agents/skills and ~/.hermes/skills")
     install_parser.add_argument("--skip-skills", action="store_true", help="install binaries without installing the Lexicon + Arcana agent skill")
 

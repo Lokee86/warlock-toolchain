@@ -1,4 +1,4 @@
-# Warlock 0.4.0 Operator Manual
+# Warlock 0.5.0 Operator Manual
 
 Warlock combines four deterministic repository tools behind one approval-gated MCP interface (`warlock-mcp` / `warlock-operations`):
 

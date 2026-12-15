@@ -50,7 +50,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             (build / "skills" / "lexicon-arcana" / "SKILL.md").write_text(
                 "---\nname: lexicon-arcana\n---\n", encoding="utf-8"
             )
-            for name in ("lexicon.exe", "arcana.exe", "pitlord.exe", "warlock-mcp.exe"):
+            for name in ("lexicon.exe", "arcana.exe", "pitlord.exe", "warlock-mcp.exe", "scribe.exe"):
                 (build / "bin" / name).write_bytes(name.encode())
 
             release_root = workflow.package_artifacts(
@@ -71,6 +71,8 @@ class WorkflowSmokeTests(unittest.TestCase):
                 self.assertIn("bin/arcana.exe", names)
                 self.assertIn("bin/pitlord.exe", names)
                 self.assertIn("bin/warlock-mcp.exe", names)
+                self.assertIn("bin/scribe.exe", names)
+                self.assertTrue(archive.getinfo("bin/scribe.exe").external_attr >> 16 & 0o111)
                 self.assertIn("adapters/python/adapter.py", names)
                 self.assertIn("adapters/go-semantic/lexicon-go-semantic.exe", names)
                 self.assertNotIn("adapters/go/lexicon-go.exe", names)
@@ -90,12 +92,20 @@ class WorkflowSmokeTests(unittest.TestCase):
             self.assertTrue((installed / "arcana.exe").is_file())
             self.assertTrue((installed / "pitlord.exe").is_file())
             self.assertTrue((installed / "warlock-mcp.exe").is_file())
+            self.assertEqual((installed / "scribe.exe").read_bytes(), b"scribe.exe")
             self.assertTrue((installed / "adapters" / "python" / "adapter.py").is_file())
             self.assertTrue(
                 (installed / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").is_file()
             )
             self.assertTrue((skills / "lexicon-arcana" / "SKILL.md").is_file())
             self.assertFalse((installed / "grimoire.exe").exists())
+
+            workflow.install(build, root / "full", skill_roots=[])
+            self.assertTrue((root / "full" / "scribe.exe").is_file())
+            (build / "bin" / "scribe.exe").unlink()
+            workflow.install(build, root / "legacy", skill_roots=[])
+            self.assertTrue((root / "legacy" / "warlock-mcp.exe").is_file())
+            self.assertFalse((root / "legacy" / "scribe.exe").exists())
 
             subset = root / "lexicon-only"
             subset_skills = root / "subset-skills"
@@ -189,10 +199,11 @@ class WorkflowSmokeTests(unittest.TestCase):
         adapters.assert_called_once()
         protocol.assert_called_once()
         sync.assert_called_once_with(protocol.call_args.args[0])
-        versions.assert_called_once_with(mock.ANY, "benchmark-test", ["lexicon", "arcana", "pitlord", "warlock-mcp"])
+        versions.assert_called_once_with(mock.ANY, "benchmark-test", ["lexicon", "arcana", "pitlord", "warlock-mcp", "scribe"])
         commands = [call.args[0] for call in run.call_args_list]
         joined = [" ".join(str(part) for part in command) for command in commands]
         self.assertTrue(any("lexicon-cli" in command and "cargo" in command for command in joined))
+        self.assertTrue(any("archivist-cli" in command for command in joined))
         self.assertFalse(any("./cmd/lexicon" in command for command in commands))
         self.assertFalse(any("./cmd/grimoire" in command for command in commands))
         self.assertFalse(any(workflow.executable_name("grimoire") in command for command in commands))

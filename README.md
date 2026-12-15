@@ -8,13 +8,15 @@
 
 Stop grepping blind and burning context windows rediscovering how a codebase fits together. Warlock Toolchain compiles your repository once into immutable, content-addressed semantic facts and binary call graphs — then answers symbol, caller, blast-radius, and architectural health questions in milliseconds to seconds, locally, with zero cloud services or LLM calls.
 
-Three standalone Rust CLIs in one Apache 2.0 release:
+Warlock includes four standalone Rust CLIs and a local MCP server under Apache 2.0.
 
 | Tool | What it does |
 | --- | --- |
-| **`lexicon`** | Polyglot static analyzer across **13+ languages** + cross-stack HTTP/message/config linker. Publishes content-addressed facts into `.lexicon/` and serves instant `find`, `show`, `refs`, and `calls` lookups with automatic incremental refresh. |
+| **`lexicon`** | Polyglot static analyzer across **13+ languages** + cross-stack HTTP/message/config linker. Publishes content-addressed facts into `.warlock/lexicon/` by default and serves instant `find`, `show`, `refs`, and `calls` lookups with automatic incremental refresh. |
 | **`arcana`** | Packed binary repository graph engine (`graph.arcana` + `repository.arcana`). Answers multi-hop traversal, transitive impact, shortest call paths, architecture communities, unresolved references, and serves coding agents over `arcana.query.v1` JSONL. |
-| **`pitlord`** | Structural & semantic architecture linter. Diagnoses dependency knots (SCCs), hub bottlenecks, blast radius, boundary bypasses, unstable dependency direction, swallowed errors, and unobserved async outcomes — with CI policy rules and baselines. |
+| **`pitlord`** | Structural & semantic architecture linter. Diagnoses dependency knots (SCCs), hub bottlenecks, blast radius, boundary bypasses, unstable dependency direction, swallowed errors, and unobserved async outcomes — with CI policy rules and baselines. Checks [cyclomatic complexity](docs/development/architecture-verification.md#cyclomatic-complexity) against configurable limits. |
+| **`scribe`** | [Archivist](docs/reference/warlock-manual.md) checks Markdown links and frontmatter, maintains indexes and code maps, searches documents and can undo managed edits. |
+| **`warlock-mcp`** | Exposes 67 tools over stdio, including nine Archivist operations. |
 
 ---
 
@@ -120,9 +122,9 @@ Warlock Toolchain is designed to **augment** direct source reading and `ripgrep`
 
 The release bundle ships [`skills/lexicon-arcana/SKILL.md`](skills/lexicon-arcana/SKILL.md), ready to drop into coding-agent skill directories.
 
-Warlock v0.4.0 bundles include the local stdio server with 58 repository tools. [Configure Warlock MCP](docs/reference/warlock-mcp.md)
+Warlock v0.5.0 includes six built-in skill guides. [Configure Warlock MCP](docs/reference/warlock-mcp.md)
 
-The Hermes plugin connects to this server and adds five workflow skills. [Hermes setup](integrations/hermes/README.md)
+The [Hermes plugin](integrations/hermes/README.md) remains pinned to the v0.4.0 server with 58 tools and five skills.
 
 ---
 

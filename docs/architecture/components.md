@@ -82,14 +82,7 @@ No component mutates another component's private state directly. Integration use
 
 ## Build and release boundary
 
-The intended active release contains:
-
-- `lexicon`;
-- Lexicon runtime adapters;
-- `arcana`;
-- the production Lexicon + Arcana agent skill for bounded direct component use.
-
-The root build/release machinery now composes only Lexicon + Arcana. The combined bundle is an L+A distribution rather than a wrapper application and contains no Grimoire executable, MCP surface, skill, or Lodestone runtime.
+The [combined bundle](../reference/installation.md) ships `lexicon` and its adapters, `arcana`, `pitlord`, Archivist (`scribe`), `warlock-mcp` and the Lexicon + Arcana agent skill. The four CLIs run independently. Warlock MCP exposes checkout-scoped operations over stdio.
 
 ## Consumer boundary
 
@@ -104,7 +97,7 @@ Warlock / agent framework
 
 Warlock owns probabilistic task/context orchestration. Lexicon and Arcana remain deterministic analysis providers.
 
-Warlock's linked operations bind a checkout grant and delegate analysis, graph publication and policy to their owning crates. Hosts register the typed tool catalog and present approvals. The manual and five skills ship with the operation library. [Warlock manual](../../warlock-operations/MANUAL.md)
+Warlock's linked operations bind a checkout grant and delegate analysis, graph publication and policy to their owning crates. Hosts register the typed tool catalog and present approvals. The manual and six skills ship with the operation library. [Warlock manual](../../warlock-operations/MANUAL.md)
 
 ## Code map
 

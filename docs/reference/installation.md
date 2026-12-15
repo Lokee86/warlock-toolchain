@@ -55,7 +55,7 @@ A failed initialization can already have saved new settings. To roll back, stop 
 
 ## Combined bundle
 
-The shared `scripts/workflow.py` build and release path packages Lexicon, Arcana, Pitlord, and the Warlock MCP executable with the adapters and production skill. [Warlock MCP setup](warlock-mcp.md)
+The shared `scripts/workflow.py` build and release path packages Lexicon, Arcana, Pitlord, Archivist (`scribe`) and Warlock MCP with the adapters and production skill. [Warlock MCP setup](warlock-mcp.md)
 
 [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) provides macOS bundles for Apple Silicon (`darwin-aarch64`) and Intel (`darwin-x86_64`), plus Windows and Linux x86-64 bundles.
 
@@ -63,11 +63,12 @@ From an extracted combined bundle, run `python install.py` in the bundle directo
 
 ## Component selection
 
-Lexicon and Arcana may be built and installed independently:
+Use `--component` to install individual tools. From a checkout, run the packaged build first. Inside an extracted bundle use `python install.py` with the same options.
 
 ```bash
 python scripts/install.py --bin-dir /path/on/your/PATH --component lexicon
 python scripts/install.py --bin-dir /path/on/your/PATH --component arcana
+python scripts/install.py --bin-dir /path/on/your/PATH --component scribe
 ```
 
 `grimoire` is not a valid component and no Grimoire runtime is installed.
@@ -79,11 +80,14 @@ Run:
 ```bash
 lexicon version
 arcana --version
+pitlord version
+scribe --version
+warlock-mcp --version
 ```
 
 ## Expected result
 
-A successful installation reports the requested Lexicon and Arcana versions, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
+A complete installation reports the requested version for all five executables, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
 For gateway-managed checkouts, use the [approved bundle procedure](#gateway-managed-repositories) above.
 
@@ -120,7 +124,7 @@ cargo test --all-targets --locked --manifest-path arcana/Cargo.toml
 Or via the combined workflow:
 
 ```bash
-python scripts/workflow.py build --version 0.2.0-dev
+python scripts/workflow.py build --version 0.5.0-dev
 ```
 
 ## Agent integration

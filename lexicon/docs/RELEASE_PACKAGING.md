@@ -33,6 +33,7 @@ build/
     arcana       # combined build
     pitlord      # combined build
     warlock-mcp  # combined build
+    scribe       # combined build
   adapters/      # Lexicon runtime adapter assets
   skills/        # combined build
   LICENSE.md
@@ -52,7 +53,7 @@ python scripts/workflow.py release --version <version>
 
 The release directory contains independent Lexicon, Arcana, and Pitlord archives plus a combined `lexicon-arcana-bundle-<version>-<platform>-<arch>.zip`.
 
-The combined bundle includes the four commands under `bin/`, Lexicon `adapters/`, the Lexicon + Arcana agent skill, `install.py`, legal files, and `VERSION`. The bundled MCP server uses the same Lexicon adapters. [Warlock MCP setup](../../docs/reference/warlock-mcp.md)
+The combined bundle includes the five commands under `bin/`, Lexicon `adapters/`, the Lexicon + Arcana agent skill, `install.py`, legal files, and `VERSION`. The bundled MCP server uses the same Lexicon adapters. [Warlock MCP setup](../../docs/reference/warlock-mcp.md)
 
 ## Installation
 
@@ -76,7 +77,7 @@ A complete release requires the toolchains for the Rust crates and remaining ext
 
 - Python 3.12 or newer;
 - Rust 1.90 or newer;
-- Go 1.26 or newer (for Pitlord and `adapters/go-semantic/`);
+- Go 1.26 or newer (for `adapters/go-semantic/`);
 - Node.js 22 (for `adapters/typescript/`);
 - .NET 8 SDK (for `adapters/csharp/`).
 
@@ -84,7 +85,7 @@ Java analysis runs natively in Rust and does not require a JDK.
 
 ## Runtime packaging
 
-The root release workflow produces `lexicon` from `lexicon-cli/Cargo.toml` backed by the Rust `lexicon` library (`0.2.0`).
+The root release workflow produces `lexicon` from `lexicon-cli/Cargo.toml` backed by the Rust `lexicon` library at the workspace version.
 
 Packaged external adapter assets remain only for `adapters/go-semantic/`, `adapters/typescript/`, and `adapters/csharp/`. Native Go analysis belongs to the Rust `GoAdapter`, and its private `lexicon-go-semantic[.exe]` helper plus `VERSION` are packaged under `adapters/go-semantic/`, version-verified, archived, and installed with Lexicon. There is no legacy facts-v1 runtime fallback. The helper itself is prebuilt, but typed Go semantics use `go/packages`, so an installed `go` executable remains a runtime prerequisite. Exact status is maintained in [Rust migration](RUST_MIGRATION.md).
 
@@ -106,9 +107,9 @@ Before publishing a release:
 
 ## Generated state
 
-Release binaries and bundle contents are build artifacts. Repository analysis state created by an installed Lexicon remains under the analyzed repository's `.lexicon/` directory and should normally be ignored by that source repository.
+Lexicon normally writes repository analysis state under `.warlock/lexicon/`. Existing repositories can retain `.lexicon/`. Keep analysis state out of version control.
 
-The release process must not package repository-local `.lexicon/` or `.arcana/` state.
+The release process must not package repository-local `.warlock/`, `.lexicon/` or `.arcana/` state.
 
 ## Code map
 

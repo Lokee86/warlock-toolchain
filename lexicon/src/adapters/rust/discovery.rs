@@ -341,7 +341,7 @@ pub(crate) fn add_repository_and_files(context: &mut Context) {
     }
 }
 
-pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
+pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) -> Vec<PathBuf> {
     let mut packages = metadata_packages(metadata);
     packages.sort_by(|left, right| {
         left.name.cmp(&right.name).then_with(|| {
@@ -382,7 +382,10 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
             }
         }
     }
+    // Loaded packages remain boundaries even when every target source is ignored.
+    let mut package_roots = Vec::with_capacity(packages.len());
     for (package, package_root) in packages {
+        package_roots.push(package_root.clone());
         let mut local_crates = BTreeMap::<String, BTreeSet<String>>::new();
         let mut external_crates = BTreeSet::new();
         for dependency in &package.dependencies {
@@ -454,6 +457,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
                 });
         }
     }
+    package_roots
 }
 #[cfg(test)]
 mod tests {
@@ -1098,6 +1102,21 @@ mod tests {
     #[test]
     fn mixed_nested_manifests_without_root_degrade_broken_sibling() {
         let repo = temp_repo("unloadable-no-root");
+        fs::write(repo.join("example.rs"), "fn example() {}").unwrap();
+        let child = repo.join("crates/broken/child");
+        fs::create_dir_all(child.join("src")).unwrap();
+        fs::write(
+            child.join("Cargo.toml"),
+            "[package]\nname = \"child\"\nversion = \"0.1.0\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(child.join("src/lib.rs"), "pub fn entry() {}").unwrap();
+        fs::write(child.join("extra.rs"), "fn extra() {}").unwrap();
+        fs::write(
+            repo.join(".lexiconignore"),
+            "crates/broken/child/src/lib.rs\n",
+        )
+        .unwrap();
         fs::create_dir_all(repo.join("crates/ok/src")).unwrap();
         fs::create_dir_all(repo.join("crates/broken/src")).unwrap();
         fs::write(
@@ -1140,6 +1159,22 @@ mod tests {
             record,
             FactRecord::Node(node) if node.qualified_name == "ok::ok::ok"
         )));
+        for path in ["example.rs", "crates/broken/child/extra.rs"] {
+            assert!(
+                analysis.records.iter().any(|record| matches!(
+                    record, FactRecord::Unresolved(item)
+                        if item.reason == "unsupported-form" && item.expression == path
+                )),
+                "missing standalone diagnostic for {path}"
+            );
+            assert!(
+                analysis.records.iter().any(|record| matches!(
+                    record, FactRecord::Node(node)
+                        if node.qualified_name == format!("@semantic/capabilities/rust/{path}")
+                )),
+                "missing capabilities for {path}"
+            );
+        }
         assert!(analysis.records.iter().any(|record| matches!(
             record,
             FactRecord::Unresolved(item)

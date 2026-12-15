@@ -4,9 +4,13 @@ use std::path::{Path, PathBuf};
 use super::contract::stable_id;
 use super::items::{self, ModuleScope};
 use super::model::{Context, CrateContext};
-use super::paths::{comparable_path, relative_path, span_value};
+use super::paths::{relative_path, span_value};
 
-pub(crate) fn extract(context: &mut Context, unloadable_manifests: &[PathBuf]) {
+pub(crate) fn extract(
+    context: &mut Context,
+    unloadable_manifests: &[PathBuf],
+    package_roots: &[PathBuf],
+) {
     let crates = context.crates.clone();
     let mut active = HashSet::new();
     for crate_context in &crates {
@@ -29,70 +33,57 @@ pub(crate) fn extract(context: &mut Context, unloadable_manifests: &[PathBuf]) {
         .filter(|path| !processed.contains(path))
         .cloned()
         .collect();
-    if !remaining.is_empty() {
-        let crate_roots: Vec<String> = crates
-            .iter()
-            .map(|candidate| dir_key(&candidate.package_root))
-            .collect();
-        let unloadable_roots: Vec<String> = unloadable_manifests
-            .iter()
-            .filter_map(|manifest| {
-                let canonical =
-                    std::fs::canonicalize(manifest).unwrap_or_else(|_| manifest.clone());
-                canonical.parent().map(dir_key)
-            })
-            .collect();
-        for path in remaining {
-            let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            let path_key = comparable_path(&canonical);
-            let nearest_loaded = crates
-                .iter()
-                .zip(&crate_roots)
-                .filter(|(_, root)| path_within_dir(&path_key, root))
-                .max_by_key(|(_, root)| root.len());
-            let nearest_unloadable = unloadable_roots
-                .iter()
-                .filter(|root| path_within_dir(&path_key, root))
-                .map(String::len)
-                .max();
-            if let Some(unloadable_len) = nearest_unloadable
-                && nearest_loaded.is_none_or(|(_, loaded_root)| unloadable_len >= loaded_root.len())
-            {
-                continue;
-            }
-            if let Some((crate_context, _)) = nearest_loaded {
-                process_file(
-                    context,
-                    &path,
-                    &crate_context.node_id,
-                    &crate_context.qn,
-                    crate_context,
-                    false,
-                    &mut active,
-                );
-            } else {
-                context.facts.add_unresolved(
-                    &stable_id("rust", "repository", &context.repository),
-                    "contains",
-                    &relative_path(&context.repo, &path),
-                    "unsupported-form",
-                    None,
-                );
-            }
+    let rejected: HashSet<_> = unloadable_manifests
+        .iter()
+        .filter_map(|manifest| manifest.parent().map(path_key))
+        .collect();
+    let loaded: HashSet<_> = package_roots.iter().map(|root| path_key(root)).collect();
+    let owners: std::collections::HashMap<_, _> = crates
+        .iter()
+        .map(|krate| (path_key(&krate.package_root), krate))
+        .collect();
+    for path in remaining {
+        let key = path_key(&path);
+        let boundary = key
+            .ancestors()
+            .find(|dir| rejected.contains(*dir) || loaded.contains(*dir));
+        if boundary.is_some_and(|dir| rejected.contains(dir)) {
+            // File facts already exist. Exclude only these orphans from later semantic passes.
+            context.sources.remove(&path);
+            continue;
+        }
+        if let Some(crate_context) = boundary.and_then(|dir| owners.get(dir)) {
+            process_file(
+                context,
+                &path,
+                &crate_context.node_id,
+                &crate_context.qn,
+                crate_context,
+                false,
+                &mut active,
+            );
+        } else {
+            context.facts.add_unresolved(
+                &stable_id("rust", "repository", &context.repository),
+                "contains",
+                &relative_path(&context.repo, &path),
+                "unsupported-form",
+                None,
+            );
         }
     }
     crate::adapters::rust::relationships::finalize_structure(context);
 }
 
-fn dir_key(dir: &Path) -> String {
-    comparable_path(dir).trim_end_matches('/').to_owned()
-}
-
-fn path_within_dir(path_key: &str, dir_key: &str) -> bool {
-    path_key == dir_key
-        || path_key
-            .strip_prefix(dir_key)
-            .is_some_and(|rest| rest.starts_with('/'))
+fn path_key(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(super::paths::comparable_path(path))
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
 }
 
 pub(crate) fn process_file(

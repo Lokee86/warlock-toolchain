@@ -85,7 +85,7 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
     let phase = crate::perf::start();
     discovery::add_repository_and_files(&mut context);
     discovery::add_unloadable_manifests(&mut context, &unloadable_manifests);
-    discovery::add_crates(&mut context, &metadata);
+    let package_roots = discovery::add_crates(&mut context, &metadata);
     if !incremental {
         dependencies::add_dependencies(&mut context, &metadata);
     }
@@ -93,7 +93,7 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
         crate::perf::emit("rust.discovery", phase.elapsed(), &[]);
     }
     let phase = crate::perf::start();
-    extractor::extract(&mut context, &unloadable_manifests);
+    extractor::extract(&mut context, &unloadable_manifests, &package_roots);
     let effective_changed = incremental.then(|| {
         close_changed_files(
             &context.facts,

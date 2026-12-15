@@ -38,12 +38,16 @@ pub(crate) fn relative_path(repo: &Path, path: impl AsRef<Path>) -> String {
 }
 
 pub(crate) fn normalize_path(path: &Path) -> String {
-    let value = path.to_string_lossy().replace('\\', "/");
+    let value = path
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
     if value.is_empty() { ".".into() } else { value }
 }
 
 pub(crate) fn comparable_path(path: &Path) -> String {
-    let value = path.to_string_lossy().replace('\\', "/");
+    let value = path
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
     #[cfg(windows)]
     {
         if let Some(unc) = value
@@ -185,4 +189,16 @@ mod tests {
         assert!(is_excluded(root, &root.join("vendor").join("ignored.rs")));
         assert!(!is_excluded(root, &root.join("src").join("lib.rs")));
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn literal_backslashes_do_not_alias_nested_directories() {
+    let repo = Path::new("/repo");
+    let manifest = repo.join(r"a\b/Cargo.toml");
+    assert_eq!(relative_path(repo, &manifest), r"a\b/Cargo.toml");
+    assert_ne!(
+        comparable_path(&manifest),
+        comparable_path(&repo.join("a/b/Cargo.toml"))
+    );
 }

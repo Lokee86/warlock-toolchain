@@ -92,6 +92,7 @@ impl ValueSet {
             || self.dynamic_callable
             || !self.traits.is_empty()
             || (self.types.is_empty() && !self.builtin && !self.external)
+            || self.contained_values.len() > 1
             || self
                 .tuple_elements
                 .iter()

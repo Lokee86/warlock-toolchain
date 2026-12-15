@@ -407,23 +407,31 @@ impl Beta {
 pub fn first_cb() {}
 pub fn second_cb() {}
 
-pub fn call_array_elements(index: usize) {
+pub fn iterate_array_elements() {
     let callbacks: [fn(); 2] = [first_cb, second_cb];
     for cb in callbacks {
         cb();
     }
+}
+
+pub fn index_array_elements(index: usize) {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
     callbacks[index]();
 }
 
-pub fn tuple_flows() {
+pub fn tuple_field_access() {
     let pair = (Alpha::new(), Beta::new());
     pair.0.run_a();
     pair.1.run_b();
+}
 
+pub fn tuple_pattern_destructuring() {
     let (a, b) = (Alpha::new(), Beta::new());
     a.run_a();
     b.run_b();
+}
 
+pub fn wrapped_tuple_destructuring() {
     if let Some((wa, wb)) = Some((Alpha::new(), Beta::new())) {
         wa.run_a();
         wb.run_b();
@@ -433,28 +441,92 @@ pub fn tuple_flows() {
     );
 
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
-    assert_edge(
-        &analysis.records,
-        "arr_tuple::arr_tuple::call_array_elements",
-        "arr_tuple::arr_tuple::first_cb",
-        "possible-calls",
+    for caller in [
+        "arr_tuple::arr_tuple::iterate_array_elements",
+        "arr_tuple::arr_tuple::index_array_elements",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::first_cb",
+            "possible-calls",
+        );
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::second_cb",
+            "possible-calls",
+        );
+    }
+    for caller in [
+        "arr_tuple::arr_tuple::tuple_field_access",
+        "arr_tuple::arr_tuple::tuple_pattern_destructuring",
+        "arr_tuple::arr_tuple::wrapped_tuple_destructuring",
+    ] {
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::Alpha::run_a",
+            "calls",
+        );
+        assert_edge(
+            &analysis.records,
+            caller,
+            "arr_tuple::arr_tuple::Beta::run_b",
+            "calls",
+        );
+    }
+}
+
+#[test]
+fn rust_concrete_result_err_patterns_resolve_error_methods() {
+    let repo = TempRepository::new("result-err-slot");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"res_err\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     );
-    assert_edge(
-        &analysis.records,
-        "arr_tuple::arr_tuple::call_array_elements",
-        "arr_tuple::arr_tuple::second_cb",
-        "possible-calls",
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct ReportError;
+
+impl ReportError {
+    pub fn report(&self) {}
+}
+
+pub fn fail() -> Result<(), ReportError> {
+    Err(ReportError)
+}
+
+pub fn handle_returned() {
+    if let Err(err) = fail() {
+        err.report();
+    }
+}
+
+pub fn handle_argument(result: Result<(), ReportError>) {
+    if let Err(err) = result {
+        err.report();
+    }
+}
+
+pub fn drive_argument() {
+    handle_argument(Err(ReportError));
+}
+"#,
     );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     assert_edge(
         &analysis.records,
-        "arr_tuple::arr_tuple::tuple_flows",
-        "arr_tuple::arr_tuple::Alpha::run_a",
+        "res_err::res_err::handle_returned",
+        "res_err::res_err::ReportError::report",
         "calls",
     );
     assert_edge(
         &analysis.records,
-        "arr_tuple::arr_tuple::tuple_flows",
-        "arr_tuple::arr_tuple::Beta::run_b",
+        "res_err::res_err::handle_argument",
+        "res_err::res_err::ReportError::report",
         "calls",
     );
 }

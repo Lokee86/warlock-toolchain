@@ -413,6 +413,29 @@ fn qualified() {
 fn module_only() {
     assert!({ use crate::types::helper; helper() == 1 });
 }
+fn enclosing() {
+    use crate::actual as m;
+    assert!(m::choose());
+    let _ = format!("{}", m::choose());
+}
+fn same_name() {
+    assert!({ use m::choose as m; !m() });
+}
+fn blocked() {
+    assert!({
+        mod m { pub fn choose() -> bool { true } }
+        use m::choose as chosen;
+        chosen() && crate::selected() == 2
+    });
+}
+fn reassigned() {
+    assert!({
+        let mut f: fn() -> i32 = ignored;
+        f = selected;
+        f() == 2
+    });
+}
+
 fn named_struct() {
     assert!({ struct helper { x: bool } helper() == 1 });
 }
@@ -472,10 +495,33 @@ pub fn caller() -> Vec<i32> {
         "(".repeat(70),
         ",)".repeat(70)
     ));
+    code.push_str(&format!(
+        "fn fanout() {{ assert!({{ {} ignored() == 0 }}); }}",
+        "selected();".repeat(4096)
+    ));
     repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     let skipped = node(&analysis.records, "demo::demo::ignored");
-    for name in ["chained", "qualified"] {
+    let ordinary = node(&analysis.records, "demo::demo::m::choose");
+    let has_call = |caller: &str, target: &str| {
+        let owner = node(&analysis.records, &format!("demo::demo::{caller}"));
+        analysis.records.iter().any(|r| {
+            matches!(r, FactRecord::Edge(edge)
+           if edge.source == owner.id && edge.target == target && edge.relation.ends_with("calls"))
+        })
+    };
+    assert!(!has_call("blocked", &ordinary.id));
+    assert!(!has_call("reassigned", &skipped.id));
+    assert!(has_call("same_name", &ordinary.id));
+    let same = node(&analysis.records, "demo::demo::same_name");
+    assert!(
+        !analysis
+            .records
+            .iter()
+            .any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == same.id && u.reason == "incomplete-analysis"))
+    );
+    for name in ["chained", "qualified", "enclosing"] {
         let caller = format!("demo::demo::{name}");
         assert_edge(
             &analysis.records,
@@ -483,10 +529,7 @@ pub fn caller() -> Vec<i32> {
             "demo::demo::actual::choose",
             "calls",
         );
-        let owner = node(&analysis.records, &caller);
-        let wrong = node(&analysis.records, "demo::demo::m::choose");
-        assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
-            if edge.source == owner.id && edge.target == wrong.id && edge.relation.ends_with("calls"))));
+        assert!(!has_call(name, &ordinary.id));
     }
     for name in ["module_only", "named_struct"] {
         assert_edge(
@@ -505,7 +548,7 @@ pub fn caller() -> Vec<i32> {
         );
     }
     for name in [
-        "bounded", "many", "deep", "renamed", "wildcard", "grouped", "cycle",
+        "bounded", "many", "deep", "renamed", "wildcard", "grouped", "cycle", "blocked", "fanout",
     ] {
         let caller = format!("demo::demo::{name}");
         assert_edge(&analysis.records, &caller, "demo::demo::selected", "calls");

@@ -219,6 +219,12 @@ pub(crate) fn scan_macro_token_tree(
     else {
         return;
     };
+    if analyzer.macro_targets_left.is_none() {
+        return;
+    }
+    if depth == 0 && analyzer.macro_imports.iter().any(|scope| scope.incomplete) {
+        incomplete_macro(analyzer, tokens);
+    }
     let bytes = tokens.range().len();
     if bytes > analyzer.macro_bytes_left || analyzer.macro_parses_left == 0 {
         incomplete_macro(analyzer, tokens);
@@ -247,7 +253,7 @@ fn within_macro_depth(node: Ast<'_>, depth: usize) -> bool {
                 .all(|child| within_macro_depth(child, depth + 1)))
 }
 
-fn incomplete_macro(analyzer: &mut Analyzer<'_>, region: Ast<'_>) {
+pub(super) fn incomplete_macro(analyzer: &mut Analyzer<'_>, region: Ast<'_>) {
     analyzer.result.calls.push(super::call_model::CallEvent {
         expression: "macro arguments".into(),
         span: super::paths::span_value(region.span(), &analyzer.function.source_path),
@@ -264,6 +270,9 @@ fn walk_macro_expression(
     depth: usize,
     scope: &mut MacroScope<'_>,
 ) {
+    if analyzer.macro_targets_left.is_none() {
+        return;
+    }
     let depth = depth + 1;
     match node.kind() {
         "macro_invocation" => {
@@ -286,6 +295,9 @@ fn walk_macro_expression(
                     .field("value")
                     .filter(|value| {
                         pattern.kind() == "identifier"
+                            && !node
+                                .raw_children()
+                                .any(|part| part.kind() == "mutable_specifier")
                             && matches!(
                                 value.kind(),
                                 "identifier" | "scoped_identifier" | "generic_function"
@@ -343,9 +355,16 @@ fn walk_macro_expression(
                 if matches!(path.kind(), "identifier" | "scoped_identifier") {
                     let value = scope.value(analyzer, path);
                     if !value.callables.is_empty() {
-                        let resolution =
-                            super::call_support::from_callable_values(analyzer.context, &value);
-                        record(analyzer, node, resolution);
+                        // Macro evidence does not propagate call results.
+                        record(
+                            analyzer,
+                            node,
+                            super::call_model::CallResolution {
+                                possible: value.dynamic_callable || value.callables.len() > 1,
+                                targets: value.callables,
+                                ..Default::default()
+                            },
+                        );
                     }
                 }
             }

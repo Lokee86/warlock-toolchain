@@ -12,6 +12,8 @@ pub(crate) struct Analyzer<'a> {
     pub(crate) record_calls: bool,
     pub(crate) macro_bytes_left: usize,
     pub(crate) macro_parses_left: usize,
+    pub(super) macro_imports: Vec<super::macro_scope::MacroScope<'static>>,
+    pub(super) macro_targets_left: Option<usize>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -71,6 +73,8 @@ impl<'a> Analyzer<'a> {
             record_calls,
             macro_bytes_left: 1024 * 1024,
             macro_parses_left: 256,
+            macro_imports: Vec::new(),
+            macro_targets_left: Some(4096),
         }
     }
 
@@ -81,6 +85,18 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
+        if !self.record_calls {
+            return self.eval_block_body(block);
+        }
+        let mut scope = super::macro_scope::MacroScope::default();
+        scope.items(self, block);
+        self.macro_imports.push(scope);
+        let value = self.eval_block_body(block);
+        self.macro_imports.pop();
+        value
+    }
+
+    fn eval_block_body(&mut self, block: Ast<'_>) -> ValueSet {
         let mut last = ValueSet::default();
         for statement in block.children() {
             match statement.kind() {

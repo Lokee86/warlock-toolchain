@@ -376,6 +376,13 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
                 continue;
             }
         }
+        // An explicit unindexed re-export might supply the requested value.
+        // Do not turn a competing glob into a definite local call.
+        if (scope.external_aliases.contains(first) || scope.builtin_aliases.contains(first))
+            && (suffix.is_some() || !scope.imported_types.contains(first))
+        {
+            continue;
+        }
         for target in &scope.glob_modules {
             let qn = format!("{target}::{rest}");
             // Type and value bindings may coexist under the same name.

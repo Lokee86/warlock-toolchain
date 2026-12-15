@@ -106,11 +106,9 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             return false;
         }
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
-        // For unindexed imports infer the likely namespace from the original
-        // item name. The alias can have entirely different casing.
-        if binding.path.rsplit("::").next().is_some_and(|name| {
-            name.starts_with(char::is_uppercase) && name.chars().any(char::is_lowercase)
-        }) {
+        // A tuple variant, a constructor and a type may all be capitalized.
+        // Only allow a globbed value alongside a known type-only import.
+        if builtin && binding.path.trim_start_matches("::") == "std::process::Command" {
             scope.imported_types.insert(alias.clone());
         }
         return if builtin {

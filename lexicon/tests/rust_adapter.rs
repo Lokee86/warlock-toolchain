@@ -1035,11 +1035,22 @@ pub mod only_glob {
     pub fn Item() {}
 }
 pub fn from_glob(x: crate::only_glob::Item) { x.ping(); }
-pub mod values { pub fn Command() {} }
+pub mod values { pub fn Command() {} pub fn Renamed(_: u8) {} }
+pub mod fallback {
+    pub fn Data(_: u8) {}
+    pub fn execute() {}
+}
 pub mod outside {
-    use external::Client as Command;
+    pub use external::Event::Data;
+    pub use external::execute;
+    pub use crate::fallback::*;
+    pub fn run() { Data(1); }
+}
+pub fn qualified() { crate::outside::execute(); }
+pub mod forwarded {
+    use crate::outside::Data as Renamed;
     use crate::values::*;
-    pub fn run() { Command(); }
+    pub fn run() { Renamed(1); }
 }
 pub mod origin { pub fn f() {} }
 pub mod indirect { pub use crate::origin::*; }
@@ -1094,12 +1105,9 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     );
     assert_edge(records, "ns::ns::direct", "ns::ns::facade::first", "calls");
     assert_no_call_edge(records, "ns::ns::direct", "ns::ns::source::first");
-    assert_edge(
-        records,
-        "ns::ns::outside::run",
-        "ns::ns::values::Command",
-        "calls",
-    );
+    assert_no_call_edge(records, "ns::ns::outside::run", "ns::ns::fallback::Data");
+    assert_no_call_edge(records, "ns::ns::qualified", "ns::ns::fallback::execute");
+    assert_no_call_edge(records, "ns::ns::forwarded::run", "ns::ns::values::Renamed");
     assert_edge(records, "ns::ns::nested", "ns::ns::origin::f", "calls");
     assert_no_call_edge(records, "ns::ns::nested", "ns::ns::other::m::f");
     assert_no_call_edge(records, "ns::ns::glob_user::run", "ns::ns::sibling::swap");

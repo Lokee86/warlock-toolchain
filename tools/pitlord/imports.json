@@ -51,5 +51,8 @@
   "archivist-core": [],
   "archivist-policy": [
     "archivist-core"
+  ],
+  "archivist-links": [
+    "archivist-core"
   ]
 }

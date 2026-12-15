@@ -266,6 +266,11 @@ fn add_unresolved(
     expression: &str,
     reason: &str,
 ) {
+    // Like `add_edge`, never emit evidence for a source the semantic pass
+    // derived but the repository facts do not contain.
+    if !node_exists_id(records, source) {
+        return;
+    }
     if records.iter().any(|r| matches!(r, FactRecord::Unresolved(u) if u.source == source && u.relation == relation && u.expression == expression && u.reason == reason)) { return; }
     records.push(FactRecord::Unresolved(UnresolvedRecord {
         attributes: None,

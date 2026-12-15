@@ -607,3 +607,36 @@ end
         if u.relation == "reads" || u.relation == "writes"))
     );
 }
+
+#[test]
+fn blocks_closed_inside_expressions_do_not_emit_dangling_unresolved_sources() {
+    // `end)` closes the block but is not a bare `end`, so the line-based
+    // semantic pass derives `A::B#run` whilst the method node is `B#run`.
+    let records = analyze(&[(
+        "closers.rb",
+        r#"class A
+  def one
+    assert([1].any? do |x|
+      x
+    end)
+  end
+end
+
+class B
+  def run
+    missing_call
+  end
+end
+"#,
+    )]);
+    let nodes = nodes(&records);
+    id_for(&nodes, "B#run");
+    for record in &records {
+        let source = match record {
+            FactRecord::Edge(e) => &e.source,
+            FactRecord::Unresolved(u) => &u.source,
+            FactRecord::Node(_) => continue,
+        };
+        assert!(nodes.contains_key(source), "dangling source in {record:?}");
+    }
+}

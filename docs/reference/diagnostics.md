@@ -32,9 +32,11 @@ CLI failures produce one JSON object on `stderr` when either condition applies.
 - The invocation passes `--json`, `-json`, `--format json`, or `--format=json`.
 - The environment variable `WARLOCK_DIAGNOSTIC_FORMAT=json` is set.
 
-In JSON mode, Lexicon suppresses recurring demon notices after startup and reserves stderr for the terminal diagnostic. Use human-readable mode for live scan and watcher notices. Lookup accepts explicit boolean forms such as `--json=true`. Values consumed by options such as `--repo` and `--policy` do not select the diagnostic format.
+Leave `LEXICON_PERF` unset when parsing stderr. Profiling adds timing lines even in JSON mode. In JSON mode, Lexicon suppresses recurring demon notices after startup, including recoverable watcher and scan errors. Silence does not establish snapshot freshness. Run `lexicon scan` and check its result before relying on up-to-date facts, or use human-readable mode for live notices.
 
-Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. All Pitlord findings (policy, scan guard and diff) keep their normal reports and exit code 1. They do not produce an error envelope.
+Pitlord uses the last `--format` value unless the environment override or a separate `--json` flag selects JSON. Lookup accepts explicit boolean forms such as `--json=true`. Values consumed by options such as `--repo` and `--policy` do not select the diagnostic format.
+
+Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. Pitlord findings use normal reports without a diagnostic envelope. Blocking policy and scan guard findings exit 1. A diff exits 1 only for introduced findings. A diff containing only resolved findings exits 0.
 
 ### Schema
 

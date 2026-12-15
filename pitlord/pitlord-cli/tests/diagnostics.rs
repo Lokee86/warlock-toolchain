@@ -46,3 +46,22 @@ fn boolean_flags_are_command_specific() {
         }
     }
 }
+
+#[test]
+fn last_pitlord_format_selects_diagnostics() {
+    for (first, last, json) in [
+        ("--format=json", "text", false),
+        ("--format=text", "json", true),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pitlord"))
+            .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+            .args(["check", first, "--format", last, "--policy"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stderr).is_ok(),
+            json
+        );
+    }
+}

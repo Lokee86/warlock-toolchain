@@ -104,6 +104,8 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
 fn io_class(error: &std::io::Error) -> ExitClass {
     if error.to_string().starts_with("Arcana state is busy:") {
         ExitClass::LockConflict
+    } else if error.kind() == std::io::ErrorKind::InvalidData {
+        ExitClass::StateError
     } else if error.kind() == std::io::ErrorKind::TimedOut {
         ExitClass::Timeout
     } else {
@@ -115,11 +117,7 @@ fn state_or_io(error: &(dyn std::error::Error + 'static)) -> ExitClass {
     let mut cause = Some(error);
     while let Some(current) = cause {
         if let Some(io) = current.downcast_ref::<std::io::Error>() {
-            return if io.kind() == std::io::ErrorKind::InvalidData {
-                ExitClass::StateError
-            } else {
-                io_class(io)
-            };
+            return io_class(io);
         }
         cause = current.source();
     }
@@ -273,6 +271,10 @@ mod tests {
         );
         assert_eq!(
             sync_class(&SyncError::InvalidState("expected manifest".into())),
+            ExitClass::StateError
+        );
+        assert_eq!(
+            command_class(&CliCommandError::Io(ErrorKind::InvalidData.into())),
             ExitClass::StateError
         );
         let corrupt =

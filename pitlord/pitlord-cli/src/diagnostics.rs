@@ -64,21 +64,26 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
         return true;
     }
     let command = arguments.first().map(String::as_str).unwrap_or_default();
-    let mut iter = arguments.iter().peekable();
+    let mut iter = arguments.iter();
+    let mut json = false;
     while let Some(arg) = iter.next() {
         if arg == "--" {
             break;
         }
-        if matches!(
-            arg.as_str(),
-            "--json" | "-json" | "--format=json" | "-format=json"
-        ) {
+        if matches!(arg.as_str(), "--json" | "-json") {
             return true;
         }
         if matches!(arg.as_str(), "--format" | "-format") {
-            if iter.next().is_some_and(|value| value == "json") {
-                return true;
+            if let Some(value) = iter.next() {
+                json = value == "json";
             }
+            continue;
+        }
+        if let Some(format) = arg
+            .strip_prefix("--format=")
+            .or_else(|| arg.strip_prefix("-format="))
+        {
+            json = format == "json";
             continue;
         }
         if arg.starts_with('-')
@@ -92,7 +97,7 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
             iter.next();
         }
     }
-    false
+    json
 }
 
 pub fn emit_error(

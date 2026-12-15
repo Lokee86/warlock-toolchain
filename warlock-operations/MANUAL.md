@@ -8,7 +8,7 @@ Open the repository root or an authorized linked worktree. The operator selects 
 
 If `warlock_status` reports a Lexicon read or decode error, inspect the configuration and published snapshot before initializing. Setup guidance for a new checkout requires both the Lexicon configuration and current snapshot pointer to be absent.
 
-Request `warlock_lexicon_init` to publish the initial Lexicon snapshot and Arcana graph. Review the checkout and effects before approving. Index writes create or update the ignored `.warlock/lexicon` and `.warlock/arcana` directories. Legacy `.lexicon` and `.arcana` directories are used when their corresponding new directories are absent. Reopen the gateway after changing layouts. Use `warlock_lexicon_languages` to inspect language selection and `warlock_lexicon_set_languages` to change it.
+Request `warlock_lexicon_init` to publish the initial Lexicon snapshot and Arcana graph. Review the checkout and effects before approving. Index writes create or update the ignored `.warlock/lexicon` and `.warlock/arcana` directories. Legacy `.lexicon` and `.arcana` directories are used when their corresponding new directories are absent. If both Lexicon stores exist, the gateway refuses to open without an explicit checkout-local `LEXICON_STATE_DIR`. For multiple checkouts, stop writers and keep only the intended Lexicon store in each checkout. Reopen the gateway after changing layouts. Use `warlock_lexicon_languages` to inspect language selection and `warlock_lexicon_set_languages` to change it.
 
 ## Tool and skill reference
 

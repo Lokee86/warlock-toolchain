@@ -633,7 +633,7 @@ fn local_state(root: &Path, tool: &str) -> Result<PathBuf> {
     let preferred = Path::new(".warlock").join(tool);
     let legacy = PathBuf::from(format!(".{tool}"));
     let selected = if tool == "lexicon" {
-        ::lexicon::state_root(root)
+        ::lexicon::config::writable_state_root(root).map_err(|e| Error::new("unsafe_state", e))?
     } else if !root.join(&preferred).exists() && root.join(&legacy).exists() {
         root.join(&legacy)
     } else {

@@ -229,7 +229,8 @@ fn nested_configuration_requires_repo_before_implicit_execution() {
     let dir = TestDir::new("competing-roots");
     let outer = dir.path();
     let inner = outer.join("src");
-    for state in [outer.join(".lexicon"), inner.join(".warlock/lexicon")] {
+    fs::create_dir_all(inner.join(".warlock/lexicon")).unwrap();
+    for state in [outer.join(".lexicon"), inner.join(".lexicon")] {
         fs::create_dir_all(&state).unwrap();
         fs::write(state.join("config.json"), "{}").unwrap();
     }

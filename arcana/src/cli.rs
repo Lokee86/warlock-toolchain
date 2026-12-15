@@ -313,7 +313,7 @@ fn sync_input(explicit: Option<PathBuf>) -> Result<PathBuf, CliParseError> {
         (Ok(false), Ok(_)) => preferred,
         _ => return Err(required),
     };
-    Ok(input.unwrap_or(selected))
+    Ok(selected)
 }
 
 fn default_arcana_state_dir() -> PathBuf {

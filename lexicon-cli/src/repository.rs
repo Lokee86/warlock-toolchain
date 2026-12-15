@@ -27,14 +27,21 @@ pub fn init_repository(explicit: Option<&str>) -> Result<PathBuf, String> {
 fn discover_repository(start: &Path) -> Result<Option<PathBuf>, String> {
     let start = absolute_directory(start)?;
     let mut selected = None;
-    let fixed_store =
-        std::env::var_os("LEXICON_STATE_DIR").is_some_and(|p| Path::new(&p).is_absolute());
+    let store = std::env::var_os("LEXICON_STATE_DIR").filter(|p| !p.is_empty());
+    let fixed_store = store.as_deref().is_some_and(|p| Path::new(p).is_absolute());
+    let exists = |path: &Path| {
+        path.try_exists()
+            .map_err(|error| format!("find Lexicon configuration: {error}"))
+    };
     for root in start.ancestors() {
-        let config = lexicon::config_path(root);
-        if config
-            .try_exists()
-            .map_err(|error| format!("find Lexicon configuration: {error}"))?
-        {
+        // An empty preferred directory must not hide a configured checkout.
+        let configured = if store.is_some() {
+            exists(&lexicon::config_path(root))?
+        } else {
+            exists(&root.join(".warlock/lexicon/config.json"))?
+                || exists(&root.join(".lexicon/config.json"))?
+        };
+        if configured {
             if selected.is_some() {
                 return Err("invalid Lexicon state selection: multiple configured repository roots. Use --repo to select the trusted checkout".into());
             }

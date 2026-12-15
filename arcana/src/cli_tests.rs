@@ -57,7 +57,7 @@ fn parses_import_and_query_arguments() {
     let Command::Sync(command) = command else {
         panic!("wrong command")
     };
-    assert_eq!(command.lexicon, PathBuf::from("facts"));
+    assert_eq!(command.lexicon, PathBuf::from("facts/.warlock/lexicon"));
     assert_eq!(command.state, PathBuf::from("graph-state"));
     assert!(command.register);
 

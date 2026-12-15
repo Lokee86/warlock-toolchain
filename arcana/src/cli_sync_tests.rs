@@ -45,7 +45,6 @@ fn sync_requires_a_specific_input_with_competing_layouts() {
     let root = &directory.path;
     let preferred = root.join(".warlock/lexicon");
     let legacy = root.join(".lexicon");
-    fs::create_dir_all(&preferred).unwrap();
     fs::create_dir_all(&legacy).unwrap();
     let parse = |path: &Path| {
         crate::cli::parse([
@@ -55,6 +54,11 @@ fn sync_requires_a_specific_input_with_competing_layouts() {
             "--register".to_owned(),
         ])
     };
+    let crate::cli::Command::Sync(command) = parse(root).unwrap() else {
+        panic!("expected sync");
+    };
+    fs::create_dir_all(&preferred).unwrap();
+    assert_eq!(storage_root(&command.lexicon), legacy);
     assert!(parse(root).unwrap_err().to_string().contains("--lexicon"));
     assert!(parse(&preferred).is_ok());
     assert!(parse(&legacy).is_ok());

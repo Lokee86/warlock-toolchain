@@ -56,6 +56,11 @@ fn gateway_rejects_state_cutover_until_reopened() {
     let stopped = call(&ws, "warlock_lexicon_watch_stop", json!({}));
     assert_eq!(stopped["running"], false);
     assert!(ws.prepare("warlock_lexicon_scan", &json!({})).is_err());
+    let error = Workspace::open(&repo, &profile, Configuration::default())
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "unsafe_state");
+    fs::remove_dir(repo.join(".warlock/lexicon")).unwrap();
     Workspace::open(&repo, &profile, Configuration::default()).unwrap();
 }
 

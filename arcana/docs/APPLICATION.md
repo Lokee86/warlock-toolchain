@@ -48,7 +48,7 @@ Rust hosts can call the shared [operator module](../src/operator.rs) in process.
 
 | Command | Input boundary | Output/state boundary | Key distinction |
 | --- | --- | --- | --- |
-| `import-facts` | One complete canonical TSV fact file | One new standalone repository snapshot directory | Full compilation; no `.arcana/CURRENT` management. |
+| `import-facts` | One complete canonical TSV fact file | One new standalone repository snapshot directory | Full compilation; no `CURRENT` management. |
 | `update-facts` | A verified base `repository.manifest`, a complete replacement fact file, and changed paths | One new standalone repository snapshot directory | File-scoped replacement and cumulative edge overlay; node identities must remain unchanged. |
 | `sync` | Lexicon’s immutable snapshot store | Managed `.warlock/arcana` state and atomic `CURRENT` | Chooses existing, overlay, or rebuild mode internally. |
 | `query` | Explicit packed graph and catalogue files | Human-readable stdout | Direct packed-base lookup; does not open `repository.manifest` or apply an overlay. |
@@ -78,7 +78,7 @@ The command:
 5. Writes `graph.arcana`, `graph.manifest`, and the canonical binary `repository.arcana` metadata store.
 6. Publishes manifest v2 as `repository.manifest` after the graph and repository store have been written and validated.
 
-Success output reports node, edge, and unresolved counts plus packed, metadata, and total byte counts. The resulting directory is standalone; the command does not create or update `.arcana/CURRENT`.
+Success output reports node, edge, and unresolved counts plus packed, metadata, and total byte counts. The resulting directory is standalone; the command does not create or update the selected graph store’s `CURRENT`.
 
 The output-directory rule is strict and tested: rerunning against the same path fails instead of replacing it. Compilation occurs before directory creation, but failures after creation do not use the cleanup path implemented by `update-facts`; operators should treat any failed import output as incomplete and remove or inspect it before retrying with the same path.
 
@@ -122,7 +122,7 @@ Defaults:
 - Arcana writes `.warlock/arcana` by default and independently falls back to an existing `.arcana` if the new directory is absent.
 - Registration: disabled
 
-Explicit `--lexicon` and `--state` paths take priority over `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`, which take priority over defaults. Resolve relative paths from the working directory. Arcana treats a path ending in `.warlock/lexicon` or `.lexicon`, or containing both `CURRENT` and a `snapshots` directory, as a Lexicon store. For a repository root with one Lexicon layout, it selects that store. If both exist, the sync CLI requires `--lexicon` or `LEXICON_STATE_DIR` pointing at the specific trusted input store before publication or registration. Arcana uses the selected graph directory directly. See [state layout and migration](../../docs/reference/state-and-migration.md).
+Explicit `--lexicon` and `--state` paths take priority over `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`, which take priority over defaults. Resolve relative paths from the working directory. Arcana treats a path ending in `.warlock/lexicon` or `.lexicon`, or containing both `CURRENT` and a `snapshots` directory, as a Lexicon store. For a repository root with one Lexicon layout, it pins that store during argument parsing. If both exist, the sync CLI requires `--lexicon` or `LEXICON_STATE_DIR` pointing at the specific trusted input store before publication or registration. Arcana uses the selected graph directory directly. See [state layout and migration](../../docs/reference/state-and-migration.md).
 
 Sync is the managed publication command. It reads and verifies Lexicon’s `CURRENT`, content-addressed snapshot manifest, and referenced fact objects before publishing Arcana state. Its success summary includes the Lexicon snapshot ID, selected mode, registration flag, and compatibility-warning count.
 
@@ -343,7 +343,7 @@ Compatibility degradations are emitted as `arcana sync WARNING: ...` and persist
 
 For state diagnosis:
 
-1. Read `.arcana/CURRENT` and verify that `snapshots/<digest>/lexicon.snapshot` contains the same full ID.
+1. Locate the graph store selected by `--state`, `ARCANA_STATE_DIR` or the [default layout](../../docs/reference/state-and-migration.md), in that order. Read its `CURRENT` and verify that `snapshots/<digest>/lexicon.snapshot` contains the same full ID.
 2. Open or inspect `repository.manifest` only as the publication root; its component checksums and cross-artifact validation are authoritative.
 3. Check `compatibility.warnings` when the sync summary reports a nonzero warning count.
 4. Use the sync mode to distinguish reuse, incremental overlay, and full rebuild.

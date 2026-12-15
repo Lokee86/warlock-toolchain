@@ -16,13 +16,7 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
     let json_diag = json_diagnostics_enabled(&arguments);
     let Some(command) = arguments.first() else {
         if json_diag {
-            return emit_error(
-                stderr,
-                None,
-                ExitClass::UsageError,
-                "missing command",
-                true,
-            );
+            return emit_error(stderr, None, ExitClass::UsageError, "missing command", true);
         }
         usage(stderr);
         return ExitClass::UsageError.exit_code();
@@ -139,5 +133,24 @@ mod tests {
         assert_eq!(parsed["code"], "LEXICON_USAGE_ERROR");
         assert_eq!(parsed["exit_class"], "usage_error");
         assert_eq!(parsed["exit_code"], 2);
+    }
+    #[test]
+    fn command_specific_argument_errors_exit_with_usage() {
+        for args in [
+            vec!["init", "--timeout"],
+            vec!["init", "--adapter"],
+            vec!["find"],
+            vec!["consumer"],
+            vec!["consumer", "invalid"],
+            vec!["demon", "--debounce", "bad"],
+        ] {
+            let mut stderr = Vec::new();
+            let code = run(
+                args.iter().map(|s| s.to_string()).collect(),
+                &mut Vec::new(),
+                &mut stderr,
+            );
+            assert_eq!(code, 2, "{args:?}: {}", String::from_utf8_lossy(&stderr));
+        }
     }
 }

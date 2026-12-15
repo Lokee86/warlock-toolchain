@@ -1,0 +1,15 @@
+use std::process::Command;
+
+#[test]
+fn missing_command_in_json_mode_only_writes_the_diagnostic() {
+    let output = Command::new(env!("CARGO_BIN_EXE_pitlord"))
+        .env("WARLOCK_DIAGNOSTIC_FORMAT", "json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let diagnostic: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(diagnostic["code"], "PITLORD_USAGE_ERROR");
+    assert_eq!(diagnostic["exit_code"], 2);
+    assert!(diagnostic.get("command").is_none());
+}

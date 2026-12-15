@@ -6,6 +6,10 @@ Parent index: [Reference](INDEX.md)
 
 Define the shared machine-readable diagnostic envelope (`warlock.diagnostic.v1`) and standardized CLI exit classes across `lexicon`, `arcana`, and `pitlord`.
 
+## Overview
+
+Use the process exit code to decide whether a retry or a change to the invocation is appropriate. Set `WARLOCK_DIAGNOSTIC_FORMAT=json` to read a structured error from stderr without changing successful command output. For example, running `lexicon export` without `--output` returns exit code 2 and the usage error shown below.
+
 ## Exit classes
 
 | Exit code | `exit_class` | Meaning | Applies to |
@@ -21,12 +25,14 @@ Define the shared machine-readable diagnostic envelope (`warlock.diagnostic.v1`)
 
 ## Machine-readable error envelope (`warlock.diagnostic.v1`)
 
-Human-readable stderr output remains the default when JSON output is not requested.
+Human-readable stderr output is the default. Each CLI owns its error mapping. Lexicon currently receives some errors as text and falls back to `operational_error` for unrecognized failures.
 
-Machine-readable JSON diagnostics are emitted to `stderr` (one JSON object per line) whenever either:
+CLI failures produce one JSON object on `stderr` when either condition applies.
 
-- the invocation passes `--json`, `-json`, `--format json`, or `--format=json`; or
-- the environment variable `WARLOCK_DIAGNOSTIC_FORMAT=json` is set.
+- The invocation passes `--json`, `-json`, `--format json`, or `--format=json`.
+- The environment variable `WARLOCK_DIAGNOSTIC_FORMAT=json` is set.
+
+Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. Pitlord policy findings keep their normal report and exit code 1. They do not produce an error envelope.
 
 ### Schema
 
@@ -52,6 +58,12 @@ Machine-readable JSON diagnostics are emitted to `stderr` (one JSON object per l
 - `exit_code`: integer process exit code matching `exit_class`.
 - `message`: human-readable diagnostic detail.
 
-## Protocol boundary note
+## Notes
 
 `arcana protocol` continues to speak `arcana.query.v1` on `stdin`/`stdout`. `warlock.diagnostic.v1` applies only to CLI-level failure output on `stderr` and process exit codes.
+
+## Related docs
+
+- [Lexicon commands](lexicon.md)
+- [Arcana commands](arcana.md)
+- [Reference index](INDEX.md)

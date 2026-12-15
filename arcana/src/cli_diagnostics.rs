@@ -75,49 +75,67 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     false
 }
 
-pub fn classify_error(message: &str) -> ExitClass {
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("lock")
-        && (lower.contains("held") || lower.contains("busy") || lower.contains("acquire"))
-    {
-        return ExitClass::LockConflict;
+fn io_class(error: &std::io::Error) -> ExitClass {
+    if error.to_string().starts_with("Arcana state is busy:") {
+        ExitClass::LockConflict
+    } else if error.kind() == std::io::ErrorKind::TimedOut {
+        ExitClass::Timeout
+    } else {
+        ExitClass::IoError
     }
-    if lower.contains("timed out") || lower.contains("timeout") {
-        return ExitClass::Timeout;
+}
+
+pub fn command_class(error: &arcana::operator::CliCommandError) -> ExitClass {
+    use arcana::operator::CliCommandError as Error;
+    match error {
+        Error::Io(err) => io_class(err),
+        Error::Query(_) => ExitClass::OperationalError,
+        _ => ExitClass::StateError,
     }
-    if lower.contains("unknown command")
-        || lower.contains("unknown flag")
-        || lower.contains("missing required")
-        || lower.contains("invalid argument")
-        || lower.contains("requires a value")
-        || lower.contains("expected ")
-    {
-        return ExitClass::UsageError;
+}
+
+pub fn sync_class(error: &arcana::operator::SyncError) -> ExitClass {
+    use arcana::operator::SyncError as Error;
+    match error {
+        Error::Io(err) => io_class(err),
+        Error::Command(err) => command_class(err),
+        _ => ExitClass::StateError,
     }
-    if lower.contains("snapshot")
-        || lower.contains("manifest")
-        || lower.contains("not initialized")
-        || lower.contains("corrupt")
-        || lower.contains("schema")
-        || lower.contains("incompatible")
-    {
-        return ExitClass::StateError;
+}
+
+pub fn vector_class(error: &arcana::vector::VectorIndexError) -> ExitClass {
+    use arcana::vector::{EmbeddingError, HttpError, VectorIndexError as Error};
+    match error {
+        Error::Io(err) => io_class(err),
+        Error::Embedding(EmbeddingError::Http(HttpError::Io(err)))
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            ExitClass::Timeout
+        }
+        Error::Embedding(EmbeddingError::InvalidInput) => ExitClass::UsageError,
+        Error::Embedding(_) => ExitClass::ExternalError,
+        _ => ExitClass::StateError,
     }
-    if lower.contains("embedding")
-        || lower.contains("http")
-        || lower.contains("endpoint")
-        || lower.contains("connection refused")
-    {
-        return ExitClass::ExternalError;
+}
+
+pub fn protocol_class(error: &arcana::protocol::ProtocolError) -> ExitClass {
+    match error {
+        arcana::protocol::ProtocolError::Io(err) => io_class(err),
+        _ => ExitClass::StateError,
     }
-    if lower.contains("permission denied")
-        || lower.contains("no such file or directory")
-        || lower.contains("cannot find the path")
-        || lower.contains("cannot find the file")
-    {
-        return ExitClass::IoError;
+}
+
+pub fn benchmark_class(error: &arcana::benchmark::BenchmarkError) -> ExitClass {
+    use arcana::benchmark::BenchmarkError as Error;
+    match error {
+        Error::Io(err) => io_class(err),
+        Error::InvalidConfig(_) | Error::GraphSpec(_) => ExitClass::UsageError,
+        Error::Packed(_) | Error::Snapshot(_) => ExitClass::StateError,
+        _ => ExitClass::OperationalError,
     }
-    ExitClass::OperationalError
 }
 
 pub fn emit_error(
@@ -187,18 +205,38 @@ mod tests {
     }
 
     #[test]
-    fn classifies_error_categories() {
+    fn classifies_typed_failures_before_message_text() {
+        use arcana::operator::{CliCommandError, SyncError};
+        use arcana::vector::{EmbeddingError, HttpError, VectorIndexError};
+        use std::io::{Error, ErrorKind};
         assert_eq!(
-            classify_error("repository lock already held"),
+            sync_class(&SyncError::Io(Error::new(
+                ErrorKind::WouldBlock,
+                "Arcana state is busy: locked"
+            ))),
             ExitClass::LockConflict
         );
-        assert_eq!(classify_error("request timed out"), ExitClass::Timeout);
         assert_eq!(
-            classify_error("corrupt snapshot manifest"),
-            ExitClass::StateError
+            command_class(&CliCommandError::Io(Error::other(
+                "unexpected snapshot at timeout.txt"
+            ))),
+            ExitClass::IoError
         );
         assert_eq!(
-            classify_error("embedding endpoint connection refused"),
+            sync_class(&SyncError::InvalidState("expected manifest".into())),
+            ExitClass::StateError
+        );
+        let timed_out = HttpError::Io(ErrorKind::TimedOut.into());
+        assert_eq!(
+            vector_class(&VectorIndexError::Embedding(EmbeddingError::Http(
+                timed_out
+            ))),
+            ExitClass::Timeout
+        );
+        assert_eq!(
+            vector_class(&VectorIndexError::Embedding(EmbeddingError::Http(
+                HttpError::MalformedResponse
+            ))),
             ExitClass::ExternalError
         );
     }

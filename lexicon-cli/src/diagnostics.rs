@@ -76,29 +76,40 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
 
 pub fn classify_error(message: &str) -> ExitClass {
     let lower = message.to_ascii_lowercase();
-    if lower.contains("lock")
-        && (lower.contains("held") || lower.contains("busy") || lower.contains("acquire"))
-    {
-        return ExitClass::LockConflict;
-    }
-    if lower.contains("timed out") || lower.contains("timeout") {
-        return ExitClass::Timeout;
-    }
-    if lower.contains("unknown flag")
-        || lower.contains("unknown command")
-        || lower.contains("unknown subcommand")
-        || lower.contains("requires a value")
-        || lower.contains("requires --")
-        || lower.contains("requires a non-negative integer")
-        || lower.contains("unexpected argument")
-        || lower.contains("invalid value")
-        || lower.contains("must not exceed")
-        || lower.contains("must be greater than")
-        || lower.contains("usage:")
+    // Check parser errors before matching runtime details. Flag names and
+    // user-supplied values can themselves contain words such as "timeout".
+    if (lower.starts_with("unknown ")
+        && (lower.contains(" option ")
+            || lower.contains("command ")
+            || lower.starts_with("unknown flag ")))
+        || (lower.starts_with("unexpected ") && lower.contains("argument "))
+        || lower.starts_with("invalid value ")
+        || lower.starts_with("invalid --")
+        || lower.starts_with("language list ")
+        || lower.starts_with("consumer requires ")
+        || lower == "consumer timeout is too large"
+        || lower.contains(" requires --")
+        || lower.ends_with(" requires a query or node selector")
+        || (lower.starts_with('-') && (lower.contains(" requires ") || lower.contains(" must ")))
+        || lower.starts_with("usage:")
     {
         return ExitClass::UsageError;
     }
-    if lower.contains("not initialized")
+    if lower.contains("lexicon repository is already being updated")
+        || lower.contains("lock already held")
+        || lower.contains("lock is held")
+    {
+        return ExitClass::LockConflict;
+    }
+    if lower.contains("timed out") || lower.contains("timeout exceeded") {
+        return ExitClass::Timeout;
+    }
+    if lower.contains("lexicon repository not found")
+        || lower.contains("no current snapshot")
+        || lower.contains("invalid lexicon ")
+        || lower.contains("unsupported lexicon ")
+        || lower.contains("failed verification")
+        || lower.contains("not initialized")
         || lower.contains("missing snapshot")
         || lower.contains("missing current")
         || lower.contains("corrupt")
@@ -108,10 +119,11 @@ pub fn classify_error(message: &str) -> ExitClass {
     {
         return ExitClass::StateError;
     }
-    if lower.contains("adapter") || lower.contains("semantic frontend") {
+    if lower.contains("adapter ") || lower.contains("semantic frontend") {
         return ExitClass::ExternalError;
     }
-    if lower.contains("permission denied")
+    if lower.contains("i/o error")
+        || lower.contains("permission denied")
         || lower.contains("no such file or directory")
         || lower.contains("cannot find the path")
         || lower.contains("cannot find the file")
@@ -146,4 +158,31 @@ pub fn emit_error(
     }
     let _ = writeln!(stderr, "{message}");
     class.exit_code()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_failures_match_storage_diagnostics() {
+        assert_eq!(
+            classify_error("Lexicon repository is already being updated"),
+            ExitClass::LockConflict
+        );
+        assert_eq!(
+            classify_error(
+                "Lexicon repository not found from /app; use --repo or run lexicon init"
+            ),
+            ExitClass::StateError
+        );
+        assert_eq!(
+            classify_error("Lexicon has no current snapshot"),
+            ExitClass::StateError
+        );
+        assert_eq!(
+            classify_error("Lexicon storage I/O error: disk full"),
+            ExitClass::IoError
+        );
+    }
 }

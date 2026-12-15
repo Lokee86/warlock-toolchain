@@ -18,6 +18,9 @@ pub fn run_with_writers(
     stderr: &mut dyn Write,
 ) -> Result<u8, PitlordError> {
     let Some(cmd) = args.first().map(String::as_str) else {
+        if diagnostics::json_diagnostics_enabled(args) {
+            return Err(PitlordError::invalid("missing command"));
+        }
         write_usage(stderr)?;
         return Ok(2);
     };

@@ -14,150 +14,54 @@ fn main() -> ExitCode {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let json_diag = cli_diagnostics::json_diagnostics_enabled(&raw_args);
     let mut stderr = std::io::stderr();
-    match cli::parse(raw_args.iter().cloned()) {
+    let name = raw_args.first().map(String::as_str);
+    let result = match cli::parse(raw_args.iter().cloned()) {
         Ok(cli::Command::Help) => {
             println!("{PROJECT_NAME} — {}", about());
             println!("{}", cli::USAGE);
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
         Ok(cli::Command::Version) => {
             println!("{PROJECT_NAME} {PROJECT_VERSION}");
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
-        Ok(cli::Command::Benchmark(arguments)) => run_benchmark_command(arguments, json_diag),
-        Ok(cli::Command::ImportFacts(command)) => match cli::run_import_facts(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let message = error.to_string();
-                let class = cli_diagnostics::classify_error(&message);
-                cli_diagnostics::emit_error(
-                    &mut stderr,
-                    Some("import-facts"),
-                    class,
-                    &message,
-                    None,
-                    json_diag,
-                )
-            }
-        },
-        Ok(cli::Command::Sync(command)) => match cli::run_sync(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let message = error.to_string();
-                let class = cli_diagnostics::classify_error(&message);
-                cli_diagnostics::emit_error(
-                    &mut stderr,
-                    Some("sync"),
-                    class,
-                    &message,
-                    None,
-                    json_diag,
-                )
-            }
-        },
-        Ok(cli::Command::UpdateFacts(command)) => match cli::run_update_facts(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let message = error.to_string();
-                let class = cli_diagnostics::classify_error(&message);
-                cli_diagnostics::emit_error(
-                    &mut stderr,
-                    Some("update-facts"),
-                    class,
-                    &message,
-                    None,
-                    json_diag,
-                )
-            }
-        },
-        Ok(cli::Command::Query(command)) => match cli::run_query(&command) {
-            Ok(output) => {
-                print!("{output}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let message = error.to_string();
-                let class = cli_diagnostics::classify_error(&message);
-                cli_diagnostics::emit_error(
-                    &mut stderr,
-                    Some("query"),
-                    class,
-                    &message,
-                    None,
-                    json_diag,
-                )
-            }
-        },
-        Ok(cli::Command::Vectorize(command)) => match cli::run_vectorize(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let message = error.to_string();
-                let class = cli_diagnostics::classify_error(&message);
-                cli_diagnostics::emit_error(
-                    &mut stderr,
-                    Some("vectorize"),
-                    class,
-                    &message,
-                    None,
-                    json_diag,
-                )
-            }
-        },
-        Ok(cli::Command::SemanticQuery(command)) => match cli::run_semantic_query(&command) {
-            Ok(output) => {
-                print!("{output}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let message = error.to_string();
-                let class = cli_diagnostics::classify_error(&message);
-                cli_diagnostics::emit_error(
-                    &mut stderr,
-                    Some("semantic-query"),
-                    class,
-                    &message,
-                    None,
-                    json_diag,
-                )
-            }
-        },
-        Ok(cli::Command::Protocol(command)) => match cli::run_protocol(&command) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                let message = error.to_string();
-                let class = cli_diagnostics::classify_error(&message);
-                cli_diagnostics::emit_error(
-                    &mut stderr,
-                    Some("protocol"),
-                    class,
-                    &message,
-                    None,
-                    json_diag,
-                )
-            }
-        },
+        Ok(cli::Command::Benchmark(arguments)) => {
+            return run_benchmark_command(arguments, json_diag);
+        }
+        Ok(cli::Command::ImportFacts(command)) => cli::run_import_facts(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+        Ok(cli::Command::Sync(command)) => {
+            cli::run_sync(&command).map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string()))
+        }
+        Ok(cli::Command::UpdateFacts(command)) => cli::run_update_facts(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+        Ok(cli::Command::Query(command)) => cli::run_query(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+        Ok(cli::Command::Vectorize(command)) => cli::run_vectorize(&command)
+            .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
+        Ok(cli::Command::SemanticQuery(command)) => cli::run_semantic_query(&command)
+            .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
+        Ok(cli::Command::Protocol(command)) => cli::run_protocol(&command)
+            .map(|()| String::new())
+            .map_err(|e| (cli_diagnostics::protocol_class(&e), e.to_string())),
         Err(error) => {
-            let message = error.to_string();
-            cli_diagnostics::emit_error(
+            return cli_diagnostics::emit_error(
                 &mut stderr,
-                raw_args.first().map(String::as_str),
+                name,
                 cli_diagnostics::ExitClass::UsageError,
-                &message,
+                &error.to_string(),
                 Some(cli::USAGE),
                 json_diag,
-            )
+            );
+        }
+    };
+    match result {
+        Ok(output) => {
+            print!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err((class, message)) => {
+            cli_diagnostics::emit_error(&mut stderr, name, class, &message, None, json_diag)
         }
     }
 }
@@ -194,7 +98,7 @@ fn run_benchmark_command(arguments: Vec<String>, json_diag: bool) -> ExitCode {
         Ok(report) => report,
         Err(error) => {
             let message = error.to_string();
-            let class = cli_diagnostics::classify_error(&message);
+            let class = cli_diagnostics::benchmark_class(&error);
             return cli_diagnostics::emit_error(
                 &mut stderr,
                 Some("benchmark"),

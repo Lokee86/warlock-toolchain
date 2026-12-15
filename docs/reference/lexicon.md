@@ -36,7 +36,7 @@ The active command families are:
 | `status` | Report repository, snapshot, enabled/detected languages, and consumers. |
 | `doctor` | Validate repository state, adapters, storage, and consumer configuration. |
 | `export` | Reconstruct verified JSONL from an immutable snapshot. |
-| `gc` | Remove unreachable immutable state while preserving current/retained/pinned snapshots. |
+| `gc` | Remove unreachable immutable state and orphaned interstack proofs while preserving current, retained and pinned snapshots. Use `--dry-run` to preview proof IDs. |
 | `consumer` | Manage deterministic post-publication consumers such as Arcana. |
 | `version` | Report build identity. |
 
@@ -82,6 +82,8 @@ For bounded semantic lookups directly against the published snapshot, use `lexic
 `.warlock/lexicon/` is generated Lexicon state and should normally be ignored by the source repository. A repository-root `.lexiconignore` is different: it is authored repository configuration and may be committed when its exclusions are shared project policy. The native Rust adapter honors `.lexiconignore` during both `Cargo.toml` manifest discovery and `.rs` source discovery, and filters `cargo metadata` packages against accepted manifests (note that Cargo itself still reads workspace members declared in an active root `Cargo.toml`, so an invalid ignored workspace member can still fail `cargo metadata`).
 
 `CURRENT` names the published immutable snapshot. Readers resolve it and then read the referenced manifest and objects. `source-state-v1` tracks racy-stat-guarded file stamps and SHA-256 content hashes directly against the working tree without duplicating source files into `.lexicon/repo/` (legacy `.lexicon/repo/` mirrors upgrade cleanly on the next scan).
+
+The interstack cache stores a checksum and per-file contributions in `interstack-proofs/<digest>.json`. Before reusing contributions, a scan checks the current eligible file inventory against the manifest. It updates affected constant and HTTP consumers and falls back to full resolution for untracked sources or possible changes to Rails handlers. Missing or damaged proofs, changed shared objects and unsafe global dependencies trigger full analysis. Garbage collection keeps proofs for retained snapshots and consumer pins.
 
 Legacy mirror publication uses `StateRepository::try_has_staged_changes`. A failed Git diff stops publication before amendment. The older boolean probe remains conservative for callers that cannot report errors.
 

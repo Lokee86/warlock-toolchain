@@ -40,6 +40,14 @@ impl Resolver<'_> {
                     evidence: line.trim().to_owned(),
                 };
                 self.file_signaled = true;
+                if let Some(contrib) = self.current_contribution.as_mut() {
+                    contrib
+                        .http_providers
+                        .entry(owner.name.clone())
+                        .or_default()
+                        .push(producer.clone());
+                    contrib.http_provider_sources.push(producer.clone());
+                }
                 self.http_providers
                     .entry(owner.name.clone())
                     .or_default()
@@ -73,21 +81,21 @@ impl Resolver<'_> {
                 if !is_http_provider_name(helper_name) {
                     continue;
                 }
-                let providers = self
-                    .http_providers
-                    .get(helper_name)
-                    .cloned()
-                    .unwrap_or_default();
+                let providers = self.lookup_http_providers(helper_name);
                 if let Some(provider) = unique_http_provider(&providers) {
                     self.file_signaled = true;
-                    self.http_sources.push(HttpProducer {
+                    let http_producer = HttpProducer {
                         source_id: owner.id.clone(),
                         method: method.clone(),
                         path: provider.path,
                         shape: provider.shape,
                         span: Some(span.clone()),
                         evidence: evidence.clone(),
-                    });
+                    };
+                    if let Some(contrib) = self.current_contribution.as_mut() {
+                        contrib.http_client_sources.push(http_producer.clone());
+                    }
+                    self.http_sources.push(http_producer);
                     continue;
                 }
 
@@ -128,14 +136,18 @@ impl Resolver<'_> {
             return;
         }
         self.file_signaled = true;
-        self.http_sources.push(HttpProducer {
+        let producer = HttpProducer {
             source_id: source_id.to_owned(),
             method: method.to_owned(),
             path: normalized.clone(),
             shape: http_path_shape(&normalized),
             span: Some(span.clone()),
             evidence: evidence.to_owned(),
-        });
+        };
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.http_client_sources.push(producer.clone());
+        }
+        self.http_sources.push(producer);
     }
 }
 

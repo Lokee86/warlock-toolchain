@@ -106,8 +106,8 @@ impl Resolver<'_> {
     pub(crate) fn add_process(&mut self, name: &str) -> Node {
         let identity = format!("process\0{name}");
         let id = crate::node_id(super::LANGUAGE, "process", &identity);
-        if let Some(node) = self.nodes.get(&id) {
-            return node.clone();
+        if let Some(node) = self.get_existing_node(&id) {
+            return node;
         }
         let node = Node {
             id,
@@ -126,8 +126,8 @@ impl Resolver<'_> {
     pub(crate) fn add_cli_command(&mut self, process: &str, command: &str) -> Node {
         let identity = format!("cli-command\0{process}\0{command}");
         let id = crate::node_id(super::LANGUAGE, "cli-command", &identity);
-        if let Some(node) = self.nodes.get(&id) {
-            return node.clone();
+        if let Some(node) = self.get_existing_node(&id) {
+            return node;
         }
         let name = format!("{process} {command}");
         let node = Node {

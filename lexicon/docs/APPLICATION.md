@@ -105,7 +105,7 @@ For ordinary source-file modifications, Lexicon expands changed paths through th
     LOCK
     PENDING              # transient crash-recovery record
     source-state-v1      # racy-stat-guarded working-tree hash/stamp index
-    interstack-proofs/   # snapshot-bound interstack no-op verification proofs
+    interstack-proofs/   # verified per-file contributions for incremental interstack refresh
     lookup-index/        # snapshot-bound flat symbol lookup cache
     consumers/
         arcana.json
@@ -124,6 +124,8 @@ Each snapshot manifest records the internal state commit, adapter and schema ver
 `CURRENT` contains the complete snapshot ID and is replaced atomically only after the internal state commit and every referenced object are durable. Consumers should resolve `CURRENT`, load the corresponding manifest, and then open its objects. They never need to observe the mutable mirror or adapter JSONL transport files.
 
 ## Object garbage collection
+
+`gc --dry-run` lists orphaned interstack proof IDs. Applying a plan checks that the deletion list still matches the proof directory before removing snapshots or objects. The CLI reports each removed proof and returns an error if proof cleanup was incomplete. The storage API keeps completed deletions and individual proof errors in the same result.
 
 Objectstore garbage collection retains the snapshot named by `CURRENT` and the configured number of newest snapshot manifests. It also retains every snapshot named by a `snapshot_id` field in `.warlock/lexicon/consumer-state/*.json`; those pins protect consumer work that still refers to an older immutable snapshot. A pinned snapshot that is missing, or a pin file that is malformed or lacks a valid `snapshot_id`, is a hard error and aborts collection.
 

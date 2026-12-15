@@ -10,7 +10,7 @@ use super::model::{Attributes, Node};
 use super::paths::synthetic_path;
 use super::resolver::{Resolver, attributes, span_sort_key};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct HttpContract {
     pub method: String,
     pub path: String,
@@ -133,6 +133,9 @@ impl Resolver<'_> {
             attributes: node_attributes,
         });
         self.file_signaled = true;
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.http_contracts.push(contract.clone());
+        }
         self.http.push(contract.clone());
         self.result.summary.http_contracts += 1;
 

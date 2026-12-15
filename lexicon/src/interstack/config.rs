@@ -113,7 +113,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn resolve_config_key(&self, token: &str, direct: bool) -> Option<String> {
+    fn resolve_config_key(&mut self, token: &str, direct: bool) -> Option<String> {
         let token = token.trim();
         if token.len() >= 2
             && ((token.starts_with('"') && token.ends_with('"'))
@@ -131,8 +131,8 @@ impl Resolver<'_> {
     pub(crate) fn add_config_key(&mut self, name: &str) -> Node {
         let identity = format!("config\0{name}");
         let id = crate::node_id(super::LANGUAGE, "config-key", &identity);
-        if let Some(existing) = self.nodes.get(&id) {
-            return existing.clone();
+        if let Some(existing) = self.get_existing_node(&id) {
+            return existing;
         }
         let mut node_attributes = Attributes::new();
         node_attributes.insert("key".into(), json!(name));

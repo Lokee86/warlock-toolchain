@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::json;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -37,6 +37,51 @@ const EXCLUDED: &[&str] = &[
     "log",
     "coverage",
 ];
+
+#[derive(Default)]
+pub(super) struct SemanticLines {
+    digest: String,
+    pub(super) blocks: BTreeMap<usize, Vec<usize>>,
+    multiline_content: Vec<std::ops::Range<usize>>,
+    control_ends: BTreeSet<usize>,
+    interpolation_separators: Vec<usize>,
+}
+
+impl SemanticLines {
+    pub(super) fn source(&self, path: &Path) -> Result<String, AdapterError> {
+        let mut source = fs::read_to_string(path).map_err(AdapterError::from)?;
+        if content_id(source.as_bytes()) != self.digest {
+            return Err(AdapterError::new(format!(
+                "Ruby source changed during analysis: {}",
+                path.display()
+            )));
+        }
+        // Mask only parser-confirmed control keywords. Keep byte offsets stable
+        // for both passes, including several closers on one source line.
+        for &start in &self.control_ends {
+            source.replace_range(start..start + 3, "   ");
+        }
+        for range in &self.multiline_content {
+            let masked = source[range.clone()]
+                .bytes()
+                .map(|byte| if byte == b'\n' { '\n' } else { ' ' })
+                .collect::<String>();
+            source.replace_range(range.clone(), &masked);
+        }
+        for &start in &self.interpolation_separators {
+            source.replace_range(start..start + 1, ";");
+        }
+        Ok(source)
+    }
+
+    pub(super) fn block_ends(&self, row: usize) -> impl Iterator<Item = usize> + '_ {
+        self.blocks.get(&row).into_iter().flatten().copied()
+    }
+
+    pub(super) fn code(raw: &str) -> &str {
+        raw.trim_matches(|ch: char| ch.is_whitespace() || ch == ';')
+    }
+}
 
 pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
     let root = root
@@ -104,11 +149,16 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
             span: None,
         }));
     }
+    let mut parsed = Vec::with_capacity(files.len());
     for path in files {
-        parse_file(&root, &repo, &path, &mut out)?;
+        let bytes = fs::read(&path).map_err(AdapterError::from)?;
+        let lines = parse_file(&root, &repo, &path, &bytes, &mut out)?;
+        if std::str::from_utf8(&bytes).is_ok() {
+            parsed.push((path, lines));
+        }
     }
     super::dependencies::add(&root, &mut out);
-    super::semantic::enrich(&root, &mut out);
+    super::semantic::enrich(&root, &mut out, &parsed)?;
     let changed =
         (request.mode == AdapterMode::Incremental).then(|| normalized(&request.changed_files));
     let removed =
@@ -138,7 +188,11 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), Adapter
     for e in entries {
         let p = e.path();
         let n = e.file_name().to_string_lossy().to_string();
-        if e.file_type().map_err(AdapterError::from)?.is_dir() {
+        let kind = e.file_type().map_err(AdapterError::from)?;
+        if kind.is_symlink() && p.is_dir() {
+            continue;
+        }
+        if kind.is_dir() {
             if !EXCLUDED.contains(&n.as_str()) {
                 walk(root, &p, files)?;
             }
@@ -154,10 +208,10 @@ fn parse_file(
     root: &Path,
     repo: &str,
     path: &Path,
+    bytes: &[u8],
     out: &mut Vec<FactRecord>,
-) -> Result<(), AdapterError> {
-    let bytes = fs::read(path).map_err(AdapterError::from)?;
-    let source = String::from_utf8_lossy(&bytes);
+) -> Result<SemanticLines, AdapterError> {
+    let source = String::from_utf8_lossy(bytes);
     let rel = path
         .strip_prefix(root)
         .unwrap_or(path)
@@ -172,9 +226,10 @@ fn parse_file(
         end_column: last_line.len() as u64,
     };
     let fid = node_id("ruby", "file", &rel);
+    let digest = content_id(bytes);
     out.push(FactRecord::Node(NodeRecord {
         attributes: None,
-        content_id: Some(content_id(&bytes)),
+        content_id: Some(digest.clone()),
         id: fid.clone(),
         kind: "file".into(),
         name: rel.rsplit('/').next().unwrap_or(&rel).into(),
@@ -204,6 +259,10 @@ fn parse_file(
     let tree = parser
         .parse(source.as_bytes(), None)
         .ok_or_else(|| AdapterError::new("Ruby parser returned no tree"))?;
+    let mut lines = SemanticLines {
+        digest,
+        ..Default::default()
+    };
     visit(
         tree.root_node(),
         source.as_bytes(),
@@ -211,8 +270,9 @@ fn parse_file(
         &fid,
         vec![repo.to_owned()],
         out,
+        &mut lines,
     );
-    Ok(())
+    Ok(lines)
 }
 
 include!("parser_visit.rs");

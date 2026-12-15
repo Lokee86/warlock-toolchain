@@ -228,7 +228,13 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // Use the parser's directory boundary. Following directory symlinks here
+        // can introduce dependencies from outside the scan or recurse in cycles.
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_symlink() && path.is_dir() {
+            continue;
+        }
+        if kind.is_dir() {
             let name = entry.file_name().to_string_lossy().to_string();
             if !EXCLUDED.contains(&name.as_str()) {
                 collect(root, &path, out);

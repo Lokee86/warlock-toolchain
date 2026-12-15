@@ -126,9 +126,11 @@ fn call_expressions(line: &str) -> Vec<String> {
     }
 
     for raw in trimmed.split(';') {
+        let owned: String;
         let mut expr = raw.trim();
         if let Some((_, rhs, _)) = assignment(expr) {
-            expr = Box::leak(rhs.into_boxed_str());
+            owned = rhs;
+            expr = owned.as_str();
         }
         if let Some(rest) = expr.strip_prefix("return ") {
             expr = rest;
@@ -159,8 +161,11 @@ fn call_expressions(line: &str) -> Vec<String> {
                     out.push(clean.into());
                 }
             } else if token.ends_with(')') {
-                let name = token.split('(').next().unwrap_or("");
-                if !name.is_empty() && !is_non_call_keyword(name) {
+                let name = token.split('(').next().unwrap_or("").trim_end_matches(')');
+                if name.chars().next().is_some_and(|c| {
+                    c.is_lowercase() || c == '_' || (c.is_alphabetic() && token.contains('('))
+                }) && !is_non_call_keyword(name)
+                {
                     out.push(name.into());
                 }
             } else if token
@@ -176,8 +181,72 @@ fn call_expressions(line: &str) -> Vec<String> {
     out
 }
 
-fn opens_block(line: &str) -> bool {
-    line.contains(" do") || line.ends_with("do")
+// A header can open both a namespace or method and nested blocks on the
+// same row. A Struct/Data body already uses its first block as the namespace.
+fn push_blocks(
+    lines: &SemanticLines,
+    row: usize,
+    frames: &mut Vec<Frame>,
+    struct_body: bool,
+    mut output: Option<(&mut Vec<FactRecord>, &str)>,
+) {
+    for (index, end_row) in lines.block_ends(row).skip(usize::from(struct_body)).enumerate() {
+        let id = if let Some((records, rel)) = output.as_mut()
+            && let Some((_, method, _)) = current_source(frames)
+        {
+            let mut name = format!("{method}#block@{}", row + 1);
+            if index > 0 {
+                name.push_str(&format!(":{}", index + 1));
+            }
+            ensure_node(records, "function", "block", &name, rel, Some(json!({"block":true})))
+        } else {
+            String::new()
+        };
+        frames.push(Frame::Block { id, end_row });
+    }
+}
+
+// A closer after an expression (e.g. "x; end)") need not start the
+// line. Do not let that block own any later row.
+fn expire_blocks(frames: &mut Vec<Frame>, row: usize) {
+    while matches!(frames.last(), Some(Frame::Block { end_row, .. }) if *end_row < row) {
+        frames.pop();
+    }
+}
+
+fn strip_end_keyword(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("end")?;
+    if rest.trim_start().starts_with('#') {
+        return Some("");
+    }
+    match rest.chars().next() {
+        None => Some(""),
+        Some(ch) if !(ch.is_alphanumeric() || matches!(ch, '_' | '?' | '!' | ':')) => Some(rest),
+        Some(_) => None,
+    }
+}
+
+fn pop_leading_ends<'a>(line: &'a str, frames: &mut Vec<Frame>) -> &'a str {
+    let mut current = line;
+    while let Some(rest) = strip_end_keyword(current) {
+        if rest.is_empty() {
+            frames.pop();
+            return "";
+        }
+        if matches!(frames.last(), Some(Frame::Block { .. })) {
+            frames.pop();
+            let tail = rest.trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';')
+            });
+            if tail.is_empty() || tail.starts_with('#') {
+                return "";
+            }
+            current = tail;
+        } else {
+            break;
+        }
+    }
+    current
 }
 
 fn simple_call(line: &str) -> Option<(String, Vec<String>)> {
@@ -218,7 +287,7 @@ fn current_source(frames: &[Frame]) -> Option<(String, String, String)> {
         } => Some((id.clone(), qualified.clone(), owner.clone())),
         _ => None,
     })?;
-    if let Some(Frame::Block { id }) = frames.last() {
+    if let Some(Frame::Block { id, .. }) = frames.last() {
         Some((id.clone(), method.1, method.2))
     } else {
         Some(method)

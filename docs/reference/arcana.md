@@ -61,6 +61,8 @@ lexicon scan --repo /path/to/repository
 
 When registered, Arcana can be synchronized automatically after successful Lexicon publication. Explicit `arcana sync` remains valid.
 
+When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph and file-backed store with the query reader. Valid generations return `mode=existing` without loading all repository facts or rereading Lexicon objects. A manifest count mismatch triggers a rebuild from Lexicon. Keep the source snapshot available for repairs.
+
 ## Managed state
 
 Arcana publishes generated state under `.arcana/`:

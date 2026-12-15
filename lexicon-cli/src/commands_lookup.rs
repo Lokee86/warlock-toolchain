@@ -82,6 +82,21 @@ pub fn calls(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String>
     relationships("calls", arguments, stdout, true)
 }
 
+// Paths, symbol names and source previews can all contain terminal controls.
+fn terminal_text(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control()
+            || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            safe.extend(ch.escape_debug());
+        } else {
+            safe.push(ch);
+        }
+    }
+    safe
+}
+
 pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     let mut repository = None::<String>;
     let mut snapshot = None::<String>;
@@ -153,9 +168,9 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
             ),
             None => format!("{} (file-level, in_degree=0)", group.path),
         };
-        writeln!(stdout, "{header}").map_err(io_error)?;
+        writeln!(stdout, "{}", terminal_text(&header)).map_err(io_error)?;
         for hit in &group.hits {
-            writeln!(stdout, "  L{}: {}", hit.line, hit.text).map_err(io_error)?;
+            writeln!(stdout, "  L{}: {}", hit.line, terminal_text(&hit.text)).map_err(io_error)?;
         }
     }
     if result.truncated.hits > 0 || result.truncated.files > 0 {

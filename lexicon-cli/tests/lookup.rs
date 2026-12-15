@@ -393,7 +393,7 @@ fn grep_preserves_literal_patterns_and_skips_unverified_source() {
     let repo = dir.path().join("repo");
     let file = repo.join(".config/a.py");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let original = "foo=bar\nfoo=baz\n";
+    let original = "foo=bar # \x1b[31mred\u{202e}\nfoo=baz\n";
     fs::write(&file, original).unwrap();
     lexicon::Lexicon::initialize_with_host_and_languages(
         &repo,
@@ -418,6 +418,15 @@ fn grep_preserves_literal_patterns_and_skips_unverified_source() {
     };
     let result = run();
     assert_eq!(result["pattern"], "foo=bar");
+    assert_eq!(
+        result["groups"][0]["hits"][0]["text"],
+        original.lines().next().unwrap()
+    );
+    let (code, output, stderr) =
+        invoke(["grep", "-F", "foo=bar", "--repo", repo.to_str().unwrap()]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(output.contains(r"\u{1b}[31mred\u{202e}"), "{output:?}");
+    assert!(!output.contains(['\x1b', '\u{202e}']));
     assert_eq!(result["total_hits"], 1);
     assert_eq!(result["files_searched"], 1);
     assert_eq!(result["truncated"]["files"], 0);

@@ -6,6 +6,10 @@ Parent index: [Development Documentation](INDEX.md)
 
 Validate Arcana `sync` ingestion, snapshot storage, no-op sync, and `arcana.query.v1` protocol queries against a full multi-million-fact Hermes Lexicon snapshot, and record the no-op sync memory/latency fix uncovered during testing.
 
+## Overview
+
+The original run measured a Windows release build on one Hermes checkout. Reusing the current graph spent most of its memory loading facts that no-op sync immediately discarded. The prototype switched to a file-backed store. The measurements below describe that prototype.
+
 ## Corpus & environment
 
 - Binary: `target/release/arcana.exe` (Rust release build, Windows 11, 16 CPUs)
@@ -24,11 +28,19 @@ Validate Arcana `sync` ingestion, snapshot storage, no-op sync, and `arcana.quer
 | `arcana protocol` `stats` | 1.13 s | 126.5 MiB | Full graph statistics over 1.50M nodes / 3.33M edges |
 | `arcana protocol` `search_nodes` (`"main"`, limit 5) | 1.98 s | 126.5 MiB | Substring symbol search across 1.50M nodes |
 
-## Fix summary
+## Prototype
 
-In `arcana/src/cli_sync_build.rs::plan_existing_output`, replaced `RepositorySnapshot::open(output.join("repository.manifest"))` with `RepositoryUpdateBase::open(...).and_then(|base| base.open_incremental_store().map(|_| ()))`. This preserves full manifest, graph snapshot, and streaming `repository.arcana` checksum verification without materializing the entire repository store into heap memory.
+In `arcana/src/cli_sync_build.rs::plan_existing_output`, replaced `RepositorySnapshot::open(output.join("repository.manifest"))` with `RepositoryUpdateBase::open(...).and_then(|base| base.open_incremental_store().map(|_| ()))`. This version checked artifact checksums but could reuse a graph whose manifest reported the wrong unresolved count.
 
-## Verification
+## Original verification
 
 - `cargo test -p arcana --lib cli_sync`: 13/13 passed.
 - Re-measured no-op `arcana sync` and `arcana protocol` on the live 5.68M-fact Hermes snapshot.
+
+## Related docs
+
+See the [Arcana reference](../reference/arcana.md) for current sync behavior and the [behavioral contract matrix](behavioral-contract-matrix.md) for regression tests.
+
+## Notes
+
+The reviewed implementation uses `RepositoryQuerySnapshot::open` so reuse checks match those of the query reader, including unresolved counts and repository identity. The sync tests verify that a damaged count triggers a rebuild and that successful reuse avoids full fact materialization. The full Hermes timing and memory measurements have not been repeated with these additional checks.

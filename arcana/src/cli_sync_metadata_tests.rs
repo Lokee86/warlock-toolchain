@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::repository::RepositorySnapshot;
+use crate::repository::{RepositoryQuerySnapshot, RepositorySnapshot, RepositorySnapshotManifest};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -31,6 +31,7 @@ fn existing_sync_does_not_read_current_lexicon_objects() {
     .unwrap();
 
     fs::remove_file(object_path(&lexicon, &object_id)).unwrap();
+    crate::repository_store::reset_materialization_count();
 
     let summary = run_sync(&SyncCommand {
         lexicon,
@@ -39,6 +40,41 @@ fn existing_sync_does_not_read_current_lexicon_objects() {
     })
     .unwrap();
     assert!(summary.contains("mode=existing"));
+    assert_eq!(crate::repository_store::materialization_count(), 0);
+}
+
+#[test]
+fn existing_sync_rebuilds_a_mismatched_unresolved_count() {
+    let directory = TestDirectory::new();
+    let lexicon = directory.path.join(".lexicon");
+    let state = directory.path.join(".arcana");
+    prepare_lexicon(&lexicon);
+    let object = write_object(
+        &lexicon,
+        vec![repository_node("repository", "example/repository")],
+    );
+    let id = write_shared_snapshot(&lexicon, "state", &object);
+    fs::write(lexicon.join("CURRENT"), format!("{id}\n")).unwrap();
+    let path = state
+        .join("snapshots")
+        .join(id.strip_prefix("sha256:").unwrap())
+        .join("repository.manifest");
+    let command = SyncCommand {
+        lexicon,
+        state,
+        register: false,
+    };
+    run_sync(&command).unwrap();
+    let mut manifest =
+        RepositorySnapshotManifest::decode(&fs::read_to_string(&path).unwrap()).unwrap();
+    manifest.unresolved_count += 1;
+    fs::write(&path, manifest.encode().unwrap()).unwrap();
+    let summary = run_sync(&command).unwrap();
+    assert!(
+        summary.contains("reason=current-generation-invalid"),
+        "{summary}"
+    );
+    RepositoryQuerySnapshot::open(path).unwrap();
 }
 
 #[test]

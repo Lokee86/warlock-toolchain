@@ -9,4 +9,4 @@ pub use model::{
     save_config, save_config_with_languages, update_enabled_languages, update_enabled_languages_at,
 };
 pub(crate) use path::clean_path;
-pub use path::{config_path, state_root};
+pub use path::{config_path, state_root, writable_state_root};

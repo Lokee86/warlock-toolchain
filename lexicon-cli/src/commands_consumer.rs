@@ -63,7 +63,7 @@ fn add(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     let timeout_nanos = u64::try_from(timeout.as_nanos())
         .map_err(|_| "consumer timeout is too large".to_owned())?;
     add_consumer_definition(
-        &state_root(&root),
+        &lexicon::config::writable_state_root(&root)?,
         &file_name,
         &ConsumerDefinition {
             version: CONSUMER_VERSION,
@@ -98,7 +98,7 @@ fn remove(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
         .ok_or_else(|| "consumer remove requires --name".to_owned())?;
     let root = resolve_repository(repository.as_deref())?;
     let file_name = consumer_file_name(&name)?;
-    remove_consumer_definition(&state_root(&root), &file_name)
+    remove_consumer_definition(&lexicon::config::writable_state_root(&root)?, &file_name)
         .map_err(|error| error.to_string())?;
     writeln!(
         stdout,
@@ -126,7 +126,7 @@ fn run(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| "consumer run requires --name".to_owned())?;
     let root = resolve_repository(repository.as_deref())?;
-    let state = state_root(&root);
+    let state = lexicon::config::writable_state_root(&root)?;
     let store = Store::new(&state);
     let snapshot_id = resolve_snapshot(&store, &snapshot)?;
     let file_name = consumer_file_name(&name)?;

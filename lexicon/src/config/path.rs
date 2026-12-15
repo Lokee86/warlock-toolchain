@@ -5,6 +5,27 @@ pub fn state_root(repository: &Path) -> PathBuf {
     state_root_from(repository, std::env::var_os("LEXICON_STATE_DIR").as_deref())
 }
 
+/// Resolve state for a standalone operation that can modify the store or
+/// execute a registered command. Reading a preferred store grants no such authority.
+pub fn writable_state_root(repository: &Path) -> Result<PathBuf, String> {
+    if let Some(value) = std::env::var_os("LEXICON_STATE_DIR").filter(|v| !v.is_empty()) {
+        return Ok(state_root_from(repository, Some(&value)));
+    }
+    let preferred = repository.join(".warlock/lexicon");
+    let legacy = repository.join(".lexicon");
+    let exists = |path: &Path| {
+        path.try_exists()
+            .map_err(|err| format!("inspect Lexicon state {}: {err}", path.display()))
+    };
+    if exists(&legacy)? {
+        if exists(&preferred)? {
+            return Err("invalid Lexicon state selection: both .warlock/lexicon and .lexicon exist. Inspect the stores and set LEXICON_STATE_DIR to the trusted directory".into());
+        }
+        return Ok(legacy);
+    }
+    Ok(preferred)
+}
+
 pub fn config_path(repository: &Path) -> PathBuf {
     state_root(repository).join("config.json")
 }

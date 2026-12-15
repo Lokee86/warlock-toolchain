@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::languages::{language_enabled, supported_languages};
 use crate::repository::prepare_state_directory;
 
-use super::path::state_root;
+use super::path::{state_root, writable_state_root};
 
 pub const CONFIG_VERSION: u64 = 1;
 pub const ANALYSIS_CONFIG_ID: &str =
@@ -52,7 +52,12 @@ pub fn normalize_enabled_languages(enabled_languages: &[String]) -> Result<Vec<S
 }
 
 pub fn save_config(repository: &Path, adapter_root: &Path) -> Result<Config, String> {
-    save_at(repository, &state_root(repository), adapter_root, None)
+    save_at(
+        repository,
+        &writable_state_root(repository)?,
+        adapter_root,
+        None,
+    )
 }
 
 pub fn save_config_with_languages(
@@ -62,7 +67,7 @@ pub fn save_config_with_languages(
 ) -> Result<Config, String> {
     save_at(
         repository,
-        &state_root(repository),
+        &writable_state_root(repository)?,
         adapter_root,
         Some(enabled_languages),
     )
@@ -72,7 +77,11 @@ pub fn update_enabled_languages(
     repository: &Path,
     enabled_languages: &[String],
 ) -> Result<Config, String> {
-    update_enabled_languages_at(repository, &state_root(repository), enabled_languages)
+    update_enabled_languages_at(
+        repository,
+        &writable_state_root(repository)?,
+        enabled_languages,
+    )
 }
 
 pub fn update_enabled_languages_at(

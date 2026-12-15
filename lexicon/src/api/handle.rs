@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::{
-    AdapterHost, GcOptions, GcResult, ScanEngine, ScanReport, StateRepository, Store, state_root,
-};
+use crate::{AdapterHost, GcOptions, GcResult, ScanEngine, ScanReport, StateRepository, Store};
 
 use super::LexiconError;
 
@@ -186,7 +184,7 @@ impl Lexicon {
 
 fn selected_state(repository: &Path, selected: Option<&Path>) -> Result<PathBuf, LexiconError> {
     let Some(state) = selected else {
-        return Ok(state_root(repository));
+        return crate::config::writable_state_root(repository).map_err(LexiconError::new);
     };
     // Only these layouts are unconditionally excluded by every source walker.
     if state == repository.join(".lexicon") || state == repository.join(".warlock").join("lexicon")

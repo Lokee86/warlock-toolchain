@@ -38,6 +38,8 @@ Concurrency must not change output. Identical source, adapter versions, schema, 
 
 Lexicon can invoke deterministic one-shot consumers after a successful scan has published or confirmed the current immutable snapshot. Consumer definitions belong in `<lexicon-store>/consumers/*.json` under the active Lexicon root. A new checkout normally uses `.warlock/lexicon/consumers/`. A checkout using `.lexicon` must keep its definitions under `.lexicon/consumers/`. Creating an empty preferred tree would hide the legacy configuration.
 
+Treat adapter paths and registered commands as executable configuration. When both `.lexicon` and `.warlock/lexicon` exist, standalone initialization, scans, query refreshes, configuration changes, garbage collection and consumer writes or runs require an explicit `LEXICON_STATE_DIR`. `config::writable_state_root` checks this before opening a writable handle. Read-only discovery still prefers the new store. Hosts using `open_at` or `initialize_at` already supply a layout. The gateway separately approves consumer commands.
+
 Run `arcana sync --register` from the checkout to generate the definition using the selected stores. Lexicon and Arcana choose their roots independently. For example, a new Lexicon store can register an existing `.arcana` graph. Use the actual absolute paths for both tools if supplying a definition by hand. For gateway-managed workspaces use [gateway registration](../../docs/reference/state-and-migration.md).
 
 An example CLI consumer with placeholders for both absolute roots follows.

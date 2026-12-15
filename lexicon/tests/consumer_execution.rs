@@ -118,6 +118,43 @@ fn validates_names_and_registry_json_compatibility() {
 }
 
 #[test]
+fn competing_default_stores_require_explicit_selection_before_scanning() {
+    let root = TestDirectory::new("competing-consumers");
+    let repo = root.path.join("repository");
+    let adapters = root.path.join("adapters");
+    write(&repo, "a.py", "value = 1\n");
+    write(&adapters, "python/adapter.py", "version = 1\n");
+    let host = || {
+        let mut host = AdapterHost::new(&adapters);
+        host.register("python", Arc::new(FixtureAdapter::new(false)));
+        host
+    };
+    let legacy = repo.join(".lexicon");
+    let preferred = repo.join(".warlock/lexicon");
+    Lexicon::initialize_at(&repo, &legacy, host(), None).unwrap();
+    Lexicon::initialize_at(&repo, &preferred, host(), None).unwrap();
+    add(&preferred, "scan.json", "helper_scan", 0);
+    let before = fs::read(preferred.join("CURRENT")).unwrap();
+    write(&repo, "a.py", "value = 2\n");
+    let err = Lexicon::open_with_host(&repo, host()).err().unwrap();
+    assert!(err.to_string().contains("LEXICON_STATE_DIR"));
+    assert!(Lexicon::initialize_with_host(&repo, host()).is_err());
+    assert_eq!(fs::read(preferred.join("CURRENT")).unwrap(), before);
+    assert!(!repo.join("scan-consumer").exists());
+    assert_eq!(state_root(&repo), preferred);
+    Lexicon::open_at(&repo, &legacy, Some(host()))
+        .unwrap()
+        .scan()
+        .unwrap();
+    assert!(!repo.join("scan-consumer").exists());
+    Lexicon::open_at(&repo, &preferred, Some(host()))
+        .unwrap()
+        .scan()
+        .unwrap();
+    assert!(repo.join("scan-consumer").exists());
+}
+
+#[test]
 fn public_scan_notifies_consumers_but_initialize_does_not() {
     let root = TestDirectory::new("consumer-scan-hook");
     let repository = root.path.join("repository");

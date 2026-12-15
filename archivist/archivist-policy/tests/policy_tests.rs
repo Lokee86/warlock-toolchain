@@ -45,6 +45,8 @@ require = "policy_exempt_reason"
             path_pattern: Some("docs/**/*.md".into()),
             document_type: Some("adr".into()),
             required_headings: vec!["Context".into(), "Decision".into()],
+            forbidden_headings: Vec::new(),
+            max_lines: None,
             require_parent_link: true,
         }],
         exclude_patterns: vec!["docs/historical/**".into()],
@@ -113,4 +115,129 @@ policy_exempt_reason: legacy imported record
     let invalidated = ValidationCache::load(&dir, "sha256:different");
     assert!(invalidated.lookup("docs/decisions/0001.md", &doc_path).is_none());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn normalizes_frontmatter_generates_uuid_date_strips_unknowns_and_loads_schema_dir() {
+    let config = Config::parse(
+        r#"
+[frontmatter]
+enabled = true
+default_format = "yaml"
+default_author = "brian"
+unknown_fields = "remove"
+
+[frontmatter.fields.document_id]
+type = "uuid"
+required = true
+generated = true
+immutable = true
+
+[frontmatter.fields.created]
+type = "date"
+required = true
+generated = true
+
+[frontmatter.fields.author]
+type = "string"
+required = true
+default_from = "frontmatter.default_author"
+
+[format]
+enabled = true
+schema_dir = "schemas"
+
+[[format.path_rules]]
+pattern = "docs/decisions/*.md"
+schema = "adr"
+"#,
+    )
+    .unwrap();
+
+    let raw = "---\nstray_key: dropme\n---\n# ADR 0009\n\n## Context\nWhy.\n\n## Decision\nWhat.\n";
+    let updated = archivist_policy::normalize_frontmatter(
+        Path::new("docs/decisions/0009.md"),
+        raw,
+        &config.frontmatter,
+        "2026-12-15",
+    )
+    .unwrap()
+    .expect("expected normalized frontmatter");
+    assert!(!updated.contains("stray_key"));
+    assert!(updated.contains("author: brian"));
+    assert!(updated.contains("created: \"2026-12-15\""));
+    assert!(updated.contains("document_id: "));
+
+    // Re-normalizing is idempotent.
+    assert!(
+        archivist_policy::normalize_frontmatter(
+            Path::new("docs/decisions/0009.md"),
+            &updated,
+            &config.frontmatter,
+            "2026-12-15",
+        )
+        .unwrap()
+        .is_none()
+    );
+
+    // Load schema_dir from disk and validate.
+    let dir = std::env::temp_dir().join(format!("archivist-schema-dir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("schemas")).unwrap();
+    fs::write(
+        dir.join("schemas/adr.toml"),
+        "required_headings = [\"Context\", \"Decision\"]\nrequire_parent_link = false\n",
+    )
+    .unwrap();
+    let policy = DocumentPolicy::load_from_config(&dir, &config).unwrap();
+    assert!(
+        evaluate_document(Path::new("docs/decisions/0009.md"), &updated, &config, &policy)
+            .is_empty()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn enforces_forbidden_headings_max_lines_and_warlock_docs_rules() {
+    let config = Config::default();
+    let policy = DocumentPolicy {
+        rules: vec![
+            SectionRule {
+                path_pattern: Some("docs/planning/roadmap.md".into()),
+                required_headings: vec![
+                    "Current status".into(),
+                    "Expected ownership".into(),
+                    "Planned behavior".into(),
+                    "Implementation sequence".into(),
+                    "Acceptance criteria".into(),
+                    "Open decisions".into(),
+                ],
+                require_parent_link: true,
+                ..SectionRule::default()
+            },
+            SectionRule {
+                path_pattern: Some("**/MAINTAINER_MAP.md".into()),
+                forbidden_headings: vec!["Code map".into()],
+                max_lines: Some(120),
+                ..SectionRule::default()
+            },
+        ],
+        exclude_patterns: Vec::new(),
+    };
+
+    // Real repo roadmap passes cleanly.
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let roadmap_path = repo_root.join("docs/planning/roadmap.md");
+    if roadmap_path.is_file() {
+        let text = fs::read_to_string(&roadmap_path).unwrap();
+        let diags = evaluate_document(Path::new("docs/planning/roadmap.md"), &text, &config, &policy);
+        assert!(diags.is_empty(), "roadmap failed policy: {diags:?}");
+    }
+
+    // Maintainer map with forbidden heading + >120 lines fails both checks.
+    let bad_map = format!("# Map\n\n## Code map\n{}", "line\n".repeat(125));
+    let diags = evaluate_document(Path::new("lexicon/docs/MAINTAINER_MAP.md"), &bad_map, &config, &policy);
+    let codes: Vec<&str> = diags.iter().map(|d| d.code.as_str()).collect();
+    assert!(codes.contains(&"DOC_FORBIDDEN_SECTION"));
+    assert!(codes.contains(&"DOC_MAX_LINES_EXCEEDED"));
 }

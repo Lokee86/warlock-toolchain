@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
 use archivist_core::config::Config;
-use archivist_core::diagnostics::Diagnostic;
+use archivist_core::diagnostics::{ArchivistError, Diagnostic};
 use archivist_core::markdown::parse_markdown;
 use archivist_core::pathutil::normalize_rel_path;
 use globset::Glob;
@@ -19,6 +21,10 @@ pub struct SectionRule {
     #[serde(default)]
     pub required_headings: Vec<String>,
     #[serde(default)]
+    pub forbidden_headings: Vec<String>,
+    #[serde(default)]
+    pub max_lines: Option<usize>,
+    #[serde(default)]
     pub require_parent_link: bool,
 }
 
@@ -31,6 +37,60 @@ pub struct DocumentPolicy {
 }
 
 impl DocumentPolicy {
+    /// Loads external document format schemas from `config.format.schema_dir` /
+    /// `document_schema_dir` and binds them via `config.format.path_rules`.
+    pub fn load_from_config(repo_root: &Path, config: &Config) -> Result<Self, ArchivistError> {
+        if !config.format.enabled {
+            return Ok(Self::default());
+        }
+        let dir_rel = if !config.format.document_schema_dir.is_empty() {
+            &config.format.document_schema_dir
+        } else if !config.format.schema_dir.is_empty() {
+            &config.format.schema_dir
+        } else {
+            return Ok(Self::default());
+        };
+        let schema_dir = repo_root.join(dir_rel);
+        let mut schemas: BTreeMap<String, SectionRule> = BTreeMap::new();
+        if schema_dir.is_dir() {
+            for entry in fs::read_dir(&schema_dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let raw = fs::read_to_string(&path)?;
+                let parsed: SectionRule = match path.extension().and_then(|e| e.to_str()) {
+                    Some("json") => serde_json::from_str(&raw)
+                        .map_err(|e| ArchivistError::InvalidConfig(format!("{}: {e}", path.display())))?,
+                    Some("toml") => toml::from_str(&raw)
+                        .map_err(|e| ArchivistError::InvalidConfig(format!("{}: {e}", path.display())))?,
+                    _ => continue,
+                };
+                schemas.insert(stem.to_owned(), parsed);
+            }
+        }
+        let mut rules = Vec::new();
+        for pr in &config.format.path_rules {
+            if let Some(mut rule) = schemas.get(&pr.schema).cloned() {
+                rule.path_pattern = Some(pr.pattern.clone());
+                rules.push(rule);
+            }
+        }
+        if !config.format.default_schema.is_empty()
+            && let Some(rule) = schemas.get(&config.format.default_schema).cloned()
+        {
+            rules.push(rule);
+        }
+        Ok(Self {
+            rules,
+            exclude_patterns: Vec::new(),
+        })
+    }
+
     pub fn fingerprint(&self, config: &Config) -> String {
         let payload = serde_json::json!({
             "policy": self,
@@ -105,6 +165,32 @@ pub fn evaluate_document(
                         format!("missing required section heading '{required}'"),
                     )
                     .with_location(rel_path, Some(1)),
+                );
+            }
+        }
+        for forbidden in &rule.forbidden_headings {
+            if headings_lower
+                .iter()
+                .any(|h| h == &forbidden.to_ascii_lowercase())
+            {
+                diags.push(
+                    Diagnostic::error(
+                        "DOC_FORBIDDEN_SECTION",
+                        format!("forbidden section heading '{forbidden}'"),
+                    )
+                    .with_location(rel_path, Some(1)),
+                );
+            }
+        }
+        if let Some(max_lines) = rule.max_lines {
+            let line_count = text.lines().count();
+            if line_count > max_lines {
+                diags.push(
+                    Diagnostic::error(
+                        "DOC_MAX_LINES_EXCEEDED",
+                        format!("document has {line_count} lines (maximum {max_lines})"),
+                    )
+                    .with_location(rel_path, Some(max_lines + 1)),
                 );
             }
         }

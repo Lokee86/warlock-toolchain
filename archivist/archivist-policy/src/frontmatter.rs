@@ -197,6 +197,156 @@ pub fn validate_frontmatter(
     (Some(fm), diags)
 }
 
+/// Normalizes and repairs frontmatter in-place according to `FrontmatterConfig`:
+/// - generates missing `generated = true` fields (`uuid`, `date`),
+/// - fills `default` and `default_from` (`frontmatter.default_author`),
+/// - removes unknown fields when `unknown_fields == "remove"`,
+/// - preserves `immutable = true` existing values, and
+/// - re-serializes as YAML (`---`) or TOML (`+++`) per `default_format`.
+/// Returns `Ok(Some(updated_text))` when changes were made, `Ok(None)` if already canonical.
+pub fn normalize_frontmatter(
+    rel_path: &Path,
+    text: &str,
+    config: &FrontmatterConfig,
+    today_iso: &str,
+) -> Result<Option<String>, String> {
+    if !config.enabled {
+        return Ok(None);
+    }
+    let parsed = parse_frontmatter(text)?;
+    let (format, mut fields, body) = match parsed {
+        Some(fm) => {
+            let lines: Vec<&str> = text.lines().collect();
+            let body_lines = if fm.body_start_line > 0 && fm.body_start_line <= lines.len() {
+                lines[fm.body_start_line - 1..].join("\n")
+            } else {
+                String::new()
+            };
+            (fm.format, fm.fields, body_lines)
+        }
+        None => {
+            let fmt = if config.default_format.eq_ignore_ascii_case("toml") {
+                FrontmatterFormat::Toml
+            } else {
+                FrontmatterFormat::Yaml
+            };
+            (fmt, BTreeMap::new(), text.to_owned())
+        }
+    };
+
+    if config.unknown_fields.eq_ignore_ascii_case("remove") && !config.fields.is_empty() {
+        fields.retain(|k, _| config.fields.contains_key(k));
+    }
+
+    for (name, spec) in &config.fields {
+        if fields.contains_key(name) {
+            continue;
+        }
+        if spec.generated {
+            match spec.field_type.to_ascii_lowercase().as_str() {
+                "uuid" => {
+                    fields.insert(name.clone(), Value::String(deterministic_uuid(rel_path)));
+                    continue;
+                }
+                "date" => {
+                    fields.insert(name.clone(), Value::String(today_iso.to_owned()));
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(default_from) = &spec.default_from
+            && default_from == "frontmatter.default_author"
+            && !config.default_author.is_empty()
+        {
+            fields.insert(name.clone(), Value::String(config.default_author.clone()));
+            continue;
+        }
+        if let Some(default_val) = &spec.default
+            && let Ok(json_val) = serde_json::to_value(default_val)
+        {
+            fields.insert(name.clone(), json_val);
+        }
+    }
+
+    let rendered_fm = serialize_frontmatter(format, &fields)?;
+    let mut new_text = rendered_fm;
+    if !body.is_empty() {
+        new_text.push_str(&body);
+        if text.ends_with('\n') && !new_text.ends_with('\n') {
+            new_text.push('\n');
+        }
+    }
+    if new_text == text {
+        Ok(None)
+    } else {
+        Ok(Some(new_text))
+    }
+}
+
+fn serialize_frontmatter(
+    format: FrontmatterFormat,
+    fields: &BTreeMap<String, Value>,
+) -> Result<String, String> {
+    match format {
+        FrontmatterFormat::Yaml => {
+            let mut out = String::from("---\n");
+            for (key, value) in fields {
+                match value {
+                    Value::String(s) => {
+                        if s.contains(':') || s.contains('#') || is_iso_date(s) {
+                            out.push_str(&format!("{key}: \"{s}\"\n"));
+                        } else {
+                            out.push_str(&format!("{key}: {s}\n"));
+                        }
+                    }
+                    Value::Bool(b) => out.push_str(&format!("{key}: {b}\n")),
+                    Value::Number(n) => out.push_str(&format!("{key}: {n}\n")),
+                    Value::Null => out.push_str(&format!("{key}: null\n")),
+                    Value::Array(items) => {
+                        out.push_str(&format!("{key}:\n"));
+                        for item in items {
+                            let s = match item {
+                                Value::String(s) => s.clone(),
+                                other => other.to_string(),
+                            };
+                            out.push_str(&format!("  - {s}\n"));
+                        }
+                    }
+                    Value::Object(_) => out.push_str(&format!("{key}: {value}\n")),
+                }
+            }
+            out.push_str("---\n");
+            Ok(out)
+        }
+        FrontmatterFormat::Toml => {
+            let mut table = toml::Table::new();
+            for (k, v) in fields {
+                let tv: toml::Value =
+                    serde_json::from_value(v.clone()).map_err(|e| format!("TOML encode {k}: {e}"))?;
+                table.insert(k.clone(), tv);
+            }
+            let body = toml::to_string(&table).map_err(|e| e.to_string())?;
+            Ok(format!("+++\n{body}+++\n"))
+        }
+    }
+}
+
+fn deterministic_uuid(rel_path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let normalized = rel_path.to_string_lossy().replace('\\', "/");
+    let hash = Sha256::digest(format!("archivist-doc-uuid:{normalized}").as_bytes());
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&hash[..16]);
+    b[6] = (b[6] & 0x0f) | 0x50; // version 5
+    b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+        b[14], b[15]
+    )
+}
+
 fn matches_type(value: &Value, expected: &str) -> bool {
     match expected.to_ascii_lowercase().as_str() {
         "string" => value.is_string(),

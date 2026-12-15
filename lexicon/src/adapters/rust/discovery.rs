@@ -1072,6 +1072,70 @@ mod tests {
     }
 
     #[test]
+    fn fallback_preserves_referenced_modules_and_healthy_ancestor_ownership() {
+        let repo = temp_repo("fallback-references");
+        fs::create_dir_all(repo.join("src/bad/src")).unwrap();
+        fs::create_dir_all(repo.join("child/src")).unwrap();
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(repo.join("src/lib.rs"), "").unwrap();
+        fs::write(repo.join("src/bad/Cargo.toml"), "broken = [").unwrap();
+        fs::write(
+            repo.join("child/Cargo.toml"),
+            "[package]\nname = \"child\"\nversion = \"0.1.0\"\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(repo.join("child/src/lib.rs"), "").unwrap();
+        fs::write(repo.join(".lexiconignore"), "child/src/lib.rs\n").unwrap();
+        fs::write(repo.join("child/extra.rs"), "pub fn extra() {}").unwrap();
+        for name in ["aaa", "zzz"] {
+            fs::write(
+                repo.join(format!("src/{name}.rs")),
+                format!("#[path = \"bad/src/{name}.rs\"] pub mod {name};"),
+            )
+            .unwrap();
+            fs::write(
+                repo.join(format!("src/bad/src/{name}.rs")),
+                "pub fn explicit() {}",
+            )
+            .unwrap();
+        }
+        let mut analysis = RustAdapter
+            .analyze(&AdapterRequest {
+                repository: repo.canonicalize().unwrap(),
+                language: "rust".into(),
+                mode: AdapterMode::Full,
+                changed_files: Vec::new(),
+                removed_files: Vec::new(),
+                workers: 1,
+                shards: 1,
+                merge_fan_in: 2,
+            })
+            .unwrap();
+        analysis.canonicalize().unwrap();
+        analysis.validate().unwrap();
+        for qn in [
+            "demo::demo::extra",
+            "demo::demo::aaa::explicit",
+            "demo::demo::zzz::explicit",
+            "@semantic/capabilities/rust/src/bad/src/aaa.rs",
+            "@semantic/capabilities/rust/src/bad/src/zzz.rs",
+        ] {
+            assert!(
+                analysis
+                    .records
+                    .iter()
+                    .any(|r| matches!(r, FactRecord::Node(n) if n.qualified_name == qn)),
+                "missing {qn}"
+            );
+        }
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
     fn root_manifest_failure_stays_fatal() {
         let repo = temp_repo("unloadable-root");
         fs::create_dir_all(repo.join("crates/ok/src")).unwrap();

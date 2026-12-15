@@ -42,17 +42,23 @@ pub(crate) fn extract(
         .iter()
         .map(|krate| (path_key(&krate.package_root), krate))
         .collect();
+    let mut excluded = HashSet::new();
     for path in remaining {
         let key = path_key(&path);
         let boundary = key
             .ancestors()
             .find(|dir| rejected.contains(*dir) || loaded.contains(*dir));
         if boundary.is_some_and(|dir| rejected.contains(dir)) {
-            // File facts already exist. Exclude only these orphans from later semantic passes.
-            context.sources.remove(&path);
+            excluded.insert(path);
             continue;
         }
-        if let Some(crate_context) = boundary.and_then(|dir| owners.get(dir)) {
+        // A package with no analyzable target must not hide a healthy ancestor.
+        // Never cross a rejected manifest to find that ancestor.
+        if let Some(crate_context) = key
+            .ancestors()
+            .take_while(|dir| !rejected.contains(*dir))
+            .find_map(|dir| owners.get(dir))
+        {
             process_file(
                 context,
                 &path,
@@ -70,6 +76,16 @@ pub(crate) fn extract(
                 "unsupported-form",
                 None,
             );
+        }
+    }
+    // Fallback files can explicitly include a module under a rejected manifest
+    // in either traversal order. Prune only after all such references resolve.
+    if !excluded.is_empty() {
+        for (path, _) in &context.processed {
+            excluded.remove(path);
+        }
+        for path in excluded {
+            context.sources.remove(&path);
         }
     }
     crate::adapters::rust::relationships::finalize_structure(context);

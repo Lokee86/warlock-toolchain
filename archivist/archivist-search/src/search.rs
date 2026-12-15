@@ -33,7 +33,15 @@ impl SearchIndex {
             return Vec::new();
         }
 
-        type SectionDoc<'a> = (&'a str, &'a str, usize, &'a str, &'a str, HashMap<String, f64>, f64);
+        type SectionDoc<'a> = (
+            &'a str,
+            &'a str,
+            usize,
+            &'a str,
+            &'a str,
+            HashMap<String, f64>,
+            f64,
+        );
         // Flatten all sections with weighted term frequencies.
         let mut section_docs: Vec<SectionDoc<'_>> = Vec::new();
         let mut doc_freq: HashMap<String, usize> = HashMap::new();
@@ -160,10 +168,7 @@ fn extract_snippet(body: &str, query_terms: &[String]) -> String {
     let first_match = words
         .iter()
         .position(|word| {
-            let cleaned: String = word
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .collect();
+            let cleaned: String = word.chars().filter(|c| c.is_alphanumeric()).collect();
             let norm = normalize_term(&cleaned);
             query_terms.iter().any(|q| q == &norm)
         })

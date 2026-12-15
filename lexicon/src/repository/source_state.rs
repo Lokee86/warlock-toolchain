@@ -94,8 +94,18 @@ impl SourceState {
         let mut stat_skips = 0_u64;
         let clock_monotonic = previous.is_none_or(|prev| scan_started_ns >= prev.recorded_at_ns);
 
+        let mut manifests = BTreeSet::new();
         for (relative, (full_path, stamp)) in discovered {
             let normalized = relative.to_string_lossy().replace('\\', "/");
+            // A stale or repaired manifest must not disappear behind a
+            // different file with the same slash-normalized inventory key.
+            if normalized.rsplit('/').next() == Some("Cargo.toml")
+                && !manifests.insert(normalized.clone())
+            {
+                return Err(RepositoryError::new(format!(
+                    "ambiguous Cargo manifest paths normalize to {normalized:?}"
+                )));
+            }
             present_languages.extend(for_path(&normalized));
             if clock_monotonic
                 && !force_rehash.contains(&normalized)
@@ -1381,6 +1391,19 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn scan_rejects_ambiguous_cargo_manifest_inventory() {
+        let repo = temp_repo("manifest-conflict");
+        for dir in ["fixture/bad", r"fixture\bad"] {
+            fs::create_dir_all(repo.join(dir)).unwrap();
+            fs::write(repo.join(dir).join("Cargo.toml"), "invalid").unwrap();
+        }
+        let err = SourceState::scan(&repo, None).err().unwrap();
+        assert!(err.to_string().contains("ambiguous Cargo manifest"));
+        fs::remove_dir_all(repo).unwrap();
     }
 
     #[cfg(not(windows))]

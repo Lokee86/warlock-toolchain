@@ -34,7 +34,7 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
         .iter()
         .map(|manifest| {
             let canonical = fs::canonicalize(manifest).unwrap_or_else(|_| manifest.clone());
-            comparable_path(&canonical)
+            manifest_key(&canonical)
         })
         .collect();
 
@@ -50,7 +50,7 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
         while index < manifests.len() && manifests[index].components().count() == depth {
             let manifest = &manifests[index];
             let canonical = fs::canonicalize(manifest).unwrap_or_else(|_| manifest.clone());
-            if !covered_manifests.contains(&comparable_path(&canonical)) {
+            if !covered_manifests.contains(&manifest_key(&canonical)) {
                 batch.push(manifest.clone());
             }
             index += 1;
@@ -121,7 +121,7 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
                 let package_manifest = PathBuf::from(package.manifest_path.as_std_path());
                 let package_manifest =
                     fs::canonicalize(&package_manifest).unwrap_or(package_manifest);
-                let key = comparable_path(&package_manifest);
+                let key = manifest_key(&package_manifest);
                 covered_manifests.insert(key.clone());
                 accepted_manifests.contains(&key)
             });
@@ -136,6 +136,16 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
     Ok((projects, unloadable))
 }
 
+fn manifest_key(path: &Path) -> String {
+    if path.to_str().is_some() {
+        comparable_path(path)
+    } else {
+        // Debug escaping of OsStr preserves invalid native bytes. Unlike a
+        // real manifest path the quoted form never ends with Cargo.toml.
+        format!("{:?}", path.as_os_str())
+    }
+}
+
 /// Records each unloadable manifest as explicit degradation evidence. Only the
 /// repository-relative path is kept so snapshots stay machine-independent.
 pub(crate) fn add_unloadable_manifests(context: &mut Context, manifests: &[PathBuf]) {
@@ -145,7 +155,13 @@ pub(crate) fn add_unloadable_manifests(context: &mut Context, manifests: &[PathB
         // backslashes so a failed manifest cannot name a healthy sibling.
         let path = manifest
             .strip_prefix(&context.repo)
-            .map(super::paths::filesystem_path)
+            .map(|relative| {
+                if relative.to_str().is_some() {
+                    super::paths::filesystem_path(relative)
+                } else {
+                    manifest_key(relative)
+                }
+            })
             .unwrap_or_else(|_| relative_path(&context.repo, manifest));
         context.facts.add_unresolved(
             &repository,
@@ -786,6 +802,17 @@ mod tests {
         assert!(!file_paths.contains(&ignored_source.as_str()));
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn diagnostic_keys_preserve_non_utf8_manifest_identity() {
+        use std::os::unix::ffi::OsStrExt;
+        let key = |path: &[u8]| {
+            super::manifest_key(std::path::Path::new(std::ffi::OsStr::from_bytes(path)))
+        };
+        assert_ne!(key(b"bad\xfe/Cargo.toml"), key(b"bad\xff/Cargo.toml"));
+        assert_ne!(key(b"bad\xfe/Cargo.toml"), key(b"bad\\xfe/Cargo.toml"));
     }
 
     #[test]

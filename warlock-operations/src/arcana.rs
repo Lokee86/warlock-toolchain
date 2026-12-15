@@ -15,8 +15,8 @@ pub(crate) fn sync(workspace: &Workspace, register: bool) -> Result<Value> {
     let executable = register.then(|| workspace.arcana_binary()).transpose()?;
     let summary = operator::run_sync_with_executable(
         &SyncCommand {
-            lexicon: workspace.root.join(".lexicon"),
-            state: workspace.root.join(".arcana"),
+            lexicon: workspace.lexicon_root(),
+            state: workspace.arcana_root(),
             register,
         },
         executable.as_deref(),
@@ -201,7 +201,7 @@ fn benchmark(workspace: &Workspace, args: &Fields) -> Result<Value> {
 fn embeddings(workspace: &Workspace, vectorize: bool, args: &Fields) -> Result<Value> {
     let endpoint = workspace.endpoint()?.to_owned();
     let (snapshot, _) = workspace.graph_snapshot(None)?;
-    let state = workspace.root.join(".arcana");
+    let state = workspace.arcana_root();
     if vectorize {
         let summary = operator::run_vectorize(&VectorizeCommand {
             state,

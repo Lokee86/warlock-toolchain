@@ -2,6 +2,8 @@
 
 Parent index: [Reference](INDEX.md)
 
+New checkouts use `.warlock/lexicon` and `.warlock/arcana`. Existing `.lexicon` and `.arcana` directories remain supported. See [state layout and migration](state-and-migration.md).
+
 ## Purpose
 
 Define Arcana's current direct command surface, managed graph state, Lexicon synchronization, deterministic query protocol, optional semantic vectors, and implementation ownership.
@@ -24,7 +26,7 @@ The main command families are:
 
 | Command | Purpose |
 | --- | --- |
-| `sync` | Synchronize managed `.arcana/` state from the current Lexicon snapshot. |
+| `sync` | Synchronize managed `.warlock/arcana/` state from the current Lexicon snapshot. |
 | `sync --register` | Synchronize and register Arcana as a Lexicon post-publication consumer. |
 | `protocol --snapshot <path>` | Serve overlay-aware `arcana.query.v1` JSONL requests against one verified snapshot. |
 | `query` | Inspect an explicitly supplied packed graph/catalogue directly; this does not apply overlays. |
@@ -47,10 +49,8 @@ lexicon init --repo /path/to/repository
 Synchronize and register Arcana:
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
-  --register
+cd /path/to/repository
+arcana sync --register
 ```
 
 Later repository updates normally begin with:
@@ -65,10 +65,10 @@ When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph
 
 ## Managed state
 
-Arcana publishes generated state under `.arcana/`:
+For a new checkout with no override, Arcana creates this directory tree. In the examples below, `<arcana-store>` means the selected `--state` path, `ARCANA_STATE_DIR`, or the default directory. An existing `.arcana` is the default when `.warlock/arcana` is absent.
 
 ```text
-.arcana/
+.warlock/arcana/
   CURRENT
   LOCK
   snapshots/
@@ -84,14 +84,14 @@ Arcana publishes generated state under `.arcana/`:
   vectors/                        # optional
 ```
 
-`.arcana/` is generated state and should normally be ignored by the source repository. `CURRENT` contains the full Lexicon snapshot identity; the matching directory under `snapshots/` uses its digest.
+Keep generated state out of version control. Read `<arcana-store>/CURRENT` and remove the leading `sha256:` from its snapshot identity to obtain `<digest>`.
 
 ## Query protocol
 
 The stable machine boundary is `arcana.query.v1`. Start a session with:
 
 ```text
-arcana protocol --snapshot /path/to/repository/.arcana/snapshots/<digest>
+arcana protocol --snapshot <arcana-store>/snapshots/<digest>
 ```
 
 Then send one JSON object per line. Begin with capabilities:
@@ -129,11 +129,12 @@ See [Lexicon ingestion contract](../../arcana/docs/LEXICON_CONTRACT.md).
 
 ## Optional semantic vectors
 
-Arcana can build an optional graph-entry-point index through a compatible external OpenAI-style embedding endpoint:
+Arcana can build an optional index through a compatible OpenAI-style embedding endpoint. Run both commands with the same environment used for sync. If sync used an explicit `--state`, pass that same option to both commands.
 
 ```text
-arcana vectorize --state /path/to/repository/.arcana
-arcana semantic-query --state /path/to/repository/.arcana --query "profile persistence"
+cd /path/to/repository
+arcana vectorize
+arcana semantic-query --query "profile persistence"
 ```
 
 Semantic matches are entry points. Exact relationships, paths, reachability, and impact remain deterministic graph operations.
@@ -142,7 +143,7 @@ Semantic matches are entry points. Exact relationships, paths, reachability, and
 
 If no graph snapshot exists, verify Lexicon with `lexicon status` and `lexicon doctor`, then run explicit `arcana sync`.
 
-If a snapshot is rejected, rebuild/synchronize from verified Lexicon state rather than editing `.arcana/` files manually.
+If a snapshot is rejected, rebuild/synchronize from verified Lexicon state rather than editing `.warlock/arcana/` files manually.
 
 If automatic synchronization does not occur, inspect the Lexicon consumer registration and rerun `arcana sync --register`.
 

@@ -29,6 +29,62 @@ fn full_catalog_validates_and_exposes_five_skill_topics() {
 }
 
 #[test]
+fn gateway_rejects_state_cutover_until_reopened() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    let profile = fixture.path().join("profile");
+    fs::create_dir_all(repo.join(".lexicon")).unwrap();
+    fs::create_dir_all(&profile).unwrap();
+    let bundle = fixture.path().join("bundle");
+    let adapters = bundle.join("adapters");
+    fs::create_dir_all(&adapters).unwrap();
+    lexicon::save_config(&repo, &adapters).unwrap();
+    let ws = Workspace::open(
+        &repo,
+        &profile,
+        Configuration {
+            bundle: Some(bundle),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let watch = call(&ws, "warlock_lexicon_watch_start", json!({}));
+    assert_eq!(watch["running"], true);
+    fs::create_dir_all(repo.join(".warlock/lexicon")).unwrap();
+    let error = ws.prepare("warlock_status", &json!({})).err().unwrap();
+    assert_eq!(error.code, "unsafe_state");
+    let stopped = call(&ws, "warlock_lexicon_watch_stop", json!({}));
+    assert_eq!(stopped["running"], false);
+    assert!(ws.prepare("warlock_lexicon_scan", &json!({})).is_err());
+    let error = Workspace::open(&repo, &profile, Configuration::default())
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "unsafe_state");
+    fs::remove_dir(repo.join(".warlock/lexicon")).unwrap();
+    Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn gateway_rejects_redirected_consumer_capture_directory() {
+    let fixture = tempfile::tempdir().unwrap();
+    for layout in [".lexicon", ".warlock/lexicon"] {
+        let repo = fixture.path().join(layout).join("repo");
+        let state = repo.join(layout);
+        let profile = fixture.path().join("profile");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&profile).unwrap();
+        let ws = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+        std::os::unix::fs::symlink(&profile, state.join("tmp")).unwrap();
+        let error = ws
+            .prepare("warlock_lexicon_scan", &json!({}))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "invalid_path");
+    }
+}
+
+#[test]
 fn status_reports_damaged_lexicon_state() {
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path().join("repo");
@@ -104,6 +160,7 @@ fn native_index_graph_refactor_and_policy_workflow() {
     assert!(init().approval().is_some());
     assert_eq!(init().execute(false).unwrap_err().code, "approval_required");
     assert!(!repo.join(".lexicon").exists());
+    assert!(!repo.join(".warlock/lexicon").exists());
 
     let setup = init().execute(true).unwrap();
     assert_eq!(setup["state"]["graph_matches_lexicon"], true, "{setup}");
@@ -279,7 +336,7 @@ fn native_index_graph_refactor_and_policy_workflow() {
         false
     );
     let before_gc = call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5}));
-    let proofs = repo.join(".lexicon/interstack-proofs");
+    let proofs = repo.join(".warlock/lexicon/interstack-proofs");
     fs::create_dir_all(&proofs).unwrap();
     let digest = "a".repeat(64);
     let orphan = proofs.join(format!("{digest}.json"));
@@ -295,6 +352,32 @@ fn native_index_graph_refactor_and_policy_workflow() {
     let preview = call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5}));
     let ids = preview["delete_interstack_proofs"].as_array().unwrap();
     assert!(ids.contains(&json!(format!("sha256:{digest}"))));
+    // An identical deletion plan in another layout still needs its own preview.
+    let preferred = repo.join(".warlock/lexicon");
+    let legacy = repo.join(".lexicon");
+    assert_eq!(preview["target"], json!(preferred.canonicalize().unwrap()));
+    fs::rename(&preferred, &legacy).unwrap();
+    {
+        let reopened = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+        let apply = reopened
+            .prepare(
+                "warlock_lexicon_gc_apply",
+                &json!({"retain":5, "preview":preview["preview"]}),
+            )
+            .unwrap();
+        assert_eq!(
+            apply.approval().unwrap()["target"],
+            json!(legacy.canonicalize().unwrap())
+        );
+        assert_eq!(apply.execute(true).unwrap_err().code, "stale_preview");
+        assert!(
+            legacy
+                .join("interstack-proofs")
+                .join(orphan.file_name().unwrap())
+                .exists()
+        );
+    }
+    fs::rename(&legacy, &preferred).unwrap();
     let applied = call(
         &ws,
         "warlock_lexicon_gc_apply",
@@ -304,6 +387,7 @@ fn native_index_graph_refactor_and_policy_workflow() {
         applied["deleted_interstack_proofs"],
         preview["delete_interstack_proofs"]
     );
+    assert_eq!(applied["target"], preview["target"]);
     assert_eq!(applied["proof_cleanup_errors"], json!([]));
     assert!(!orphan.exists());
 

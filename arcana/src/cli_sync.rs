@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -29,7 +28,7 @@ pub fn run_sync_with_executable(
             "Registering Arcana requires an absolute Arcana executable".to_owned(),
         ));
     }
-    let lexicon_root = storage_root(&command.lexicon, ".lexicon");
+    let lexicon_root = crate::lexicon::storage_root(&command.lexicon);
     repository_state::prepare(&command.state, &lexicon_root)?;
     if command.register {
         reject_symlink_path(&lexicon_root.join("consumers/arcana.json"))?;
@@ -137,18 +136,6 @@ pub(crate) fn snapshot_directory(state: &Path, id: &str) -> Result<PathBuf, Sync
     let output = state.join("snapshots").join(digest);
     reject_symlink_path(&output)?;
     Ok(output)
-}
-
-pub(crate) fn storage_root(path: &Path, directory: &str) -> PathBuf {
-    if path
-        .file_name()
-        .is_some_and(|name| name == OsStr::new(directory))
-        || (path.join("CURRENT").is_file() && path.join("snapshots").is_dir())
-    {
-        path.to_owned()
-    } else {
-        path.join(directory)
-    }
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, SyncError> {

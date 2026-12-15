@@ -28,6 +28,9 @@ def prewarm_lexicon_arcana(
 
     environment = os.environ.copy()
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    # Keep the historical fixture layout explicit for both generations of CLI.
+    environment["LEXICON_STATE_DIR"] = str(checkout / ".lexicon")
+    environment["ARCANA_STATE_DIR"] = str(checkout / ".arcana")
     environment["PATH"] = isolated_path(lexicon_binary.parent, blocked_paths)
     lexicon_seconds, lexicon = _timed([
         str(lexicon_binary), "init", "--repo", str(checkout),

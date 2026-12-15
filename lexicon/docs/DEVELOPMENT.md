@@ -118,6 +118,8 @@ Do not add a compatibility bridge merely to preserve obsolete process/JSONL mech
 
 ## Repository smoke path
 
+Verify a new repository under `.warlock/lexicon` and an existing one under `.lexicon`. The release workflow checks the default paths with both state overrides unset. The historical smoke and incremental profiling fixtures request `LEXICON_STATE_DIR=.lexicon` explicitly.
+
 After a CLI, scan, storage, consumer, or adapter change, exercise a real repository:
 
 ```text

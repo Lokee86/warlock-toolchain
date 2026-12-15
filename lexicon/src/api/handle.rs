@@ -1,9 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::{
-    AdapterHost, GcOptions, GcResult, ScanEngine, ScanReport, StateRepository, Store, load_config,
-    save_config, save_config_with_languages, state_root,
-};
+use crate::{AdapterHost, GcOptions, GcResult, ScanEngine, ScanReport, StateRepository, Store};
 
 use super::LexiconError;
 
@@ -17,19 +14,34 @@ pub struct Lexicon {
 
 impl Lexicon {
     pub fn open(repository: impl AsRef<Path>) -> Result<Self, LexiconError> {
-        let repository = absolute(repository.as_ref())?;
-        let config = load_config(&repository).map_err(LexiconError::new)?;
-        let host = AdapterHost::new(&config.adapter_root);
-        Self::open_with_host(repository, host)
+        Self::open_configured(repository.as_ref(), None, None)
     }
 
     pub fn open_with_host(
         repository: impl AsRef<Path>,
         host: AdapterHost,
     ) -> Result<Self, LexiconError> {
-        let repository = absolute(repository.as_ref())?;
-        let config = load_config(&repository).map_err(LexiconError::new)?;
-        let state_root = state_root(&repository);
+        Self::open_configured(repository.as_ref(), None, Some(host))
+    }
+
+    /// Pins a built-in checkout layout. Use `open` with LEXICON_STATE_DIR for custom stores.
+    pub fn open_at(
+        repository: &Path,
+        state: &Path,
+        host: Option<AdapterHost>,
+    ) -> Result<Self, LexiconError> {
+        Self::open_configured(repository, Some(state), host)
+    }
+
+    fn open_configured(
+        repository: &Path,
+        state: Option<&Path>,
+        host: Option<AdapterHost>,
+    ) -> Result<Self, LexiconError> {
+        let repository = absolute(repository)?;
+        let state_root = selected_state(&repository, state)?;
+        let config = crate::config::load_at(&state_root).map_err(LexiconError::new)?;
+        let host = host.unwrap_or_else(|| AdapterHost::new(&config.adapter_root));
         let adapter_root = host.root().to_path_buf();
         let engine = ScanEngine::direct(
             &repository,
@@ -71,7 +83,7 @@ impl Lexicon {
         repository: impl AsRef<Path>,
         host: AdapterHost,
     ) -> Result<(Self, ScanReport), LexiconError> {
-        Self::initialize_configured(repository.as_ref(), host, None)
+        Self::initialize_configured(repository.as_ref(), None, host, None)
     }
 
     pub fn initialize_with_host_and_languages(
@@ -79,24 +91,33 @@ impl Lexicon {
         host: AdapterHost,
         enabled_languages: &[String],
     ) -> Result<(Self, ScanReport), LexiconError> {
-        Self::initialize_configured(repository.as_ref(), host, Some(enabled_languages))
+        Self::initialize_configured(repository.as_ref(), None, host, Some(enabled_languages))
+    }
+
+    /// Pins a built-in checkout layout. Use `initialize` with LEXICON_STATE_DIR for custom stores.
+    pub fn initialize_at(
+        repository: &Path,
+        state: &Path,
+        host: AdapterHost,
+        enabled_languages: Option<&[String]>,
+    ) -> Result<(Self, ScanReport), LexiconError> {
+        Self::initialize_configured(repository, Some(state), host, enabled_languages)
     }
 
     fn initialize_configured(
         repository: &Path,
+        state: Option<&Path>,
         host: AdapterHost,
         enabled_languages: Option<&[String]>,
     ) -> Result<(Self, ScanReport), LexiconError> {
         let repository = absolute(repository)?;
-        let state_root = state_root(&repository);
+        let state_root = selected_state(&repository, state)?;
         let store = Store::new(&state_root);
         let _guard = store.lock()?;
 
-        let config = match enabled_languages {
-            Some(languages) => save_config_with_languages(&repository, host.root(), languages),
-            None => save_config(&repository, host.root()),
-        }
-        .map_err(LexiconError::new)?;
+        let config =
+            crate::config::save_at(&repository, &state_root, host.root(), enabled_languages)
+                .map_err(LexiconError::new)?;
 
         let adapter_root = PathBuf::from(&config.adapter_root);
         let engine = ScanEngine::direct(&repository, store, host, config.enabled_languages);
@@ -159,6 +180,20 @@ impl Lexicon {
     pub fn state_repository(&self) -> Option<&StateRepository> {
         self.engine.optional_state_repository()
     }
+}
+
+fn selected_state(repository: &Path, selected: Option<&Path>) -> Result<PathBuf, LexiconError> {
+    let Some(state) = selected else {
+        return crate::config::writable_state_root(repository).map_err(LexiconError::new);
+    };
+    // Only these layouts are unconditionally excluded by every source walker.
+    if state == repository.join(".lexicon") || state == repository.join(".warlock").join("lexicon")
+    {
+        return Ok(state.to_owned());
+    }
+    Err(LexiconError::new(
+        "expected a checkout-local .lexicon or .warlock/lexicon store",
+    ))
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, LexiconError> {

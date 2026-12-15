@@ -187,8 +187,8 @@ fn parse_sync(arguments: Vec<String>) -> Result<SyncCommand, CliParseError> {
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
     Ok(SyncCommand {
-        lexicon: lexicon.unwrap_or_else(|| PathBuf::from(".lexicon")),
-        state: state.unwrap_or_else(|| PathBuf::from(".arcana")),
+        lexicon: sync_input(lexicon)?,
+        state: state.unwrap_or_else(default_arcana_state_dir),
         register,
     })
 }
@@ -253,7 +253,7 @@ fn parse_vectorize(arguments: Vec<String>) -> Result<VectorizeCommand, CliParseE
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
     Ok(VectorizeCommand {
-        state: state.unwrap_or_else(|| PathBuf::from(".arcana")),
+        state: state.unwrap_or_else(default_arcana_state_dir),
         endpoint: endpoint.unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned()),
         batch_size: batch_size.unwrap_or(32),
         batch_concurrency: batch_concurrency.unwrap_or(1),
@@ -284,13 +284,43 @@ fn parse_semantic_query(arguments: Vec<String>) -> Result<SemanticQueryCommand, 
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
     Ok(SemanticQueryCommand {
-        state: state.unwrap_or_else(|| PathBuf::from(".arcana")),
+        state: state.unwrap_or_else(default_arcana_state_dir),
         expected_snapshot,
         endpoint: endpoint.unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned()),
         query: query.ok_or(CliParseError::MissingRequired("--query"))?,
         limit: limit.unwrap_or(10),
         json,
     })
+}
+
+fn sync_input(explicit: Option<PathBuf>) -> Result<PathBuf, CliParseError> {
+    let input = explicit.or_else(|| {
+        std::env::var_os("LEXICON_STATE_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    });
+    let root = input.as_deref().unwrap_or_else(|| std::path::Path::new(""));
+    if input.is_some() && crate::lexicon::storage_root(root) == root {
+        return Ok(root.to_owned());
+    }
+    let required = CliParseError::MissingRequired(
+        "--lexicon pointing to a trusted store when both Lexicon layouts exist or cannot be inspected",
+    );
+    let preferred = root.join(".warlock/lexicon");
+    let legacy = root.join(".lexicon");
+    let selected = match (legacy.try_exists(), preferred.try_exists()) {
+        (Ok(true), Ok(false)) => legacy,
+        (Ok(false), Ok(_)) => preferred,
+        _ => return Err(required),
+    };
+    Ok(selected)
+}
+
+fn default_arcana_state_dir() -> PathBuf {
+    std::env::var_os("ARCANA_STATE_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::lexicon::default_storage_root(std::path::Path::new(""), "arcana"))
 }
 
 fn parse_options<F>(arguments: Vec<String>, mut parse: F) -> Result<(), CliParseError>

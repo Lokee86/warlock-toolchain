@@ -2,6 +2,8 @@
 
 Parent index: [Reference](INDEX.md)
 
+New checkouts use `.warlock/lexicon` and `.warlock/arcana`. Existing `.lexicon` and `.arcana` directories remain supported. See [state layout and migration](state-and-migration.md).
+
 ## Purpose
 
 Define the current direct Lexicon command surface, generated repository state, scan lifecycle, semantic lookup workflow, Arcana handoff, and implementation ownership.
@@ -26,7 +28,7 @@ The active command families are:
 
 | Command | Purpose |
 | --- | --- |
-| `init` | Initialize `.lexicon/`, select languages, analyze the repository, and publish the first snapshot. |
+| `init` | Initialize `.warlock/lexicon/`, select languages, analyze the repository, and publish the first snapshot. |
 | `scan` | Reconcile source changes and publish or confirm the current immutable snapshot. |
 | `rebuild` | Force complete analysis for all or selected enabled languages. |
 | `demon` | Optionally watch the repository and feed changes into the same scan transaction. |
@@ -68,7 +70,7 @@ Text output from `lexicon calls` and `lexicon refs` warns about unresolved incom
 ## State layout
 
 ```text
-.lexicon/
+.warlock/lexicon/
   config.json
   CURRENT
   LOCK
@@ -82,7 +84,9 @@ Text output from `lexicon calls` and `lexicon refs` warns about unresolved incom
   snapshots/
 ```
 
-`.lexicon/` is generated Lexicon state and should normally be ignored by the source repository. A repository-root `.lexiconignore` is different: it is authored repository configuration and may be committed when its exclusions are shared project policy. The native Rust adapter honors `.lexiconignore` during both `Cargo.toml` manifest discovery and `.rs` source discovery, and filters `cargo metadata` packages against accepted manifests (note that Cargo itself still reads workspace members declared in an active root `Cargo.toml`, so an invalid ignored workspace member can still make that workspace unloadable). When `cargo metadata` cannot load a nested manifest, such as a test fixture inside a workspace that does not list it, the adapter skips that manifest, keeps its `.rs` files as file facts without assigning them to an enclosing loaded crate (preserving independently loaded child manifests and explicit module paths), and records a repository-level `compiler-analysis-failed` unresolved fact whose expression is the manifest's repository-relative path. A repository-root manifest that Cargo cannot load still fails the Rust scan, as does a repository where no manifest loads. With Rust enabled, full and targeted inventories reject colliding Cargo manifest keys. If Cargo recovers without a source change, run `lexicon rebuild --languages rust` to refresh previously skipped manifests. A normal scan can reuse the degraded snapshot. Non-UTF-8 manifest diagnostics use an escaped native path.
+If both Lexicon directories exist, set `LEXICON_STATE_DIR` to a trusted store before scans, query refreshes, writes or consumer execution. See [state selection and migration](state-and-migration.md) before clearing an override.
+
+`.warlock/lexicon/` is generated Lexicon state and should normally be ignored by the source repository. A repository-root `.lexiconignore` is different: it is authored repository configuration and may be committed when its exclusions are shared project policy. The native Rust adapter honors `.lexiconignore` during both `Cargo.toml` manifest discovery and `.rs` source discovery, and filters `cargo metadata` packages against accepted manifests (note that Cargo itself still reads workspace members declared in an active root `Cargo.toml`, so an invalid ignored workspace member can still make that workspace unloadable). When `cargo metadata` cannot load a nested manifest, such as a test fixture inside a workspace that does not list it, the adapter skips that manifest, keeps its `.rs` files as file facts without assigning them to an enclosing loaded crate (preserving independently loaded child manifests and explicit module paths), and records a repository-level `compiler-analysis-failed` unresolved fact whose expression is the manifest's repository-relative path. A repository-root manifest that Cargo cannot load still fails the Rust scan, as does a repository where no manifest loads. With Rust enabled, full and targeted inventories reject colliding Cargo manifest keys. If Cargo recovers without a source change, run `lexicon rebuild --languages rust` to refresh previously skipped manifests. A normal scan can reuse the degraded snapshot. Non-UTF-8 manifest diagnostics use an escaped native path.
 
 `CURRENT` names the published immutable snapshot. Readers resolve it and then read the referenced manifest and objects. `source-state-v1` tracks racy-stat-guarded file stamps and SHA-256 content hashes directly against the working tree without duplicating source files into `.lexicon/repo/` (legacy `.lexicon/repo/` mirrors upgrade cleanly on the next scan).
 
@@ -95,7 +99,7 @@ Legacy mirror publication uses `StateRepository::try_has_staged_changes`. A fail
 A normal scan:
 
 1. resolves the repository and configuration;
-2. scans the relevant working tree against `.lexicon/source-state-v1` (skipping racy-stat-verified clean files under monotonic clocks, graduating settled stamps on no-op scans, and hashing changed or explicitly targeted candidates in parallel while enforcing best-effort lexical and symlink/reparse repository boundaries for local non-adversarial working trees, not kernel-enforced `openat2` isolation against concurrent symlink races);
+2. scans the relevant working tree against `.warlock/lexicon/source-state-v1` (skipping racy-stat-verified clean files under monotonic clocks, graduating settled stamps on no-op scans, and hashing changed or explicitly targeted candidates in parallel while enforcing best-effort lexical and symlink/reparse repository boundaries for local non-adversarial working trees, not kernel-enforced `openat2` isolation against concurrent symlink races);
 3. calculates source/configuration changes (`A`/`M`/`D`/`R100`);
 4. selects complete or safely scoped analysis;
 5. executes the registered native Rust and external language adapters;
@@ -111,15 +115,13 @@ A consumer failure does not invalidate the already-published Lexicon snapshot.
 Register Arcana after Lexicon has a valid snapshot:
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
-  --register
+cd /path/to/repository
+arcana sync --register
 ```
 
 Later successful Lexicon scans can invoke the registered one-shot Arcana sync. Explicit `arcana sync` remains valid.
 
-`.arcana/` is Arcana-owned generated state and should also normally be ignored.
+`.warlock/arcana/` is Arcana-owned generated state and should also normally be ignored.
 
 ## Runtime ownership
 

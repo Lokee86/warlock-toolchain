@@ -187,7 +187,7 @@ pub(crate) fn prepare_save(workspace: &Workspace, args: &Fields) -> Result<Polic
             _ => None,
         })
         .is_none_or(|name| {
-            [".lexicon", ".arcana", ".git"]
+            [".lexicon", ".arcana", ".warlock", ".git"]
                 .iter()
                 .any(|reserved| name.eq_ignore_ascii_case(reserved))
         })

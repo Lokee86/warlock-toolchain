@@ -149,6 +149,8 @@ The revalidator reconstructs the pinned repository revision when needed and unde
 
 ## Benchmark controls
 
+The component comparison and incremental measurement scripts select the legacy `.lexicon` directory explicitly so older and newer binaries use the same fixture paths. The Arcana comparison likewise selects `.arcana`. Release verification separately exercises the default `.warlock` layout.
+
 A fair current comparison uses:
 
 - the same repository revision and task wording;

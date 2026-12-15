@@ -1,11 +1,13 @@
+use atomicwrites::{AllowOverwrite, AtomicFile};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use crate::languages::{language_enabled, supported_languages};
 use crate::repository::prepare_state_directory;
 
-use super::path::config_path;
+use super::path::{state_root, writable_state_root};
 
 pub const CONFIG_VERSION: u64 = 1;
 pub const ANALYSIS_CONFIG_ID: &str =
@@ -50,10 +52,12 @@ pub fn normalize_enabled_languages(enabled_languages: &[String]) -> Result<Vec<S
 }
 
 pub fn save_config(repository: &Path, adapter_root: &Path) -> Result<Config, String> {
-    let enabled = load_config(repository)
-        .map(|config| config.enabled_languages)
-        .unwrap_or_default();
-    save_value(repository, adapter_root, enabled)
+    save_at(
+        repository,
+        &writable_state_root(repository)?,
+        adapter_root,
+        None,
+    )
 }
 
 pub fn save_config_with_languages(
@@ -61,10 +65,11 @@ pub fn save_config_with_languages(
     adapter_root: &Path,
     enabled_languages: &[String],
 ) -> Result<Config, String> {
-    save_value(
+    save_at(
         repository,
+        &writable_state_root(repository)?,
         adapter_root,
-        normalize_enabled_languages(enabled_languages)?,
+        Some(enabled_languages),
     )
 }
 
@@ -72,14 +77,30 @@ pub fn update_enabled_languages(
     repository: &Path,
     enabled_languages: &[String],
 ) -> Result<Config, String> {
-    let mut value = load_config(repository)?;
+    update_enabled_languages_at(
+        repository,
+        &writable_state_root(repository)?,
+        enabled_languages,
+    )
+}
+
+pub fn update_enabled_languages_at(
+    repository: &Path,
+    state: &Path,
+    enabled_languages: &[String],
+) -> Result<Config, String> {
+    let mut value = load_at(state)?;
     value.enabled_languages = normalize_enabled_languages(enabled_languages)?;
-    write_config(repository, &value)?;
+    write_config(repository, state, &value)?;
     Ok(value)
 }
 
 pub fn load_config(repository: &Path) -> Result<Config, String> {
-    let path = config_path(repository);
+    load_at(&state_root(repository))
+}
+
+pub fn load_at(state: &Path) -> Result<Config, String> {
+    let path = state.join("config.json");
     let data = fs::read(&path).map_err(|error| format!("read Lexicon configuration: {error}"))?;
     let mut value: Config = serde_json::from_slice(&data)
         .map_err(|error| format!("decode Lexicon configuration: {error}"))?;
@@ -94,27 +115,52 @@ pub fn load_config(repository: &Path) -> Result<Config, String> {
     Ok(value)
 }
 
-fn save_value(
+pub(crate) fn save_at(
     repository: &Path,
+    state: &Path,
     adapter_root: &Path,
-    enabled_languages: Vec<String>,
+    languages: Option<&[String]>,
 ) -> Result<Config, String> {
+    let enabled_languages = match languages {
+        Some(languages) => normalize_enabled_languages(languages)?,
+        None => load_at(state)
+            .map(|config| config.enabled_languages)
+            .unwrap_or_default(),
+    };
     let value = Config {
         version: CONFIG_VERSION,
         adapter_root: absolute_path(adapter_root)?.to_string_lossy().into_owned(),
         enabled_languages,
     };
-    write_config(repository, &value)?;
+    write_config(repository, state, &value)?;
     Ok(value)
 }
 
-fn write_config(repository: &Path, value: &Config) -> Result<(), String> {
-    let state = super::path::state_root(repository);
-    prepare_state_directory(repository, &state).map_err(|error| error.to_string())?;
+fn write_config(repository: &Path, state: &Path, value: &Config) -> Result<(), String> {
+    prepare_state_directory(repository, state).map_err(|error| error.to_string())?;
     let mut data = serde_json::to_vec_pretty(value)
         .map_err(|error| format!("encode Lexicon configuration: {error}"))?;
     data.push(b'\n');
-    fs::write(config_path(repository), data)
+    let path = state.join("config.json");
+    let permissions = match fs::symlink_metadata(&path) {
+        Ok(info) if !info.is_file() || info.permissions().readonly() => {
+            return Err(format!(
+                "refusing to replace linked, read-only or non-file configuration: {}",
+                path.display()
+            ));
+        }
+        Ok(info) => Some(info.permissions()),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("inspect Lexicon configuration: {error}")),
+    };
+    // An interrupted reinitialization must not truncate the previous selection.
+    AtomicFile::new(path, AllowOverwrite)
+        .write(|file| {
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
+            file.write_all(&data)
+        })
         .map_err(|error| format!("write Lexicon configuration: {error}"))
 }
 

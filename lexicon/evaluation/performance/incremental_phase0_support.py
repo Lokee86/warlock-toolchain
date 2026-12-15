@@ -71,7 +71,7 @@ def measure(
     start = time.monotonic()
     process = subprocess.Popen(
         [str(binary), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, errors="replace", env=dict(os.environ, LEXICON_PERF="1"),
+        text=True, errors="replace", env=dict(os.environ, LEXICON_PERF="1", LEXICON_STATE_DIR=".lexicon"),
     )
     peak_rss = 0
     stop = threading.Event()

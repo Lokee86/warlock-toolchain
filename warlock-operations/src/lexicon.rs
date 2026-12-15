@@ -87,18 +87,24 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
     let report = match name {
         "warlock_lexicon_init" => {
             let adapters = workspace.adapters()?;
-            let result = if !args.contains_key("languages") {
-                Lexicon::initialize(&workspace.root, adapters)
-            } else {
-                Lexicon::initialize_with_languages(&workspace.root, adapters, &languages)
-            };
-            result.map(|(_, report)| report)
+            Lexicon::initialize_at(
+                &workspace.root,
+                &workspace.lexicon_root(),
+                AdapterHost::new(adapters),
+                args.contains_key("languages")
+                    .then_some(languages.as_slice()),
+            )
+            .map(|(_, report)| report)
         }
         _ => {
             let mut lexicon = open(workspace)?;
             if name == "warlock_lexicon_set_languages" {
-                ::lexicon::update_enabled_languages(&workspace.root, &languages)
-                    .map_err(failure)?;
+                ::lexicon::config::update_enabled_languages_at(
+                    &workspace.root,
+                    &workspace.lexicon_root(),
+                    &languages,
+                )
+                .map_err(failure)?;
                 lexicon = open(workspace)?;
             }
             if name == "warlock_lexicon_rebuild" {
@@ -140,7 +146,8 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
 
 fn open(workspace: &Workspace) -> Result<Lexicon> {
     let adapters = workspace.adapters()?;
-    let config = ::lexicon::load_config(&workspace.root).map_err(|_| {
+    let state = workspace.lexicon_root();
+    let config = ::lexicon::config::load_at(&state).map_err(|_| {
         Error::new(
             "needs_index",
             "Initialize Lexicon for this checkout using the configured Warlock bundle.",
@@ -152,7 +159,7 @@ fn open(workspace: &Workspace) -> Result<Lexicon> {
             "Reinitialize Lexicon using the profile's Warlock bundle.",
         ));
     }
-    Lexicon::open_with_host(&workspace.root, AdapterHost::new(adapters))
+    Lexicon::open_at(&workspace.root, &state, Some(AdapterHost::new(adapters)))
         .map(Lexicon::without_registered_consumers)
         .map_err(failure)
 }
@@ -197,7 +204,8 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
             keep_snapshots: retain,
         })
         .map_err(failure)?;
-    let review = digest(format!("{:?}:{retain}:{plan:?}", workspace.root).as_bytes());
+    let target = workspace.lexicon_root();
+    let review = digest(format!("{:?}:{target:?}:{retain}:{plan:?}", workspace.root).as_bytes());
     let summary = format!(
         "{} snapshots, {} objects, {} topology objects, {} bootstrap snapshots, {} interstack proofs",
         plan.delete_snapshots.len(),
@@ -212,7 +220,7 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
         let offset = (args.number("offset", 0) as usize).min(total);
         let end = offset.saturating_add(200).min(total);
         return Ok(json!({
-            "preview": review, "summary": summary, "retain": retain,
+            "preview": review, "target": target, "summary": summary, "retain": retain,
             "delete_interstack_proofs": &plan.delete_interstack_proofs[offset..end],
             "proof_inventory_error": plan.proof_inventory_error,
             "offset": offset, "next_offset": (end < total).then_some(end), "total": total,
@@ -226,6 +234,7 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
     }
     let deleted = store.execute_gc(plan, false).map_err(failure)?;
     let mut receipt = json!({
+        "target": target,
         "summary": summary,
         "deleted_snapshots": deleted.deleted_snapshots,
         "deleted_objects": deleted.deleted_objects,
@@ -289,9 +298,9 @@ fn expected(
             args: vec![
                 "sync".to_owned(),
                 "--lexicon".into(),
-                path_arg(&workspace.root.join(".lexicon"))?,
+                path_arg(&workspace.lexicon_root())?,
                 "--state".into(),
-                path_arg(&workspace.root.join(".arcana"))?,
+                path_arg(&workspace.arcana_root())?,
             ],
             timeout_nanos: 0,
         });
@@ -339,7 +348,7 @@ fn installed(
 }
 
 pub(crate) fn review(workspace: &Workspace, name: &str, args: &Fields) -> Result<Option<Value>> {
-    let state = workspace.root.join(".lexicon");
+    let state = workspace.lexicon_root();
     match name {
         "warlock_lexicon_consumer_add" | "warlock_lexicon_consumer_run" => {
             let consumer = args.word("name").unwrap();
@@ -373,7 +382,7 @@ pub(crate) fn review(workspace: &Workspace, name: &str, args: &Fields) -> Result
 }
 
 pub(crate) fn consumer(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
-    let state = workspace.root.join(".lexicon");
+    let state = workspace.lexicon_root();
     let presets = presets(workspace)?;
     if name.ends_with("_list") {
         let mut consumers = Vec::new();
@@ -427,7 +436,7 @@ pub(crate) fn consumer(workspace: &Workspace, name: &str, args: &Fields) -> Resu
 
 fn run_registered(workspace: &Workspace, snapshot: &str, warnings: &mut Vec<String>) {
     let result = (|| {
-        let state = workspace.root.join(".lexicon");
+        let state = workspace.lexicon_root();
         let presets = presets(workspace)?;
         for path in list_consumer_paths(&state).map_err(failure)? {
             let name = stem(&path)?;
@@ -472,20 +481,29 @@ impl Drop for Watcher {
 }
 
 pub(crate) fn watch(workspace: &Arc<Workspace>, name: &str, args: &Fields) -> Result<Value> {
-    let mut watcher = workspace
-        .watcher
-        .lock()
-        .map_err(|_| Error::new("local_error", "Watcher failed."))?;
+    let lock = || {
+        workspace
+            .watcher
+            .lock()
+            .map_err(|_| Error::new("local_error", "Watcher failed."))
+    };
+    let mut watcher = lock()?;
+    // A stop owns the join handle until the worker has drained. Keep the slot
+    // occupied without holding a lock the worker might need to finish.
+    if watcher.as_ref().is_some_and(|w| w.worker.is_none()) {
+        return Err(Error::new(
+            "watch_stopping",
+            "Wait for the current watcher stop to finish.",
+        ));
+    }
     if name == "warlock_lexicon_watch_stop" {
-        let previous = watcher.take();
-        drop(watcher);
-        if let Some(mut previous) = previous {
+        if let Some(previous) = watcher.as_mut() {
             previous.stop.stop();
-            if let Some(worker) = previous.worker.take() {
-                worker
-                    .join()
-                    .map_err(|_| Error::new("local_error", "Watcher failed."))??;
-            }
+            let worker = previous.worker.take().expect("checked active watcher");
+            drop(watcher);
+            let result = worker.join();
+            *lock()? = None;
+            result.map_err(|_| Error::new("local_error", "Watcher failed."))??;
         }
         return Ok(json!({"running": false, "exit_code": 0}));
     }
@@ -589,8 +607,55 @@ pub(crate) fn watch(workspace: &Arc<Workspace>, name: &str, args: &Fields) -> Re
     )
 }
 
+#[test]
+fn overlapping_stop_cannot_acknowledge_a_worker_that_is_still_draining() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    let profile = fixture.path().join("profile");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::create_dir(&profile).unwrap();
+    let ws = Workspace::open(&repo, &profile, crate::Configuration::default()).unwrap();
+    let stop = WatchStop::default();
+    let signal = stop.clone();
+    let (ready, draining) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        while !signal.is_stopped() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ready.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(10)).unwrap();
+        Ok(())
+    });
+    *ws.watcher.lock().unwrap() = Some(Watcher {
+        stop,
+        worker: Some(worker),
+        warning: Arc::new(Mutex::new(None)),
+    });
+    let stopping = ws.clone();
+    let first =
+        std::thread::spawn(move || watch(&stopping, "warlock_lexicon_watch_stop", &Fields::new()));
+    draining.recv_timeout(Duration::from_secs(10)).unwrap();
+    for name in [
+        "warlock_lexicon_watch_stop",
+        "warlock_lexicon_watch_start",
+        "warlock_lexicon_watch_status",
+    ] {
+        assert_eq!(
+            watch(&ws, name, &Fields::new()).unwrap_err().code,
+            "watch_stopping"
+        );
+    }
+    release.send(()).unwrap();
+    assert_eq!(first.join().unwrap().unwrap()["running"], false);
+    assert_eq!(
+        watch(&ws, "warlock_lexicon_watch_stop", &Fields::new()).unwrap()["running"],
+        false
+    );
+}
+
 fn store(workspace: &Workspace) -> Store {
-    Store::new(workspace.root.join(".lexicon"))
+    Store::new(workspace.lexicon_root())
 }
 
 pub(crate) const MAX_CAPTURE: usize = 32 * 1024 * 1024;

@@ -21,7 +21,7 @@ fn initialize_open_and_scan_use_public_library_handle() {
     assert_eq!(lexicon.repository(), fixture.repository.as_path());
     assert_eq!(
         lexicon.state_root(),
-        fixture.repository.join(".lexicon").as_path()
+        fixture.repository.join(".warlock/lexicon").as_path()
     );
     assert_eq!(lexicon.adapter_root(), fixture.adapter_root.as_path());
 
@@ -43,6 +43,47 @@ fn initialize_open_and_scan_use_public_library_handle() {
         .garbage_collect(GcOptions { keep_snapshots: 1 }, true)
         .unwrap();
     assert!(gc.dry_run);
+}
+
+#[test]
+fn explicit_store_stays_selected_when_preferred_directory_appears() {
+    let fixture = Fixture::new("public-api-bound-store");
+    let repo = &fixture.repository;
+    std::fs::create_dir(repo.join(".lexicon")).unwrap();
+    let selected = lexicon::state_root(repo);
+    let preferred = repo.join(".warlock/lexicon");
+    std::fs::create_dir_all(&preferred).unwrap();
+    assert_eq!(lexicon::state_root(repo), preferred);
+
+    let host = || fixture.host(Arc::new(FixtureAdapter::new(false)));
+    let (handle, report) = Lexicon::initialize_at(repo, &selected, host(), None).unwrap();
+    assert_eq!(
+        handle.status().unwrap().current_snapshot_id,
+        Some(report.snapshot_id)
+    );
+    let languages = vec!["python".to_owned()];
+    lexicon::config::update_enabled_languages_at(repo, &selected, &languages).unwrap();
+    let opened = Lexicon::open_at(repo, &selected, Some(host())).unwrap();
+    assert_eq!(opened.status().unwrap().enabled_languages, languages);
+    write(repo, "a.py", "value = 2\n");
+    let next = opened.scan().unwrap();
+    assert_eq!(opened.store().current().unwrap().0, next.snapshot_id);
+    assert!(preferred.read_dir().unwrap().next().is_none());
+}
+
+#[test]
+fn pinned_layout_rejects_unexcluded_source_directories() {
+    let fixture = Fixture::new("public-api-unexcluded-store");
+    let repo = &fixture.repository;
+    let cache = repo.join("cache");
+    write(&cache, "helper.py", "value = 1\n");
+    let host = fixture.host(Arc::new(FixtureAdapter::new(false)));
+    assert!(Lexicon::initialize_at(repo, &cache, host, None).is_err());
+    assert!(!cache.join("config.json").exists());
+    assert!(!cache.join("CURRENT").exists());
+    lexicon::save_config(repo, &fixture.adapter_root).unwrap();
+    std::fs::copy(lexicon::config_path(repo), cache.join("config.json")).unwrap();
+    assert!(Lexicon::open_at(repo, &cache, None).is_err());
 }
 
 #[test]

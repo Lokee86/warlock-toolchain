@@ -25,9 +25,9 @@ python scripts/install.py
 
 The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it looks for Cargo binaries in `target/release`. Lexicon requires the packaged Go and C# helpers, Python adapter directory, compiled TypeScript entrypoint and TypeScript runtime dependency. A Cargo build alone does not package them.
 
-Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`. Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters` and select that path with `lexicon init --adapters /path/to/adapters` or `LEXICON_ADAPTERS`.
+Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`. Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters` and run `lexicon init --adapters /path/to/adapters` in each target repository. Alternatively, set `LEXICON_ADAPTERS` before running `lexicon init`. Scans and the watcher use the saved path. When moving an existing install, repeat initialization in affected repositories, restart watchers and verify a scan before retiring the old tree.
 
-The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters and preserves other nonempty directories. For a different release, choose a fresh binary directory or an empty adapter directory. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
+The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. For a different release, choose a fresh binary directory or an empty adapter directory. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
 ## Combined bundle
 

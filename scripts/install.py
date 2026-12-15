@@ -126,9 +126,12 @@ def install(
             raise ValueError(f"invalid installation directory for {dst}")
 
     if "lexicon" in selected:
-        for entry in (
+        helpers = (
             Path("go-semantic") / executable_name("lexicon-go-semantic"),
             Path("csharp") / executable_name("lexicon-csharp"),
+        )
+        for entry in (
+            *helpers,
             Path("typescript/dist/cli.js"),
             Path("typescript/node_modules/typescript/lib/typescript.js"),
         ):
@@ -152,11 +155,20 @@ def install(
         if destination.is_dir() and any(destination.iterdir()):
             if not same_payload(adapters, destination):
                 raise ValueError(f"choose an empty --adapters-dir to preserve {target}")
+            if platform.system() != "Windows":
+                for helper in helpers:
+                    if not os.access(destination / helper, os.X_OK):
+                        raise ValueError(f"helper is not executable: {destination / helper}; choose an empty --adapters-dir")
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
                 staged = Path(stage) / "adapters"
                 shutil.copytree(adapters, staged)
+                # Some ZIP extractors discard executable mode bits.
+                if platform.system() != "Windows":
+                    for helper in helpers:
+                        path = staged / helper
+                        path.chmod(path.stat().st_mode | 0o100)
                 if destination.is_dir():
                     destination.rmdir()  # Only succeeds while still empty.
                 staged.rename(destination)
@@ -166,10 +178,13 @@ def install(
         with tempfile.TemporaryDirectory(dir=dst.parent) as stage:
             staged = Path(stage) / dst.name
             shutil.copy2(src, staged)
+            if src.parent == source_bin and platform.system() != "Windows":
+                staged.chmod(staged.stat().st_mode | 0o100)
             staged.replace(dst)
 
-    if "lexicon" in selected and adapters_dir is not None:
-        print(f"select these adapters with --adapters or LEXICON_ADAPTERS={destination}")
+    if "lexicon" in selected:
+        print(f"run lexicon init --adapters \"{destination}\" in each repository to select these adapters")
+        print("LEXICON_ADAPTERS also applies at init. Existing scans use the saved adapter path.")
     print(f"installed {', '.join(selected)} to {bin_dir}")
     if not is_on_path(bin_dir):
         print(f"note: add {bin_dir} to your PATH to run commands directly")

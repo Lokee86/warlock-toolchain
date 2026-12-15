@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import unittest
 import zipfile
@@ -299,6 +300,15 @@ class WorkflowSmokeTests(unittest.TestCase):
             install(out / "adapters")
             install(out / "adapters")
             self.assertEqual(command.read_bytes(), b"new")
+            if os.name == "posix":
+                self.assertTrue(os.access(command, os.X_OK))
+                for helper in ["go-semantic/lexicon-go-semantic", "csharp/lexicon-csharp"]:
+                    path = out / "adapters" / helper
+                    self.assertTrue(os.access(path, os.X_OK))
+                    path.chmod(0o644)
+                    with self.assertRaisesRegex(ValueError, "not executable"):
+                        install(out / "adapters")
+                    path.chmod(0o755)
 
     def test_installer_preserves_a_linked_standalone_command(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

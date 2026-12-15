@@ -1,3 +1,14 @@
+fn multiline_literal_part(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else { return false };
+    // Percent arrays split their contents into individual words or symbols.
+    let owner = if matches!(parent.kind(), "bare_string" | "bare_symbol") {
+        parent.parent().unwrap_or(parent)
+    } else {
+        parent
+    };
+    owner.start_position().row != owner.end_position().row
+}
+
 fn visit(
     node: Node<'_>,
     bytes: &[u8],
@@ -10,8 +21,10 @@ fn visit(
     let kind = node.kind();
     let text = node.utf8_text(bytes).unwrap_or("");
     if kind == "do_block" && node.start_position().row < node.end_position().row {
-        *lines.blocks.entry(node.start_position().row).or_default() += 1;
-    } else if matches!(kind, "string_content" | "comment") && text.contains('\n') {
+        lines.blocks.entry(node.start_position().row).or_default().push(node.end_position().row);
+    } else if (kind == "string_content" && multiline_literal_part(node))
+        || (kind == "comment" && text.contains('\n'))
+    {
         // Literal text can resemble a scope closer or a method definition.
         // Interpolation is a separate subtree and remains executable.
         lines.multiline_content.push(node.byte_range());

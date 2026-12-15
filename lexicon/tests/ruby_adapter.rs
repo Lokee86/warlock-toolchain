@@ -841,6 +841,38 @@ fn ruby_named_directory_link_is_not_a_source_file() {
 }
 
 #[test]
+fn class_blocks_literal_fragments_and_inline_closers_keep_method_ownership() {
+    let records = analyze(&[(
+        "scopes.rb",
+        r##"class Host
+  items.each do |item|
+    item
+  end # iteration
+  def run
+    words = %w[example
+end # literal
+]
+    symbols = %i[example
+end # literal
+]
+    assert([1].any? do |x|
+      x; end)
+    missing_call
+    helper()
+  end
+  def helper; end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let run = id_for(&nodes, "Host#run");
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == run && u.expression == "missing_call")));
+    assert!(!nodes.values().any(|n| n.qualified_name == "run"));
+}
+
+#[test]
 fn comments_and_interpolated_control_flow_keep_the_method_frame() {
     let records = analyze(&[(
         "comment.rb",

@@ -41,7 +41,7 @@ const EXCLUDED: &[&str] = &[
 #[derive(Default)]
 pub(super) struct SemanticLines {
     digest: String,
-    pub(super) blocks: BTreeMap<usize, usize>,
+    pub(super) blocks: BTreeMap<usize, Vec<usize>>,
     multiline_content: Vec<std::ops::Range<usize>>,
     control_ends: BTreeSet<usize>,
     heredoc_separators: Vec<usize>,
@@ -72,6 +72,10 @@ impl SemanticLines {
             source.replace_range(start..start + 1, ";");
         }
         Ok(source)
+    }
+
+    pub(super) fn block_ends(&self, row: usize) -> impl Iterator<Item = usize> + '_ {
+        self.blocks.get(&row).into_iter().flatten().copied()
     }
 
     pub(super) fn code(raw: &str) -> &str {

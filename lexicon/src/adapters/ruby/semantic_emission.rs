@@ -15,6 +15,7 @@ fn emit_semantics(
     let mut locals = BTreeMap::<String, String>::new();
 
     for (line_index, raw) in source.lines().enumerate() {
+        expire_blocks(&mut frames, line_index);
         let line = SemanticLines::code(raw);
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -154,21 +155,26 @@ fn emit_semantics(
                 );
             }
 
-            for index in 0..lines.blocks.get(&line_index).copied().unwrap_or_default() {
+        }
+        for (index, end_row) in lines.block_ends(line_index).enumerate() {
+            let id = if let Some((_, method_q, _)) = &current {
                 let mut block_q = format!("{method_q}#block@{}", line_index + 1);
                 if index > 0 {
                     block_q.push_str(&format!(":{}", index + 1));
                 }
-                let block_id = ensure_node(
+                ensure_node(
                     records,
                     "function",
                     "block",
                     &block_q,
                     &rel,
                     Some(json!({"block":true})),
-                );
-                frames.push(Frame::Block { id: block_id });
-            }
+                )
+            } else {
+                // Class-level blocks still consume their own closer.
+                String::new()
+            };
+            frames.push(Frame::Block { id, end_row });
         }
     }
 }

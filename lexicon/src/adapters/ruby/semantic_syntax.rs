@@ -181,6 +181,14 @@ fn call_expressions(line: &str) -> Vec<String> {
     out
 }
 
+// A closer after an expression (e.g. "x; end)") need not start the
+// line. Do not let that block own any later row.
+fn expire_blocks(frames: &mut Vec<Frame>, row: usize) {
+    while matches!(frames.last(), Some(Frame::Block { end_row, .. }) if *end_row < row) {
+        frames.pop();
+    }
+}
+
 fn strip_end_keyword(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("end")?;
     if rest.trim_start().starts_with('#') {
@@ -254,7 +262,7 @@ fn current_source(frames: &[Frame]) -> Option<(String, String, String)> {
         } => Some((id.clone(), qualified.clone(), owner.clone())),
         _ => None,
     })?;
-    if let Some(Frame::Block { id }) = frames.last() {
+    if let Some(Frame::Block { id, .. }) = frames.last() {
         Some((id.clone(), method.1, method.2))
     } else {
         Some(method)

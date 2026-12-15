@@ -14,6 +14,7 @@ fn discover_semantics(
     let mut module_functions = BTreeSet::<String>::new();
 
     for (line_index, raw) in source.lines().enumerate() {
+        expire_blocks(&mut frames, line_index);
         let line = SemanticLines::code(raw);
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -110,9 +111,6 @@ fn discover_semantics(
             if let Some(ty) = constructor_type(active_line) {
                 return_types.entry(method_q.clone()).or_insert(ty);
             }
-            for _ in 0..lines.blocks.get(&line_index).copied().unwrap_or_default() {
-                frames.push(Frame::Block { id: String::new() });
-            }
         } else if let Some((lhs, _, _)) = assignment(active_line) {
             if lhs.chars().next().is_some_and(|c| c.is_uppercase()) {
                 let owner = namespace(&frames);
@@ -125,6 +123,9 @@ fn discover_semantics(
             }
         }
 
+        for end_row in lines.block_ends(line_index) {
+            frames.push(Frame::Block { id: String::new(), end_row });
+        }
         if current_method.is_none() {
             if let Some((callee, args)) = simple_call(active_line) {
                 if let Some(method_q) = find_top_level_method(records, &callee) {

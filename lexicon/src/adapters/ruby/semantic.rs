@@ -18,6 +18,7 @@ enum Frame {
     },
     Block {
         id: String,
+        end_row: usize,
     },
     Other,
 }

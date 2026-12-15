@@ -1,7 +1,7 @@
 use super::ast::{Ast, NodeRef};
 use super::declarations::{item_expression, item_span};
 use crate::adapters::rust::dependencies::dependency_attributes;
-use crate::adapters::rust::model::{Context, PendingImport};
+use crate::adapters::rust::model::{Context, ImportBinding, PendingImport};
 use crate::adapters::rust::paths::{span_start, span_value};
 use crate::adapters::rust::resolve;
 
@@ -55,6 +55,7 @@ pub(crate) fn record(
         module_qn: module.into(),
         crate_qn: crate_qn.into(),
         item: NodeRef::new(&source.syntax, argument),
+        visibility: resolve::visibility_scope(item, module, crate_qn),
         expression,
         span: span_value(span, &source.relative),
     });
@@ -142,18 +143,21 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             let scope = context.imports.entry(item.module_qn.clone()).or_default();
             if imported_type {
                 scope.imported_types.insert(alias.clone());
-            } else {
-                // Earlier passes may have copied a glob before the explicit
-                // external re-export was known. Retract the provisional name
-                // in both lookups so subsequent aliases cannot retain it.
-                scope.bindings.remove(&alias);
-                scope.value_bindings.remove(&alias);
             }
-            return if reexported_builtin {
+            // Only this use path was provisional. An independent import may
+            // supply the same alias in another namespace.
+            let mut removed = false;
+            if let Some(entries) = scope.bindings.get_mut(&alias) {
+                let before = entries.len();
+                entries.retain(|entry| entry.path != binding.path);
+                removed = entries.len() != before;
+            }
+            let added = if reexported_builtin {
                 scope.builtin_aliases.insert(alias)
             } else {
                 scope.external_aliases.insert(alias)
             };
+            return removed || added;
         }
     }
     let mut changed = false;
@@ -165,7 +169,7 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                     .entry(item.module_qn.clone())
                     .or_default()
                     .glob_modules
-                    .insert(target.clone());
+                    .insert((target.clone(), item.visibility.clone()));
             }
         }
     } else {
@@ -188,16 +192,22 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                 && resolve::glob_function_visible(context, qn, &item.module_qn)
         });
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
-        for (bindings, names) in [
-            (&mut scope.bindings, &targets),
-            (&mut scope.value_bindings, &values),
-        ] {
-            if !names.is_empty() {
-                let slot = bindings.entry(alias.clone()).or_default();
-                for name in names {
-                    changed |= slot.insert(name.clone());
-                }
-            }
+        let entries = scope.bindings.entry(alias).or_default();
+        let entry = ImportBinding {
+            path: binding.path.clone(),
+            visibility: item.visibility.clone(),
+            names: targets.clone(),
+            values,
+        };
+        if let Some(old) = entries
+            .iter_mut()
+            .find(|old| old.path == entry.path && old.visibility == entry.visibility)
+        {
+            changed = old != &entry;
+            *old = entry;
+        } else if !entry.names.is_empty() {
+            entries.push(entry);
+            changed = true;
         }
     }
     if emit {

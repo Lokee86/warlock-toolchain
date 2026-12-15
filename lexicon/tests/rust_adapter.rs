@@ -1072,6 +1072,27 @@ pub mod moved { pub use crate::early::execute as through; }
 pub mod relayed { pub use crate::moved::through as alias; }
 pub mod late { pub use external::execute; }
 pub fn reordered() { crate::moved::through(); crate::relayed::alias(); }
+pub mod typed_alias { pub struct Item { pub n: u8 } impl Item { pub fn ping(&self) {} } }
+pub mod builtin_alias { pub use std::mem::drop as Item; }
+pub mod type_first {
+    use crate::typed_alias::Item;
+    use crate::builtin_alias::Item;
+    pub fn run(x: Item) { x.ping(); Item(x); }
+}
+pub mod type_last {
+    use crate::builtin_alias::Item;
+    use crate::typed_alias::Item;
+    pub fn run(x: Item) { x.ping(); Item(x); }
+}
+pub mod hidden_origin { pub fn pick() {} }
+pub mod bridge {
+    use crate::hidden_origin::pick;
+    pub fn run() { pick(); }
+    pub mod child { pub fn run() { super::pick(); } }
+}
+pub mod visible_origin { pub fn pick() {} }
+pub mod facade_globs { pub use crate::bridge::*; pub use crate::visible_origin::*; }
+pub fn choose_export() { crate::facade_globs::pick(); }
 pub mod forwarded {
     use crate::outside::Data as Renamed;
     use crate::values::*;
@@ -1137,6 +1158,42 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     assert_no_call_edge(records, "ns::ns::outside::run", "ns::ns::fallback::Data");
     assert_no_call_edge(records, "ns::ns::qualified", "ns::ns::fallback::execute");
     assert_no_call_edge(records, "ns::ns::reordered", "ns::ns::fallback::execute");
+    let reordered = node(records, "ns::ns::reordered");
+    for expression in ["crate::moved::through()", "crate::relayed::alias()"] {
+        assert!(
+            records.iter().any(|r| matches!(r,
+            FactRecord::Unresolved(u) if u.source == reordered.id
+                && u.relation == "calls" && u.expression.replace(' ', "") == expression)),
+            "{expression}"
+        );
+    }
+    for user in ["type_first", "type_last"] {
+        assert_edge(
+            records,
+            &format!("ns::ns::{user}::run"),
+            "ns::ns::typed_alias::Item::ping",
+            "calls",
+        );
+    }
+    assert_edge(
+        records,
+        "ns::ns::choose_export",
+        "ns::ns::visible_origin::pick",
+        "calls",
+    );
+    assert_no_call_edge(
+        records,
+        "ns::ns::choose_export",
+        "ns::ns::hidden_origin::pick",
+    );
+    for user in ["bridge", "bridge::child"] {
+        assert_edge(
+            records,
+            &format!("ns::ns::{user}::run"),
+            "ns::ns::hidden_origin::pick",
+            "calls",
+        );
+    }
     assert_no_call_edge(records, "ns::ns::forwarded::run", "ns::ns::values::Renamed");
     assert_edge(records, "ns::ns::nested", "ns::ns::origin::f", "calls");
     assert_no_call_edge(records, "ns::ns::nested", "ns::ns::other::m::f");

@@ -190,29 +190,27 @@ pub(crate) struct PendingImport {
     pub(crate) module_qn: String,
     pub(crate) crate_qn: String,
     pub(crate) item: NodeRef,
+    pub(crate) visibility: String,
     pub(crate) expression: String,
     pub(crate) span: Option<Value>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ImportBinding {
+    pub(crate) path: String,
+    pub(crate) visibility: String,
+    pub(crate) names: BTreeSet<String>,
+    pub(crate) values: BTreeSet<String>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ImportScope {
-    pub(crate) bindings: BTreeMap<String, BTreeSet<String>>,
-    pub(crate) value_bindings: BTreeMap<String, BTreeSet<String>>,
-    pub(crate) glob_modules: BTreeSet<String>,
+    pub(crate) bindings: BTreeMap<String, Vec<ImportBinding>>,
+    pub(crate) glob_modules: BTreeSet<(String, String)>,
     pub(crate) has_unindexed_glob: bool,
     pub(crate) builtin_aliases: BTreeSet<String>,
     pub(crate) imported_types: BTreeSet<String>,
     pub(crate) external_aliases: BTreeSet<String>,
-}
-
-impl ImportScope {
-    pub(crate) fn bindings_for(&self, values_only: bool) -> &BTreeMap<String, BTreeSet<String>> {
-        if values_only {
-            &self.value_bindings
-        } else {
-            &self.bindings
-        }
-    }
 }
 
 #[derive(Clone)]

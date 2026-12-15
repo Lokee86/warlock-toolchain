@@ -153,7 +153,8 @@ pub(crate) fn array_elements<'a>(
         ..ValueSet::default()
     };
     let mut element: Option<ValueSet> = None;
-    let mut tracked = Some(Vec::new());
+    let mut tracked = Vec::new();
+    let mut positions_known = true;
     let mut excluded = false;
     for value in values {
         if value.kind() == "attribute_item" {
@@ -162,7 +163,7 @@ pub(crate) fn array_elements<'a>(
                 excluded = true;
             } else if attribute != "#[cfg(all())]" && attribute.starts_with("#[cfg") {
                 // Without the build configuration, later positions are ambiguous.
-                tracked = None;
+                positions_known = false;
             }
             continue;
         }
@@ -177,18 +178,14 @@ pub(crate) fn array_elements<'a>(
         result.callables.extend(item.callables.iter().cloned());
         result.dynamic_callable |= item.dynamic_callable;
         element.get_or_insert_with(ValueSet::default).merge(&item);
-        if let Some(items) = tracked.as_mut() {
-            if items.len() < MAX_LOCAL_ARRAY_ELEMENTS {
-                items.push(item);
-            } else {
-                tracked = None;
-            }
+        if positions_known && tracked.len() < MAX_LOCAL_ARRAY_ELEMENTS {
+            tracked.push(item);
         }
     }
     if let Some(element) = element {
         result.contained_values.push(element);
     }
-    (result, tracked.filter(|items| !items.is_empty()))
+    (result, (!tracked.is_empty()).then_some(tracked))
 }
 
 pub(crate) fn contained<'a>(

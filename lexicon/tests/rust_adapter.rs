@@ -491,8 +491,17 @@ pub fn wrapped_tuple_destructuring() {
 "#,
     );
 
+    let mut source = fs::read_to_string(repo.0.join("src/lib.rs")).unwrap();
+    for index in [0, 31, 32] {
+        source.push_str(&format!(
+            "pub fn wide_{index}() {{ let cb: [fn(); 33] = [first_cb, {}]; cb[{index}](); }}\n",
+            "second_cb,".repeat(32)
+        ));
+    }
+    repo.write("src/lib.rs", &source);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     for caller in [
+        "arr_tuple::arr_tuple::wide_32",
         "arr_tuple::arr_tuple::iterate_array_elements",
         "arr_tuple::arr_tuple::index_array_elements",
         "arr_tuple::arr_tuple::index_named_position",
@@ -514,6 +523,7 @@ pub fn wrapped_tuple_destructuring() {
         );
     }
     for caller in [
+        "arr_tuple::arr_tuple::wide_0",
         "arr_tuple::arr_tuple::index_array_constant_zero",
         "arr_tuple::arr_tuple::index_ref_array_constant",
         "arr_tuple::arr_tuple::index_array_shadowing_scalar",
@@ -529,6 +539,7 @@ pub fn wrapped_tuple_destructuring() {
         assert_no_call_edge(&analysis.records, caller, "arr_tuple::arr_tuple::second_cb");
     }
     for caller in [
+        "arr_tuple::arr_tuple::wide_31",
         "arr_tuple::arr_tuple::index_array_constant_one",
         "arr_tuple::arr_tuple::index_inline_array_literal",
         "arr_tuple::arr_tuple::index_shadowed_array_stays_sound",

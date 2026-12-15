@@ -204,7 +204,8 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
             keep_snapshots: retain,
         })
         .map_err(failure)?;
-    let review = digest(format!("{:?}:{retain}:{plan:?}", workspace.root).as_bytes());
+    let target = workspace.lexicon_root();
+    let review = digest(format!("{:?}:{target:?}:{retain}:{plan:?}", workspace.root).as_bytes());
     let summary = format!(
         "{} snapshots, {} objects, {} topology objects, {} bootstrap snapshots, {} interstack proofs",
         plan.delete_snapshots.len(),
@@ -219,7 +220,7 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
         let offset = (args.number("offset", 0) as usize).min(total);
         let end = offset.saturating_add(200).min(total);
         return Ok(json!({
-            "preview": review, "summary": summary, "retain": retain,
+            "preview": review, "target": target, "summary": summary, "retain": retain,
             "delete_interstack_proofs": &plan.delete_interstack_proofs[offset..end],
             "proof_inventory_error": plan.proof_inventory_error,
             "offset": offset, "next_offset": (end < total).then_some(end), "total": total,
@@ -233,6 +234,7 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
     }
     let deleted = store.execute_gc(plan, false).map_err(failure)?;
     let mut receipt = json!({
+        "target": target,
         "summary": summary,
         "deleted_snapshots": deleted.deleted_snapshots,
         "deleted_objects": deleted.deleted_objects,

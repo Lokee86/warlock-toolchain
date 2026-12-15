@@ -250,6 +250,9 @@ impl Workspace {
                 "effects": effects,
                 "arguments": arguments,
             });
+            if name == "warlock_lexicon_gc_apply" {
+                value["target"] = json!(self.lexicon_root());
+            }
             if let Some(consumers) = &consumer_review {
                 value["consumers"] = consumers.clone();
             }

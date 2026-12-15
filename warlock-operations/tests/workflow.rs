@@ -352,6 +352,32 @@ fn native_index_graph_refactor_and_policy_workflow() {
     let preview = call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5}));
     let ids = preview["delete_interstack_proofs"].as_array().unwrap();
     assert!(ids.contains(&json!(format!("sha256:{digest}"))));
+    // An identical deletion plan in another layout still needs its own preview.
+    let preferred = repo.join(".warlock/lexicon");
+    let legacy = repo.join(".lexicon");
+    assert_eq!(preview["target"], json!(preferred.canonicalize().unwrap()));
+    fs::rename(&preferred, &legacy).unwrap();
+    {
+        let reopened = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+        let apply = reopened
+            .prepare(
+                "warlock_lexicon_gc_apply",
+                &json!({"retain":5, "preview":preview["preview"]}),
+            )
+            .unwrap();
+        assert_eq!(
+            apply.approval().unwrap()["target"],
+            json!(legacy.canonicalize().unwrap())
+        );
+        assert_eq!(apply.execute(true).unwrap_err().code, "stale_preview");
+        assert!(
+            legacy
+                .join("interstack-proofs")
+                .join(orphan.file_name().unwrap())
+                .exists()
+        );
+    }
+    fs::rename(&legacy, &preferred).unwrap();
     let applied = call(
         &ws,
         "warlock_lexicon_gc_apply",
@@ -361,6 +387,7 @@ fn native_index_graph_refactor_and_policy_workflow() {
         applied["deleted_interstack_proofs"],
         preview["delete_interstack_proofs"]
     );
+    assert_eq!(applied["target"], preview["target"]);
     assert_eq!(applied["proof_cleanup_errors"], json!([]));
     assert!(!orphan.exists());
 

@@ -62,6 +62,9 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
     }
     let mut summary = json!({"output_truncated": true});
     for key in [
+        "proof_cleanup_complete",
+        "proof_cleanup_error_count",
+        "receipt_error",
         "snapshot",
         "before",
         "after",

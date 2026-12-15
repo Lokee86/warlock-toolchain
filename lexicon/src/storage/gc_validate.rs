@@ -41,6 +41,7 @@ pub(super) fn canonical_plan(mut plan: GcPlan) -> Result<GcPlan, StorageError> {
     validate_ids("topology", &plan.preserved_topology_objects)?;
     validate_ids("topology", &plan.delete_topology_objects)?;
     validate_ids("snapshot", &plan.delete_bootstrap_snapshots)?;
+    validate_ids("interstack proof", &plan.delete_interstack_proofs)?;
 
     let preserved_snapshots = plan
         .preserved_snapshots
@@ -74,6 +75,7 @@ pub(super) fn canonical_plan(mut plan: GcPlan) -> Result<GcPlan, StorageError> {
     plan.preserved_topology_objects.sort();
     plan.delete_topology_objects.sort();
     plan.delete_bootstrap_snapshots.sort();
+    plan.delete_interstack_proofs.sort();
     plan.preserved_snapshots.sort();
     plan.delete_snapshots.sort();
     plan.preserved_objects.sort();

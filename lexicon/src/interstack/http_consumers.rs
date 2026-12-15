@@ -40,9 +40,8 @@ impl Resolver<'_> {
             let Some(capture) = GO_HANDLER_BINDING.captures(line) else {
                 continue;
             };
-            if let Some(provider) = self
-                .index
-                .callable_by_name(&last_identifier(&capture[2]), &file.path)
+            if let Some(provider) =
+                self.lookup_callable_by_name(&last_identifier(&capture[2]), &file.path)
             {
                 bindings.insert(capture[1].to_owned(), provider);
             }
@@ -93,7 +92,7 @@ impl Resolver<'_> {
     }
 
     fn resolve_go_http_handler(
-        &self,
+        &mut self,
         name: &str,
         file: &SourceFile,
         index: usize,
@@ -102,7 +101,7 @@ impl Resolver<'_> {
         if let Some(provider) = bindings.get(name) {
             return (provider.id.clone(), 0.95, "handler-provider-binding".into());
         }
-        if let Some(handler) = self.index.callable_by_name(name, &file.path) {
+        if let Some(handler) = self.lookup_callable_by_name(name, &file.path) {
             return (handler.id, 1.0, "direct-handler".into());
         }
         if let Some(owner) = self.index.owner_at(&file.path, (index + 1) as u64) {

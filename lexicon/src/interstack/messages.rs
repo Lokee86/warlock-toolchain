@@ -121,7 +121,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn resolve_message_value(&self, token: &str) -> Option<String> {
+    fn resolve_message_value(&mut self, token: &str) -> Option<String> {
         let token = token
             .trim()
             .trim_matches(|character| character == '"' || character == '\'');
@@ -140,8 +140,8 @@ impl Resolver<'_> {
     fn add_message_channel(&mut self, value: &str) -> Node {
         let identity = format!("packet\0{value}");
         let id = crate::node_id(super::LANGUAGE, "message-channel", &identity);
-        if let Some(existing) = self.nodes.get(&id) {
-            return existing.clone();
+        if let Some(existing) = self.get_existing_node(&id) {
+            return existing;
         }
         let mut node_attributes = Attributes::new();
         node_attributes.insert("message".into(), json!(value));

@@ -193,7 +193,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "retain": {"type": "integer", "description": "Recent snapshots to keep. Defaults to 20.", "minimum": 0, "maximum": 10000}
+        "retain": {"type": "integer", "description": "Recent snapshots to keep. Defaults to 20.", "minimum": 0, "maximum": 10000},
+        "offset": {"type": "integer", "description": "First orphaned interstack proof to preview.", "minimum": 0, "maximum": 4294967295}
       },
       "required": [],
       "additionalProperties": false
@@ -203,7 +204,7 @@
     "name": "warlock_lexicon_gc_apply",
     "description": "Apply a reviewed garbage collection preview.",
     "handler": "lexicon",
-    "effect": "delete unreachable Lexicon snapshots and objects",
+    "effect": "delete unreachable Lexicon snapshots, objects and orphaned interstack proofs",
     "input_schema": {
       "type": "object",
       "properties": {

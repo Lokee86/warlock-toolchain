@@ -70,6 +70,10 @@ impl Resolver<'_> {
                 if let Some(last) = controller_parts.last_mut() {
                     last.push_str("Controller");
                     let handler_name = format!("{}#{}", controller_parts.join("::"), &capture[4]);
+                    // Even a missing controller may become resolvable in a later scan.
+                    if let Some(contrib) = self.current_contribution.as_mut() {
+                        contrib.uses_global_callables = true;
+                    }
                     let handler_id = self
                         .index
                         .exact_qname(&handler_name)

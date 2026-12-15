@@ -25,9 +25,24 @@ pub(crate) fn collect_source_files(
     load_sources(&descriptors)
 }
 
+/// The checkout can contain eligible sources omitted by the language adapters
+/// (for example, a newly created file matched by .lexiconignore).
+pub(crate) fn has_untracked_sources(
+    root: &Path,
+    allowed_languages: &HashSet<String>,
+    tracked: &HashSet<String>,
+) -> Result<bool, ScanExecutionError> {
+    let mut descriptors = Vec::new();
+    walk(root, root, allowed_languages, &mut descriptors)?;
+    Ok(descriptors
+        .iter()
+        .any(|file| !tracked.contains(&file.relative)))
+}
+
 pub(crate) fn load_single_source(
     root: &Path,
     relative_path: &str,
+    expected_content_id: &str,
     allowed_languages: &HashSet<String>,
 ) -> Result<Option<SourceFile>, ScanExecutionError> {
     let relative = normalize_source_path(relative_path);
@@ -49,19 +64,18 @@ pub(crate) fn load_single_source(
     if !allowed_languages.contains(language) {
         return Ok(None);
     }
-    let metadata = match fs::metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
+    let metadata = fs::metadata(&path)?;
     if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
         return Ok(None);
     }
-    load_source(&SourceDescriptor {
-        path,
-        relative,
-        extension,
-    })
+    load_source(
+        &SourceDescriptor {
+            path,
+            relative,
+            extension,
+        },
+        Some(expected_content_id),
+    )
 }
 
 fn walk(
@@ -140,7 +154,7 @@ fn load_sources(descriptors: &[SourceDescriptor]) -> Result<Vec<SourceFile>, Sca
                 scope.spawn(move || {
                     chunk
                         .iter()
-                        .map(load_source)
+                        .map(|descriptor| load_source(descriptor, None))
                         .collect::<Result<Vec<_>, ScanExecutionError>>()
                 })
             })
@@ -157,8 +171,17 @@ fn load_sources(descriptors: &[SourceDescriptor]) -> Result<Vec<SourceFile>, Sca
     })
 }
 
-fn load_source(descriptor: &SourceDescriptor) -> Result<Option<SourceFile>, ScanExecutionError> {
+fn load_source(
+    descriptor: &SourceDescriptor,
+    expected_content_id: Option<&str>,
+) -> Result<Option<SourceFile>, ScanExecutionError> {
     let data = fs::read(&descriptor.path)?;
+    if expected_content_id.is_some_and(|expected| expected != crate::content_id(&data)) {
+        return Err(ScanExecutionError::new(format!(
+            "interstack source changed during scan: {}",
+            descriptor.relative
+        )));
+    }
     if data.contains(&0) {
         return Ok(None);
     }
@@ -211,4 +234,19 @@ fn source_language(extension: &str) -> Option<&'static str> {
         ".rs" => Some("rust"),
         _ => None,
     }
+}
+
+#[test]
+fn changed_source_cannot_be_cached_under_a_previous_digest() {
+    let dir = std::env::temp_dir().join(format!("interstack-digest-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("example.py");
+    fs::write(&file, b"answer = 42").unwrap();
+    let allowed = HashSet::from(["python".to_string()]);
+    let read = |bytes| load_single_source(&dir, "example.py", &crate::content_id(bytes), &allowed);
+    assert!(read(b"answer = 42").unwrap().is_some());
+    assert!(read(b"answer = 1").is_err());
+    fs::remove_file(file).unwrap();
+    assert!(read(b"answer = 42").is_err());
+    fs::remove_dir(dir).unwrap();
 }

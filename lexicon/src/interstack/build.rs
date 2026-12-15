@@ -11,7 +11,7 @@ use crate::{
 use super::{
     ADAPTER_VERSION, LANGUAGE, Summary, adapter_fingerprint,
     node_loading::library_from_entry_with_signatures,
-    proof::{InterstackProof, try_verify_noop},
+    proof::{IncrementalOutcome, InterstackProof, try_incremental_refresh},
     resolver::resolve_detailed,
 };
 
@@ -53,22 +53,62 @@ pub fn refresh_interstack(
 
     let fingerprint = adapter_fingerprint();
     if let Some(previous) = manifest.language(LANGUAGE)
-        && let Some((updated_proof, checked_files)) =
-            try_verify_noop(store, source_root, previous, &ordinary, &fingerprint)?
+        && let Some(outcome) =
+            try_incremental_refresh(store, source_root, previous, &ordinary, &fingerprint)?
     {
-        updated_proof.save(store, &previous.shared_object_id);
-        if let Some(total_started) = total_started {
-            crate::perf::emit(
-                "interstack.total",
-                total_started.elapsed(),
-                &[
-                    ("objects", checked_files as u64),
-                    ("nodes", 0),
-                    ("reused", 1),
-                ],
-            );
+        match outcome {
+            IncrementalOutcome::Reuse {
+                proof,
+                checked_files,
+            } => {
+                proof.save(store, &previous.shared_object_id);
+                if let Some(total_started) = total_started {
+                    crate::perf::emit(
+                        "interstack.total",
+                        total_started.elapsed(),
+                        &[
+                            ("objects", checked_files as u64),
+                            ("nodes", 0),
+                            ("reused", 1),
+                        ],
+                    );
+                }
+                return Ok((manifest, Summary::default()));
+            }
+            IncrementalOutcome::Updated {
+                result,
+                proof,
+                checked_files,
+            } => {
+                let summary = result.summary.clone();
+                let node_count = result.nodes.len();
+                let materialize_started = crate::perf::start();
+                let analysis = analysis_from_result(result)?;
+                let entry =
+                    store.build_shared_language(&analysis, ANALYSIS_CONFIG_ID, &fingerprint)?;
+                proof.save(store, &entry.shared_object_id);
+                if let Some(materialize_started) = materialize_started {
+                    crate::perf::emit(
+                        "interstack.materialization",
+                        materialize_started.elapsed(),
+                        &[("facts", analysis.records.len() as u64)],
+                    );
+                }
+                if let Some(total_started) = total_started {
+                    crate::perf::emit(
+                        "interstack.total",
+                        total_started.elapsed(),
+                        &[
+                            ("objects", checked_files as u64),
+                            ("nodes", node_count as u64),
+                            ("reused", 0),
+                            ("incremental", 1),
+                        ],
+                    );
+                }
+                return Ok((manifest.with_language(entry), summary));
+            }
         }
-        return Ok((manifest, Summary::default()));
     }
 
     let load_started = crate::perf::start();

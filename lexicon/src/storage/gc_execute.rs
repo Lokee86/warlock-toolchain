@@ -41,7 +41,11 @@ impl Store {
             add_manifest_objects(&mut required_facts, &manifest)?;
             self.add_topology_references(snapshot, &manifest, &mut required_topology)?;
         }
-        let preserved_facts = plan.preserved_objects.iter().collect::<BTreeSet<_>>();
+        let preserved_facts = plan
+            .preserved_objects
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>();
         let preserved_topology = plan
             .preserved_topology_objects
             .iter()
@@ -58,18 +62,42 @@ impl Store {
             ));
         }
 
+        // Core storage can be collected even if the disposable cache is unreadable.
+        // Never expand the reviewed deletion scope after planning.
+        let mut proofs = plan.delete_interstack_proofs;
+        let mut proof_cleanup_errors = Vec::new();
+        if let Some(error) = plan.proof_inventory_error {
+            proofs.clear();
+            proof_cleanup_errors.push(error);
+        } else {
+            match super::gc_storage::orphaned_interstack_proofs(self, &preserved_facts) {
+                Ok(ids) if ids != proofs => {
+                    return Err(operation(
+                        "interstack proof inventory changed during GC, preview again",
+                    ));
+                }
+                Err(error) => {
+                    proofs.clear();
+                    proof_cleanup_errors.push(error.to_string());
+                }
+                Ok(_) => {}
+            }
+        }
         let mut result = GcResult {
             dry_run,
             deleted_snapshots: Vec::new(),
             deleted_objects: Vec::new(),
             deleted_topology_objects: Vec::new(),
             deleted_bootstrap_snapshots: Vec::new(),
+            deleted_interstack_proofs: Vec::new(),
+            proof_cleanup_errors,
         };
         if dry_run {
             result.deleted_snapshots = plan.delete_snapshots;
             result.deleted_objects = plan.delete_objects;
             result.deleted_topology_objects = plan.delete_topology_objects;
             result.deleted_bootstrap_snapshots = plan.delete_bootstrap_snapshots;
+            result.deleted_interstack_proofs = proofs;
             return Ok(result);
         }
 
@@ -99,6 +127,16 @@ impl Store {
                 ))
             })?;
             result.deleted_bootstrap_snapshots.push(snapshot);
+        }
+        // Proofs are disposable cache files. Preserve the deletion receipt if
+        // cleanup fails after snapshots or objects have already been removed.
+        let dir = self.root().join("interstack-proofs");
+        for id in proofs {
+            let path = dir.join(format!("{}.json", id.trim_start_matches("sha256:")));
+            match fs::remove_file(path) {
+                Ok(()) => result.deleted_interstack_proofs.push(id),
+                Err(error) => result.proof_cleanup_errors.push(format!("{id}: {error}")),
+            }
         }
         Ok(result)
     }

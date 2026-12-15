@@ -279,9 +279,68 @@ fn native_index_graph_refactor_and_policy_workflow() {
         false
     );
     let before_gc = call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5}));
-    call(
+    let proofs = repo.join(".lexicon/interstack-proofs");
+    fs::create_dir_all(&proofs).unwrap();
+    let digest = "a".repeat(64);
+    let orphan = proofs.join(format!("{digest}.json"));
+    fs::write(&orphan, "{}").unwrap();
+    let stale = ws
+        .prepare(
+            "warlock_lexicon_gc_apply",
+            &json!({"retain":5,"preview":before_gc["preview"]}),
+        )
+        .unwrap();
+    assert_eq!(stale.execute(true).unwrap_err().code, "stale_preview");
+    assert!(orphan.exists());
+    let preview = call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5}));
+    let ids = preview["delete_interstack_proofs"].as_array().unwrap();
+    assert!(ids.contains(&json!(format!("sha256:{digest}"))));
+    let applied = call(
         &ws,
         "warlock_lexicon_gc_apply",
-        json!({"retain":5,"preview":before_gc["preview"]}),
+        json!({"retain":5,"preview":preview["preview"]}),
+    );
+    assert_eq!(
+        applied["deleted_interstack_proofs"],
+        preview["delete_interstack_proofs"]
+    );
+    assert_eq!(applied["proof_cleanup_errors"], json!([]));
+    assert!(!orphan.exists());
+
+    for index in 0..700 {
+        fs::write(proofs.join(format!("{index:064x}.json")), "{}").unwrap();
+    }
+    let page = warlock_operations::bounded_result(
+        call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5})),
+        48_000,
+    );
+    assert_eq!(page["total"], 700);
+    assert_eq!(page["next_offset"], 200);
+    let last = call(
+        &ws,
+        "warlock_lexicon_gc_preview",
+        json!({"retain":5, "offset":600}),
+    );
+    assert_eq!(last["preview"], page["preview"]);
+    assert_eq!(
+        last["delete_interstack_proofs"].as_array().unwrap().len(),
+        100
+    );
+    assert!(last["next_offset"].is_null());
+    let receipt = warlock_operations::bounded_result(
+        call(
+            &ws,
+            "warlock_lexicon_gc_apply",
+            json!({"retain":5,"preview":page["preview"]}),
+        ),
+        48_000,
+    );
+    assert_eq!(receipt["proof_cleanup_complete"], true);
+    assert_eq!(receipt["proof_cleanup_error_count"], 0);
+    let data = fs::read(receipt["artifact"]["path"].as_str().unwrap()).unwrap();
+    let full: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(
+        full["deleted_interstack_proofs"].as_array().unwrap().len(),
+        700
     );
 }

@@ -42,6 +42,7 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
     let mut projects = Vec::new();
     let mut unloadable = Vec::new();
     let mut first_error = None;
+    let mut loaded_any = false;
     let mut index = 0usize;
     while index < manifests.len() {
         let depth = manifests[index].components().count();
@@ -103,7 +104,10 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
         };
         for (manifest, result) in batch.into_iter().zip(batch_results) {
             let mut metadata = match result {
-                Ok(metadata) => metadata,
+                Ok(metadata) => {
+                    loaded_any = true;
+                    metadata
+                }
                 Err(error) => {
                     if manifest.parent() == Some(repo) {
                         return Err(error);
@@ -130,9 +134,7 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
             }
         }
     }
-    if projects.is_empty()
-        && let Some(error) = first_error
-    {
+    if !loaded_any && let Some(error) = first_error {
         return Err(error);
     }
     Ok((projects, unloadable))
@@ -785,6 +787,7 @@ mod tests {
         let repo = temp_repo("unloadable-nested");
         fs::create_dir_all(repo.join("src")).unwrap();
         fs::create_dir_all(repo.join("tests/fixtures/sample/src")).unwrap();
+        fs::create_dir_all(repo.join("tests/fixtures/good/src")).unwrap();
         // The root workspace does not list the fixture, so Cargo rejects the
         // fixture manifest as belonging to a workspace it is not a member of.
         fs::write(
@@ -803,6 +806,17 @@ mod tests {
             "pub fn fixture() -> i32 { 2 }\n",
         )
         .unwrap();
+        // A standalone sibling in the same depth batch still loads.
+        fs::write(
+            repo.join("tests/fixtures/good/Cargo.toml"),
+            "[package]\nname = \"good\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("tests/fixtures/good/src/lib.rs"),
+            "pub fn good() {}\n",
+        )
+        .unwrap();
 
         let canonical = fs::canonicalize(&repo).unwrap();
         let policy = IgnorePolicy::load(&canonical).unwrap();
@@ -811,7 +825,7 @@ mod tests {
             .into_iter()
             .map(|package| package.name)
             .collect();
-        assert_eq!(package_names, vec!["demo"]);
+        assert_eq!(package_names, vec!["demo", "good"]);
         let fixture = ["tests", "fixtures", "sample", "Cargo.toml"]
             .iter()
             .fold(canonical.clone(), |path, part| path.join(part));
@@ -853,7 +867,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let repository = stable_id("rust", "repository", "demo");
+        // Two packages loaded, so the repository is named after its directory.
+        let name = repo.file_name().unwrap().to_str().unwrap();
+        let repository = stable_id("rust", "repository", name);
         assert_eq!(
             degraded,
             vec![(
@@ -862,6 +878,44 @@ mod tests {
                 repository.as_str()
             )]
         );
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn loaded_root_with_only_ignored_members_still_degrades_nested_failures() {
+        let repo = temp_repo("unloadable-ignored-members");
+        fs::create_dir_all(repo.join("crates/only/src")).unwrap();
+        fs::create_dir_all(repo.join("tests/fixtures/sample/src")).unwrap();
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/only\"]\nresolver = \"2\"\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("crates/only/Cargo.toml"),
+            "[package]\nname = \"only\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(repo.join("crates/only/src/lib.rs"), "pub fn only() {}\n").unwrap();
+        fs::write(
+            repo.join("tests/fixtures/sample/Cargo.toml"),
+            "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("tests/fixtures/sample/src/lib.rs"),
+            "pub fn fixture() {}\n",
+        )
+        .unwrap();
+        fs::write(repo.join(".lexiconignore"), "crates/only/Cargo.toml\n").unwrap();
+
+        let canonical = fs::canonicalize(&repo).unwrap();
+        let policy = IgnorePolicy::load(&canonical).unwrap();
+        let (metadata, unloadable) = load_metadata(&canonical, &policy).unwrap();
+        assert!(metadata.is_empty());
+        assert_eq!(unloadable.len(), 1);
+        assert!(unloadable[0].ends_with("tests/fixtures/sample/Cargo.toml"));
 
         let _ = fs::remove_dir_all(&repo);
     }

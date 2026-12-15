@@ -49,9 +49,11 @@ The checker stages Rust sources and Cargo manifests and lockfiles in a temporary
 
 ## Workflow integration
 
+The platform test jobs include every Archivist crate. Run `cargo test --locked --all-targets -p "archivist-*"` to check them locally. The core scanner and file operations have no dependency on other Warlock tools.
+
 The [Pitlord architecture job](../../.github/workflows/documentation-standard.yml) builds Lexicon, Arcana and Pitlord from commit `c3887d7007b5c08283d4e2d835860bcb62c68763` in a separate checkout before checking out the proposed code. The proposed checkout supplies the policy, orchestration and source files. Review changes to those files together. To upgrade the checker, review the new commit and run both sides of the comparison with the same binaries.
 
-The repository rules and crate boundaries always apply. For scan findings, the comparison uses the PR base commit or the previous push tip. If there is no previous tip, the job records the current findings without a comparison.
+The repository rules and crate boundaries always apply. For scan findings, the comparison uses the PR base commit or the previous push tip. If a rebase removes the previous tip from the checkout, CI fetches that exact commit and fails if it cannot be retrieved. If there is no previous tip, the job records the current findings without a comparison.
 
 - New dependency knots fail the job. Pitlord identifies a knot by its member files. An existing knot may shrink in place if its first member stays the same. Changing that first member can require review of a new finding.
 - Other new findings, including hubs, bypasses, swallowed errors and unobserved outcomes, produce warnings. Growth in the reported direct or transitive dependent count also produces a warning.

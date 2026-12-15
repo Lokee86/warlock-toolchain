@@ -5,7 +5,7 @@ use std::path::Path;
 use archivist_core::config::Config;
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
 use archivist_core::markdown::parse_markdown;
-use archivist_core::pathutil::normalize_rel_path;
+use archivist_core::pathutil::{normalize_rel_path, verify_no_symlink_components};
 use globset::Glob;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -47,16 +47,26 @@ impl DocumentPolicy {
             &config.format.document_schema_dir
         } else if !config.format.schema_dir.is_empty() {
             &config.format.schema_dir
+        } else if !config.format.default_schema.is_empty() || !config.format.path_rules.is_empty() {
+            return Err(ArchivistError::InvalidConfig(
+                "schema rules require a schema directory".into(),
+            ));
         } else {
             return Ok(Self::default());
         };
-        let schema_dir = repo_root.join(dir_rel);
+        let schema_dir = verify_no_symlink_components(repo_root, Path::new(dir_rel))?;
         let mut schemas: BTreeMap<String, SectionRule> = BTreeMap::new();
         if schema_dir.is_dir() {
             for entry in fs::read_dir(&schema_dir)? {
                 let entry = entry?;
                 let path = entry.path();
-                if !path.is_file() {
+                if !matches!(
+                    path.extension().and_then(|s| s.to_str()),
+                    Some("json" | "toml")
+                ) {
+                    continue;
+                }
+                if !verify_no_symlink_components(&schema_dir, &path)?.is_file() {
                     continue;
                 }
                 let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -64,26 +74,36 @@ impl DocumentPolicy {
                 };
                 let raw = fs::read_to_string(&path)?;
                 let parsed: SectionRule = match path.extension().and_then(|e| e.to_str()) {
-                    Some("json") => serde_json::from_str(&raw)
-                        .map_err(|e| ArchivistError::InvalidConfig(format!("{}: {e}", path.display())))?,
-                    Some("toml") => toml::from_str(&raw)
-                        .map_err(|e| ArchivistError::InvalidConfig(format!("{}: {e}", path.display())))?,
+                    Some("json") => serde_json::from_str(&raw).map_err(|e| {
+                        ArchivistError::InvalidConfig(format!("{}: {e}", path.display()))
+                    })?,
+                    Some("toml") => toml::from_str(&raw).map_err(|e| {
+                        ArchivistError::InvalidConfig(format!("{}: {e}", path.display()))
+                    })?,
                     _ => continue,
                 };
-                schemas.insert(stem.to_owned(), parsed);
+                if schemas.insert(stem.to_owned(), parsed).is_some() {
+                    return Err(ArchivistError::InvalidConfig(format!(
+                        "duplicate schema: {stem}"
+                    )));
+                }
             }
         }
+        let resolve = |name: &str| {
+            schemas.get(name).cloned().ok_or_else(|| {
+                ArchivistError::InvalidConfig(format!("unknown document schema: {name}"))
+            })
+        };
         let mut rules = Vec::new();
         for pr in &config.format.path_rules {
-            if let Some(mut rule) = schemas.get(&pr.schema).cloned() {
-                rule.path_pattern = Some(pr.pattern.clone());
-                rules.push(rule);
-            }
-        }
-        if !config.format.default_schema.is_empty()
-            && let Some(rule) = schemas.get(&config.format.default_schema).cloned()
-        {
+            Glob::new(&pr.pattern.replace('\\', "/"))
+                .map_err(|err| ArchivistError::InvalidConfig(err.to_string()))?;
+            let mut rule = resolve(&pr.schema)?;
+            rule.path_pattern = Some(pr.pattern.clone());
             rules.push(rule);
+        }
+        if !config.format.default_schema.is_empty() {
+            rules.push(resolve(&config.format.default_schema)?);
         }
         Ok(Self {
             rules,

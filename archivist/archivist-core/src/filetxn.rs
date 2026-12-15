@@ -17,7 +17,7 @@ pub struct AppliedReceipt {
     pub after_sha256: String,
 }
 
-/// Applies a batch of `FileUpdate`s serially and atomically under `trusted_root`:
+/// Applies a batch of `FileUpdate`s with atomic per-file replacement under `trusted_root`:
 /// 1. Validates every path stays inside `trusted_root` with zero symlink traversal.
 /// 2. Verifies every file's current on-disk content matches `old_text` before writing
 ///    anything (hash-guarded optimistic concurrency).
@@ -48,7 +48,9 @@ pub fn apply_updates(
         verified.push((safe_path, before_sha, update));
     }
 
-    // Phase 2: commit atomically.
+    crate::pathutil::check_destinations(verified.iter().map(|v| v.0.as_path()))?;
+
+    // Each file is replaced atomically after validating the whole batch.
     let mut receipts = Vec::with_capacity(verified.len());
     for (safe_path, before_sha256, update) in verified {
         if let Some(parent) = safe_path.parent() {

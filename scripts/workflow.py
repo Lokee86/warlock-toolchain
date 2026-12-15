@@ -429,6 +429,7 @@ def test(jobs: int = 1, *, components_only: bool = False) -> None:
         ], ROOT, environment)
     run([
         cargo, "test", "--jobs", str(jobs), "--all-targets", "--locked",
+        "-p", "archivist-*",
         "-p", "pitlord-core", "-p", "pitlord-arcana", "-p", "pitlord-policy",
         "-p", "pitlord-scan", "-p", "pitlord-docguard", "-p", "pitlord-calibrate",
         "-p", "pitlord-report", "-p", "pitlord-cli", "-p", "warlock-operations", "-p", "warlock-mcp",

@@ -539,13 +539,12 @@ fn expand_module_reexport(
                 continue;
             }
         }
-        // An explicit unindexed re-export might supply the requested value.
-        // Do not turn a competing glob into a definite local call.
+        // A private explicit import still shadows its module's glob. Visibility
+        // governs forwarding the alias itself, not whether the glob survives.
         if scope.opaque.get(first).is_some_and(|entries| {
-            entries.iter().any(|(kind, visibility)| {
-                visible_from(visibility, &importer)
-                    && (suffix.is_some() || *kind != OpaqueImport::BuiltinType)
-            })
+            entries
+                .iter()
+                .any(|(kind, _)| suffix.is_some() || *kind != OpaqueImport::BuiltinType)
         }) {
             continue;
         }

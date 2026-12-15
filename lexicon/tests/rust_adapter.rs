@@ -392,6 +392,12 @@ pub fn index_array_elements(index: usize) {
     callbacks[index]();
 }
 
+pub fn index_named_position() {
+    const FIRST: usize = 0;
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    callbacks[FIRST]();
+}
+
 pub fn index_array_constant_zero() {
     let callbacks = [first_cb, second_cb];
     callbacks[0]();
@@ -480,6 +486,7 @@ pub fn wrapped_tuple_destructuring() {
     for caller in [
         "arr_tuple::arr_tuple::iterate_array_elements",
         "arr_tuple::arr_tuple::index_array_elements",
+        "arr_tuple::arr_tuple::index_named_position",
         "arr_tuple::arr_tuple::index_propagated_array",
         "arr_tuple::arr_tuple::index_mut_array_stays_sound",
         "arr_tuple::arr_tuple::index_out_of_bounds_array_falls_back",
@@ -1153,6 +1160,17 @@ pub mod public_type {
     use crate::competing::*;
     pub fn run(x: Item) { x.ping(); Item(1); }
 }
+pub mod hidden_glob { pub fn Item(_: u8) {} }
+pub mod private_shadow {
+    pub struct Item { pub n: u8 }
+    use std::mem::drop as Item;
+    pub use crate::hidden_glob::*;
+}
+pub mod import_shadow {
+    use crate::private_shadow::Item;
+    use crate::competing::*;
+    pub fn run() { Item(1); }
+}
 pub mod split_alias {
     pub use std::process::Command as Item;
     pub use external::execute as Item;
@@ -1261,6 +1279,17 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     );
     assert_no_call_edge(records, "ns::ns::call_chained", "ns::ns::competing::Item");
     assert_no_call_edge(records, "ns::ns::call_split", "ns::ns::competing::Item");
+    assert_edge(
+        records,
+        "ns::ns::import_shadow::run",
+        "ns::ns::competing::Item",
+        "calls",
+    );
+    assert_no_call_edge(
+        records,
+        "ns::ns::import_shadow::run",
+        "ns::ns::hidden_glob::Item",
+    );
     assert_edge(
         records,
         "ns::ns::public_type::run",

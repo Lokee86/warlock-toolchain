@@ -18,6 +18,7 @@ struct Wire {
 impl Wire {
     fn start(checkout: &Path, data: &Path, bundle: &Path, forms: bool) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_warlock-mcp"))
+            .env("ARCANA_STATE_DIR", data.join("unrelated-cli-store"))
             .arg("--repo")
             .arg(checkout)
             .arg("--data-dir")

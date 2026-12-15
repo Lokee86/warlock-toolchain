@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use pitlord_core::PitlordError;
 
-/// Resolves an Arcana snapshot directory from an explicit path, `ARCANA_STATE_DIR`,
+/// Resolves an Arcana snapshot directory from an explicit snapshot path,
 /// `<repo>/.warlock/arcana/CURRENT`, or legacy `<repo>/.arcana/CURRENT`.
 pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf, PitlordError> {
     if let Some(path) = explicit {
@@ -17,15 +17,8 @@ pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf,
     } else {
         repo
     };
-    let configured = std::env::var_os("ARCANA_STATE_DIR")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    resolve_current(repo_root, configured)
-}
-
-fn resolve_current(repo_root: &Path, configured: Option<PathBuf>) -> Result<PathBuf, PitlordError> {
-    // Relative paths use the same working directory as Arcana.
-    let state_root = configured.unwrap_or_else(|| default_arcana_state_root(repo_root));
+    // Keep the policy input tied to --repo even when the shell configures another Arcana store.
+    let state_root = default_arcana_state_root(repo_root);
     let current_path = state_root.join("CURRENT");
     let raw = std::fs::read_to_string(&current_path)
         .map_err(|e| PitlordError::snapshot(format!("read Arcana CURRENT: {e}")))?;
@@ -83,14 +76,14 @@ mod tests {
         std::fs::create_dir_all(&snap).unwrap();
         std::fs::write(dir.join(".arcana").join("CURRENT"), "sha256:abcd1234\n").unwrap();
 
-        let resolved = resolve_current(&dir, None).unwrap();
+        let resolved = resolve_snapshot(&dir, None).unwrap();
         assert_eq!(resolved, snap);
 
         let explicit = resolve_snapshot(&dir, Some(&snap)).unwrap();
         assert_eq!(explicit, snap);
 
         std::fs::write(dir.join(".arcana").join("CURRENT"), "bad-id\n").unwrap();
-        let err = resolve_current(&dir, None).unwrap_err().to_string();
+        let err = resolve_snapshot(&dir, None).unwrap_err().to_string();
         assert!(err.contains("invalid Arcana CURRENT identity"));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -119,10 +112,10 @@ mod tests {
         )
         .unwrap();
 
-        let resolved = resolve_current(&dir, None).unwrap();
+        let resolved = resolve_snapshot(&dir, None).unwrap();
         assert_eq!(resolved, warlock_snap);
         assert_eq!(
-            resolve_current(&dir, Some(dir.join(".arcana"))).unwrap(),
+            resolve_snapshot(&dir, Some(&legacy_snap)).unwrap(),
             legacy_snap
         );
 

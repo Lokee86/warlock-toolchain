@@ -43,11 +43,11 @@ Stage the new release in a **fresh binary directory** with its own adapters. Use
 
 In a separate test shell, unset `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`. Put the staged binary directory first on `PATH` and verify the executable versions. Run `lexicon init --repo /path/to/trial --adapters /path/to/new/bin/adapters` on a disposable checkout using the actual adapter path printed by the installer. Check the saved `adapter_root` and verify synchronization there. Close the trial shell.
 
-Return to the production shell, confirm the original state overrides and switch to the staged commands. In each target checkout, run `lexicon init --repo . --adapters /path/to/new/bin/adapters` with the actual adapter path. Review the saved consumers and run `arcana sync --register` with the matching CLI. Change a source file and run `lexicon scan --repo .`. Verify that both stores advance before restarting watchers. Install the matching skill if needed.
+Return to the production shell, confirm the original state overrides and switch to the staged commands. In each target checkout, run `lexicon init --repo . --adapters /path/to/new/bin/adapters` with the actual adapter path. Review the saved consumers and run `arcana sync --register` with the matching CLI. Change a source file and run `lexicon scan --repo .`. Check scan warnings, both stores and each custom consumer before restarting watchers. Install the matching skill if needed.
 
 #### Gateway-managed repositories
 
-Select the newly approved [combined bundle](warlock-mcp.md) in the operator profile. Reopen the gateway using the matching executable and extracted bundle. Run `warlock_lexicon_init` to save the bundle's adapter path, then `warlock_arcana_sync` with `{"register_consumer": true}`. Change a source file and run `warlock_lexicon_scan` through the gateway. Verify both `CURRENT` files advance to the same identity before restarting watchers. Keep scans and registration inside the gateway so its consumer approval rules apply.
+Select the newly approved [combined bundle](warlock-mcp.md) in the operator profile. Reopen the gateway using the matching executable and extracted bundle. Run `warlock_lexicon_init` to save the bundle's adapter path, then `warlock_arcana_sync` with `{"register_consumer": true}`. Change a source file and run `warlock_lexicon_scan` through the gateway. Verify both `CURRENT` files advance to the same identity. Check the response for `warnings` and `sync_error` and verify each approved custom consumer before restarting watchers. Keep scans and registration inside the gateway so its consumer approval rules apply.
 
 #### Rollback
 

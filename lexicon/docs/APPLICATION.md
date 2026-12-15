@@ -22,7 +22,7 @@ Lexicon is primarily a one-shot Rust CLI (`lexicon-cli`) backed by the `lexicon`
 
 `lexicon demon` is an optional watch mode. It remains active only to translate filesystem events and periodic reconciliation into the same locked scan transaction used by `lexicon scan`. Snapshot consumers do not depend on the watch process and can read any published snapshot after Lexicon exits.
 
-Hosts that select a store before initialization can pass its absolute path to `Lexicon::initialize_at` and `Lexicon::open_at`. The handle keeps that path for scans and status even if another layout appears. The gateway checks paths at operation boundaries. Stop writers before moving state and reopen the gateway after a move. Path checks cannot protect against concurrent replacement of filesystem entries.
+Hosts can pin the absolute path of either built-in store (`<repo>/.warlock/lexicon` or `<repo>/.lexicon`) with `Lexicon::initialize_at` and `Lexicon::open_at`. These methods reject other paths to prevent indexing generated state. For custom stores set `LEXICON_STATE_DIR` and use `Lexicon::initialize` and `Lexicon::open`. The handle keeps that path for scans and status even if another layout appears. The gateway checks paths at operation boundaries. Stop writers before moving state and reopen the gateway after a move. Path checks cannot protect against concurrent replacement of filesystem entries.
 
 When `--repo` is omitted, initialized commands walk upward from the current directory until they find `config.json` under the active Lexicon state root. `lexicon init` uses an already initialized ancestor when present; otherwise it initializes the current directory. An explicit `--repo` always selects that directory directly.
 

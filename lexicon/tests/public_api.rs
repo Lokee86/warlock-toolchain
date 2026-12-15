@@ -72,6 +72,21 @@ fn explicit_store_stays_selected_when_preferred_directory_appears() {
 }
 
 #[test]
+fn pinned_layout_rejects_unexcluded_source_directories() {
+    let fixture = Fixture::new("public-api-unexcluded-store");
+    let repo = &fixture.repository;
+    let cache = repo.join("cache");
+    write(&cache, "helper.py", "value = 1\n");
+    let host = fixture.host(Arc::new(FixtureAdapter::new(false)));
+    assert!(Lexicon::initialize_at(repo, &cache, host, None).is_err());
+    assert!(!cache.join("config.json").exists());
+    assert!(!cache.join("CURRENT").exists());
+    lexicon::save_config(repo, &fixture.adapter_root).unwrap();
+    std::fs::copy(lexicon::config_path(repo), cache.join("config.json")).unwrap();
+    assert!(Lexicon::open_at(repo, &cache, None).is_err());
+}
+
+#[test]
 fn reinitialize_forces_full_analysis_and_preserves_configured_languages() {
     let fixture = Fixture::new("public-api-reinitialize");
     write(&fixture.repository, "main.go", "package main\n");

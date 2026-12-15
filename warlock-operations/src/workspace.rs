@@ -623,9 +623,6 @@ fn local_state(root: &Path, tool: &str) -> Result<PathBuf> {
     let legacy = PathBuf::from(format!(".{tool}"));
     let selected = if tool == "lexicon" {
         ::lexicon::state_root(root)
-    } else if let Some(path) = std::env::var_os("ARCANA_STATE_DIR").filter(|path| !path.is_empty())
-    {
-        std::env::current_dir()?.join(path)
     } else if !root.join(&preferred).exists() && root.join(&legacy).exists() {
         root.join(&legacy)
     } else {

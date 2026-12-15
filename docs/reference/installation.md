@@ -16,14 +16,13 @@ Building Lexicon and Arcana from source requires Rust 1.90 or newer (plus any la
 
 ## Recommended installation
 
-Build both executables from the repository root:
+Build all executables from the workspace root:
 
 ```bash
-cargo build --release --locked --manifest-path lexicon-cli/Cargo.toml
-cargo build --release --locked --manifest-path arcana/Cargo.toml
+cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli
 ```
 
-Place `lexicon-cli/target/release/lexicon` and `arcana/target/release/arcana` on `PATH` or invoke them by explicit path. Keep the Lexicon adapter tree available through the checkout, an adjacent packaged layout, `--adapters`, or `LEXICON_ADAPTERS`.
+Place `target/release/lexicon`, `target/release/arcana`, and `target/release/pitlord` on `PATH` or invoke them by explicit path. Built-in Rust adapters work without an external adapter directory; external adapters (`go-semantic`, Roslyn `csharp`, `typescript`) are discovered automatically from adjacent install paths, the workspace `lexicon/adapters` directory, `%LOCALAPPDATA%\warlock\adapters` / `~/.local/share/warlock/adapters`, `--adapters`, or `LEXICON_ADAPTERS`. See [State Layout and Migration Policy](state-and-migration.md).
 
 ## Combined bundle
 
@@ -59,11 +58,10 @@ Then verify the deterministic repository-analysis path against a repository:
 
 ```bash
 lexicon init --repo /path/to/repository
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
-  --register
+arcana sync --register
 ```
+
+By default, state is stored under the hidden `.warlock/` directory (`<repo>/.warlock/lexicon` and `<repo>/.warlock/arcana`), with automatic fallback to existing legacy `.lexicon/` and `.arcana/` directories. Single-tool users can override locations with `LEXICON_STATE_DIR`, `ARCANA_STATE_DIR`, or `--state`.
 
 Later repository changes use the normal Lexicon lifecycle:
 

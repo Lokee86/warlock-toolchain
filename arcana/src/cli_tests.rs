@@ -122,7 +122,7 @@ fn parses_vector_commands() {
     let Command::SemanticQuery(command) = command else {
         panic!("wrong command")
     };
-    assert_eq!(command.state, PathBuf::from(".arcana"));
+    assert_eq!(command.state, PathBuf::from(".warlock").join("arcana"));
     assert_eq!(command.query, "profile persistence");
     assert_eq!(command.limit, 4);
     assert!(command.json);

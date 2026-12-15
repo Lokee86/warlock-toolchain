@@ -11,7 +11,7 @@ pub fn config_path(repository: &Path) -> PathBuf {
 
 pub(crate) fn state_root_from(repository: &Path, configured: Option<&OsStr>) -> PathBuf {
     match configured {
-        Some(configured) => {
+        Some(configured) if !configured.is_empty() => {
             let configured = PathBuf::from(configured);
             if configured.is_absolute() {
                 clean_path(&configured)
@@ -19,9 +19,52 @@ pub(crate) fn state_root_from(repository: &Path, configured: Option<&OsStr>) -> 
                 clean_path(&repository.join(configured))
             }
         }
-        None => repository.join(".lexicon"),
+        _ => {
+            let warlock = repository.join(".warlock").join("lexicon");
+            if warlock.exists() {
+                return warlock;
+            }
+            let legacy = repository.join(".lexicon");
+            if legacy.exists() {
+                return legacy;
+            }
+            warlock
+        }
     }
 }
+
+/// Ensures `path` exists and, when its ancestry includes a `.warlock` directory
+/// that did not previously exist, marks `.warlock` hidden on Windows (macOS and
+/// Linux hide dot-prefixed directories natively).
+pub fn create_state_dir_all(path: &Path) -> std::io::Result<()> {
+    let warlock_dir = path
+        .ancestors()
+        .find(|ancestor| ancestor.file_name() == Some(OsStr::new(".warlock")))
+        .map(Path::to_path_buf);
+    let warlock_existed = warlock_dir.as_ref().is_some_and(|dir| dir.exists());
+    std::fs::create_dir_all(path)?;
+    if let Some(dir) = warlock_dir
+        && !warlock_existed
+    {
+        hide_directory_on_windows(&dir);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn hide_directory_on_windows(dir: &Path) {
+    use std::process::{Command, Stdio};
+    let _ = Command::new("attrib")
+        .arg("+h")
+        .arg(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(windows))]
+fn hide_directory_on_windows(_dir: &Path) {}
 
 pub(crate) fn clean_path(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
@@ -64,10 +107,14 @@ mod tests {
     }
 
     #[test]
-    fn state_root_matches_go_override_rules() {
-        let repository = Path::new("C:/repo");
+    fn state_root_defaults_to_warlock_with_legacy_fallback_and_override() {
+        let repository = Path::new("C:/nonexistent-warlock-repo-for-unit-test");
         assert_eq!(
             state_root_from(repository, None),
+            repository.join(".warlock").join("lexicon")
+        );
+        assert_eq!(
+            state_root_from(repository, Some(OsStr::new(".lexicon"))),
             repository.join(".lexicon")
         );
         assert_eq!(

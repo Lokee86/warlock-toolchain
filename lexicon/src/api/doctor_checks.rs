@@ -59,7 +59,7 @@ pub(super) fn manifest_languages(manifest: &SnapshotManifest) -> Vec<String> {
 }
 
 pub(super) fn inspect_consumers(repository: &Path, report: &mut DoctorReport) {
-    let root = repository.join(".lexicon");
+    let root = crate::state_root(repository);
     let paths = match list_consumer_paths(&root) {
         Ok(paths) => paths,
         Err(error) => {

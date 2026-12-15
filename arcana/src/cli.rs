@@ -187,8 +187,8 @@ fn parse_sync(arguments: Vec<String>) -> Result<SyncCommand, CliParseError> {
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
     Ok(SyncCommand {
-        lexicon: lexicon.unwrap_or_else(|| PathBuf::from(".lexicon")),
-        state: state.unwrap_or_else(|| PathBuf::from(".arcana")),
+        lexicon: lexicon.unwrap_or_else(default_lexicon_state_dir),
+        state: state.unwrap_or_else(default_arcana_state_dir),
         register,
     })
 }
@@ -253,7 +253,7 @@ fn parse_vectorize(arguments: Vec<String>) -> Result<VectorizeCommand, CliParseE
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
     Ok(VectorizeCommand {
-        state: state.unwrap_or_else(|| PathBuf::from(".arcana")),
+        state: state.unwrap_or_else(default_arcana_state_dir),
         endpoint: endpoint.unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned()),
         batch_size: batch_size.unwrap_or(32),
         batch_concurrency: batch_concurrency.unwrap_or(1),
@@ -284,13 +284,47 @@ fn parse_semantic_query(arguments: Vec<String>) -> Result<SemanticQueryCommand, 
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
     Ok(SemanticQueryCommand {
-        state: state.unwrap_or_else(|| PathBuf::from(".arcana")),
+        state: state.unwrap_or_else(default_arcana_state_dir),
         expected_snapshot,
         endpoint: endpoint.unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned()),
         query: query.ok_or(CliParseError::MissingRequired("--query"))?,
         limit: limit.unwrap_or(10),
         json,
     })
+}
+
+fn default_lexicon_state_dir() -> PathBuf {
+    if let Some(configured) = std::env::var_os("LEXICON_STATE_DIR")
+        && !configured.is_empty()
+    {
+        return PathBuf::from(configured);
+    }
+    let warlock = PathBuf::from(".warlock").join("lexicon");
+    if warlock.exists() {
+        return warlock;
+    }
+    let legacy = PathBuf::from(".lexicon");
+    if legacy.exists() {
+        return legacy;
+    }
+    warlock
+}
+
+fn default_arcana_state_dir() -> PathBuf {
+    if let Some(configured) = std::env::var_os("ARCANA_STATE_DIR")
+        && !configured.is_empty()
+    {
+        return PathBuf::from(configured);
+    }
+    let warlock = PathBuf::from(".warlock").join("arcana");
+    if warlock.exists() {
+        return warlock;
+    }
+    let legacy = PathBuf::from(".arcana");
+    if legacy.exists() {
+        return legacy;
+    }
+    warlock
 }
 
 fn parse_options<F>(arguments: Vec<String>, mut parse: F) -> Result<(), CliParseError>

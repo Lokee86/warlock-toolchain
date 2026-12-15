@@ -1,5 +1,5 @@
 use fs2::FileExt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
@@ -11,7 +11,7 @@ pub struct StoreLock {
 
 impl StoreLock {
     pub(crate) fn acquire(root: &Path) -> Result<Self, StorageError> {
-        fs::create_dir_all(root)?;
+        crate::config::create_state_dir_all(root)?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)

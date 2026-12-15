@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use pitlord_core::PitlordError;
 
-/// Resolves an Arcana snapshot directory from an explicit path or `<repo>/.arcana/CURRENT`.
-/// Mirrors Go `internal/snapshot/resolve.go`.
+/// Resolves an Arcana snapshot directory from an explicit path, `ARCANA_STATE_DIR`,
+/// `<repo>/.warlock/arcana/CURRENT`, or legacy `<repo>/.arcana/CURRENT`.
 pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf, PitlordError> {
     if let Some(path) = explicit {
         if !path.as_os_str().is_empty() {
@@ -17,7 +17,8 @@ pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf,
     } else {
         repo
     };
-    let current_path = repo_root.join(".arcana").join("CURRENT");
+    let state_root = default_arcana_state_root(repo_root);
+    let current_path = state_root.join("CURRENT");
     let raw = std::fs::read_to_string(&current_path)
         .map_err(|e| PitlordError::snapshot(format!("read Arcana CURRENT: {e}")))?;
     let identity = raw.trim();
@@ -31,9 +32,31 @@ pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf,
             "invalid Arcana CURRENT identity \"{identity}\""
         )));
     }
-    let snapshot_dir = repo_root.join(".arcana").join("snapshots").join(digest);
+    let snapshot_dir = state_root.join("snapshots").join(digest);
     require_directory(&snapshot_dir)?;
     Ok(snapshot_dir)
+}
+
+fn default_arcana_state_root(repo_root: &Path) -> PathBuf {
+    if let Some(configured) = std::env::var_os("ARCANA_STATE_DIR")
+        && !configured.is_empty()
+    {
+        let path = PathBuf::from(configured);
+        return if path.is_absolute() {
+            path
+        } else {
+            repo_root.join(path)
+        };
+    }
+    let warlock = repo_root.join(".warlock").join("arcana");
+    if warlock.exists() {
+        return warlock;
+    }
+    let legacy = repo_root.join(".arcana");
+    if legacy.exists() {
+        return legacy;
+    }
+    warlock
 }
 
 fn require_directory(path: &Path) -> Result<(), PitlordError> {
@@ -73,6 +96,35 @@ mod tests {
         std::fs::write(dir.join(".arcana").join("CURRENT"), "bad-id\n").unwrap();
         let err = resolve_snapshot(&dir, None).unwrap_err().to_string();
         assert!(err.contains("invalid Arcana CURRENT identity"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prefers_warlock_arcana_directory_over_legacy() {
+        let dir = std::env::temp_dir().join(format!(
+            "pitlord-snapshot-warlock-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let legacy_snap = dir.join(".arcana").join("snapshots").join("11111111");
+        std::fs::create_dir_all(&legacy_snap).unwrap();
+        std::fs::write(dir.join(".arcana").join("CURRENT"), "sha256:11111111\n").unwrap();
+
+        let warlock_snap = dir
+            .join(".warlock")
+            .join("arcana")
+            .join("snapshots")
+            .join("22222222");
+        std::fs::create_dir_all(&warlock_snap).unwrap();
+        std::fs::write(
+            dir.join(".warlock").join("arcana").join("CURRENT"),
+            "sha256:22222222\n",
+        )
+        .unwrap();
+
+        let resolved = resolve_snapshot(&dir, None).unwrap();
+        assert_eq!(resolved, warlock_snap);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

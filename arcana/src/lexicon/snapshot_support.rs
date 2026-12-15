@@ -41,7 +41,15 @@ pub(super) fn storage_root(root: &Path) -> PathBuf {
     {
         root.to_owned()
     } else {
-        root.join(".lexicon")
+        let warlock = root.join(".warlock").join("lexicon");
+        if warlock.exists() {
+            return warlock;
+        }
+        let legacy = root.join(".lexicon");
+        if legacy.exists() {
+            return legacy;
+        }
+        warlock
     }
 }
 

@@ -30,6 +30,7 @@ pub fn run_sync_with_executable(
         ));
     }
     let lexicon_root = storage_root(&command.lexicon, ".lexicon");
+    ensure_hidden_warlock_dir(&command.state)?;
     repository_state::prepare(&command.state, &lexicon_root)?;
     let _lock = SyncLock::acquire(&command.state)?;
     let current = LexiconSnapshotMetadata::current(&lexicon_root)?;
@@ -223,4 +224,31 @@ impl From<crate::repository::RepositoryCompileError> for SyncError {
     fn from(error: crate::repository::RepositoryCompileError) -> Self {
         Self::Command(error.into())
     }
+}
+
+fn ensure_hidden_warlock_dir(state_dir: &Path) -> io::Result<()> {
+    let warlock_dir = state_dir
+        .ancestors()
+        .find(|ancestor| ancestor.file_name() == Some(std::ffi::OsStr::new(".warlock")))
+        .map(Path::to_path_buf);
+    let warlock_existed = warlock_dir.as_ref().is_some_and(|dir| dir.exists());
+    fs::create_dir_all(state_dir)?;
+    if let Some(dir) = warlock_dir
+        && !warlock_existed
+    {
+        #[cfg(windows)]
+        {
+            use std::process::{Command, Stdio};
+            let _ = Command::new("attrib")
+                .arg("+h")
+                .arg(&dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(not(windows))]
+        let _ = dir;
+    }
+    Ok(())
 }

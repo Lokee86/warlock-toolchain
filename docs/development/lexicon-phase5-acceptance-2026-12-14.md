@@ -6,7 +6,11 @@ Parent index: [Development Documentation](INDEX.md)
 
 Record completed Phase 5 production acceptance on the pinned Hermes commit `7798df0a83721df7ff44b9ba023d56b85b351d1e` after implementing `InterstackProof` v3 scoped delta re-resolution and GC proof pruning on top of `source-state-v1`.
 
-## Environment
+## Overview
+
+The unchanged scan and the single-file edit both met the Phase 5 targets on the full checkout. A single edit checked one interstack object. Changes to Python's shared facts still required a full interstack scan.
+
+### Environment
 
 - Binary: `target/release/lexicon.exe` (Rust release build, Windows 11, 16 CPUs)
 - Pinned source revision: `7798df0a83721df7ff44b9ba023d56b85b351d1e`
@@ -27,7 +31,7 @@ Raw evidence: `lexicon/evaluation/performance/incremental-phase5-hermes-cli-inte
 | `remove_file` | 3.329 s | 588.9 MiB | 742.9 ms | 0 | 545 |
 | `rename_file` | 3.630 s | 588.1 MiB | 740.7 ms | 0 | 545 |
 
-Previously `edit_once` took **12.531 s** (6.008 s in interstack); it now completes in **0.307 s** (40.8× faster).
+The earlier `edit_once` took **12.531 s** (6.008 s in interstack). This run took **0.307 s** (40.8× faster).
 
 ## Full 7,114-file pinned Hermes checkout
 
@@ -53,3 +57,13 @@ Raw evidence: `lexicon/evaluation/performance/incremental-phase5-hermes-full-202
 - `edit_once` ≤ 10 s and ≤ 20% of full adapter (20.136 s): **PASS** (1.210 s = 6.0% of full adapter, 0 unrelated dependency fact-object reads, 1 interstack object checked)
 - `add_file` / `remove_file` / `rename_file`: conservative fail-closed when Python `shared_object_id` changes; all complete cleanly in ~29–32 s.
 - Semantic oracle: `lexicon/tests/interstack_delta_oracle.rs` verifies exact full-vs-incremental interstack `shared_object_id` and record parity across unchanged, non-signaling/signaling EOF comments, global constant propagation, HTTP provider propagation, callable span shifts, add/remove/rename, corrupt proof fail-closed, and GC proof pruning.
+
+## Notes
+
+These measurements apply to the recorded Windows build and pinned checkout. The time for ten edits and structural changes is outside the single-edit gate. The regression tests compare incremental results with a fresh full scan independently of those timings.
+
+## Related docs
+
+- [Incremental scan performance](../planning/lexicon-incremental-scan-performance.md)
+- [Interstack incremental refresh](../planning/lexicon-interstack-delta-refresh.md)
+- [Lexicon state and commands](../reference/lexicon.md)

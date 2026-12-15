@@ -103,7 +103,7 @@ For ordinary source-file modifications, Lexicon expands changed paths through th
     LOCK
     PENDING              # transient crash-recovery record
     source-state-v1      # racy-stat-guarded working-tree hash/stamp index
-    interstack-proofs/   # snapshot-bound interstack no-op verification proofs
+    interstack-proofs/   # verified per-file contributions for incremental interstack refresh
     lookup-index/        # snapshot-bound flat symbol lookup cache
     consumers/
         arcana.json

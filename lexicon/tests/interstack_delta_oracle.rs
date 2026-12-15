@@ -27,7 +27,10 @@ fn assert_interstack_matches_fresh_full(
     let inc_entry = inc_manifest
         .language("interstack")
         .expect("interstack entry present after incremental scan");
-    let inc_obj = lex.store().load_object(&inc_entry.shared_object_id).unwrap();
+    let inc_obj = lex
+        .store()
+        .load_object(&inc_entry.shared_object_id)
+        .unwrap();
 
     let fresh_root = temp_dir(&format!("fresh-{stage}"));
     let fresh_repo = fresh_root.join("repo");
@@ -96,11 +99,7 @@ fn interstack_delta_oracle_covers_comments_constants_spans_add_remove_rename() {
         "import os\nfrom constants import ENV_KEY\n\ndef read_mode():\n    return os.getenv(ENV_KEY)\n",
     )
     .unwrap();
-    fs::write(
-        repo.join("plain.py"),
-        "def add(a, b):\n    return a + b\n",
-    )
-    .unwrap();
+    fs::write(repo.join("plain.py"), "def add(a, b):\n    return a + b\n").unwrap();
 
     let languages = vec!["python".to_owned()];
     let (lex, _) =
@@ -121,6 +120,32 @@ fn interstack_delta_oracle_covers_comments_constants_spans_add_remove_rename() {
     let (unchanged_id, _) =
         assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "unchanged");
     assert_eq!(unchanged_id, init_id);
+
+    // Well-formed JSON can still lose an unchanged file's contributions.
+    let proof_path = lex
+        .store()
+        .root()
+        .join("interstack-proofs")
+        .join(format!("{}.json", init_id.strip_prefix("sha256:").unwrap()));
+    let mut damaged: serde_json::Value =
+        serde_json::from_slice(&fs::read(&proof_path).unwrap()).unwrap();
+    assert!(
+        damaged
+            .as_object_mut()
+            .unwrap()
+            .remove("contributions")
+            .is_some()
+    );
+    fs::write(&proof_path, serde_json::to_vec(&damaged).unwrap()).unwrap();
+    fs::write(
+        repo.join("plain.py"),
+        "import os\ndef add(a, b):\n    return os.getenv('OTHER')\n",
+    )
+    .unwrap();
+    lex.scan().unwrap();
+    assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "partial-proof");
+    fs::write(repo.join("plain.py"), "def add(a, b):\n    return a + b\n").unwrap();
+    lex.scan().unwrap();
 
     // 2. Repeated EOF comments on non-signaling file reuse exact interstack object.
     fs::write(
@@ -157,13 +182,8 @@ fn interstack_delta_oracle_covers_comments_constants_spans_add_remove_rename() {
     )
     .unwrap();
     lex.scan().unwrap();
-    let (const_id, const_records) = assert_interstack_matches_fresh_full(
-        &lex,
-        &repo,
-        &adapters,
-        &languages,
-        "constant-change",
-    );
+    let (const_id, const_records) =
+        assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "constant-change");
     assert_ne!(const_id, init_id);
     assert!(
         const_records.iter().any(|r| matches!(
@@ -327,20 +347,40 @@ fn gc_prunes_orphaned_interstack_proofs_and_retains_current() {
     assert_ne!(first_id, second_id);
 
     let proofs_dir = lex.store().root().join("interstack-proofs");
-    let first_proof = proofs_dir.join(format!("{}.json", first_id.strip_prefix("sha256:").unwrap()));
-    let second_proof = proofs_dir.join(format!("{}.json", second_id.strip_prefix("sha256:").unwrap()));
+    let first_proof = proofs_dir.join(format!(
+        "{}.json",
+        first_id.strip_prefix("sha256:").unwrap()
+    ));
+    let second_proof = proofs_dir.join(format!(
+        "{}.json",
+        second_id.strip_prefix("sha256:").unwrap()
+    ));
     assert!(first_proof.exists());
     assert!(second_proof.exists());
+    let unrelated = proofs_dir.join("notes.json");
+    fs::write(&unrelated, "{}").unwrap();
 
     // Keep only current snapshot (retain = 1) and run GC.
     let plan = lex
         .store()
         .plan_gc(lexicon::GcOptions { keep_snapshots: 1 })
         .unwrap();
+    lex.store().execute_gc(plan.clone(), true).unwrap();
+    assert!(first_proof.exists());
     lex.store().execute_gc(plan, false).unwrap();
+    assert!(
+        unrelated.exists(),
+        "GC must only prune content-addressed proofs"
+    );
 
-    assert!(!first_proof.exists(), "orphaned interstack proof should be pruned by GC");
-    assert!(second_proof.exists(), "current interstack proof must be retained by GC");
+    assert!(
+        !first_proof.exists(),
+        "orphaned interstack proof should be pruned by GC"
+    );
+    assert!(
+        second_proof.exists(),
+        "current interstack proof must be retained by GC"
+    );
 
     let _ = fs::remove_dir_all(root);
 }

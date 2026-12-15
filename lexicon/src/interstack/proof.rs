@@ -45,6 +45,8 @@ pub(crate) struct FileContributionProof {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct InterstackProof {
     pub(crate) version: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    checksum: String,
     pub(crate) adapter_fingerprint: String,
     pub(crate) repository: String,
     pub(crate) shared_objects: BTreeMap<String, String>,
@@ -123,6 +125,7 @@ impl InterstackProof {
 
         Self {
             version: PROOF_VERSION,
+            checksum: String::new(),
             adapter_fingerprint,
             repository,
             shared_objects,
@@ -134,7 +137,14 @@ impl InterstackProof {
         }
     }
 
-    pub(crate) fn save(&self, store: &Store, interstack_object_id: &str) {
+    // Bind the complete contribution set to its derived object. Valid JSON
+    // alone cannot distinguish an empty contribution from a lost one.
+    fn checksum(&self, object_id: &str) -> Option<String> {
+        let data = serde_json::to_vec(&(object_id, self)).ok()?;
+        Some(crate::content_id(&data))
+    }
+
+    pub(crate) fn save(mut self, store: &Store, interstack_object_id: &str) {
         let Some(path) = proof_path(store, interstack_object_id) else {
             return;
         };
@@ -143,7 +153,11 @@ impl InterstackProof {
         {
             return;
         }
-        let Ok(encoded) = serde_json::to_vec(self) else {
+        let Some(checksum) = self.checksum(interstack_object_id) else {
+            return;
+        };
+        self.checksum = checksum;
+        let Ok(encoded) = serde_json::to_vec(&self) else {
             return;
         };
         let _ = AtomicFile::new(path, AllowOverwrite).write(|file| file.write_all(&encoded));
@@ -152,8 +166,10 @@ impl InterstackProof {
     pub(crate) fn load(store: &Store, interstack_object_id: &str) -> Option<Self> {
         let path = proof_path(store, interstack_object_id)?;
         let data = fs::read(path).ok()?;
-        let parsed: Self = serde_json::from_slice(&data).ok()?;
-        (parsed.version == PROOF_VERSION).then_some(parsed)
+        let mut parsed: Self = serde_json::from_slice(&data).ok()?;
+        let checksum = std::mem::take(&mut parsed.checksum);
+        (parsed.version == PROOF_VERSION && checksum == parsed.checksum(interstack_object_id)?)
+            .then_some(parsed)
     }
 }
 
@@ -196,7 +212,8 @@ pub(crate) fn try_incremental_refresh(
         .iter()
         .find_map(|entry| (!entry.repository.is_empty()).then(|| entry.repository.clone()))
         .unwrap_or_default();
-    if !current_repo.is_empty() && !proof.repository.is_empty() && current_repo != proof.repository {
+    if !current_repo.is_empty() && !proof.repository.is_empty() && current_repo != proof.repository
+    {
         return Ok(None);
     }
 
@@ -209,7 +226,9 @@ pub(crate) fn try_incremental_refresh(
             current_files.insert(key.clone(), (entry, file));
             match proof.files.get(&key) {
                 None => added.push(key),
-                Some(old) if old.object_id != file.object_id || old.content_id != file.content_id => {
+                Some(old)
+                    if old.object_id != file.object_id || old.content_id != file.content_id =>
+                {
                     changed.push(key);
                 }
                 Some(_) => {}
@@ -231,9 +250,7 @@ pub(crate) fn try_incremental_refresh(
     }
 
     let total_delta = added.len() + removed.len() + changed.len();
-    let delta_limit = (current_files.len() / 4)
-        .max(16)
-        .min(MAX_INCREMENTAL_FILES);
+    let delta_limit = (current_files.len() / 4).clamp(16, MAX_INCREMENTAL_FILES);
     if total_delta > delta_limit {
         return Ok(None);
     }
@@ -506,8 +523,7 @@ fn rebuild_globals(
             providers_by_path.push((path, &contrib.http_providers));
         }
     }
-    for (key, consts) in new_constants {
-        let _ = key;
+    for consts in new_constants.values() {
         for (name, values) in consts {
             constants
                 .entry(name.clone())
@@ -561,10 +577,8 @@ fn file_key(language: &str, path: &str) -> String {
 }
 
 fn proof_path(store: &Store, object_id: &str) -> Option<PathBuf> {
+    crate::validate_sha256_id(object_id).ok()?;
     let hex = object_id.strip_prefix("sha256:")?;
-    if hex.is_empty() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
     Some(
         store
             .root()

@@ -110,6 +110,13 @@ fn prune_orphaned_interstack_proofs(
     preserved_facts: &BTreeSet<&String>,
 ) -> Result<(), StorageError> {
     let dir = store.root().join("interstack-proofs");
+    // A redirected cache directory must never turn GC into an external delete.
+    match fs::symlink_metadata(&dir) {
+        Ok(metadata) if !metadata.is_dir() => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+        _ => {}
+    }
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -122,7 +129,7 @@ fn prune_orphaned_interstack_proofs(
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_dir()
+        if !entry.file_type()?.is_file()
             || path.extension().and_then(|value| value.to_str()) != Some("json")
         {
             continue;
@@ -131,7 +138,7 @@ fn prune_orphaned_interstack_proofs(
             continue;
         };
         let id = format!("sha256:{stem}");
-        if !preserved_facts.contains(&id) {
+        if crate::validate_sha256_id(&id).is_ok() && !preserved_facts.contains(&id) {
             fs::remove_file(&path).map_err(|error| {
                 operation(format!(
                     "delete orphaned Lexicon interstack proof {}: {error}",

@@ -15,7 +15,6 @@ fn enabling_rust_revalidates_manifest_aliases_on_unrelated_watch_events() {
     let repo = root.path.join("repo");
     let adapters = root.path.join("adapters");
     fs::create_dir_all(adapters.join("python")).unwrap();
-    write(&repo, "app.py", "answer = 42\n");
     for name in ["fixtures/bad/crate", r"fixtures/bad\crate"] {
         let dir = repo.join(name);
         fs::create_dir_all(&dir).unwrap();
@@ -23,7 +22,11 @@ fn enabling_rust_revalidates_manifest_aliases_on_unrelated_watch_events() {
     }
     let mut host = AdapterHost::new(&adapters);
     host.register("python", Arc::new(PythonAdapter));
+    // No Python facts are needed in the baseline. Creating the first Python
+    // file triggers the unrelated event without asking Python to index a
+    // directory whose name is invalid in a fact path.
     Lexicon::initialize_with_host_and_languages(&repo, host, &["python".into()]).unwrap();
+    write(&repo, "app.py", "answer = 42\n");
     lexicon::update_enabled_languages(&repo, &["python".into(), "rust".into()]).unwrap();
     let lex = Lexicon::open(&repo).unwrap();
     let err = lex.scan_paths(&["app.py".into()]).unwrap_err();

@@ -16,12 +16,12 @@ impl Resolver<'_> {
         let process = self.add_process("arcana");
         let command = self.add_cli_command("arcana", "protocol");
         if producer {
-            if let Some(owner) = self.index.callable_by_name("runProtocol", &file.path) {
+            if let Some(owner) = self.lookup_callable_by_name("runProtocol", &file.path) {
                 self.add_edge(edge(&owner.id, &protocol.id, "produces-message"));
                 self.add_edge(edge(&owner.id, &command.id, "calls"));
                 self.result.summary.protocol_links += 1;
             }
-        } else if let Some(owner) = self.index.callable_by_name("run_protocol", &file.path) {
+        } else if let Some(owner) = self.lookup_callable_by_name("run_protocol", &file.path) {
             self.add_edge(edge(&protocol.id, &owner.id, "consumes-message"));
             self.add_edge(edge(&owner.id, &command.id, "defines"));
             self.result.summary.protocol_links += 1;
@@ -33,8 +33,8 @@ impl Resolver<'_> {
     fn add_protocol(&mut self, name: &str) -> Node {
         let identity = format!("protocol\0{name}");
         let id = crate::node_id(super::LANGUAGE, "protocol", &identity);
-        if let Some(node) = self.nodes.get(&id) {
-            return node.clone();
+        if let Some(node) = self.get_existing_node(&id) {
+            return node;
         }
         let node = Node {
             id,

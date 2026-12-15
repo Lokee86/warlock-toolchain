@@ -2,6 +2,8 @@
 
 Issues, design proposals, documentation improvements, and pull requests are welcome.
 
+[CodeRabbit](.coderabbit.yaml) gives advisory feedback on non-draft pull requests to `main` and follow-up commits. It checks for dependency cycles and adapter regressions. If CodeRabbit asks for a manual trigger, select **Trigger review** or comment `@coderabbitai review` on the pull request. Maintainers decide what needs fixing before merge.
+
 ## License
 
 This repository is licensed under the [Apache License, Version 2.0](LICENSE.md). By submitting a pull request or other contribution for inclusion, you agree that your contribution is licensed under the Apache License 2.0 (Section 5 — inbound = outbound), with no separate CLA required.

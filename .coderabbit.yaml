@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+reviews:
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+  auto_approvals:
+    enabled: false
+    allow_author_approval: false
+  high_level_summary_in_walkthrough: true
+  path_instructions:
+    - path: "**/Cargo.toml"
+      instructions: >-
+        Check new dependencies against tools/pitlord/imports.json. Flag changes
+        that couple independently usable tools or introduce dependency cycles.
+    - path: "lexicon/src/adapters/**"
+      instructions: >-
+        Check for lost facts, incorrect symbol ownership and false call targets.
+        For recovery paths, verify that the scan records incomplete analysis
+        and preserves valid facts. Give a minimal example and expected output.

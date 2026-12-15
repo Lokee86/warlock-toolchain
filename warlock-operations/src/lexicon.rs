@@ -199,14 +199,24 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
         .map_err(failure)?;
     let review = digest(format!("{:?}:{retain}:{plan:?}", workspace.root).as_bytes());
     let summary = format!(
-        "{} snapshots, {} objects, {} topology objects, {} bootstrap snapshots",
+        "{} snapshots, {} objects, {} topology objects, {} bootstrap snapshots, {} interstack proofs",
         plan.delete_snapshots.len(),
         plan.delete_objects.len(),
         plan.delete_topology_objects.len(),
-        plan.delete_bootstrap_snapshots.len()
+        plan.delete_bootstrap_snapshots.len(),
+        plan.delete_interstack_proofs.len()
     );
     if !apply {
-        return Ok(json!({"preview": review, "summary": summary, "retain": retain}));
+        // Page the display only. The token always covers the full inventory.
+        let total = plan.delete_interstack_proofs.len();
+        let offset = (args.number("offset", 0) as usize).min(total);
+        let end = offset.saturating_add(200).min(total);
+        return Ok(json!({
+            "preview": review, "summary": summary, "retain": retain,
+            "delete_interstack_proofs": &plan.delete_interstack_proofs[offset..end],
+            "proof_inventory_error": plan.proof_inventory_error,
+            "offset": offset, "next_offset": (end < total).then_some(end), "total": total,
+        }));
     }
     if args.word("preview") != Some(&review) {
         return Err(Error::new(
@@ -215,9 +225,31 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
         ));
     }
     let deleted = store.execute_gc(plan, false).map_err(failure)?;
-    Ok(
-        json!({"summary": summary, "deleted_snapshots": deleted.deleted_snapshots, "deleted_objects": deleted.deleted_objects}),
-    )
+    let mut receipt = json!({
+        "summary": summary,
+        "deleted_snapshots": deleted.deleted_snapshots,
+        "deleted_objects": deleted.deleted_objects,
+        "deleted_interstack_proofs": deleted.deleted_interstack_proofs,
+        "proof_cleanup_errors": deleted.proof_cleanup_errors,
+        "proof_cleanup_error_count": deleted.proof_cleanup_errors.len(),
+        "proof_cleanup_complete": deleted.proof_cleanup_errors.is_empty(),
+    });
+    let data = serde_json::to_vec(&receipt)?;
+    if data.len() > 40_000 {
+        let saved = (|| -> Result<Value> {
+            let dir = workspace.artifact_dir("gc-")?;
+            let path = dir.path().join("receipt.json");
+            std::fs::write(&path, data)?;
+            let _ = dir.keep();
+            Ok(workspace.artifact(&path))
+        })();
+        // A report write failure must not discard a completed GC receipt.
+        match saved {
+            Ok(artifact) => receipt["artifact"] = artifact,
+            Err(err) => receipt["receipt_error"] = json!(err.to_string()),
+        }
+    }
+    Ok(receipt)
 }
 
 #[derive(Deserialize)]

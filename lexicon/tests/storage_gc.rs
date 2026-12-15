@@ -161,6 +161,8 @@ fn execute_gc_rejects_changed_current_and_invalid_plan() {
         preserved_topology_objects: Vec::new(),
         delete_topology_objects: Vec::new(),
         delete_bootstrap_snapshots: Vec::new(),
+        delete_interstack_proofs: Vec::new(),
+        proof_inventory_error: None,
     };
     assert!(store.execute_gc(invalid, true).is_err());
 }

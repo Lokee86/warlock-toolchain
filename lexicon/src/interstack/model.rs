@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::fast_hash::FastHashMap;
@@ -10,7 +11,7 @@ use super::owner_ranges::CallableRanges;
 
 pub(crate) type Attributes = BTreeMap<String, Value>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Node {
     pub id: String,
     pub kind: String,

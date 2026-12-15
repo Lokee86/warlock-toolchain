@@ -15,7 +15,14 @@ fn visit(
         kind, "while" | "until" | "for" | "if" | "unless" | "case" | "case_match" | "begin"
     ) && node.start_position().row < node.end_position().row
     {
-        lines.control_ends.insert(node.end_position().row);
+        // Loops can nest the terminator beneath a do node.
+        let end = node.end_byte();
+        if let Some(start) = end.checked_sub(3)
+            && let Some(token) = node.descendant_for_byte_range(start, end)
+            && token.kind() == "end" && !token.is_missing()
+        {
+            lines.control_ends.insert(start);
+        }
     } else if kind == "heredoc_body" {
         // Only interpolation is executable. Preserve its original row numbers.
         for row in node.start_position().row + 1..=node.end_position().row {

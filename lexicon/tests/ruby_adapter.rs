@@ -757,6 +757,42 @@ fn control_flow_retains_method_ownership_for_calls_and_locals() {
 }
 
 #[test]
+fn control_closers_are_masked_by_token_even_when_the_row_is_shared() {
+    let records = analyze(&[(
+        "shared.rb",
+        r#"
+class Host
+  def run
+    if ready
+      if ready
+        1
+      end; end
+    helper()
+    if ready
+      endpoint = 1; end
+    endpoint
+  end
+  def helper; end
+end
+"#,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let run = id_for(&nodes, "Host#run");
+    for relation in ["writes", "reads"] {
+        assert!(
+            records
+                .iter()
+                .any(|record| matches!(record, FactRecord::Edge(edge)
+                    if edge.source == run && edge.relation == relation
+                    && nodes.get(&edge.target).is_some_and(|node| node.name == "endpoint")
+                )),
+            "{relation}"
+        );
+    }
+}
+
+#[test]
 fn bare_do_blocks_and_heredocs_preserve_namespace_and_valid_sources() {
     let records = analyze(&[(
         "parity_and_heredoc.rb",

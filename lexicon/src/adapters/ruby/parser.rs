@@ -48,30 +48,27 @@ pub(super) struct SemanticLines {
 
 impl SemanticLines {
     pub(super) fn source(&self, path: &Path) -> Result<String, AdapterError> {
-        let source = fs::read_to_string(path).map_err(AdapterError::from)?;
+        let mut source = fs::read_to_string(path).map_err(AdapterError::from)?;
         if content_id(source.as_bytes()) != self.digest {
             return Err(AdapterError::new(format!(
                 "Ruby source changed during analysis: {}",
                 path.display()
             )));
         }
+        // Mask only parser-confirmed control keywords. Keep byte offsets stable
+        // for both passes, including several closers on one source line.
+        for &start in &self.control_ends {
+            source.replace_range(start..start + 3, "   ");
+        }
         Ok(source)
     }
 
     pub(super) fn code<'a>(&'a self, row: usize, raw: &'a str) -> &'a str {
-        let line = self
-            .heredoc
+        self.heredoc
             .get(&row)
             .map(String::as_str)
             .unwrap_or(raw)
-            .trim();
-        // Control flow does not introduce a new Ruby local-variable scope.
-        if self.control_ends.contains(&row)
-            && let Some(rest) = line.strip_prefix("end")
-        {
-            return rest.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
-        }
-        line
+            .trim_matches(|ch: char| ch.is_whitespace() || ch == ';')
     }
 }
 

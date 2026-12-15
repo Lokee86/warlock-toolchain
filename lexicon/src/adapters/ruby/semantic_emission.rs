@@ -154,8 +154,11 @@ fn emit_semantics(
                 );
             }
 
-            if lines.blocks.contains(&line_index) {
-                let block_q = format!("{method_q}#block@{}", line_index + 1);
+            for index in 0..lines.blocks.get(&line_index).copied().unwrap_or_default() {
+                let mut block_q = format!("{method_q}#block@{}", line_index + 1);
+                if index > 0 {
+                    block_q.push_str(&format!(":{}", index + 1));
+                }
                 let block_id = ensure_node(
                     records,
                     "function",

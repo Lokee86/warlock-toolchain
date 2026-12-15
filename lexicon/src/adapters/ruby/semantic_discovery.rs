@@ -110,7 +110,7 @@ fn discover_semantics(
             if let Some(ty) = constructor_type(active_line) {
                 return_types.entry(method_q.clone()).or_insert(ty);
             }
-            if lines.blocks.contains(&line_index) {
+            for _ in 0..lines.blocks.get(&line_index).copied().unwrap_or_default() {
                 frames.push(Frame::Block { id: String::new() });
             }
         } else if let Some((lhs, _, _)) = assignment(active_line) {

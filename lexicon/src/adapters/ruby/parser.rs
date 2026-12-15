@@ -41,7 +41,8 @@ const EXCLUDED: &[&str] = &[
 #[derive(Default)]
 pub(super) struct SemanticLines {
     digest: String,
-    pub(super) blocks: BTreeSet<usize>,
+    pub(super) blocks: BTreeMap<usize, usize>,
+    multiline_content: Vec<std::ops::Range<usize>>,
     control_ends: BTreeSet<usize>,
     heredoc: BTreeMap<usize, String>,
 }
@@ -59,6 +60,13 @@ impl SemanticLines {
         // for both passes, including several closers on one source line.
         for &start in &self.control_ends {
             source.replace_range(start..start + 3, "   ");
+        }
+        for range in &self.multiline_content {
+            let masked = source[range.clone()]
+                .bytes()
+                .map(|byte| if byte == b'\n' { '\n' } else { ' ' })
+                .collect::<String>();
+            source.replace_range(range.clone(), &masked);
         }
         Ok(source)
     }

@@ -10,7 +10,11 @@ fn visit(
     let kind = node.kind();
     let text = node.utf8_text(bytes).unwrap_or("");
     if kind == "do_block" && node.start_position().row < node.end_position().row {
-        lines.blocks.insert(node.start_position().row);
+        *lines.blocks.entry(node.start_position().row).or_default() += 1;
+    } else if kind == "string_content" && text.contains('\n') {
+        // Literal text can resemble a scope closer or a method definition.
+        // Interpolation is a separate subtree and remains executable.
+        lines.multiline_content.push(node.byte_range());
     } else if matches!(
         kind, "while" | "until" | "for" | "if" | "unless" | "case" | "case_match" | "begin"
     ) && node.start_position().row < node.end_position().row

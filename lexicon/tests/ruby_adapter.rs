@@ -757,6 +757,45 @@ fn control_flow_retains_method_ownership_for_calls_and_locals() {
 }
 
 #[test]
+fn nested_block_headers_and_multiline_literal_text_preserve_scope() {
+    let records = analyze(&[(
+        "nested.rb",
+        r#"
+class Host
+  def run
+    outer do inner do
+      inside()
+    end; end
+    helper()
+    message = "example
+end # comment
+def phantom
+"
+    after_literal()
+  end
+  def helper; end
+  def after_literal; end
+end
+"#,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    assert_call(&records, &nodes, "Host#run", "Host#after_literal");
+    assert_eq!(
+        nodes
+            .values()
+            .filter(|n| n.qualified_name.starts_with("Host#run#block@"))
+            .count(),
+        2
+    );
+    assert!(
+        !nodes
+            .values()
+            .any(|node| node.name == "phantom" || node.qualified_name == "helper")
+    );
+}
+
+#[test]
 fn control_closers_are_masked_by_token_even_when_the_row_is_shared() {
     let records = analyze(&[(
         "shared.rb",

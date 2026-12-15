@@ -7,7 +7,7 @@ use crate::lexicon::{
     CompactLexiconSnapshot, LexiconSnapshotMetadata, load_compact, load_compact_delta,
 };
 use crate::repository::{
-    IncrementalError, RepositorySnapshot, RepositorySnapshotError, RepositoryUpdateBase,
+    IncrementalError, RepositorySnapshotError, RepositoryUpdateBase,
     plan_compact_delta_edge_changes_from_store, repository_artifact_file_checksum,
 };
 use crate::repository_store::rewrite_repository_store;
@@ -197,8 +197,10 @@ fn plan_existing_output(output: &Path, current_id: &str) -> Result<SyncPlan, Syn
         return Ok(SyncPlan::Rebuild(RebuildReason::CurrentGenerationInvalid));
     }
 
-    match RepositorySnapshot::open(output.join("repository.manifest")) {
-        Ok(_) => Ok(SyncPlan::Existing),
+    match RepositoryUpdateBase::open(output.join("repository.manifest"))
+        .and_then(|base| base.open_incremental_store().map(|_| ()))
+    {
+        Ok(()) => Ok(SyncPlan::Existing),
         Err(error) => Ok(SyncPlan::Rebuild(classify_repository_error(error, true)?)),
     }
 }

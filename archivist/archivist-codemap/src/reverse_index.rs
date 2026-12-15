@@ -63,4 +63,59 @@ impl ReverseIndex {
             .map(|set| set.iter().collect())
             .unwrap_or_default()
     }
+
+    /// Renders a deterministic Markdown reverse-index mapping code files,
+    /// folders, and symbols back to the documentation files that describe them.
+    pub fn render_markdown(&self, title: &str) -> String {
+        let mut out = format!("# {title}\n\n");
+        if !self.by_file.is_empty() {
+            out.push_str("## Files\n\n");
+            for (file, docs) in &self.by_file {
+                let links = docs
+                    .iter()
+                    .map(|p| {
+                        let s = p.to_string_lossy().replace('\\', "/");
+                        format!("[{s}]({s})")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("- `{file}`: {links}\n"));
+            }
+            out.push('\n');
+        }
+        if !self.by_folder.is_empty() {
+            out.push_str("## Folders\n\n");
+            for (folder, docs) in &self.by_folder {
+                let links = docs
+                    .iter()
+                    .map(|p| {
+                        let s = p.to_string_lossy().replace('\\', "/");
+                        format!("[{s}]({s})")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("- `{folder}/`: {links}\n"));
+            }
+            out.push('\n');
+        }
+        if !self.by_symbol.is_empty() {
+            out.push_str("## Symbols\n\n");
+            for (sym, docs) in &self.by_symbol {
+                let links = docs
+                    .iter()
+                    .map(|p| {
+                        let s = p.to_string_lossy().replace('\\', "/");
+                        format!("[{s}]({s})")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("- `{sym}`: {links}\n"));
+            }
+            out.push('\n');
+        }
+        while out.ends_with("\n\n") {
+            out.pop();
+        }
+        out
+    }
 }

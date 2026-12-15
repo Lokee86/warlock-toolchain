@@ -5,6 +5,8 @@ pub mod arcana_verify;
 pub mod codemap;
 pub mod reverse_index;
 
-pub use arcana_verify::verify_against_arcana;
-pub use codemap::{CodeTarget, CodemapEntry, extract_codemap_entries, parse_code_target};
+pub use arcana_verify::{CodemapCandidate, recommend_codemap_targets, verify_against_arcana};
+pub use codemap::{
+    CodeTarget, CodemapEntry, extract_codemap_entries, parse_code_target, rewrite_codemap_block,
+};
 pub use reverse_index::ReverseIndex;

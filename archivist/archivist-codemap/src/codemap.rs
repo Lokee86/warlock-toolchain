@@ -118,3 +118,60 @@ pub fn parse_code_target(raw: &str) -> Option<CodeTarget> {
     }
     None
 }
+
+impl CodeTarget {
+    pub fn display_token(&self) -> String {
+        match self {
+            Self::File { path } => path.clone(),
+            Self::Folder { path } => format!("{path}/"),
+            Self::Symbol { path: Some(p), symbol } => format!("{p}#{symbol}"),
+            Self::Symbol { path: None, symbol } => symbol.clone(),
+        }
+    }
+}
+
+/// Rewrites a managed codemap block (`<!-- <prefix>:codemap:start/end -->`) in
+/// `text`, inserting sorted target bullets and optionally pruning `stale` targets.
+/// Returns `Some(updated)` only if the document changed.
+pub fn rewrite_codemap_block(
+    text: &str,
+    marker_prefix: &str,
+    targets: &[CodeTarget],
+    stale: &[CodeTarget],
+) -> Option<String> {
+    let start_tag = format!("<!-- {marker_prefix}:codemap:start -->");
+    let end_tag = format!("<!-- {marker_prefix}:codemap:end -->");
+    let mut kept: Vec<&CodeTarget> = targets
+        .iter()
+        .filter(|t| !stale.contains(t))
+        .collect();
+    kept.sort();
+    kept.dedup();
+
+    let mut body = String::new();
+    for target in kept {
+        body.push_str(&format!("- `{}`\n", target.display_token()));
+    }
+
+    if let Some(start_idx) = text.find(&start_tag) {
+        let after_start = start_idx + start_tag.len();
+        let rel_end = text[after_start..].find(&end_tag)?;
+        let end_idx = after_start + rel_end;
+        let mut out = String::with_capacity(text.len() + body.len());
+        out.push_str(&text[..after_start]);
+        out.push('\n');
+        out.push_str(&body);
+        out.push_str(&text[end_idx..]);
+        return (out != text).then_some(out);
+    }
+
+    // Fallback: append a managed codemap section if not present.
+    let mut out = text.to_owned();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "\n## Code map\n\n{start_tag}\n{body}{end_tag}\n"
+    ));
+    (out != text).then_some(out)
+}

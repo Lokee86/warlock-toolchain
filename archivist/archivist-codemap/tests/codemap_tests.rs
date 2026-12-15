@@ -83,5 +83,40 @@ fn verifies_codemap_targets_in_process_against_arcana_and_builds_reverse_index()
     assert_eq!(rev.docs_for_file("src/engine.rs").len(), 1);
     assert_eq!(rev.docs_for_symbol("run_scan").len(), 1);
 
+    let md = rev.render_markdown("Reverse Code Index");
+    assert!(md.contains("# Reverse Code Index"));
+    assert!(md.contains("- `src/engine.rs`: [docs/architecture/engine.md]"));
+    assert!(md.contains("- `run_scan`: [docs/architecture/engine.md]"));
+
+    // Candidate recommendation from prose mentioning `run_scan`.
+    let recs = archivist_codemap::recommend_codemap_targets(
+        &dir,
+        "The scan orchestrator delegates to run_scan for incremental walks.",
+        5,
+    )
+    .unwrap();
+    assert!(!recs.is_empty());
+    assert!(recs.iter().any(|c| matches!(
+        &c.target,
+        archivist_codemap::CodeTarget::Symbol { symbol, .. } if symbol == "run_scan"
+    )));
+
+    // Managed codemap section rewrite prunes stale targets deterministically.
+    let stale = vec![archivist_codemap::CodeTarget::Symbol {
+        path: Some("src/missing.rs".into()),
+        symbol: "ghost".into(),
+    }];
+    let targets: Vec<_> = entries.iter().map(|e| e.target.clone()).collect();
+    let rewritten = archivist_codemap::rewrite_codemap_block(
+        "# Doc\n\n<!-- archivist:codemap:start -->\n- `src/missing.rs#ghost`\n<!-- archivist:codemap:end -->\n",
+        "archivist",
+        &targets,
+        &stale,
+    )
+    .unwrap();
+    assert!(rewritten.contains("- `src/engine.rs`"));
+    assert!(rewritten.contains("- `src/engine.rs#run_scan`"));
+    assert!(!rewritten.contains("ghost"));
+
     let _ = fs::remove_dir_all(&dir);
 }

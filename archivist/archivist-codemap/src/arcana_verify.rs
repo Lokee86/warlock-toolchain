@@ -56,3 +56,78 @@ pub fn verify_against_arcana(
     }
     Ok(diagnostics)
 }
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CodemapCandidate {
+    pub target: CodeTarget,
+    pub score: f64,
+    pub matched_terms: Vec<String>,
+}
+
+/// Recommends candidate code targets from an Arcana snapshot by matching
+/// distinctive identifier tokens from `doc_text` against `RepositoryQuerySnapshot`.
+pub fn recommend_codemap_targets(
+    arcana_snapshot_dir: &Path,
+    doc_text: &str,
+    max_results: usize,
+) -> Result<Vec<CodemapCandidate>, ArchivistError> {
+    if max_results == 0 {
+        return Ok(Vec::new());
+    }
+    let manifest_path = arcana_snapshot_dir.join("repository.manifest");
+    let query = RepositoryQuerySnapshot::open(&manifest_path)
+        .map_err(|err| ArchivistError::InvalidConfig(format!("open Arcana snapshot: {err}")))?;
+
+    let mut terms: Vec<String> = doc_text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|tok| tok.len() >= 4 && tok.contains('_'))
+        .map(str::to_owned)
+        .collect();
+    terms.sort();
+    terms.dedup();
+
+    let mut scored: std::collections::BTreeMap<CodeTarget, (f64, Vec<String>)> =
+        std::collections::BTreeMap::new();
+    for term in terms {
+        if let Ok((count, matches)) = query.search_matches(&term, 8)
+            && count > 0
+        {
+            for (_rank, _fields, node) in matches {
+                let target = if node.fact.name == node.fact.path
+                    || node.fact.path.ends_with(&node.fact.name)
+                {
+                    CodeTarget::File {
+                        path: node.fact.path.clone(),
+                    }
+                } else {
+                    CodeTarget::Symbol {
+                        path: Some(node.fact.path.clone()),
+                        symbol: node.fact.name.clone(),
+                    }
+                };
+                let weight = if node.fact.name == term { 2.0 } else { 1.0 };
+                let entry = scored.entry(target).or_insert_with(|| (0.0, Vec::new()));
+                entry.0 += weight;
+                if !entry.1.contains(&term) {
+                    entry.1.push(term.clone());
+                }
+            }
+        }
+    }
+
+    let mut results: Vec<CodemapCandidate> = scored
+        .into_iter()
+        .map(|(target, (score, matched_terms))| CodemapCandidate {
+            target,
+            score,
+            matched_terms,
+        })
+        .collect();
+    results.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.target.cmp(&b.target))
+    });
+    results.truncate(max_results);
+    Ok(results)
+}

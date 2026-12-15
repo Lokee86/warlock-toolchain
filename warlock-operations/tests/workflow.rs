@@ -13,7 +13,7 @@ fn call(ws: &Arc<Workspace>, name: &str, args: Value) -> Value {
 }
 
 #[test]
-fn full_catalog_validates_and_exposes_five_skill_topics() {
+fn full_catalog_validates_and_exposes_six_skill_topics() {
     let names = catalog()
         .iter()
         .map(|op| op.name.as_str())
@@ -21,6 +21,18 @@ fn full_catalog_validates_and_exposes_five_skill_topics() {
     assert_eq!(names.len(), 67);
     assert!(!names.contains("warlock_pitlord_docs"));
     assert_eq!(skills().len(), 6);
+    let manual = include_str!("../../docs/reference/warlock-manual.md");
+    for name in &names {
+        assert!(manual.contains(&format!("`{name}`")), "missing {name}");
+    }
+    for doc in [manual, include_str!("../MANUAL.md")] {
+        for name in doc
+            .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+            .filter(|name| name.starts_with("warlock_"))
+        {
+            assert!(names.contains(name), "unknown tool {name}");
+        }
+    }
     for op in catalog() {
         let spec = help(&json!({"topic":op.name})).unwrap();
         assert_eq!(spec["input_schema"], op.input_schema);
@@ -450,6 +462,32 @@ fn archivist_mcp_tools_enforce_approval_and_execute_end_to_end() {
     let status = status_prep.execute(false).unwrap();
     assert_eq!(status["docs_root"], "docs");
 
+    for (name, args) in [
+        ("warlock_archivist_search", json!({"query":"BM25"})),
+        ("warlock_archivist_check", json!({})),
+    ] {
+        let call = ws.prepare(name, &args).unwrap();
+        assert!(call.approval().is_none());
+        call.execute(false).unwrap();
+    }
+    assert!(!repo.join(".warlock/archivist").exists());
+    for (name, args) in [
+        (
+            "warlock_archivist_check",
+            json!({"arcana_dir":"../profile"}),
+        ),
+        (
+            "warlock_archivist_get",
+            json!({"path":"../profile/secret.md"}),
+        ),
+        (
+            "warlock_archivist_codemap",
+            json!({"action":"recommend","path":"../secret.md"}),
+        ),
+    ] {
+        let error = ws.prepare(name, &args).unwrap().execute(false).unwrap_err();
+        assert_eq!(error.code, "invalid_path");
+    }
     // Effectful sync requires approval; denied execution leaves checkout untouched.
     let sync_denied = ws.prepare("warlock_archivist_sync", &json!({})).unwrap();
     assert!(sync_denied.approval().is_some());
@@ -469,6 +507,27 @@ fn archivist_mcp_tools_enforce_approval_and_execute_end_to_end() {
         .prepare("warlock_archivist_review", &json!({"action": "clear"}))
         .unwrap();
     assert!(rev_clear.approval().is_some());
+    assert!(rev_clear.execute(false).is_err());
+    let mv_args = json!({"from":"docs/guides/setup.md","to":"docs/setup.md"});
+    for (name, args) in [
+        ("warlock_archivist_mv", &mv_args),
+        ("warlock_archivist_undo", &json!({})),
+    ] {
+        let call = ws.prepare(name, args).unwrap();
+        assert!(call.approval().is_some());
+        assert!(call.execute(false).is_err());
+    }
+    ws.prepare("warlock_archivist_mv", &mv_args)
+        .unwrap()
+        .execute(true)
+        .unwrap();
+    assert!(repo.join("docs/setup.md").is_file());
+    ws.prepare("warlock_archivist_undo", &json!({}))
+        .unwrap()
+        .execute(true)
+        .unwrap();
+    assert!(repo.join("docs/guides/setup.md").is_file());
+    assert!(!repo.join("docs/setup.md").exists());
 
     // BM25 search and bounded get work over synced docs.
     let hits = ws

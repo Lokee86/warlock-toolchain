@@ -3,11 +3,27 @@ use serde_json::{Value, json};
 use crate::{
     Error, Result,
     catalog::{Arguments, Fields},
-    workspace::Workspace,
+    workspace::{Workspace, confined, relative},
 };
 
 pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
-    let repo = workspace.root.to_string_lossy().into_owned();
+    // The gateway grant covers one checkout. Never use a process-wide state override.
+    if std::env::var_os("ARCHIVIST_STATE_DIR").is_some_and(|value| !value.is_empty()) {
+        return Err(Error::new(
+            "unsafe_state",
+            "Unset ARCHIVIST_STATE_DIR to use checkout-local state through Warlock.",
+        ));
+    }
+    let repo = workspace
+        .root
+        .to_str()
+        .ok_or_else(|| Error::new("invalid_path", "Archivist requires a UTF-8 checkout path."))?
+        .to_owned();
+    for key in ["path", "from", "to"] {
+        if let Some(value) = args.word(key) {
+            confined(&workspace.root, relative(value)?)?;
+        }
+    }
     let mut cmd: Vec<String> = Vec::new();
     let mut gate_mode = false;
 
@@ -18,7 +34,7 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
         "warlock_archivist_check" => {
             gate_mode = true;
             cmd.extend(["check".into(), "--repo".into(), repo, "--json".into()]);
-            if let Some(snap_dir) = resolve_arcana_dir(workspace, args) {
+            if let Some(snap_dir) = resolve_arcana_dir(workspace, args)? {
                 cmd.extend(["--arcana".into(), snap_dir]);
             }
         }
@@ -82,10 +98,16 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
         }
         "warlock_archivist_codemap" => {
             let action = args.word("action").unwrap_or("reverse-index");
-            cmd.extend(["codemap".into(), action.to_owned(), "--repo".into(), repo, "--json".into()]);
+            cmd.extend([
+                "codemap".into(),
+                action.to_owned(),
+                "--repo".into(),
+                repo,
+                "--json".into(),
+            ]);
             if matches!(action, "verify" | "recommend") {
                 gate_mode = action == "verify";
-                let snap_dir = resolve_arcana_dir(workspace, args).ok_or_else(|| {
+                let snap_dir = resolve_arcana_dir(workspace, args)?.ok_or_else(|| {
                     Error::new(
                         "missing_snapshot",
                         "No published Arcana snapshot found; run warlock_arcana_sync first or pass arcana_dir.",
@@ -94,7 +116,10 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
                 cmd.extend(["--arcana".into(), snap_dir]);
                 if action == "recommend" {
                     let path = args.word("path").ok_or_else(|| {
-                        Error::new("invalid_arguments", "path is required for codemap recommend")
+                        Error::new(
+                            "invalid_arguments",
+                            "path is required for codemap recommend",
+                        )
                     })?;
                     cmd.push(path.to_owned());
                 }
@@ -123,7 +148,7 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
 
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let exit_code = archivist_cli::run(cmd, &mut stdout, &mut stderr);
+    let exit_code = archivist_cli::run_with_cache(cmd, &mut stdout, &mut stderr, false);
     let out_str = String::from_utf8_lossy(&stdout).trim().to_owned();
     let err_str = String::from_utf8_lossy(&stderr).trim().to_owned();
 
@@ -138,11 +163,8 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
         return Err(Error::new("command_failed", message));
     }
 
-    let payload: Value = if out_str.is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str(&out_str).unwrap_or_else(|_| json!({ "output": out_str }))
-    };
+    let payload: Value = serde_json::from_str(&out_str)
+        .map_err(|err| Error::new("command_failed", format!("invalid scribe JSON: {err}")))?;
 
     if gate_mode {
         return Ok(json!({
@@ -154,16 +176,21 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
     Ok(payload)
 }
 
-fn resolve_arcana_dir(workspace: &Workspace, args: &Fields) -> Option<String> {
-    if let Some(rel) = args.word("arcana_dir") {
-        return Some(workspace.root.join(rel).to_string_lossy().into_owned());
-    }
-    // Check default `.warlock/arcana` then legacy `.arcana` for a published `repository.manifest`.
-    for candidate in [".warlock/arcana", ".arcana"] {
-        let dir = workspace.root.join(candidate);
-        if dir.join("repository.manifest").is_file() {
-            return Some(dir.to_string_lossy().into_owned());
+fn resolve_arcana_dir(workspace: &Workspace, args: &Fields) -> Result<Option<String>> {
+    let dir = if let Some(rel) = args.word("arcana_dir") {
+        let dir = relative(rel)?;
+        let manifest = confined(&workspace.root, &dir.join("repository.manifest"))?;
+        if !manifest.is_file() {
+            return Err(Error::new(
+                "missing_snapshot",
+                "Missing Arcana repository.manifest.",
+            ));
         }
-    }
-    None
+        workspace.root.join(dir)
+    } else if workspace.current("arcana")?.is_some() {
+        workspace.graph_snapshot(None)?.1
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(dir.to_string_lossy().into_owned()))
 }

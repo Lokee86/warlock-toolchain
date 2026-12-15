@@ -109,7 +109,8 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 names = {tool.name for tool in tools}
                 self.assertEqual(len(names), len(tools))
-                self.assertEqual(len(names), 67)
+                # This job runs the pinned v0.4.0 release. The source catalog is tested by warlock-mcp.
+                self.assertEqual(len(names), 58)
                 self.assertTrue(all(len("mcp__warlock__" + name) <= 64 for name in names))
                 self.assertNotIn("warlock_pitlord_docs", names)
 
@@ -277,7 +278,7 @@ from tools.registry import registry
 
 discover_plugins()
 skills = get_plugin_manager().list_plugin_skills("warlock")
-assert set(skills) == {"warlock", "lexicon", "arcana", "pitlord-diagnostics", "pitlord-policy", "archivist"}, skills
+assert set(skills) == {"warlock", "lexicon", "arcana", "pitlord-diagnostics", "pitlord-policy"}, skills
 try:
     names = set(discover_mcp_tools())
     namespace = "mcp__warlock__"

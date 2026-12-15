@@ -32,7 +32,7 @@ Read-only tools run immediately. Effectful tools — indexing/scanning (`warlock
 
 1. Record the current Lexicon and Arcana snapshot IDs from `warlock_status`.
 2. Locate declarations with `warlock_lexicon_find` (for example `{"query": "dispatch", "limit": 10}`), inspect exact definitions with `warlock_lexicon_show`, and trace direct callers/callees with `warlock_lexicon_calls` or `warlock_lexicon_refs`.
-3. Resolve the target symbol with `warlock_arcana_resolve_symbol`, then pass the returned `snapshot` ID and `node_id` to `warlock_arcana_impact`, `warlock_arcana_neighbours`, `warlock_arcana_paths`, or `warlock_arcana_call_chain`. Check `warlock_arcana_unresolved` to see where static analysis has incomplete edges.
+3. Resolve the target symbol with `warlock_arcana_resolve_symbol`, then pass the returned `snapshot` ID and `node_id` to `warlock_arcana_impact`, `warlock_arcana_neighbors`, `warlock_arcana_paths`, or `warlock_arcana_shortest_call_chain`. Check `warlock_arcana_unresolved` to see where static analysis has incomplete edges.
 4. After making edits, approve `warlock_lexicon_scan` and record the new snapshot IDs. If Lexicon published but Arcana did not sync, run `warlock_arcana_sync` before querying the current graph.
 5. Compare before and after states with `warlock_arcana_diff` (`other_snapshot`) and `warlock_pitlord_diff` (both snapshot IDs plus the policy path).
 

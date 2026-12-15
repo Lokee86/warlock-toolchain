@@ -2,7 +2,7 @@ use super::ast::Ast;
 use super::flow::Analyzer;
 use super::model::ValueSet;
 use super::{call_resolution, imports, resolve};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // A macro block owns just the names it introduces. Branches can borrow the
 // outer bindings without copying the function's full data-flow environment.
@@ -12,10 +12,19 @@ pub(super) struct MacroScope<'a> {
     values: BTreeMap<String, ValueSet>,
     prefixes: BTreeMap<String, String>,
     mark: usize,
-    pub(super) incomplete: bool,
+    conditional_imports: BTreeSet<String>,
+    incomplete: bool,
 }
 
 impl<'a> MacroScope<'a> {
+    pub(super) fn incomplete(&self) -> bool {
+        self.incomplete || !self.conditional_imports.is_empty()
+    }
+
+    fn blocks(&self, name: &str) -> bool {
+        self.incomplete || self.conditional_imports.contains(name)
+    }
+
     pub(super) fn child(outer: &'a Self) -> Self {
         Self {
             outer: Some(outer),
@@ -59,6 +68,12 @@ impl<'a> MacroScope<'a> {
         if analyzer.macro_imports.is_empty() {
             return None;
         }
+        let blocked = || {
+            Some(ValueSet {
+                dynamic_callable: true,
+                ..ValueSet::default()
+            })
+        };
         let source = source.field("function").unwrap_or(source);
         match source.kind() {
             "identifier" => {
@@ -71,8 +86,8 @@ impl<'a> MacroScope<'a> {
                         // Leave opaque and non-callable items to ordinary type inference.
                         return (!value.callables.is_empty()).then(|| value.clone());
                     }
-                    if scope.incomplete {
-                        break;
+                    if scope.blocks(name) {
+                        return blocked();
                     }
                 }
                 None
@@ -81,18 +96,29 @@ impl<'a> MacroScope<'a> {
                 let path = source.normalized();
                 let (first, rest) = path.split_once("::")?;
                 let key = first.trim_start_matches("r#");
-                let prefix = analyzer
-                    .macro_imports
-                    .iter()
-                    .rev()
-                    .find_map(|scope| scope.prefixes.get(key))?;
-                if prefix.is_empty() {
+                if matches!(first, "" | "crate" | "self" | "super" | "Self") {
                     return None;
                 }
-                let target = indexed_path(analyzer, format!("{prefix}::{rest}"));
-                let value =
-                    call_resolution::function_item(analyzer.context, analyzer.function, &target);
-                (!value.callables.is_empty()).then_some(value)
+                for scope in analyzer.macro_imports.iter().rev() {
+                    if let Some(prefix) = scope.prefixes.get(key) {
+                        if prefix.is_empty() {
+                            return None;
+                        }
+                        let target = indexed_path(analyzer, format!("{prefix}::{rest}"));
+                        let value = call_resolution::function_item(
+                            analyzer.context,
+                            analyzer.function,
+                            &target,
+                        );
+                        return (!value.callables.is_empty()).then_some(value);
+                    }
+                    // A conditional alias may hide both a parent import and
+                    // an identically named module. Prevent path_call retrying it.
+                    if scope.blocks(key) {
+                        return blocked();
+                    }
+                }
+                None
             }
             _ => None,
         }
@@ -114,7 +140,7 @@ impl<'a> MacroScope<'a> {
                 return (!prefix.is_empty())
                     .then(|| indexed_path(analyzer, format!("{prefix}::{rest}")));
             }
-            if scope.incomplete {
+            if scope.blocks(first.trim_start_matches("r#")) {
                 return None;
             }
         }
@@ -132,7 +158,7 @@ impl<'a> MacroScope<'a> {
                     found = Some(binding);
                     break;
                 }
-                if scope.incomplete {
+                if scope.blocks(name) {
                     return ValueSet::default();
                 }
                 local = scope.outer;
@@ -143,7 +169,7 @@ impl<'a> MacroScope<'a> {
                 found = analyzer.macro_binding(name);
                 for scope in analyzer.macro_imports.iter().rev() {
                     let binding = scope.values.get(name);
-                    if binding.is_none() && !scope.incomplete {
+                    if binding.is_none() && !scope.blocks(name) {
                         continue;
                     }
                     if analyzer.declared_since(scope.mark, name) {
@@ -199,7 +225,7 @@ impl<'a> MacroScope<'a> {
         self.mark = analyzer.scope_mark();
         let mut names = Vec::new();
         for (item, conditional) in super::expr_values::active_statements(block) {
-            if conditional && (item.kind().ends_with("_item") || item.kind() == "use_declaration") {
+            if conditional && item.kind().ends_with("_item") {
                 self.incomplete = true;
                 continue;
             }
@@ -210,7 +236,12 @@ impl<'a> MacroScope<'a> {
                 }
                 let (aliases, wildcard) = imports::local_aliases(item);
                 self.incomplete |= wildcard;
-                names.extend(aliases);
+                if conditional {
+                    self.conditional_imports
+                        .extend(aliases.into_iter().map(|(name, _)| name));
+                } else {
+                    names.extend(aliases);
+                }
                 continue;
             }
             let Some(name) = item.field("name") else {
@@ -243,16 +274,21 @@ impl<'a> MacroScope<'a> {
                 || context.type_aliases.contains_key(qn)
                 || context.traits.contains_key(qn)
         };
-        let mut remaining = analyzer.macro_targets_left;
+        // Only imports inside reparsed tokens share the macro budget.
+        // Ordinary block imports must resolve identically during inference.
+        let budget = if self.outer.is_some() {
+            &mut analyzer.macro_targets_left
+        } else {
+            &mut analyzer.import_targets_left
+        };
         for (_, path) in &names {
-            remaining = remaining.and_then(|n| n.checked_sub(lookup_cost(context, path, n)));
-            if remaining.is_none() {
+            *budget = budget.and_then(|n| n.checked_sub(lookup_cost(context, path, n)));
+            if budget.is_none() {
                 self.incomplete = true;
-                analyzer.macro_targets_left = Some(0);
+                *budget = Some(0);
                 return;
             }
         }
-        analyzer.macro_targets_left = remaining;
         let bare: BTreeMap<_, _> = names
             .iter()
             .map(|(name, path)| (name.as_str(), path.as_str()))

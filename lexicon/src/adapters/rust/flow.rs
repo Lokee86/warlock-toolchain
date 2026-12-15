@@ -23,6 +23,7 @@ pub(crate) struct Analyzer<'a> {
     pub(crate) macro_bytes_left: usize,
     pub(crate) macro_parses_left: usize,
     pub(super) macro_imports: Vec<super::macro_scope::MacroScope<'static>>,
+    pub(super) import_targets_left: Option<usize>,
     pub(super) macro_targets_left: Option<usize>,
 }
 
@@ -87,6 +88,7 @@ impl<'a> Analyzer<'a> {
             macro_bytes_left: 1024 * 1024,
             macro_parses_left: 256,
             macro_imports: Vec::new(),
+            import_targets_left: Some(4096),
             macro_targets_left: Some(4096),
         }
     }
@@ -98,7 +100,12 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
-        if !self.record_calls || !block.text().contains('!') {
+        // Block imports can determine a returned callback even when only
+        // the caller contains a macro. Use the same bindings in both passes.
+        if self.macro_imports.is_empty()
+            && !block.text().contains("use")
+            && !block.text().contains('!')
+        {
             return self.eval_block_body(block);
         }
         let mut scope = super::macro_scope::MacroScope::default();

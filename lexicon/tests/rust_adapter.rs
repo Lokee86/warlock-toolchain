@@ -1727,6 +1727,10 @@ fn conditional_import() {
 mod inner_factory { pub fn factory() -> fn() -> i32 { crate::selected } }
 mod outer_factory {
     fn factory() -> fn() -> i32 { crate::ignored }
+    pub fn maker() -> fn() -> i32 {
+        use crate::inner_factory::factory;
+        factory()
+    }
     pub fn imported() {
         use crate::inner_factory::factory;
         let cb = factory();
@@ -1742,6 +1746,19 @@ fn qualified_factory() {
     use crate::inner_factory as m;
     let cb = m::factory();
     assert!(cb() == 2);
+}
+fn from_summary() {
+    let cb = outer_factory::maker();
+    assert!(cb() == 2);
+}
+fn conditional_prefix() {
+    use crate::actual as m;
+    {
+        #[cfg(feature = "alt")] use crate::m::sub as m;
+        m::choose();
+        helper();
+        assert!(selected() == 2);
+    }
 }
 fn ordinary_after() {}
 fn named_struct() {
@@ -1804,7 +1821,7 @@ pub fn caller() -> Vec<i32> {
         ",)".repeat(70)
     ));
     code.push_str(&format!(
-        "fn fanout() {{ use crate::ordinary_after; assert!({{ {} ignored() == 0 }}); stringify!(ignored()); assert!(ignored() == 0); let cb = ordinary_after; cb(); }}",
+        "fn fanout() {{ use crate::ordinary_after; assert!({{ {} ignored() == 0 }}); stringify!(ignored()); assert!(ignored() == 0); let cb = ordinary_after; cb(); {{ use crate::inner_factory::factory as late; late(); assert!(true); }} }}",
         "selected();".repeat(4096)
     ));
     repo.write("src/lib.rs", &code);
@@ -1816,6 +1833,35 @@ pub fn caller() -> Vec<i32> {
         "demo::demo::ordinary_after",
         "calls",
     );
+    for name in ["fanout", "outer_factory::maker"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::inner_factory::factory",
+            "calls",
+        );
+    }
+    let caller = "demo::demo::from_summary";
+    assert_edge(
+        &analysis.records,
+        caller,
+        "demo::demo::selected",
+        "possible-calls",
+    );
+    assert_no_call_edge(&analysis.records, caller, "demo::demo::ignored");
+    assert_edge(
+        &analysis.records,
+        "demo::demo::conditional_prefix",
+        "demo::demo::helper",
+        "calls",
+    );
+    for name in ["actual", "m", "m::sub"] {
+        assert_no_call_edge(
+            &analysis.records,
+            "demo::demo::conditional_prefix",
+            &format!("demo::demo::{name}::choose"),
+        );
+    }
     for name in [
         "outer_factory::imported",
         "qualified_factory",
@@ -1971,7 +2017,7 @@ pub fn caller() -> Vec<i32> {
             .filter(|r| matches!(r, FactRecord::Unresolved(u)
         if u.source == fanout.id && u.reason == "incomplete-analysis" && u.span.is_some()))
             .count(),
-        2
+        3
     );
     assert!(!has_call("blocked", &ordinary.id));
     assert!(!has_call("reassigned", &skipped.id));
@@ -2017,7 +2063,16 @@ pub fn caller() -> Vec<i32> {
         );
     }
     for name in [
-        "bounded", "many", "deep", "renamed", "wildcard", "grouped", "cycle", "blocked", "fanout",
+        "bounded",
+        "many",
+        "deep",
+        "renamed",
+        "wildcard",
+        "grouped",
+        "cycle",
+        "blocked",
+        "fanout",
+        "conditional_prefix",
     ] {
         let caller = format!("demo::demo::{name}");
         assert_edge(&analysis.records, &caller, "demo::demo::selected", "calls");

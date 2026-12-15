@@ -294,7 +294,7 @@ pub(crate) fn scan_macro_token_tree(
         incomplete_macro(analyzer, tokens);
         return;
     }
-    if depth == 0 && analyzer.macro_imports.iter().any(|scope| scope.incomplete) {
+    if depth == 0 && analyzer.macro_imports.iter().any(MacroScope::incomplete) {
         incomplete_macro(analyzer, tokens);
     }
     analyzer.macro_bytes_left -= bytes;
@@ -414,7 +414,7 @@ fn walk_macro_expression(
         "block" => {
             let mut local = MacroScope::child(scope);
             local.items(analyzer, node, depth);
-            if local.incomplete {
+            if local.incomplete() {
                 incomplete_macro(analyzer, node);
             }
             for (statement, conditional) in active_statements(node) {

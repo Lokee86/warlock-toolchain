@@ -100,7 +100,7 @@ fn gc_dry_run_and_required_option_errors_are_host_owned() {
     assert_eq!(stdout, "would delete 0 snapshots and 0 objects\n");
 
     let (code, _, stderr) = invoke(["export", "--repo", fixture.repository.to_str().unwrap()]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("export requires --output"));
 
     let (code, _, stderr) = invoke([
@@ -111,7 +111,7 @@ fn gc_dry_run_and_required_option_errors_are_host_owned() {
         "--name",
         "missing-command",
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("consumer add requires --name and --command"));
 }
 

@@ -48,7 +48,7 @@ The root workflow defaults to one worker across Go and Cargo. `--jobs N` is an e
 
 ## Compatibility is pre-stable
 
-Lexicon and Arcana command spelling, diagnostic codes, exit classes, state migration policy, and packaging conventions are not yet stable-release promises unless their component documentation states otherwise.
+Lexicon and Arcana command spelling, state migration policy, and packaging conventions are not yet stable-release promises unless their component documentation states otherwise. CLI exit classes (`0..=7`) and the `warlock.diagnostic.v1` JSON error envelope are documented in [Diagnostics and Exit Classes](../reference/diagnostics.md).
 
 ## Related docs
 

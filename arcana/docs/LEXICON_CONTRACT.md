@@ -37,7 +37,7 @@ Source spans and unresolved-reference evidence are preserved in `repository.arca
 
 Arcana does not reject an otherwise valid Lexicon snapshot solely because a newer adapter emits an unrecognized semantic label:
 
-- known unresolved-reason labels remain typed, including the C-family macro reasons `unsupported-macro-expansion`, `macro-argument-mismatch`, `macro-expansion-cycle`, and `macro-expansion-depth`, plus Java compiler signals `compiler-analysis-failed` and `compiler-identity-mismatch`;
+- known unresolved-reason labels remain typed, including the C-family macro reasons `unsupported-macro-expansion`, `macro-argument-mismatch`, `macro-expansion-cycle`, and `macro-expansion-depth`, plus Java compiler signals `compiler-analysis-failed` and `compiler-identity-mismatch` (the Rust adapter also emits `compiler-analysis-failed` for Cargo manifests that `cargo metadata` cannot load);
 - unknown unresolved-reason labels are preserved verbatim and remain queryable and visible in statistics;
 - unknown node kinds are conservatively represented as `symbol` so their identities and recognized relationships remain available;
 - edge and unresolved-reference records with unknown relation labels are skipped because Arcana cannot safely invent graph semantics for them.

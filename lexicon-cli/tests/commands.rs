@@ -211,3 +211,24 @@ impl Drop for TestDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+#[test]
+fn diagnostic_flags_are_distinct_from_option_values() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"))
+            .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let failure = run(&["status", "--repo", "--json"]);
+    assert_eq!(failure.status.code(), Some(7));
+    assert!(String::from_utf8_lossy(&failure.stderr).starts_with("resolve repository"));
+    let positional = run(&["find", "repo", "--json", "--invalid"]);
+    let error: serde_json::Value = serde_json::from_slice(&positional.stderr).unwrap();
+    assert_eq!(error["exit_code"], 2);
+    let leading = run(&["--json"]);
+    let diagnostic: serde_json::Value = serde_json::from_slice(&leading.stderr).unwrap();
+    assert_eq!(diagnostic["exit_code"], 2);
+    assert!(diagnostic.get("command").is_none());
+}

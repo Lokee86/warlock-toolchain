@@ -13,7 +13,10 @@ fn main() -> ExitCode {
         Err(err) => {
             let code = diagnostics::emit_error(
                 &mut stderr,
-                cli_args.first().map(String::as_str),
+                cli_args
+                    .first()
+                    .filter(|s| !s.starts_with('-'))
+                    .map(String::as_str),
                 &err,
                 json_diag,
             );

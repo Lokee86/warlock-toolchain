@@ -25,7 +25,7 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
     let result = match command.as_str() {
         "init" => commands_scan::init(tail, stdout),
         "scan" => commands_scan::scan(tail, stdout),
-        "demon" => commands_scan::demon(tail, stdout, stderr),
+        "demon" => commands_scan::demon(tail, stdout, stderr, json_diag),
         "rebuild" => commands_scan::rebuild(tail, stdout),
         "export" => commands_storage::export(tail, stdout),
         "gc" => commands_storage::gc(tail, stdout),
@@ -45,7 +45,8 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         _ => {
             let message = format!("unknown command {command:?}");
             if json_diag {
-                return emit_error(stderr, Some(command), ExitClass::UsageError, &message, true);
+                let name = (!command.starts_with('-')).then_some(command.as_str());
+                return emit_error(stderr, name, ExitClass::UsageError, &message, true);
             }
             let _ = writeln!(stderr, "{message}");
             usage(stderr);

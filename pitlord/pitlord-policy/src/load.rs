@@ -59,7 +59,11 @@ impl PolicyLoader {
 
         let mut raw = candidate.map_or_else(|| decode_document(&path), Ok).map_err(|err| {
             if !chain.is_empty() {
-                PitlordError::policy(format!("include {}: {err}", chain.join(" -> ")))
+                let message = format!("include {}: {err}", chain.join(" -> "));
+                match err {
+                    PitlordError::Io(_) => PitlordError::io(message),
+                    _ => PitlordError::policy(message),
+                }
             } else {
                 err
             }

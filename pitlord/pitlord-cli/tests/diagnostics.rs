@@ -13,3 +13,14 @@ fn missing_command_in_json_mode_only_writes_the_diagnostic() {
     assert_eq!(diagnostic["exit_code"], 2);
     assert!(diagnostic.get("command").is_none());
 }
+
+#[test]
+fn a_policy_filename_is_not_a_format_request() {
+    let output = Command::new(env!("CARGO_BIN_EXE_pitlord"))
+        .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+        .args(["validate", "--policy", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(7));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("pitlord:"));
+}

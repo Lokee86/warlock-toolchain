@@ -65,13 +65,30 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     }
     let mut iter = arguments.iter().peekable();
     while let Some(arg) = iter.next() {
-        if arg == "--json" || arg == "-json" || arg == "--format=json" || arg == "-format=json" {
+        if arg == "--" {
+            break;
+        }
+        if matches!(
+            arg.as_str(),
+            "--json" | "-json" | "--format=json" | "-format=json"
+        ) {
             return true;
         }
-        if (arg == "--format" || arg == "-format")
-            && iter.peek().is_some_and(|next| next.as_str() == "json")
+        if matches!(arg.as_str(), "--format" | "-format") {
+            if iter.next().is_some_and(|value| value == "json") {
+                return true;
+            }
+            continue;
+        }
+        if arg.starts_with('-')
+            && arg != "-"
+            && !arg.contains('=')
+            && !matches!(
+                arg.trim_start_matches('-'),
+                "full" | "fail-on-mismatch" | "skip-revision-check"
+            )
         {
-            return true;
+            iter.next();
         }
     }
     false

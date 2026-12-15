@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// Typed error for Pitlord operations. CLI maps any `PitlordError` to exit code 2.
+/// Typed error for Pitlord operations. The CLI maps each variant to its diagnostic exit class.
 #[derive(Debug)]
 pub enum PitlordError {
     InvalidInput(String),

@@ -62,13 +62,45 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     }
     let mut iter = arguments.iter().peekable();
     while let Some(arg) = iter.next() {
-        if arg == "--json" || arg == "-json" || arg == "--format=json" || arg == "-format=json" {
+        if arg == "--" {
+            break;
+        }
+        if matches!(
+            arg.as_str(),
+            "--json" | "-json" | "--format=json" | "-format=json"
+        ) {
             return true;
         }
-        if (arg == "--format" || arg == "-format")
-            && iter.peek().is_some_and(|next| next.as_str() == "json")
+        if matches!(arg.as_str(), "--format" | "-format") {
+            if iter.next().is_some_and(|value| value == "json") {
+                return true;
+            }
+            continue;
+        }
+        if arg.starts_with('-')
+            && matches!(
+                arg.trim_start_matches('-'),
+                "repo"
+                    | "snapshot"
+                    | "limit"
+                    | "kind"
+                    | "lang"
+                    | "language"
+                    | "path"
+                    | "adapters"
+                    | "arg"
+                    | "command"
+                    | "debounce"
+                    | "languages"
+                    | "name"
+                    | "output"
+                    | "reconcile"
+                    | "retain"
+                    | "timeout"
+            )
         {
-            return true;
+            // Parser::value accepts a separate value even when it starts with '-'.
+            iter.next();
         }
     }
     false
@@ -76,6 +108,16 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
 
 pub fn classify_error(message: &str) -> ExitClass {
     let lower = message.to_ascii_lowercase();
+    // Repository paths can contain any text, including a diagnostic phrase.
+    if lower.starts_with("resolve repository ")
+        || lower.starts_with("find lexicon configuration:")
+        || lower.starts_with("lexicon storage i/o error:")
+    {
+        return ExitClass::IoError;
+    }
+    if lower.starts_with("lexicon repository not found from ") {
+        return ExitClass::StateError;
+    }
     // Check parser errors before matching runtime details. Flag names and
     // user-supplied values can themselves contain words such as "timeout".
     if (lower.starts_with("unknown ")
@@ -83,6 +125,8 @@ pub fn classify_error(message: &str) -> ExitClass {
             || lower.contains("command ")
             || lower.starts_with("unknown flag ")))
         || (lower.starts_with("unexpected ") && lower.contains("argument "))
+        || lower.starts_with("invalid consumer name ")
+        || lower.starts_with("repository is not a directory:")
         || lower.starts_with("invalid value ")
         || lower.starts_with("invalid --")
         || lower.starts_with("language list ")
@@ -95,7 +139,7 @@ pub fn classify_error(message: &str) -> ExitClass {
     {
         return ExitClass::UsageError;
     }
-    if lower.contains("lexicon repository is already being updated")
+    if lower.ends_with("lexicon repository is already being updated")
         || lower.contains("lock already held")
         || lower.contains("lock is held")
     {
@@ -104,8 +148,7 @@ pub fn classify_error(message: &str) -> ExitClass {
     if lower.contains("timed out") || lower.contains("timeout exceeded") {
         return ExitClass::Timeout;
     }
-    if lower.contains("lexicon repository not found")
-        || lower.contains("no current snapshot")
+    if lower.contains("no current snapshot")
         || lower.contains("invalid lexicon ")
         || lower.contains("unsupported lexicon ")
         || lower.contains("failed verification")
@@ -166,6 +209,22 @@ mod tests {
 
     #[test]
     fn repository_failures_match_storage_diagnostics() {
+        assert_eq!(
+            classify_error("invalid consumer name \"../bad\""),
+            ExitClass::UsageError
+        );
+        for path in [
+            "corrupt-dir",
+            "timed out",
+            "adapter error",
+            "lock already held",
+            "x requires --foo",
+        ] {
+            assert_eq!(
+                classify_error(&format!("resolve repository {path}: not found")),
+                ExitClass::IoError
+            );
+        }
         assert_eq!(
             classify_error("Lexicon repository is already being updated"),
             ExitClass::LockConflict

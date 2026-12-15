@@ -63,13 +63,36 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     }
     let mut iter = arguments.iter().peekable();
     while let Some(arg) = iter.next() {
-        if arg == "--json" || arg == "-json" || arg == "--format=json" || arg == "-format=json" {
+        if arg == "--" {
+            break;
+        }
+        if matches!(
+            arg.as_str(),
+            "--json" | "-json" | "--format=json" | "-format=json"
+        ) {
             return true;
         }
-        if (arg == "--format" || arg == "-format")
-            && iter.peek().is_some_and(|next| next.as_str() == "json")
+        if matches!(arg.as_str(), "--format" | "-format") {
+            if iter.next().is_some_and(|value| value == "json") {
+                return true;
+            }
+            continue;
+        }
+        // Benchmark options also accept values beginning with a single dash.
+        if arguments.first().is_some_and(|cmd| cmd == "benchmark")
+            && matches!(
+                arg.as_str(),
+                "--tier"
+                    | "--topology"
+                    | "--queries"
+                    | "--samples"
+                    | "--seed"
+                    | "--csv"
+                    | "--work-dir"
+            )
+            && iter.peek().is_some_and(|value| !value.starts_with("--"))
         {
-            return true;
+            iter.next();
         }
     }
     false
@@ -85,12 +108,23 @@ fn io_class(error: &std::io::Error) -> ExitClass {
     }
 }
 
+fn state_or_io(error: &(dyn std::error::Error + 'static)) -> ExitClass {
+    let mut cause = Some(error);
+    while let Some(current) = cause {
+        if let Some(io) = current.downcast_ref::<std::io::Error>() {
+            return io_class(io);
+        }
+        cause = current.source();
+    }
+    ExitClass::StateError
+}
+
 pub fn command_class(error: &arcana::operator::CliCommandError) -> ExitClass {
     use arcana::operator::CliCommandError as Error;
     match error {
         Error::Io(err) => io_class(err),
         Error::Query(_) => ExitClass::OperationalError,
-        _ => ExitClass::StateError,
+        _ => state_or_io(error),
     }
 }
 
@@ -99,7 +133,7 @@ pub fn sync_class(error: &arcana::operator::SyncError) -> ExitClass {
     match error {
         Error::Io(err) => io_class(err),
         Error::Command(err) => command_class(err),
-        _ => ExitClass::StateError,
+        _ => state_or_io(error),
     }
 }
 
@@ -117,15 +151,12 @@ pub fn vector_class(error: &arcana::vector::VectorIndexError) -> ExitClass {
         }
         Error::Embedding(EmbeddingError::InvalidInput) => ExitClass::UsageError,
         Error::Embedding(_) => ExitClass::ExternalError,
-        _ => ExitClass::StateError,
+        _ => state_or_io(error),
     }
 }
 
 pub fn protocol_class(error: &arcana::protocol::ProtocolError) -> ExitClass {
-    match error {
-        arcana::protocol::ProtocolError::Io(err) => io_class(err),
-        _ => ExitClass::StateError,
-    }
+    state_or_io(error)
 }
 
 pub fn benchmark_class(error: &arcana::benchmark::BenchmarkError) -> ExitClass {
@@ -133,7 +164,7 @@ pub fn benchmark_class(error: &arcana::benchmark::BenchmarkError) -> ExitClass {
     match error {
         Error::Io(err) => io_class(err),
         Error::InvalidConfig(_) | Error::GraphSpec(_) => ExitClass::UsageError,
-        Error::Packed(_) | Error::Snapshot(_) => ExitClass::StateError,
+        Error::Packed(_) | Error::Snapshot(_) | Error::Overlay(_) => state_or_io(error),
         _ => ExitClass::OperationalError,
     }
 }
@@ -225,6 +256,17 @@ mod tests {
         assert_eq!(
             sync_class(&SyncError::InvalidState("expected manifest".into())),
             ExitClass::StateError
+        );
+        let packed = arcana::storage::PackedError::Io(ErrorKind::PermissionDenied.into());
+        assert_eq!(
+            command_class(&CliCommandError::Packed(packed)),
+            ExitClass::IoError
+        );
+        let repo =
+            arcana::repository::RepositorySnapshotError::Io(ErrorKind::PermissionDenied.into());
+        assert_eq!(
+            vector_class(&VectorIndexError::Repository(repo)),
+            ExitClass::IoError
         );
         let timed_out = HttpError::Io(ErrorKind::TimedOut.into());
         assert_eq!(

@@ -85,6 +85,7 @@ pub fn demon(
     arguments: &[String],
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
+    json_diag: bool,
 ) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
@@ -116,7 +117,13 @@ pub fn demon(
                 reconcile,
             },
             &stop,
-            |notice| write_watch_notice(stderr, notice),
+            |notice| {
+                if json_diag {
+                    write_watch_notice(stdout, notice);
+                } else {
+                    write_watch_notice(stderr, notice);
+                }
+            },
         )
         .map_err(|error| error.to_string())
 }

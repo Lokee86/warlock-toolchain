@@ -14,7 +14,10 @@ fn main() -> ExitCode {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let json_diag = cli_diagnostics::json_diagnostics_enabled(&raw_args);
     let mut stderr = std::io::stderr();
-    let name = raw_args.first().map(String::as_str);
+    let name = raw_args
+        .first()
+        .filter(|s| !s.starts_with('-'))
+        .map(String::as_str);
     let result = match cli::parse(raw_args.iter().cloned()) {
         Ok(cli::Command::Help) => {
             println!("{PROJECT_NAME} — {}", about());

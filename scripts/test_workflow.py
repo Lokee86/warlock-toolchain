@@ -164,6 +164,17 @@ class WorkflowSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "reported .* expected"):
                 workflow.verify_go_semantic_helper(helper)
 
+    def test_build_fixture_does_not_initialize_live_state(self) -> None:
+        overrides = {"LEXICON_STATE_DIR": "live-lexicon", "ARCANA_STATE_DIR": "live-arcana"}
+        with mock.patch.dict(os.environ, overrides), mock.patch.object(
+            workflow.subprocess, "run", side_effect=FileNotFoundError("fixture command")
+        ) as run:
+            with self.assertRaisesRegex(FileNotFoundError, "fixture command"):
+                workflow.verify_lexicon_snapshot_sync(Path("build"))
+            self.assertFalse(overrides.keys() & run.call_args.kwargs["env"].keys())
+            for key, value in overrides.items():
+                self.assertEqual(os.environ[key], value)
+
     def test_build_defaults_to_surviving_components(self) -> None:
         with tempfile.TemporaryDirectory(prefix="lexicon-arcana-build-") as temporary, \
                 mock.patch.object(workflow, "copy_file"), \

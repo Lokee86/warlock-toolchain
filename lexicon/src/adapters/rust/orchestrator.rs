@@ -93,7 +93,7 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
         crate::perf::emit("rust.discovery", phase.elapsed(), &[]);
     }
     let phase = crate::perf::start();
-    extractor::extract(&mut context);
+    extractor::extract(&mut context, &unloadable_manifests);
     let effective_changed = incremental.then(|| {
         close_changed_files(
             &context.facts,

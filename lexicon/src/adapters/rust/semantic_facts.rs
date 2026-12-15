@@ -1,7 +1,8 @@
 use super::ast::{Ast, Span};
 use crate::adapters::rust::model::{Context, SourceFile};
 use crate::adapters::rust::paths::{span_start, span_value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::Path;
 
 const CAPABILITIES: &str = "control-flow,error-handling,calls,source-spans,outcome-obligations";
 const GENERATED_MARKERS: &[&str] = &[
@@ -21,10 +22,18 @@ struct Handler {
 }
 
 pub(crate) fn emit(context: &mut Context, emit_files: Option<&BTreeSet<String>>) {
+    let processed_paths: HashSet<&Path> = context
+        .processed
+        .iter()
+        .map(|(path, _)| path.as_path())
+        .collect();
     let sources: Vec<SourceFile> = context
         .sources
         .values()
-        .filter(|source| emit_files.is_none_or(|allowed| allowed.contains(&source.relative)))
+        .filter(|source| {
+            processed_paths.contains(source.path.as_path())
+                && emit_files.is_none_or(|allowed| allowed.contains(&source.relative))
+        })
         .cloned()
         .collect();
     for source in sources {

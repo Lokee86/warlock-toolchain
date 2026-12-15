@@ -1,3 +1,5 @@
+mod cli_diagnostics;
+
 use std::env;
 use std::fs::{self, File};
 use std::process::ExitCode;
@@ -9,103 +11,83 @@ use arcana::operator as cli;
 use arcana::{PROJECT_NAME, PROJECT_VERSION, about};
 
 fn main() -> ExitCode {
-    match cli::parse(env::args().skip(1)) {
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    let json_diag = cli_diagnostics::json_diagnostics_enabled(&raw_args);
+    let mut stderr = std::io::stderr();
+    let name = raw_args
+        .first()
+        .filter(|s| !s.starts_with('-'))
+        .map(String::as_str);
+    let result = match cli::parse(raw_args.iter().cloned()) {
         Ok(cli::Command::Help) => {
             println!("{PROJECT_NAME} — {}", about());
             println!("{}", cli::USAGE);
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
         Ok(cli::Command::Version) => {
             println!("{PROJECT_NAME} {PROJECT_VERSION}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(cli::Command::Benchmark(arguments)) => {
+            return run_benchmark_command(arguments, json_diag);
+        }
+        Ok(cli::Command::ImportFacts(command)) => cli::run_import_facts(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+        Ok(cli::Command::Sync(command)) => {
+            cli::run_sync(&command).map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string()))
+        }
+        Ok(cli::Command::UpdateFacts(command)) => cli::run_update_facts(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+        Ok(cli::Command::Query(command)) => cli::run_query(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+        Ok(cli::Command::Vectorize(command)) => cli::run_vectorize(&command)
+            .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
+        Ok(cli::Command::SemanticQuery(command)) => cli::run_semantic_query(&command)
+            .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
+        Ok(cli::Command::Protocol(command)) => cli::run_protocol(&command)
+            .map(|()| String::new())
+            .map_err(|e| (cli_diagnostics::protocol_class(&e), e.to_string())),
+        Err(error) => {
+            return cli_diagnostics::emit_error(
+                &mut stderr,
+                name,
+                cli_diagnostics::ExitClass::UsageError,
+                &error.to_string(),
+                Some(cli::USAGE),
+                json_diag,
+            );
+        }
+    };
+    match result {
+        Ok(output) => {
+            print!("{output}");
             ExitCode::SUCCESS
         }
-        Ok(cli::Command::Benchmark(arguments)) => run_benchmark_command(arguments),
-        Ok(cli::Command::ImportFacts(command)) => match cli::run_import_facts(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("arcana import-facts: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Ok(cli::Command::Sync(command)) => match cli::run_sync(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("arcana sync: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Ok(cli::Command::UpdateFacts(command)) => match cli::run_update_facts(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("arcana update-facts: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Ok(cli::Command::Query(command)) => match cli::run_query(&command) {
-            Ok(output) => {
-                print!("{output}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("arcana query: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Ok(cli::Command::Vectorize(command)) => match cli::run_vectorize(&command) {
-            Ok(summary) => {
-                print!("{summary}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("arcana vectorize: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Ok(cli::Command::SemanticQuery(command)) => match cli::run_semantic_query(&command)
-        {
-            Ok(output) => {
-                print!("{output}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("arcana semantic-query: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Ok(cli::Command::Protocol(command)) => match cli::run_protocol(&command) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("arcana protocol: {error}");
-                ExitCode::FAILURE
-            }
-        },
-        Err(error) => {
-            eprintln!("arcana: {error}\n\n{}", cli::USAGE);
-            ExitCode::from(2)
+        Err((class, message)) => {
+            cli_diagnostics::emit_error(&mut stderr, name, class, &message, None, json_diag)
         }
     }
 }
 
-fn run_benchmark_command(arguments: Vec<String>) -> ExitCode {
+fn run_benchmark_command(arguments: Vec<String>, json_diag: bool) -> ExitCode {
     if matches!(arguments.as_slice(), [argument] if argument == "-h" || argument == "--help") {
         println!("{}", benchmark_usage());
         return ExitCode::SUCCESS;
     }
 
+    let mut stderr = std::io::stderr();
     let command = match BenchmarkCommand::parse(arguments.iter().map(String::as_str)) {
         Ok(command) => command,
         Err(error) => {
-            eprintln!("arcana benchmark: {error}\n\n{}", benchmark_usage());
-            return ExitCode::from(2);
+            let message = error.to_string();
+            return cli_diagnostics::emit_error(
+                &mut stderr,
+                Some("benchmark"),
+                cli_diagnostics::ExitClass::UsageError,
+                &message,
+                Some(&benchmark_usage()),
+                json_diag,
+            );
         }
     };
     let config = BenchmarkConfig::new(
@@ -118,16 +100,31 @@ fn run_benchmark_command(arguments: Vec<String>) -> ExitCode {
     let report = match run_mutation_benchmark(&config) {
         Ok(report) => report,
         Err(error) => {
-            eprintln!("arcana benchmark: {error}");
-            return ExitCode::FAILURE;
+            let message = error.to_string();
+            let class = cli_diagnostics::benchmark_class(&error);
+            return cli_diagnostics::emit_error(
+                &mut stderr,
+                Some("benchmark"),
+                class,
+                &message,
+                None,
+                json_diag,
+            );
         }
     };
 
     print!("{}", report.human_summary());
     if let Some(path) = command.csv_path {
         if let Err(error) = write_csv(&report, &path) {
-            eprintln!("arcana benchmark: write {}: {error}", path.display());
-            return ExitCode::FAILURE;
+            let message = format!("write {}: {error}", path.display());
+            return cli_diagnostics::emit_error(
+                &mut stderr,
+                Some("benchmark"),
+                cli_diagnostics::ExitClass::IoError,
+                &message,
+                None,
+                json_diag,
+            );
         }
         println!("raw samples: {}", path.display());
     }

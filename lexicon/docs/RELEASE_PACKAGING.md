@@ -90,6 +90,8 @@ Packaged external adapter assets remain only for `adapters/go-semantic/`, `adapt
 
 ## Verification
 
+The combined build tests snapshot synchronization in a temporary repository. Its Lexicon and Arcana subprocesses omit `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR` to keep the fixture out of existing stores. Clear those overrides in the test shell before performing the manual checks too.
+
 Before publishing a release:
 
 1. run `python scripts/workflow.py test`;

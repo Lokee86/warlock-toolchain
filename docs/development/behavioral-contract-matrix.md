@@ -14,6 +14,7 @@ The matrix protects independently usable component boundaries, immutable publica
 
 | Contract | Primary verification owner |
 | --- | --- |
+| CLI errors preserve human output by default and pair JSON diagnostics with the process exit class when requested | `lexicon-cli/src/lib.rs`, `arcana/src/cli_diagnostics.rs`, `pitlord/pitlord-cli/tests/diagnostics.rs` |
 | Lexicon adapters integrate the authoritative language frontend and own normalized semantic facts | Lexicon adapter, frontend-boundary, contract, scan, and publication tests |
 | Rust migration preserves facts-v1 identities, validation, ordering, and canonical JSONL against pinned historical oracles; the Go language adapter additionally preserves its frozen semantic fixture corpus byte-for-byte | `lexicon/tests/facts_contract.rs`, `lexicon/src/identity.rs` tests, `lexicon/evaluation/rust_migration/compare.py`, and `lexicon/src/adapters/go/oracle_parity_tests.rs` |
 | The private Go semantic-helper protocol is versioned, fail-closed, repository-relative, and independent of facts-v1 IDs and persistence state | `lexicon/adapters/go-semantic/protocol_test.go`, `lexicon/src/adapters/go/protocol.rs`, and native protocol/fact validation tests |
@@ -38,6 +39,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | The Rust-language adapter emits the same canonical facts across worker, shard, and merge fan-in settings. It retains declarations around incomplete source, links `#[path]` modules to their owners, and resolves renamed imports from implicit Cargo workspace members through Windows source mirrors | `lexicon/tests/rust_adapter.rs` |
 | Direct scans validate every notified path before rebuilding missing or invalid source state. A child event reconciles file and directory replacements, and reloading ignore rules preserves explicitly notified edits. | `lexicon/src/repository/source_state.rs` tests, `lexicon/tests/source_state_scan.rs`, `lexicon/tests/watch_daemon.rs` |
 | Rust ignore rules exclude the selected manifest and source while retaining their siblings | `lexicon/src/adapters/rust/discovery.rs` tests for workspace filtering and case-sensitive paths |
+| A nested Cargo manifest that `cargo metadata` cannot load is skipped and recorded as repository-level `compiler-analysis-failed` evidence with its repository-relative path, excluding its unreferenced sources from ancestor-crate fallback while preserving file facts, independently loaded children, and explicit module paths; a repository-root manifest failure, or a repository where no manifest loads, still fails the Rust scan | `lexicon/src/adapters/rust/discovery.rs` tests for unloadable nested, root and all-unloadable manifests |
 | Lexicon snapshots are immutable, content-addressed, and crash-safe | Go object-store/pending/recovery tests plus Rust `publication.rs` and `recovery.rs` parity tests |
 | Fact-object binary encoding is deterministic, semantic-preserving, and backward-readable across v2, v1, and legacy JSON | Go `binary_codec_test.go` / `binary_golden_test.go` / `nodes_test.go`, Rust `storage_binary.rs` / `storage_compat.rs`, and Arcana `lexicon::binary_tests` |
 | Lexicon consumers are bounded and cannot corrupt a valid publication | `lexicon/tests/consumer_execution.rs` and Rust scan/publication tests |
@@ -52,6 +54,8 @@ The matrix protects independently usable component boundaries, immutable publica
 | `arcana.query.v1` capabilities required by consumers are negotiated before a combined build is accepted | root workflow protocol verification |
 | Lexicon and Arcana remain independently installable | workflow packaging/install smoke tests |
 | Lexicon and Arcana have no internal dependencies. Crates may use only approved direct dependencies, and crate cycles fail CI | [Import rules and graph checks](architecture-verification.md#rust-imports), `scripts/test_architecture.py` |
+| Combined build fixtures ignore inherited Lexicon and Arcana state overrides | `scripts/test_workflow.py::test_build_fixture_does_not_initialize_live_state` |
+| Checkout and bundle installs preflight runtimes and preserve command links, source trees and unrelated adapter directories | `scripts/test_workflow.py` |
 | Combined release bundles contain L+A executables, Lexicon adapters, the production L+A skill, installer, and legal metadata | `scripts/test_workflow.py` |
 | macOS release archives run all three CLI entry points after extraction on the matching native runner | macOS matrix jobs in `.github/workflows/release.yml` |
 | The Hermes launcher enforces its release pin. Stock Hermes discovers all five skills and all 58 tools and passes form consent to the bundled server. Queries stay bound to authorized snapshots and policy reports retain findings | `tests/test_hermes_warlock.py` and the [Hermes plugin manual](../../integrations/hermes/README.md) |

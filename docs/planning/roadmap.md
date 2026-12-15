@@ -43,7 +43,7 @@ The product family should ship and operate as deterministic analysis libraries w
 - Keep active build, release, CI, policy, and documentation surfaces free of dependencies on retired Grimoire runtime/state.
 - Preserve implemented Rust library/CLI ownership and direct Arcana consumer APIs. Prioritize remaining semantic and performance acceptance independently of deferred Warlock capability hosting.
 - Preserve the clean distinction between the installed production skill and frozen benchmark prompt experiments.
-- Add stable machine-readable diagnostics/exit classes where current component behavior remains pre-release.
+- **Complete — machine-readable diagnostics/exit classes:** standardized `warlock.diagnostic.v1` JSON error envelope (`--json`, `--format json`, or `WARLOCK_DIAGNOSTIC_FORMAT=json`) and exit classes `0..=7` across `lexicon`, `arcana`, and `pitlord`; see [Diagnostics and Exit Classes](../reference/diagnostics.md).
 - Expand judged corpora across languages, repository sizes, and task classes.
 
 ## Lexicon work

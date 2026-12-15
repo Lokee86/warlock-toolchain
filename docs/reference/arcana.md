@@ -168,4 +168,6 @@ If direct `query` disagrees with a managed snapshot containing an overlay, use `
 
 ## Notes
 
+See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes.
+
 Arcana is a deterministic graph provider. Higher-level task interpretation, ranking, and agent orchestration belong to consumers such as Warlock or Pitlord.

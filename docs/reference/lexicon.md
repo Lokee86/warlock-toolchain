@@ -60,6 +60,8 @@ lexicon scan --repo /path/to/repository
 
 For bounded semantic lookups directly against the published snapshot, use `lexicon find`, `lexicon show`, `lexicon refs`, and `lexicon calls`. For deeper graph traversal, impact analysis, and paths, synchronize Arcana from the published Lexicon snapshot and use Arcana's validated query protocol.
 
+Text output from `lexicon calls` and `lexicon refs` warns about unresolved incoming candidates that match the selected name, including qualified calls like `worker.run`. The warning is heuristic. Use `--json` for the existing array of results.
+
 ## State layout
 
 ```text

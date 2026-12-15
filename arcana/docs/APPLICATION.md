@@ -211,6 +211,12 @@ dead_symbols, operational_role, architecture_summary, unresolved, stats, diff
 
 The request shapes, owning query modules, limits, and graph-export behavior are mapped in this document's code map and the protocol implementation. The protocol is overlay-aware and deterministic; it is the machine boundary for repeated exact graph work, not an HTTP service or semantic-vector endpoint.
 
+### Reachability and impact certainty
+
+Each `reachability` result in `reachable` and each `impact` result in `dependents` carries `depth` and `inferred`. Depth is the shortest permitted distance from any seed. A result is inferred when every shortest path to it uses a `possible-calls` edge. A definite path at the same depth clears the flag, including for subsequent hops. A longer definite path does not change it. Reachability starts at the requested entry nodes and follows outgoing calls. Set `include_possible` to include possible calls.
+
+Impact traverses incoming relationships. A file with a nonempty path seeds the file and every indexed node with that path. Other targets seed one node. The response reports the number of distinct seeds as `seed_count` and excludes those nodes from the dependent count and returned list. The result limit applies after traversal and seed exclusion.
+
 ## `vectorize`
 
 ```text

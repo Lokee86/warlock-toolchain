@@ -94,6 +94,8 @@ For ordinary source-file modifications, Lexicon expands changed paths through th
 
 `lexicon find` performs bounded deterministic matching over node names, qualified names, paths, and kinds using a snapshot-bound flat lookup index (`.lexicon/lookup-index/<snapshot>.bin`), ranking primary declarations first and filtering local variables/parameters by default unless `--all` or an explicit `--kind` is passed. `lexicon show` resolves an exact node ID, qualified name, name, or path and rejects ambiguous selectors. `lexicon refs` reports direct incoming/outgoing relationships plus unresolved outgoing evidence; `lexicon calls` restricts that one-hop view to `calls`, `possible-calls`, and `calls-endpoint` without merging their semantics. When targeting `CURRENT` on an initialized repository, all four lookup commands automatically perform a pre-query incremental refresh (notifying registered consumers only when a new snapshot is published) unless `--no-refresh` is passed. Multi-hop traversal, reachability, and impact analysis remain Arcana-owned.
 
+In text mode, `calls` and `refs` append a warning when unresolved records from other sources in the same language have a matching candidate name. The match is case-sensitive and accepts an exact name or a final component after `.`, `::` or `#`. For example, `worker.run` can warn on `run`. The count covers the snapshot independently of the result limit. `calls` counts only call relationships. Matching names can refer to different symbols, so these candidates add no edges. The JSON array contains only the original lookup results.
+
 ## Private state layout
 
 ```text

@@ -48,7 +48,8 @@ fn scribe_cli_end_to_end_sync_check_search_get_mv_undo_and_diagnostics() {
     assert_eq!(checked["ok"], true);
 
     // 3. search finds the Install section via BM25.
-    let (code, stdout, stderr) = invoke(["search", "maintain", "indexes", "--repo", repo, "--json"]);
+    let (code, stdout, stderr) =
+        invoke(["search", "maintain", "indexes", "--repo", repo, "--json"]);
     assert_eq!(code, 0, "{stderr}");
     let hits: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(hits[0]["path"], "docs/guides/setup.md");
@@ -84,6 +85,17 @@ fn scribe_cli_end_to_end_sync_check_search_get_mv_undo_and_diagnostics() {
             .unwrap()
             .contains("](setup.md#install)")
     );
+    let old = dir.join("docs/guides/setup.md");
+    let new = dir.join("docs/setup.md");
+    assert!(!old.exists());
+    let moved = fs::read_to_string(&new).unwrap();
+    assert_ne!(invoke(["undo", "--repo", repo, "--dry-run"]).0, 0);
+    assert!(new.is_file());
+    fs::write(&old, "external edit").unwrap();
+    assert_ne!(invoke(["undo", "--repo", repo]).0, 0);
+    assert_eq!(fs::read_to_string(&old).unwrap(), "external edit");
+    assert!(new.is_file());
+    fs::remove_file(&old).unwrap();
     let (code, _, stderr) = invoke(["undo", "--repo", repo]);
     assert_eq!(code, 0, "{stderr}");
     assert!(
@@ -92,6 +104,8 @@ fn scribe_cli_end_to_end_sync_check_search_get_mv_undo_and_diagnostics() {
             .contains("](guides/setup.md#install)")
     );
 
+    assert_eq!(fs::read_to_string(&old).unwrap(), moved);
+    assert!(!new.exists());
     // 6. watch --once and status succeed.
     let (code, _, stderr) = invoke(["watch", "--repo", repo, "--once"]);
     assert_eq!(code, 0, "{stderr}");

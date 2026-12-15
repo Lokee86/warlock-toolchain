@@ -53,6 +53,7 @@ dependencies = [
  "archivist-search",
  "archivist-watch",
  "ctrlc",
+ "jiff",
  "serde_json",
 ]
 
@@ -118,7 +119,6 @@ dependencies = [
  "archivist-links",
  "archivist-search",
  "serde",
- "serde_json",
 ]
 
 [[package]]

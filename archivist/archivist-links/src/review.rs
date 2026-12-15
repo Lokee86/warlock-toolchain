@@ -24,6 +24,8 @@ pub struct UndoEntry {
     pub timestamp_secs: u64,
     pub description: String,
     pub backups: Vec<UndoBackup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_source: Option<(PathBuf, String)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -61,6 +63,7 @@ impl ReviewLedger {
             timestamp_secs: now,
             description: description.into(),
             backups,
+            moved_source: None,
         });
         if max_depth > 0 && self.entries.len() > max_depth {
             let excess = self.entries.len() - max_depth;
@@ -77,6 +80,24 @@ impl ReviewLedger {
         let mut restore_updates = Vec::new();
         let mut remove_paths = Vec::new();
 
+        if let Some((source, original)) = &entry.moved_source {
+            let path = verify_no_symlink_components(trusted_root, source)?;
+            if path.try_exists()? {
+                // An interrupted move may already have left the source in place.
+                if fs::read_to_string(&path)? != *original {
+                    return Err(ArchivistError::Conflict(format!(
+                        "refusing undo: {} was recreated",
+                        path.display()
+                    )));
+                }
+            } else {
+                restore_updates.push(FileUpdate {
+                    path,
+                    old_text: None,
+                    new_text: original.clone(),
+                });
+            }
+        }
         for backup in &entry.backups {
             let path = verify_no_symlink_components(trusted_root, &backup.path)?;
             let current = fs::read_to_string(&path)?;

@@ -12,11 +12,9 @@ use archivist_core::config::Config;
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
 use archivist_core::filetxn::apply_updates;
 use archivist_core::ignore::IgnoreMatcher;
-use archivist_core::pathutil::{StateLock, create_state_dir_all, reject_symlink_path};
+use archivist_core::pathutil::StateLock;
 use archivist_core::scan::scan_docs_tree;
-use archivist_links::{
-    ReviewLedger, ReviewQueue, plan_indexes, plan_link_repairs, validate_links,
-};
+use archivist_links::{ReviewLedger, ReviewQueue, plan_indexes, plan_link_repairs, validate_links};
 use archivist_search::SearchIndex;
 use serde::{Deserialize, Serialize};
 
@@ -55,21 +53,12 @@ pub struct DaemonStatus {
 }
 
 impl DaemonStatus {
-    pub fn load(state_root: &Path) -> Option<Self> {
-        let path = state_root.join("demon").join("status.json");
-        let bytes = fs::read(path).ok()?;
-        serde_json::from_slice(&bytes).ok()
+    pub fn load(state_root: &Path) -> Result<Option<Self>, ArchivistError> {
+        archivist_core::state::load_json(state_root, "demon/status.json")
     }
 
     pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
-        let dir = state_root.join("demon");
-        create_state_dir_all(&dir)?;
-        let path = dir.join("status.json");
-        reject_symlink_path(&path)?;
-        let encoded = serde_json::to_vec_pretty(self)
-            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
-        fs::write(&path, encoded)?;
-        Ok(())
+        archivist_core::state::save_json(state_root, "demon/status.json", self)
     }
 }
 
@@ -90,6 +79,7 @@ pub fn reconcile_once(
     state_root: &Path,
 ) -> Result<WatchCycleReport, ArchivistError> {
     let _lock = StateLock::acquire(state_root)?;
+    let mut ledger = ReviewLedger::load(state_root)?;
     let mut report = WatchCycleReport::default();
 
     let tree = scan_docs_tree(repo_root, config, ignore)?;
@@ -97,7 +87,6 @@ pub fn reconcile_once(
     if !idx_plan.updates.is_empty() {
         let receipts = apply_updates(repo_root, &idx_plan.updates)?;
         report.indexes_updated = receipts.len();
-        let mut ledger = ReviewLedger::load(state_root);
         ledger.record(
             "watch: reconcile indexes",
             &idx_plan.updates,
@@ -112,7 +101,6 @@ pub fn reconcile_once(
     if !repair_plan.updates.is_empty() {
         let receipts = apply_updates(repo_root, &repair_plan.updates)?;
         report.links_repaired = receipts.len();
-        let mut ledger = ReviewLedger::load(state_root);
         ledger.record(
             "watch: repair links",
             &repair_plan.updates,
@@ -147,7 +135,7 @@ pub fn watch_loop(
     stop: Arc<AtomicBool>,
     mut on_cycle: impl FnMut(&WatchCycleReport),
 ) -> Result<usize, ArchivistError> {
-    let mut prev_state = snapshot_mtimes(repo_root, config, ignore)?;
+    let _watch_lock = StateLock::acquire(&state_root.join("demon"))?;
     let mut cycles = 0usize;
     let mut status = DaemonStatus {
         pid: std::process::id(),
@@ -157,44 +145,47 @@ pub fn watch_loop(
         cycles: 0,
         repo_root: repo_root.to_string_lossy().into_owned(),
     };
-    let _ = status.save(state_root);
-
-    let initial = reconcile_once(repo_root, config, ignore, state_root)?;
-    on_cycle(&initial);
-    cycles += 1;
-    status.cycles = cycles;
-    status.last_cycle_at = unix_now_secs();
-    let _ = status.save(state_root);
-
-    while !stop.load(Ordering::Relaxed) {
-        if options.max_cycles.is_some_and(|max| cycles >= max) {
-            break;
-        }
-        thread::sleep(options.poll_interval);
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        let current_state = snapshot_mtimes(repo_root, config, ignore)?;
-        if current_state != prev_state {
+    status.save(state_root)?;
+    let result = (|| -> Result<usize, ArchivistError> {
+        loop {
             let report = reconcile_once(repo_root, config, ignore, state_root)?;
+            let prev_state = snapshot_mtimes(repo_root, config, ignore)?;
             on_cycle(&report);
-            prev_state = snapshot_mtimes(repo_root, config, ignore)?;
             cycles += 1;
             status.cycles = cycles;
             status.last_cycle_at = unix_now_secs();
-            let _ = status.save(state_root);
+            if options.max_cycles.is_some_and(|max| cycles >= max)
+                || !DaemonStatus::load(state_root)?.is_some_and(|s| s.running)
+            {
+                return Ok(cycles);
+            }
+            status.save(state_root)?;
+            loop {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(cycles);
+                }
+                thread::sleep(options.poll_interval);
+                if stop.load(Ordering::Relaxed)
+                    || !DaemonStatus::load(state_root)?.is_some_and(|s| s.running)
+                {
+                    return Ok(cycles);
+                }
+                if snapshot_mtimes(repo_root, config, ignore)? != prev_state {
+                    break;
+                }
+            }
         }
-    }
+    })();
     status.running = false;
-    let _ = status.save(state_root);
-    Ok(cycles)
+    status.save(state_root)?;
+    result
 }
 
 fn snapshot_mtimes(
     repo_root: &Path,
     config: &Config,
     ignore: &IgnoreMatcher,
-) -> Result<BTreeMap<String, (u64, u64)>, ArchivistError> {
+) -> Result<BTreeMap<String, (u64, u128)>, ArchivistError> {
     let tree = scan_docs_tree(repo_root, config, ignore)?;
     let mut state = BTreeMap::new();
     for folder in tree.folders.values() {
@@ -209,7 +200,7 @@ fn snapshot_mtimes(
                     .modified()
                     .ok()
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
+                    .map(|d| d.as_nanos())
                     .unwrap_or(0);
                 state.insert(path.to_string_lossy().into_owned(), (meta.len(), mtime));
             }

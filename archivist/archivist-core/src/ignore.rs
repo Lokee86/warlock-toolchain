@@ -33,7 +33,7 @@ struct IgnoreRule {
 impl IgnoreMatcher {
     pub fn load(repo_root: &Path, extra_excludes: &[String]) -> Result<Self, ArchivistError> {
         let mut lines = Vec::new();
-        let ignore_path = repo_root.join(IGNORE_FILE_NAME);
+        let ignore_path = crate::verify_no_symlink_components(repo_root, Path::new(IGNORE_FILE_NAME))?;
         if ignore_path.is_file() {
             let content = fs::read_to_string(&ignore_path)?;
             lines.extend(content.lines().map(str::to_owned));

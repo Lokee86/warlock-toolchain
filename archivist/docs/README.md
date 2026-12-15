@@ -18,6 +18,23 @@ Archivist is structured as seven workspace crates with strict acyclic dependency
 - `archivist-watch`: debounced reconciliation loop, `StateLock` serialization, and `DaemonStatus` tracking.
 - `archivist-cli`: thin `scribe` binary (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `review`, `demon`, `undo`, `watch`, `status`, `version`) with `warlock.diagnostic.v1` JSON errors.
 
+## Running scribe
+
+Build with `cargo build --locked -p archivist-cli`. From a checkout with a `docs/` tree, preview edits before writing.
+
+```sh
+scribe check --repo . --json
+scribe sync --repo . --fix-frontmatter --dry-run
+scribe sync --repo . --fix-frontmatter
+scribe watch --repo . --once
+```
+
+Only `sync` accepts `--dry-run`. The preview calculates proposed changes without creating state. With frontmatter enabled in `archivist.toml`, generated dates use UTC. A changed header can be reformatted. Markdown body bytes are preserved. Keep schema files inside the repository.
+
+An existing handwritten index needs managed markers before Archivist can edit its lists. Moves require a scanned source and an unused destination under the documentation root. Run `scribe undo` to revert the last recorded batch. A move restores the original document and inbound links. Later edits can block undo. A single sync can record separate frontmatter, index and link batches.
+
+Run `scribe watch` to keep reconciling after edits. From another terminal, use `scribe demon status` to inspect it or `scribe demon stop` to request a stop at the next poll.
+
 ## State ownership
 
 Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `ARCHIVIST_STATE_DIR`, with read fallback to legacy `.demon-docs/`).
@@ -36,5 +53,5 @@ Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `
 ## Tests
 
 ```bash
-cargo test -p archivist-core -p archivist-policy -p archivist-links -p archivist-codemap -p archivist-search -p archivist-watch -p archivist-cli --locked
+cargo test --locked --all-targets -p "archivist-*"
 ```

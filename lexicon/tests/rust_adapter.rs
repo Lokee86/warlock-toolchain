@@ -1187,6 +1187,14 @@ pub mod type_last {
     use crate::typed_alias::Item;
     pub fn run(x: Item) { x.ping(); Item(x); }
 }
+pub mod imported_action { pub use external::execute; }
+pub mod relay_glob { pub use crate::imported_action::*; }
+pub mod through_glob {
+    pub use crate::relay_glob::execute;
+    pub use crate::fallback::*;
+    pub fn inside() { execute(); }
+}
+pub fn outside_glob() { crate::through_glob::execute(); }
 pub mod hidden_origin { pub fn pick() {} }
 pub mod bridge {
     use crate::hidden_origin::pick;
@@ -1262,6 +1270,9 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     assert_no_call_edge(records, "ns::ns::outside::run", "ns::ns::fallback::Data");
     assert_no_call_edge(records, "ns::ns::qualified", "ns::ns::fallback::execute");
     assert_no_call_edge(records, "ns::ns::reordered", "ns::ns::fallback::execute");
+    for caller in ["ns::ns::through_glob::inside", "ns::ns::outside_glob"] {
+        assert_no_call_edge(records, caller, "ns::ns::fallback::execute");
+    }
     let reordered = node(records, "ns::ns::reordered");
     for expression in ["crate::moved::through()", "crate::relayed::alias()"] {
         assert!(

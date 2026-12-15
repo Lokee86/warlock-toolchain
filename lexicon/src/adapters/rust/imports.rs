@@ -132,10 +132,16 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             resolve::resolve_any_qns(context, parent_path, &item.module_qn, &item.crate_qn);
         let forwarded: Vec<_> = parent_modules
             .iter()
-            .filter_map(|parent| context.imports.get(parent)?.opaque.get(item_name))
-            .flatten()
-            .filter(|(_, visibility)| resolve::visible_from(visibility, &item.module_qn))
-            .map(|(kind, _)| (*kind, item.visibility.clone()))
+            .flat_map(|parent| {
+                resolve::expand_module_reexport(
+                    context,
+                    &format!("{parent}::{item_name}"),
+                    &item.module_qn,
+                    true,
+                )
+                .1
+            })
+            .map(|kind| (kind, item.visibility.clone()))
             .collect();
         if !forwarded.is_empty() {
             let alias = binding.alias.clone().unwrap_or_else(|| item_name.into());

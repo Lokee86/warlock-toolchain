@@ -390,12 +390,7 @@ fn existing(
         if has_qn(context, &candidate) {
             result.insert(candidate.clone());
         }
-        result.extend(expand_module_reexport(
-            context,
-            &candidate,
-            importing,
-            values_only,
-        ));
+        result.extend(expand_module_reexport(context, &candidate, importing, values_only).0);
     }
     result
 }
@@ -438,7 +433,7 @@ fn binding_targets<'a>(
         })
 }
 
-pub(crate) fn visible_from(prefix: &str, importing: &str) -> bool {
+fn visible_from(prefix: &str, importing: &str) -> bool {
     prefix.is_empty()
         || importing == prefix
         || importing
@@ -493,13 +488,16 @@ pub(crate) fn modifier_scope(
     format!("{base}::{}", parts.collect::<Vec<_>>().join("::"))
 }
 
-fn expand_module_reexport(
+// Named imports need the same visible glob paths as qualified lookups,
+// including bindings for which there is no indexed symbol.
+pub(crate) fn expand_module_reexport(
     context: &Context,
     candidate: &str,
     importing: &str,
     values_only: bool,
-) -> BTreeSet<String> {
+) -> (BTreeSet<String>, BTreeSet<OpaqueImport>) {
     let mut result = BTreeSet::new();
+    let mut opaque = BTreeSet::new();
     let mut pending = vec![(candidate.to_owned(), importing.to_owned())];
     let mut visited = BTreeSet::new();
     while let Some((path, importer)) = pending.pop() {
@@ -523,6 +521,9 @@ fn expand_module_reexport(
             .split_once("::")
             .map(|(a, b)| (a, Some(b)))
             .unwrap_or((rest, None));
+        if values_only && suffix.is_none() && has_value(context, &path) {
+            continue;
+        }
         if let Some(entries) = scope.bindings.get(first) {
             let mut found = false;
             for target in binding_targets(entries, &importer, values_only && suffix.is_none()) {
@@ -535,9 +536,19 @@ fn expand_module_reexport(
                     found = true;
                 }
             }
-            if found {
+            if found || (values_only && entries.iter().any(|entry| !entry.values.is_empty())) {
                 continue;
             }
+        }
+        if suffix.is_none()
+            && let Some(entries) = scope.opaque.get(first)
+        {
+            opaque.extend(
+                entries
+                    .iter()
+                    .filter(|(_, visibility)| visible_from(visibility, &importer))
+                    .map(|(kind, _)| *kind),
+            );
         }
         // A private explicit import still shadows its module's glob. Visibility
         // governs forwarding the alias itself, not whether the glob survives.
@@ -570,12 +581,14 @@ fn expand_module_reexport(
                             && !context.macros.contains_key(candidate))));
             if visible {
                 result.insert(qn);
-            } else if !has_qn(context, &qn) {
+            } else if !has_qn(context, &qn)
+                || (values_only && !has_value(context, &qn) && !has_value(context, candidate))
+            {
                 pending.push((qn, shared.to_owned()));
             }
         }
     }
-    result
+    (result, opaque)
 }
 
 pub(crate) fn resolve_any_qns(

@@ -11,8 +11,8 @@ use archivist_codemap::{
     ReverseIndex, extract_codemap_entries, recommend_codemap_targets, verify_against_arcana,
 };
 use archivist_core::{
-    ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, apply_updates,
-    scan_docs_tree, state_root,
+    ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, WriteOptions,
+    apply_updates_with_options, scan_docs_tree, state_root,
 };
 use archivist_links::{
     ReviewLedger, ReviewQueue, plan_indexes, plan_link_repairs, plan_move, validate_links,
@@ -238,7 +238,10 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
             }
         }
         if !updates.is_empty() {
-            let receipts = apply_updates(&repo, &updates).map_err(map_err)?;
+            let write_opts = WriteOptions::from_io_config(&config.io);
+            let receipts =
+                apply_updates_with_options(&repo, &updates, &write_opts, Some(&state))
+                    .map_err(map_err)?;
             fm_fixed = receipts.len();
             let mut ledger = ReviewLedger::load(&state);
             ledger.record(
@@ -305,9 +308,12 @@ fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, St
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
     let plan = plan_move(&tree, &from, &to).map_err(map_err)?;
-    let receipts = apply_updates(&repo, &plan.updates).map_err(map_err)?;
-    let _ = fs::remove_file(&from);
     let state = state_root(&repo);
+    let write_opts = WriteOptions::from_io_config(&config.io);
+    let receipts =
+        apply_updates_with_options(&repo, &plan.updates, &write_opts, Some(&state))
+            .map_err(map_err)?;
+    let _ = fs::remove_file(&from);
     let mut ledger = ReviewLedger::load(&state);
     ledger.record(
         format!("mv {} -> {}", positional[0], positional[1]),

@@ -77,7 +77,7 @@ impl PreparedCall {
         };
         check_cancel()?;
         let workspace = &self.workspace;
-        workspace.check()?;
+        workspace.check_grant()?;
         if self.operation.handler == Handler::Watch
             && self.operation.name == "warlock_lexicon_watch_stop"
         {
@@ -203,7 +203,12 @@ impl Workspace {
     pub fn prepare(self: &Arc<Self>, name: &str, arguments: &Value) -> Result<PreparedCall> {
         let operation = operation(name)?;
         let fields = operation.validate(arguments)?;
-        self.check()?;
+        // Joining a watcher needs the original grant, even if its state layout changed.
+        if operation.handler == Handler::Watch && name == "warlock_lexicon_watch_stop" {
+            self.check_grant()?;
+        } else {
+            self.check()?;
+        }
         let save = (operation.handler == Handler::Save)
             .then(|| pitlord::prepare_save(self, &fields))
             .transpose()?;
@@ -501,7 +506,7 @@ impl Workspace {
         Ok(configured)
     }
 
-    pub(crate) fn check(&self) -> Result<()> {
+    fn check_grant(&self) -> Result<()> {
         self.check_identity()?;
         if !(self.authorized)() {
             return Err(Error::new(
@@ -509,6 +514,11 @@ impl Workspace {
                 "The host revoked this Warlock checkout grant.",
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        self.check_grant()?;
         let data_name = self
             .data
             .file_name()
@@ -532,6 +542,7 @@ impl Workspace {
             "topology",
             "consumers",
             "consumer-state",
+            "tmp",
             "repo",
             "source-state-v1",
             "interstack-proofs",

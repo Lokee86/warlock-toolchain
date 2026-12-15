@@ -35,11 +35,48 @@ fn gateway_rejects_state_cutover_until_reopened() {
     let profile = fixture.path().join("profile");
     fs::create_dir_all(repo.join(".lexicon")).unwrap();
     fs::create_dir_all(&profile).unwrap();
-    let ws = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+    let bundle = fixture.path().join("bundle");
+    let adapters = bundle.join("adapters");
+    fs::create_dir_all(&adapters).unwrap();
+    lexicon::save_config(&repo, &adapters).unwrap();
+    let ws = Workspace::open(
+        &repo,
+        &profile,
+        Configuration {
+            bundle: Some(bundle),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let watch = call(&ws, "warlock_lexicon_watch_start", json!({}));
+    assert_eq!(watch["running"], true);
     fs::create_dir_all(repo.join(".warlock/lexicon")).unwrap();
     let error = ws.prepare("warlock_status", &json!({})).err().unwrap();
     assert_eq!(error.code, "unsafe_state");
+    let stopped = call(&ws, "warlock_lexicon_watch_stop", json!({}));
+    assert_eq!(stopped["running"], false);
+    assert!(ws.prepare("warlock_lexicon_scan", &json!({})).is_err());
     Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn gateway_rejects_redirected_consumer_capture_directory() {
+    let fixture = tempfile::tempdir().unwrap();
+    for layout in [".lexicon", ".warlock/lexicon"] {
+        let repo = fixture.path().join(layout).join("repo");
+        let state = repo.join(layout);
+        let profile = fixture.path().join("profile");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&profile).unwrap();
+        let ws = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+        std::os::unix::fs::symlink(&profile, state.join("tmp")).unwrap();
+        let error = ws
+            .prepare("warlock_lexicon_scan", &json!({}))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "invalid_path");
+    }
 }
 
 #[test]

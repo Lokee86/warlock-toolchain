@@ -33,9 +33,9 @@ impl SearchIndex {
             return Vec::new();
         }
 
+        type SectionDoc<'a> = (&'a str, &'a str, usize, &'a str, &'a str, HashMap<String, f64>, f64);
         // Flatten all sections with weighted term frequencies.
-        let mut section_docs: Vec<(&str, &str, usize, &str, &str, HashMap<String, f64>, f64)> =
-            Vec::new();
+        let mut section_docs: Vec<SectionDoc<'_>> = Vec::new();
         let mut doc_freq: HashMap<String, usize> = HashMap::new();
 
         for doc in self.documents.values() {
@@ -143,9 +143,7 @@ fn normalize_term(raw: &str) -> String {
     let s = raw.to_ascii_lowercase();
     if s.len() > 5 && s.ends_with("ing") {
         s[..s.len() - 3].to_owned()
-    } else if s.len() > 4 && s.ends_with("ed") {
-        s[..s.len() - 2].to_owned()
-    } else if s.len() > 4 && s.ends_with("es") {
+    } else if s.len() > 4 && (s.ends_with("ed") || s.ends_with("es")) {
         s[..s.len() - 2].to_owned()
     } else if s.len() > 3 && s.ends_with('s') && !s.ends_with("ss") {
         s[..s.len() - 1].to_owned()

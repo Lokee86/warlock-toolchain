@@ -144,6 +144,17 @@ pub(crate) fn macro_call(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Va
 
 const MAX_LOCAL_ARRAY_ELEMENTS: usize = 32;
 
+// Source analysis has no selected Cargo feature set. Only the empty
+// predicates have a known result independent of the target configuration.
+pub(super) fn cfg_enabled(attribute: Ast<'_>) -> Option<bool> {
+    match attribute.normalized().as_str() {
+        "#[cfg(any())]" => Some(false),
+        "#[cfg(all())]" => Some(true),
+        text if text.starts_with("#[cfg") => None,
+        _ => Some(true),
+    }
+}
+
 pub(crate) fn array_elements<'a>(
     analyzer: &mut Analyzer<'_>,
     values: impl Iterator<Item = Ast<'a>>,
@@ -158,12 +169,10 @@ pub(crate) fn array_elements<'a>(
     let mut excluded = false;
     for value in values {
         if value.kind() == "attribute_item" {
-            let attribute = value.normalized();
-            if attribute == "#[cfg(any())]" {
-                excluded = true;
-            } else if attribute != "#[cfg(all())]" && attribute.starts_with("#[cfg") {
-                // Without the build configuration, later positions are ambiguous.
-                positions_known = false;
+            match cfg_enabled(value) {
+                Some(false) => excluded = true,
+                None => positions_known = false,
+                Some(true) => {}
             }
             continue;
         }

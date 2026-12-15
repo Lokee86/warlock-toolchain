@@ -431,6 +431,22 @@ pub fn index_copied_array() {
     alias[0]();
 }
 
+pub fn index_conditional_shadow() {
+    let callbacks: [fn(); 2] = [first_cb, first_cb];
+    #[cfg(feature = "alt")]
+    #[allow(unused)]
+    let callbacks: [fn(); 2] = [second_cb, second_cb];
+    callbacks[0]();
+}
+
+pub fn index_disabled_shadow() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    #[cfg(any())]
+    #[cfg(feature = "alt")]
+    let callbacks: [fn(); 2] = [second_cb, first_cb];
+    callbacks[0]();
+}
+
 pub fn index_after_patterns() {
     let callbacks: [fn(); 2] = [first_cb, second_cb];
     { let (callbacks, _) = (1, 2); let _ = callbacks; }
@@ -502,6 +518,7 @@ pub fn wrapped_tuple_destructuring() {
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     for caller in [
         "arr_tuple::arr_tuple::wide_32",
+        "arr_tuple::arr_tuple::index_conditional_shadow",
         "arr_tuple::arr_tuple::iterate_array_elements",
         "arr_tuple::arr_tuple::index_array_elements",
         "arr_tuple::arr_tuple::index_named_position",
@@ -524,6 +541,7 @@ pub fn wrapped_tuple_destructuring() {
     }
     for caller in [
         "arr_tuple::arr_tuple::wide_0",
+        "arr_tuple::arr_tuple::index_disabled_shadow",
         "arr_tuple::arr_tuple::index_array_constant_zero",
         "arr_tuple::arr_tuple::index_ref_array_constant",
         "arr_tuple::arr_tuple::index_array_shadowing_scalar",

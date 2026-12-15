@@ -89,9 +89,38 @@ impl<'a> Analyzer<'a> {
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
         let mut last = ValueSet::default();
         let mark = self.scope_mark();
+        let mut enabled = Some(true);
         for statement in block.children() {
+            if statement.kind() == "attribute_item" {
+                match super::expr_values::cfg_enabled(statement) {
+                    Some(false) => enabled = Some(false),
+                    None if enabled != Some(false) => enabled = None,
+                    _ => {}
+                }
+                continue;
+            }
+            let gate = std::mem::replace(&mut enabled, Some(true));
+            if gate == Some(false) {
+                continue;
+            }
             match statement.kind() {
-                "let_declaration" => self.eval_local(statement),
+                "let_declaration" => {
+                    let start = self.scope_mark();
+                    self.eval_local(statement);
+                    // A conditional shadow leaves the prior binding live on
+                    // other builds. Neither array layout is authoritative.
+                    if gate.is_none() {
+                        for binding in &self.bindings[start..] {
+                            if let Some(previous) = &binding.previous {
+                                self.env
+                                    .entry(binding.name.clone())
+                                    .or_default()
+                                    .merge(previous);
+                                self.local_arrays.remove(&binding.name);
+                            }
+                        }
+                    }
+                }
                 "expression_statement" => {
                     if let Some(expression) = statement.children().next() {
                         let has_semicolon = statement.tokens().any(|token| token.kind() == ";");
@@ -105,7 +134,7 @@ impl<'a> Analyzer<'a> {
                         }
                     }
                 }
-                "empty_statement" | "attribute_item" | "label" | "shebang" => {}
+                "empty_statement" | "label" | "shebang" => {}
                 kind if kind.ends_with("_item") || kind.ends_with("_declaration") => {}
                 _ => last = self.eval_expr(statement),
             }

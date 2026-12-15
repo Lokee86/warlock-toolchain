@@ -1,7 +1,7 @@
 # Lexicon Interstack Incremental Refresh — Phase 5 Repair
 
 Parent index: [Planning](INDEX.md)
-Status: Design captured; **not implemented**. Full pinned-Hermes Phase 5 remains unaccepted.
+Status: **Implemented, production acceptance pending** (2026-12-14). Version 3 proofs support scoped refresh for constants and HTTP providers. Review fixes validate the checksum and walk current file metadata before reusing contributions. A previously untracked source or a change that could affect a Rails handler triggers full resolution. See the [Phase 5 measurements](../development/lexicon-phase5-acceptance-2026-12-14.md) for the remaining performance, parity and recovery checks.
 
 ## Purpose
 

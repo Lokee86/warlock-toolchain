@@ -172,6 +172,8 @@ Lexicon preserves the current snapshot, configured retention, and consumer-pinne
 
 ## Troubleshooting
 
+Set `WARLOCK_DIAGNOSTIC_FORMAT=json` for scripts that read [diagnostics and exit classes](../../docs/reference/diagnostics.md) from stderr. This leaves successful command output unchanged.
+
 If initialization or scans fail:
 
 1. run `lexicon doctor --repo <repo>`;

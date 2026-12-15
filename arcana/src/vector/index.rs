@@ -321,7 +321,17 @@ impl fmt::Display for VectorIndexError {
     }
 }
 
-impl std::error::Error for VectorIndexError {}
+impl std::error::Error for VectorIndexError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::Json(e) => Some(e),
+            Self::Repository(e) => Some(e),
+            Self::Embedding(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 impl From<std::io::Error> for VectorIndexError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error)

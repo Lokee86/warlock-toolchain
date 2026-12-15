@@ -19,6 +19,8 @@ pub struct GcPlan {
     pub preserved_topology_objects: Vec<String>,
     pub delete_topology_objects: Vec<String>,
     pub delete_bootstrap_snapshots: Vec<String>,
+    pub delete_interstack_proofs: Vec<String>,
+    pub proof_inventory_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +30,8 @@ pub struct GcResult {
     pub deleted_objects: Vec<String>,
     pub deleted_topology_objects: Vec<String>,
     pub deleted_bootstrap_snapshots: Vec<String>,
+    pub deleted_interstack_proofs: Vec<String>,
+    pub proof_cleanup_errors: Vec<String>,
 }
 
 impl Store {
@@ -85,7 +89,14 @@ impl Store {
             .difference(&preserved)
             .cloned()
             .collect();
+        let (delete_interstack_proofs, proof_inventory_error) =
+            match super::gc_storage::orphaned_interstack_proofs(self, &objects) {
+                Ok(ids) => (ids, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            };
         Ok(GcPlan {
+            delete_interstack_proofs,
+            proof_inventory_error,
             preserved_topology_objects: topology.into_iter().collect(),
             delete_topology_objects,
             delete_bootstrap_snapshots,

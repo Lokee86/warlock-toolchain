@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::time::SystemTime;
 
@@ -131,4 +132,38 @@ fn valid_hex_pair(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+pub(super) fn orphaned_interstack_proofs(
+    store: &Store,
+    preserved_facts: &BTreeSet<String>,
+) -> Result<Vec<String>, StorageError> {
+    let mut ids = Vec::new();
+    let dir = store.root().join("interstack-proofs");
+    // A redirected cache directory must never turn GC into an external delete.
+    match fs::symlink_metadata(&dir) {
+        Ok(metadata) if !metadata.is_dir() => return Ok(ids),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(ids),
+        Err(error) => return Err(error.into()),
+        _ => {}
+    }
+    let entries = fs::read_dir(&dir)?;
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type()?.is_file()
+            || path.extension().and_then(|value| value.to_str()) != Some("json")
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let id = format!("sha256:{stem}");
+        if crate::validate_sha256_id(&id).is_ok() && !preserved_facts.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids.sort();
+    Ok(ids)
 }

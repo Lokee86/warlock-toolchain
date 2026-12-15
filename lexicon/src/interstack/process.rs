@@ -120,7 +120,7 @@ impl Resolver<'_> {
     }
 
     fn resolve_boundary_process(
-        &self,
+        &mut self,
         path: &str,
         token: &str,
         commands: &HashMap<&str, HashSet<&str>>,

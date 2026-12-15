@@ -34,7 +34,7 @@ The active command families are:
 | `status` | Report repository, snapshot, enabled/detected languages, and consumers. |
 | `doctor` | Validate repository state, adapters, storage, and consumer configuration. |
 | `export` | Reconstruct verified JSONL from an immutable snapshot. |
-| `gc` | Remove unreachable immutable state while preserving current/retained/pinned snapshots. |
+| `gc` | Remove unreachable immutable state and orphaned interstack proofs while preserving current, retained and pinned snapshots. Use `--dry-run` to preview proof IDs. |
 | `consumer` | Manage deterministic post-publication consumers such as Arcana. |
 | `version` | Report build identity. |
 
@@ -77,9 +77,11 @@ For bounded semantic lookups directly against the published snapshot, use `lexic
   snapshots/
 ```
 
-`.lexicon/` is generated Lexicon state and should normally be ignored by the source repository. A repository-root `.lexiconignore` is different: it is authored repository configuration and may be committed when its exclusions are shared project policy. The native Rust adapter honors `.lexiconignore` during both `Cargo.toml` manifest discovery and `.rs` source discovery, and filters `cargo metadata` packages against accepted manifests (note that Cargo itself still reads workspace members declared in an active root `Cargo.toml`, so an invalid ignored workspace member can still fail `cargo metadata`).
+`.lexicon/` is generated Lexicon state and should normally be ignored by the source repository. A repository-root `.lexiconignore` is different: it is authored repository configuration and may be committed when its exclusions are shared project policy. The native Rust adapter honors `.lexiconignore` during both `Cargo.toml` manifest discovery and `.rs` source discovery, and filters `cargo metadata` packages against accepted manifests (note that Cargo itself still reads workspace members declared in an active root `Cargo.toml`, so an invalid ignored workspace member can still make that workspace unloadable). When `cargo metadata` cannot load a nested manifest, such as a test fixture inside a workspace that does not list it, the adapter skips that manifest, keeps its `.rs` files as file facts without assigning them to an enclosing loaded crate (preserving independently loaded child manifests and explicit module paths), and records a repository-level `compiler-analysis-failed` unresolved fact whose expression is the manifest's repository-relative path. A repository-root manifest that Cargo cannot load still fails the Rust scan, as does a repository where no manifest loads. With Rust enabled, full and targeted inventories reject colliding Cargo manifest keys. If Cargo recovers without a source change, run `lexicon rebuild --languages rust` to refresh previously skipped manifests. A normal scan can reuse the degraded snapshot. Non-UTF-8 manifest diagnostics use an escaped native path.
 
 `CURRENT` names the published immutable snapshot. Readers resolve it and then read the referenced manifest and objects. `source-state-v1` tracks racy-stat-guarded file stamps and SHA-256 content hashes directly against the working tree without duplicating source files into `.lexicon/repo/` (legacy `.lexicon/repo/` mirrors upgrade cleanly on the next scan).
+
+The interstack cache stores a checksum and per-file contributions in `interstack-proofs/<digest>.json`. Before reusing contributions, a scan checks the current eligible file inventory against the manifest. It updates affected constant and HTTP consumers and falls back to full resolution for untracked sources or possible changes to Rails handlers. Missing or damaged proofs, changed shared objects and unsafe global dependencies trigger full analysis. Garbage collection keeps proofs for retained snapshots and consumer pins.
 
 Legacy mirror publication uses `StateRepository::try_has_staged_changes`. A failed Git diff stops publication before amendment. The older boolean probe remains conservative for callers that cannot report errors.
 
@@ -150,5 +152,7 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 - [Installation](installation.md)
 
 ## Notes
+
+See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes.
 
 Direct source inspection remains authoritative for implementation details. Lexicon supplies deterministic semantic evidence; Arcana owns graph traversal; higher-level agent/task orchestration belongs to consumers such as Warlock.

@@ -104,13 +104,11 @@ fn resolve_in_scope(
         }
     }
     let direct_local = format!("{module_qn}::{path}");
-    if has_qn(context, &direct_local) {
-        return BTreeSet::from([direct_local]);
-    }
-    if suffix.is_some()
-        && context
-            .modules
-            .contains_key(&format!("{module_qn}::{first}"))
+    if has_qn(context, &direct_local)
+        || (suffix.is_some()
+            && context
+                .modules
+                .contains_key(&format!("{module_qn}::{first}")))
     {
         let reexported = existing(context, [direct_local]);
         if !reexported.is_empty() {
@@ -303,7 +301,7 @@ pub(crate) fn index_symbols(context: &mut Context) {
         if let Some(libraries) = package_libraries.get(item.package_root.as_path()) {
             visible.extend(libraries.iter().map(|&qn| qn.to_owned()));
         }
-        visible_crates.insert(item.qn.clone(), visible);
+        visible_crates.entry(item.qn.clone()).or_insert(visible);
     }
     context.visible_crates = visible_crates;
 }
@@ -343,7 +341,7 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
                         return expanded;
                     }
                 }
-                if !scope.glob_modules.is_empty() {
+                if !scope.glob_modules.is_empty() && !has_qn(context, candidate) {
                     let expanded: BTreeSet<_> = scope
                         .glob_modules
                         .iter()

@@ -150,7 +150,7 @@ pub(crate) fn array_elements<'a>(
     };
     let mut element: Option<ValueSet> = None;
     let mut tracked = Some(Vec::new());
-    for value in values {
+    for value in values.filter(|value| value.kind() != "attribute_item") {
         let item = analyzer.eval_expr(value);
         result.contained_types.extend(item.types.iter().cloned());
         result

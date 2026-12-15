@@ -1008,3 +1008,84 @@ pub fn drive() {
                 && matches!(edge.relation.as_str(), "calls" | "possible-calls")
     )));
 }
+
+#[test]
+fn rust_qualified_names_keep_namespace_and_shadowing_rules() {
+    let repo = TempRepository::new("rust-namespaces");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"ns\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub mod source {
+    pub struct Item { pub n: u8 }
+    impl Item { pub fn ping(&self) {} }
+    pub fn first() {}
+}
+pub mod facade {
+    pub use crate::source::Item;
+    pub use crate::source::*;
+    pub fn Item() {}
+    pub fn first() {}
+}
+pub fn typed(x: facade::Item) { x.ping(); }
+pub fn direct() { crate::facade::first(); }
+pub struct T;
+impl T { pub fn run(&self) {} }
+pub struct Alpha;
+impl Alpha { pub fn run(&self) {} }
+fn id<T>(x: T) -> T { x }
+pub fn generic() { id(Alpha).run(); }
+fn first() {}
+fn second() {}
+pub fn local() { let a: [fn(); 2] = [#[cfg(all())] first, second]; a[1](); }
+pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
+"#,
+    );
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let records = &analysis.records;
+    assert_edge(
+        records,
+        "ns::ns::typed",
+        "ns::ns::source::Item::ping",
+        "calls",
+    );
+    assert_edge(records, "ns::ns::direct", "ns::ns::facade::first", "calls");
+    assert_no_call_edge(records, "ns::ns::direct", "ns::ns::source::first");
+    // Propagated values for unconstrained T are possibilities, not fixed return types.
+    assert_edge(
+        records,
+        "ns::ns::generic",
+        "ns::ns::Alpha::run",
+        "possible-calls",
+    );
+    assert_no_call_edge(records, "ns::ns::generic", "ns::ns::T::run");
+    for caller in ["ns::ns::local", "ns::ns::inline"] {
+        assert_edge(records, caller, "ns::ns::second", "calls");
+        assert_no_call_edge(records, caller, "ns::ns::first");
+    }
+}
+
+#[test]
+fn rust_duplicate_crate_names_keep_first_dependency_scope() {
+    let repo = TempRepository::new("rust-duplicate-names");
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    repo.write(
+        "a/Cargo.toml",
+        &format!("{manifest}[dependencies]\nhelper = {{ path = \"../helper\" }}\n"),
+    );
+    repo.write("a/src/lib.rs", "pub fn drive() { helper::run(); }");
+    repo.write("b/Cargo.toml", manifest);
+    repo.write("b/src/lib.rs", "pub fn other() {}");
+    repo.write("helper/Cargo.toml", &manifest.replace("app", "helper"));
+    repo.write("helper/src/lib.rs", "pub fn run() {}");
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "app::app::drive",
+        "helper::helper::run",
+        "calls",
+    );
+}

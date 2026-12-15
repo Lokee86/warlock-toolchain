@@ -5,7 +5,6 @@ use crate::{EdgeRecord, FactRecord, NodeRecord, UnresolvedRecord, node_id};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -26,7 +25,7 @@ enum Frame {
 pub(super) fn enrich(
     root: &Path,
     records: &mut Vec<FactRecord>,
-    files: &[(PathBuf, SemanticLines)],
+    files: &[(PathBuf, String, SemanticLines)],
 ) {
     let mut inheritance = BTreeMap::<String, String>::new();
     for record in records.iter() {
@@ -46,14 +45,11 @@ pub(super) fn enrich(
     let mut return_types = BTreeMap::<String, String>::new();
     let mut param_types = BTreeMap::<String, BTreeMap<String, BTreeSet<String>>>::new();
 
-    for (path, lines) in files {
-        let Ok(source) = fs::read_to_string(path) else {
-            continue;
-        };
+    for (path, source, lines) in files {
         discover_semantics(
             root,
             path,
-            &source,
+            source,
             lines,
             records,
             &mut mixins,
@@ -62,14 +58,11 @@ pub(super) fn enrich(
         );
     }
 
-    for (path, lines) in files {
-        let Ok(source) = fs::read_to_string(path) else {
-            continue;
-        };
+    for (path, source, lines) in files {
         emit_semantics(
             root,
             path,
-            &source,
+            source,
             lines,
             records,
             &inheritance,

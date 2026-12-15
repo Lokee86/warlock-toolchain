@@ -8,14 +8,28 @@ fn visit(
     lines: &mut SemanticLines,
 ) {
     let kind = node.kind();
-    if kind == "do_block" && node.start_position().row < node.end_position().row {
+    let text = node.utf8_text(bytes).unwrap_or("");
+    if matches!(kind, "do_block" | "while" | "until" | "for")
+        && node.start_position().row < node.end_position().row
+    {
         lines.blocks.insert(node.start_position().row);
     } else if kind == "heredoc_body" {
-        lines
-            .heredoc
-            .extend(node.start_position().row + 1..=node.end_position().row);
+        // Only interpolation is executable. Preserve its original row numbers.
+        for row in node.start_position().row + 1..=node.end_position().row {
+            lines.heredoc.entry(row).or_default();
+        }
+    } else if kind == "interpolation"
+        && node.parent().is_some_and(|parent| parent.kind() == "heredoc_body")
+        && let Some(code) = text.strip_prefix("#{").and_then(|s| s.strip_suffix('}'))
+    {
+        for (offset, part) in code.lines().enumerate() {
+            let line = lines.heredoc.entry(node.start_position().row + offset).or_default();
+            if !line.is_empty() {
+                line.push_str("; ");
+            }
+            line.push_str(part);
+        }
     }
-    let text = node.utf8_text(bytes).unwrap_or("");
     let mut next = scope.clone();
     if matches!(kind, "module" | "class") {
         if let Some(name) = node

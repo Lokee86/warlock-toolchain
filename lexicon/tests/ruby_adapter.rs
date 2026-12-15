@@ -712,6 +712,9 @@ fn ruby_block_headers_preserve_explicit_calls_in_the_enclosing_method() {
         "items.each %w[# a] do |x|",
         r#"items.each do |x = "fallback"|"#,
         "items.each do;",
+        "while ready do",
+        "until ready do",
+        "for x in items do",
     ] {
         let source = format!(
             "class Host\n  def Helper; end\n  def run\n    {header}\n      inside\n    end\n    Helper()\n    after_block\n  end\n  def after_block; end\nend\n"
@@ -739,6 +742,10 @@ fn bare_do_blocks_and_heredocs_preserve_namespace_and_valid_sources() {
       item
     end # comment after bare end
     doc = <<~RUBY
+      text #{inline_call()} and #{second_call()}
+      #{
+        interpolated_call()
+      }
       class Fake
         def phantom
           missing_inside_heredoc
@@ -746,6 +753,10 @@ fn bare_do_blocks_and_heredocs_preserve_namespace_and_valid_sources() {
     RUBY
     doc
   end
+
+  def inline_call; end
+  def second_call; end
+  def interpolated_call; end
 
   class Nested
     def work
@@ -759,6 +770,13 @@ end
     )]);
     let nodes = nodes(&records);
     assert!(!nodes.values().any(|n| n.qualified_name.contains("phantom")));
+    for target in [
+        "Outer#inline_call",
+        "Outer#second_call",
+        "Outer#interpolated_call",
+    ] {
+        assert_call(&records, &nodes, "Outer#before_nested", target);
+    }
     assert!(
         !nodes.values().any(|n| n.qualified_name == "Nested#work"),
         "bare do...end must not pop Outer namespace in discovery pass"

@@ -15,8 +15,8 @@ fn emit_semantics(
     let mut locals = BTreeMap::<String, String>::new();
 
     for (line_index, raw) in source.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || lines.heredoc.contains(&line_index) {
+        let line = lines.code(line_index, raw);
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
 

@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::json;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -41,7 +41,17 @@ const EXCLUDED: &[&str] = &[
 #[derive(Default)]
 pub(super) struct SemanticLines {
     pub(super) blocks: BTreeSet<usize>,
-    pub(super) heredoc: BTreeSet<usize>,
+    heredoc: BTreeMap<usize, String>,
+}
+
+impl SemanticLines {
+    pub(super) fn code<'a>(&'a self, row: usize, raw: &'a str) -> &'a str {
+        self.heredoc
+            .get(&row)
+            .map(String::as_str)
+            .unwrap_or(raw)
+            .trim()
+    }
 }
 
 pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
@@ -112,8 +122,12 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
     }
     let mut parsed = Vec::with_capacity(files.len());
     for path in files {
-        let lines = parse_file(&root, &repo, &path, &mut out)?;
-        parsed.push((path, lines));
+        let bytes = fs::read(&path).map_err(AdapterError::from)?;
+        let lines = parse_file(&root, &repo, &path, &bytes, &mut out)?;
+        // Enrichment must use the exact bytes behind the parser's line annotations.
+        if let Ok(source) = String::from_utf8(bytes) {
+            parsed.push((path, source, lines));
+        }
     }
     super::dependencies::add(&root, &mut out);
     super::semantic::enrich(&root, &mut out, &parsed);
@@ -162,10 +176,10 @@ fn parse_file(
     root: &Path,
     repo: &str,
     path: &Path,
+    bytes: &[u8],
     out: &mut Vec<FactRecord>,
 ) -> Result<SemanticLines, AdapterError> {
-    let bytes = fs::read(path).map_err(AdapterError::from)?;
-    let source = String::from_utf8_lossy(&bytes);
+    let source = String::from_utf8_lossy(bytes);
     let rel = path
         .strip_prefix(root)
         .unwrap_or(path)
@@ -182,7 +196,7 @@ fn parse_file(
     let fid = node_id("ruby", "file", &rel);
     out.push(FactRecord::Node(NodeRecord {
         attributes: None,
-        content_id: Some(content_id(&bytes)),
+        content_id: Some(content_id(bytes)),
         id: fid.clone(),
         kind: "file".into(),
         name: rel.rsplit('/').next().unwrap_or(&rel).into(),

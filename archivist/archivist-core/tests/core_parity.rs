@@ -247,3 +247,38 @@ fn filetxn_commits_atomically_and_aborts_entire_batch_on_conflict() {
     assert_eq!(fs::read_to_string(&a).unwrap(), "new-a\n");
     assert_eq!(fs::read_to_string(&b).unwrap(), "new-b\n");
 }
+
+#[test]
+fn markdown_masks_inline_code_spans_and_extracts_reference_and_html_links() {
+    let doc = parse_markdown(
+        r#"# Links
+
+Inline `[ignored](nope.md)` in backticks must be skipped.
+See [Ref Guide][guide] and <a href="api.md#auth">API</a>.
+
+[guide]: guides/start.md#step-1
+"#,
+        "links",
+    );
+    assert!(!doc.links.iter().any(|l| l.target == "nope.md"));
+    assert!(doc.links.iter().any(|l| {
+        l.target == "guides/start.md"
+            && l.fragment.as_deref() == Some("step-1")
+            && l.kind == archivist_core::LinkKind::Reference
+    }));
+    assert!(doc.links.iter().any(|l| {
+        l.target == "api.md"
+            && l.fragment.as_deref() == Some("auth")
+            && l.kind == archivist_core::LinkKind::Html
+    }));
+}
+
+#[test]
+fn state_lock_is_exclusive_across_holders() {
+    let repo = TempRepo::new("lock");
+    let state = state_root(repo.path());
+    let first = archivist_core::StateLock::acquire(&state).unwrap();
+    assert!(archivist_core::StateLock::acquire(&state).is_err());
+    drop(first);
+    let _second = archivist_core::StateLock::acquire(&state).unwrap();
+}

@@ -15,11 +15,11 @@ pub use diagnostics::{ArchivistError, Diagnostic, Severity};
 pub use filetxn::{AppliedReceipt, apply_updates, sha256_hex};
 pub use ignore::{IGNORE_FILE_NAME, IgnoreMatcher};
 pub use markdown::{
-    Heading, MarkdownLink, ParsedDocument, SectionChunk, github_slug, parse_markdown,
+    Heading, LinkKind, MarkdownLink, ParsedDocument, SectionChunk, github_slug, parse_markdown,
 };
 pub use model::{DocsTree, FileUpdate, FolderInfo, IndexEntry, ReconcileResult};
 pub use pathutil::{
-    clean_path, create_state_dir_all, normalize_rel_path, reject_symlink_path, state_root,
-    verify_no_symlink_components,
+    StateLock, clean_path, create_state_dir_all, normalize_rel_path, reject_symlink_path,
+    state_root, verify_no_symlink_components,
 };
 pub use scan::scan_docs_tree;

@@ -232,6 +232,66 @@ impl Default for FormatConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DraftConfig {
+    pub folder: String,
+    pub description_prefix: String,
+}
+
+impl Default for DraftConfig {
+    fn default() -> Self {
+        Self {
+            folder: "stubs".to_owned(),
+            description_prefix: "Draft:".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DescriptionConfig {
+    pub file_template: String,
+    pub folder_template: String,
+}
+
+impl Default for DescriptionConfig {
+    fn default() -> Self {
+        Self {
+            file_template: "Documentation for {title}.".to_owned(),
+            folder_template: "Index for {title}.".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DemonConfig {
+    pub run: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TemplateConfig {
+    pub managed_sections: Vec<String>,
+    pub include_ownership: bool,
+    pub include_does_not_belong: bool,
+    pub include_related_docs: bool,
+    pub include_notes: bool,
+}
+
+impl Default for TemplateConfig {
+    fn default() -> Self {
+        Self {
+            managed_sections: Vec::new(),
+            include_ownership: true,
+            include_does_not_belong: true,
+            include_related_docs: true,
+            include_notes: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -240,14 +300,18 @@ pub struct Config {
     pub markers: MarkerConfig,
     pub parent_link: ParentLinkConfig,
     pub sections: SectionsConfig,
+    pub draft: DraftConfig,
+    pub description: DescriptionConfig,
     pub files: FilesConfig,
     pub editable: EditableConfig,
     pub watch: WatchConfig,
+    pub demon: DemonConfig,
     pub review: ReviewConfig,
     pub index: ToggleConfig,
     pub links: ToggleConfig,
     pub reverse_index: ReverseIndexConfig,
     pub codemap: CodemapConfig,
+    pub template: TemplateConfig,
     pub frontmatter: FrontmatterConfig,
     pub format: FormatConfig,
 }
@@ -260,14 +324,18 @@ impl Default for Config {
             markers: MarkerConfig::default(),
             parent_link: ParentLinkConfig::default(),
             sections: SectionsConfig::default(),
+            draft: DraftConfig::default(),
+            description: DescriptionConfig::default(),
             files: FilesConfig::default(),
             editable: EditableConfig::default(),
             watch: WatchConfig::default(),
+            demon: DemonConfig::default(),
             review: ReviewConfig::default(),
             index: ToggleConfig::default(),
             links: ToggleConfig::default(),
             reverse_index: ReverseIndexConfig::default(),
             codemap: CodemapConfig::default(),
+            template: TemplateConfig::default(),
             frontmatter: FrontmatterConfig::default(),
             format: FormatConfig::default(),
         }

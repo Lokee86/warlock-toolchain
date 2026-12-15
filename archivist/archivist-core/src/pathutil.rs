@@ -1,7 +1,37 @@
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+
+use fs2::FileExt;
+
+/// Exclusive process lock on `<state_root>/LOCK` (refuses symlinks).
+pub struct StateLock {
+    file: File,
+}
+
+impl StateLock {
+    pub fn acquire(state_root: &Path) -> io::Result<Self> {
+        create_state_dir_all(state_root)?;
+        let lock_path = verify_no_symlink_components(state_root, Path::new("LOCK"))?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        file.try_lock_exclusive().map_err(|err| {
+            io::Error::new(io::ErrorKind::WouldBlock, format!("Archivist state lock busy: {err}"))
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.file);
+    }
+}
 
 /// Resolves the Archivist state directory for `repository`:
 /// 1. `ARCHIVIST_STATE_DIR` env override (if non-empty)

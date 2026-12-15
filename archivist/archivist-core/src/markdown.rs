@@ -6,6 +6,21 @@ use serde::{Deserialize, Serialize};
 
 static INLINE_LINK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(!?)\[([^\]]*)\]\(([^)\s]+)(?:\s+[^)]*)?\)").unwrap());
+static REF_DEF_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*\[([^\]]+)\]:\s*(\S+)").unwrap());
+static REF_USE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(!?)\[([^\]]+)\]\[([^\]]*)\]").unwrap());
+static HTML_HREF_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>"#).unwrap());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    Inline,
+    Reference,
+    ReferenceDef,
+    Html,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Heading {
@@ -23,6 +38,7 @@ pub struct MarkdownLink {
     pub fragment: Option<String>,
     pub line: usize,
     pub is_image: bool,
+    pub kind: LinkKind,
 }
 
 /// Heading-bounded document section used by both link/policy analysis and
@@ -62,6 +78,8 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
     let mut current_chunk_heading = String::new();
     let mut current_body = Vec::<String>::new();
 
+    let mut ref_defs: HashMap<String, String> = HashMap::new();
+    let mut pending_ref_uses: Vec<(bool, String, String, usize)> = Vec::new();
     let mut fence_marker: Option<(char, usize)> = None;
 
     for (idx, &raw_line) in lines.iter().enumerate().skip(body_start_idx) {
@@ -119,24 +137,76 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
             continue;
         }
 
-        for cap in INLINE_LINK_RE.captures_iter(raw_line) {
+        if let Some(cap) = REF_DEF_RE.captures(raw_line) {
+            let label = cap[1].trim().to_ascii_lowercase();
+            let raw_target = cap[2].trim_matches(|c| c == '<' || c == '>');
+            ref_defs.insert(label, raw_target.to_owned());
+            let (target, fragment) = split_target_fragment(raw_target);
+            links.push(MarkdownLink {
+                text: cap[1].trim().to_owned(),
+                target,
+                fragment,
+                line: line_no,
+                is_image: false,
+                kind: LinkKind::ReferenceDef,
+            });
+            current_body.push(raw_line.to_owned());
+            continue;
+        }
+
+        let masked = mask_inline_code_spans(raw_line);
+        for cap in INLINE_LINK_RE.captures_iter(&masked) {
             let is_image = &cap[1] == "!";
             let link_text = cap[2].to_owned();
             let raw_target = cap[3].trim_matches(|c| c == '<' || c == '>');
-            let (target, fragment) = match raw_target.split_once('#') {
-                Some((t, f)) => (t.to_owned(), Some(f.to_owned())),
-                None => (raw_target.to_owned(), None),
-            };
+            let (target, fragment) = split_target_fragment(raw_target);
             links.push(MarkdownLink {
                 text: link_text,
                 target,
                 fragment,
                 line: line_no,
                 is_image,
+                kind: LinkKind::Inline,
+            });
+        }
+        for cap in REF_USE_RE.captures_iter(&masked) {
+            let is_image = &cap[1] == "!";
+            let text = cap[2].to_owned();
+            let label = if cap[3].trim().is_empty() {
+                text.to_ascii_lowercase()
+            } else {
+                cap[3].trim().to_ascii_lowercase()
+            };
+            pending_ref_uses.push((is_image, text, label, line_no));
+        }
+        for cap in HTML_HREF_RE.captures_iter(&masked) {
+            let (target, fragment) = split_target_fragment(cap[1].trim());
+            links.push(MarkdownLink {
+                text: String::new(),
+                target,
+                fragment,
+                line: line_no,
+                is_image: false,
+                kind: LinkKind::Html,
             });
         }
         current_body.push(raw_line.to_owned());
     }
+
+    for (is_image, text, label, line) in pending_ref_uses {
+        if let Some(raw_target) = ref_defs.get(&label) {
+            let (target, fragment) = split_target_fragment(raw_target);
+            links.push(MarkdownLink {
+                text,
+                target,
+                fragment,
+                line,
+                is_image,
+                kind: LinkKind::Reference,
+            });
+        }
+    }
+    links.sort_by_key(|link| link.line);
 
     flush_chunk(
         &mut chunks,
@@ -252,4 +322,56 @@ fn is_closing_fence(line: &str, ch: char, min_len: usize) -> bool {
     }
     let count = trimmed.chars().take_while(|&c| c == ch).count();
     count >= min_len && trimmed[count..].trim().is_empty()
+}
+
+fn split_target_fragment(raw: &str) -> (String, Option<String>) {
+    match raw.split_once('#') {
+        Some((t, f)) => (t.to_owned(), Some(f.to_owned())),
+        None => (raw.to_owned(), None),
+    }
+}
+
+/// Replaces inline backtick code spans with spaces so link patterns inside
+/// code spans (e.g. `` `[text](target.md)` ``) are never mistaken for links.
+fn mask_inline_code_spans(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let mut ticks = 0;
+            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
+                ticks += 1;
+            }
+            let search_start = i + ticks;
+            let mut close = None;
+            let mut j = search_start;
+            while j < bytes.len() {
+                if bytes[j] == b'`' {
+                    let mut run = 0;
+                    while j + run < bytes.len() && bytes[j + run] == b'`' {
+                        run += 1;
+                    }
+                    if run == ticks {
+                        close = Some(j + run);
+                        break;
+                    }
+                    j += run;
+                } else {
+                    j += 1;
+                }
+            }
+            if let Some(end) = close {
+                for _ in i..end {
+                    out.push(' ');
+                }
+                i = end;
+                continue;
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }

@@ -1625,6 +1625,57 @@ fn reassigned() {
     });
 }
 
+mod local {
+    pub mod mem { pub fn drop(_: i32) {} }
+}
+fn absolute() {
+    assert!({
+        use crate::local as std;
+        use ::std::mem::drop as discard;
+        discard(1);
+        true
+    });
+}
+fn relative_path() {
+    assert!({
+        use crate::local as std;
+        use std::mem::drop as discard;
+        discard(1);
+        true
+    });
+}
+fn raw_name() {
+    let f = ignored;
+    assert!({ use crate::selected as r#f; f() == 2 });
+    assert!({ let r#f = selected; f() == 2 });
+    assert!({ let f = selected; r#f() == 2 });
+}
+fn raw_prefix() {
+    assert!({ use crate::actual as r#m; m::choose() });
+}
+fn gated_import() {
+    #[cfg(any())] use crate::ignored as selected;
+    assert!(selected() == 2);
+}
+fn gated_alias() {
+    #[cfg(any())] use crate::m as actual;
+    assert!(actual::choose());
+}
+fn gated_items() {
+    assert!({ #[cfg(any())] use crate::ignored as selected; selected() == 2 });
+}
+fn gated_local() {
+    assert!({
+        let f = selected;
+        #[cfg(any())] let f = ignored;
+        #[cfg(any())] ignored();
+        f() == 2
+    });
+}
+fn feature_alias() {
+    #[cfg(feature = "alt")] use crate::m as actual;
+    assert!(actual::choose() || crate::selected() == 2);
+}
 fn named_struct() {
     assert!({ struct helper { x: bool } helper() == 1 });
 }
@@ -1680,12 +1731,12 @@ pub fn caller() -> Vec<i32> {
         "assert!(true);".repeat(256)
     ));
     code.push_str(&format!(
-        "fn deep() {{ assert!({{ let {}ignored{} = selected; ignored() == 2 }}); selected(); }}",
+        "fn deep() {{ assert!({{ crate::selected(); let {}ignored{} = selected; ignored() == 2 }}); }}",
         "(".repeat(70),
         ",)".repeat(70)
     ));
     code.push_str(&format!(
-        "fn fanout() {{ assert!({{ {} ignored() == 0 }}); }}",
+        "fn fanout() {{ assert!({{ {} ignored() == 0 }}); stringify!(ignored()); assert!(ignored() == 0); }}",
         "selected();".repeat(4096)
     ));
     repo.write("src/lib.rs", &code);
@@ -1714,6 +1765,37 @@ pub fn caller() -> Vec<i32> {
         assert!(!has_call(name, &skipped.id));
     }
     assert!(!has_call("inner_items", &skipped.id));
+    let drop = node(&analysis.records, "demo::demo::local::mem::drop");
+    assert!(!has_call("absolute", &drop.id));
+    assert!(has_call("relative_path", &drop.id));
+    for name in [
+        "gated_local",
+        "gated_items",
+        "gated_import",
+        "raw_name",
+        "feature_alias",
+    ] {
+        assert!(
+            has_call(name, &node(&analysis.records, "demo::demo::selected").id),
+            "{name}"
+        );
+        assert!(!has_call(name, &skipped.id), "{name}");
+    }
+    assert!(!has_call("feature_alias", &ordinary.id));
+    assert!(!has_call(
+        "feature_alias",
+        &node(&analysis.records, "demo::demo::actual::choose").id
+    ));
+    let fanout = node(&analysis.records, "demo::demo::fanout");
+    assert_eq!(
+        analysis
+            .records
+            .iter()
+            .filter(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == fanout.id && u.reason == "incomplete-analysis" && u.span.is_some()))
+            .count(),
+        2
+    );
     assert!(!has_call("blocked", &ordinary.id));
     assert!(!has_call("reassigned", &skipped.id));
     assert!(has_call("same_name", &ordinary.id));
@@ -1725,7 +1807,13 @@ pub fn caller() -> Vec<i32> {
             .any(|r| matches!(r, FactRecord::Unresolved(u)
         if u.source == same.id && u.reason == "incomplete-analysis"))
     );
-    for name in ["chained", "qualified", "enclosing"] {
+    for name in [
+        "chained",
+        "qualified",
+        "enclosing",
+        "gated_alias",
+        "raw_prefix",
+    ] {
         let caller = format!("demo::demo::{name}");
         assert_edge(
             &analysis.records,
@@ -1807,18 +1895,14 @@ pub fn caller() -> Vec<i32> {
         "demo::demo::selected",
         "calls",
     );
-    let local = node(&analysis.records, "demo::demo::locally_bound");
-    let helper = node(&analysis.records, "demo::demo::helper");
-    assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
-        if edge.source == local.id && edge.target == helper.id && edge.relation.ends_with("calls"))));
-    let caller = node(&analysis.records, "demo::demo::caller");
-    let ignored = node(&analysis.records, "demo::demo::ignored");
-    assert!(
-        !analysis.records.iter().any(|record| matches!(
-            record,
-            FactRecord::Edge(edge)
-                if edge.source == caller.id && edge.target == ignored.id && edge.relation == "calls"
-        )),
-        "unevaluated tokens and shadowed names must not call demo::ignored"
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::locally_bound",
+        "demo::demo::helper",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::ignored",
     );
 }

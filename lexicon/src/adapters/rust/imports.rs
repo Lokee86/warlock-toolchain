@@ -273,7 +273,10 @@ pub(super) fn local_aliases(item: Ast<'_>) -> (Vec<(String, String)>, bool) {
             let name = entry
                 .alias
                 .unwrap_or_else(|| entry.path.rsplit("::").next().unwrap_or_default().into());
-            (name, entry.path)
+            (
+                name.trim_start_matches("r#").to_owned(),
+                entry.path.replace("r#", ""),
+            )
         })
         .collect();
     (aliases, wildcard)
@@ -333,11 +336,10 @@ fn flatten(tree: Ast<'_>, prefix: &str, output: &mut Vec<Binding>) {
 }
 
 fn join_path(prefix: &str, path: &str) -> String {
-    let path = path.trim_start_matches("::");
     if prefix.is_empty() {
         path.into()
     } else {
-        format!("{prefix}::{path}")
+        format!("{prefix}::{}", path.trim_start_matches("::"))
     }
 }
 

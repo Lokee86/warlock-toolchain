@@ -149,12 +149,37 @@ const MAX_LOCAL_ARRAY_ELEMENTS: usize = 32;
 // Source analysis has no selected Cargo feature set. Only the empty
 // predicates have a known result independent of the target configuration.
 pub(super) fn cfg_enabled(attribute: Ast<'_>) -> Option<bool> {
-    match attribute.normalized().as_str() {
+    match attribute
+        .text()
+        .split_whitespace()
+        .collect::<String>()
+        .as_str()
+    {
         "#[cfg(any())]" => Some(false),
         "#[cfg(all())]" => Some(true),
         text if text.starts_with("#[cfg") => None,
         _ => Some(true),
     }
+}
+
+// Item prepasses and statement evaluation must agree about disabled code.
+// The flag marks statements whose configuration is not known to the adapter.
+pub(super) fn active_statements(block: Ast<'_>) -> impl Iterator<Item = (Ast<'_>, bool)> {
+    let mut enabled = Some(true);
+    block.children().filter_map(move |statement| {
+        if statement.kind() == "attribute_item" {
+            match cfg_enabled(statement) {
+                Some(false) => enabled = Some(false),
+                None if enabled != Some(false) => enabled = None,
+                _ => {}
+            }
+            return None;
+        }
+        match enabled.replace(true) {
+            Some(false) => None,
+            gate => Some((statement, gate.is_none())),
+        }
+    })
 }
 
 pub(crate) fn array_elements<'a>(
@@ -263,24 +288,22 @@ pub(crate) fn scan_macro_token_tree(
     else {
         return;
     };
-    if analyzer.macro_targets_left.is_none() {
+    let bytes = tokens.range().len();
+    if analyzer.macro_targets_left.is_none()
+        || bytes > analyzer.macro_bytes_left
+        || analyzer.macro_parses_left == 0
+    {
+        incomplete_macro(analyzer, tokens);
         return;
     }
     if depth == 0 && analyzer.macro_imports.iter().any(|scope| scope.incomplete) {
         incomplete_macro(analyzer, tokens);
     }
-    let bytes = tokens.range().len();
-    if bytes > analyzer.macro_bytes_left || analyzer.macro_parses_left == 0 {
-        incomplete_macro(analyzer, tokens);
-        return;
-    }
     analyzer.macro_bytes_left -= bytes;
     analyzer.macro_parses_left -= 1;
     // Parse the delimited arguments in place, preserving their source spans.
     // Only call expressions count. Tokens in item declarations are not calls.
-    if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens)
-        && within_macro_depth(parsed.root(), depth)
-    {
+    if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens) {
         walk_macro_expression(analyzer, parsed.root(), depth, scope);
     } else {
         incomplete_macro(analyzer, tokens);
@@ -289,7 +312,7 @@ pub(crate) fn scan_macro_token_tree(
 
 // Check the syntax before passing patterns or use lists to recursive helpers.
 // Nested token trees receive their own check when parsed as arguments.
-fn within_macro_depth(node: Ast<'_>, depth: usize) -> bool {
+pub(super) fn within_macro_depth(node: Ast<'_>, depth: usize) -> bool {
     depth < 64
         && (node.kind() == "token_tree"
             || node
@@ -314,14 +337,22 @@ fn walk_macro_expression(
     depth: usize,
     scope: &mut MacroScope<'_>,
 ) {
-    if analyzer.macro_targets_left.is_none() {
+    if depth >= 64 {
+        incomplete_macro(analyzer, node);
+        return;
+    }
+    if analyzer.macro_targets_left.is_none() && node.kind() != "macro_invocation" {
         return;
     }
     let depth = depth + 1;
     match node.kind() {
         "macro_invocation" => {
             if let Some(path) = node.field("macro") {
-                scan_macro_token_tree(analyzer, node, &path.normalized(), depth, scope);
+                if within_macro_depth(path, depth) {
+                    scan_macro_token_tree(analyzer, node, &path.normalized(), depth, scope);
+                } else {
+                    incomplete_macro(analyzer, path);
+                }
             }
             return;
         }
@@ -339,6 +370,7 @@ fn walk_macro_expression(
                     .field("value")
                     .filter(|value| {
                         pattern.kind() == "identifier"
+                            && within_macro_depth(*value, depth)
                             && !node
                                 .raw_children()
                                 .any(|part| part.kind() == "mutable_specifier")
@@ -349,7 +381,7 @@ fn walk_macro_expression(
                     })
                     .map(|value| scope.value(analyzer, value))
                     .unwrap_or_default();
-                scope.bind(analyzer, pattern, &value);
+                scope.bind(analyzer, pattern, &value, depth);
             }
             return;
         }
@@ -361,7 +393,7 @@ fn walk_macro_expression(
             }
             let mut local = MacroScope::child(scope);
             if let Some(pattern) = node.field("pattern") {
-                local.bind(analyzer, pattern, &ValueSet::default());
+                local.bind(analyzer, pattern, &ValueSet::default(), depth);
                 if let Some(guard) = pattern.field("condition") {
                     walk_macro_expression(analyzer, guard, depth, &mut local);
                 }
@@ -384,11 +416,20 @@ fn walk_macro_expression(
         kind if kind.ends_with("_item") || kind.ends_with("_pattern") => return,
         "block" => {
             let mut local = MacroScope::child(scope);
-            local.items(analyzer, node);
+            local.items(analyzer, node, depth);
             if local.incomplete {
                 incomplete_macro(analyzer, node);
             }
-            for statement in node.children() {
+            for (statement, conditional) in active_statements(node) {
+                if conditional {
+                    incomplete_macro(analyzer, statement);
+                    if statement.kind() == "let_declaration"
+                        && let Some(pattern) = statement.field("pattern")
+                    {
+                        local.bind(analyzer, pattern, &ValueSet::default(), depth);
+                    }
+                    continue;
+                }
                 walk_macro_expression(analyzer, statement, depth, &mut local);
             }
             return;
@@ -396,7 +437,9 @@ fn walk_macro_expression(
         "call_expression" => {
             if let Some(function) = node.field("function") {
                 let path = function.field("function").unwrap_or(function);
-                if matches!(path.kind(), "identifier" | "scoped_identifier") {
+                if matches!(path.kind(), "identifier" | "scoped_identifier")
+                    && within_macro_depth(path, depth)
+                {
                     let value = scope.value(analyzer, path);
                     if !value.callables.is_empty() {
                         // Macro evidence does not propagate call results.

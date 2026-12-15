@@ -23,11 +23,26 @@ impl<'a> MacroScope<'a> {
         }
     }
 
-    pub(super) fn bind(&mut self, analyzer: &mut Analyzer<'_>, pattern: Ast<'_>, value: &ValueSet) {
+    pub(super) fn bind(
+        &mut self,
+        analyzer: &mut Analyzer<'_>,
+        pattern: Ast<'_>,
+        value: &ValueSet,
+        depth: usize,
+    ) {
+        if !super::expr_values::within_macro_depth(pattern, depth) {
+            // An unvisited pattern may shadow any of the previous bindings.
+            self.values.clear();
+            self.incomplete = true;
+            super::expr_values::incomplete_macro(analyzer, pattern);
+            return;
+        }
         let outer = std::mem::take(&mut analyzer.env);
         analyzer.bind_pattern(pattern, value);
-        self.values
-            .extend(std::mem::replace(&mut analyzer.env, outer));
+        for (name, binding) in std::mem::replace(&mut analyzer.env, outer) {
+            self.values
+                .insert(name.trim_start_matches("r#").to_owned(), binding);
+        }
     }
 
     fn scopes<'s>(
@@ -39,6 +54,10 @@ impl<'a> MacroScope<'a> {
     }
 
     fn path(&self, analyzer: &Analyzer<'_>, path: &str) -> Option<String> {
+        if path.starts_with("::") {
+            // Absolute imports start at the extern prelude in modern Rust.
+            return None;
+        }
         let (first, rest) = path.split_once("::").unwrap_or((path, ""));
         if matches!(first, "crate" | "self" | "super" | "Self") {
             return Some(path.into());
@@ -60,7 +79,7 @@ impl<'a> MacroScope<'a> {
         let path = path.field("function").unwrap_or(path);
         let mut found = None;
         if path.kind() == "identifier" {
-            let name = path.text();
+            let name = path.text().trim_start_matches("r#");
             let mut local = Some(self);
             while let Some(scope) = local {
                 if let Some(binding) = scope.values.get(name) {
@@ -75,7 +94,7 @@ impl<'a> MacroScope<'a> {
             if found.is_none() {
                 // A let shadows an item from its own or an enclosing block.
                 // An inner item shadows a let from a previous block.
-                found = analyzer.env.get(name);
+                found = analyzer.macro_binding(name);
                 for scope in analyzer.macro_imports.iter().rev() {
                     let binding = scope.values.get(name);
                     if binding.is_none() && !scope.incomplete {
@@ -97,7 +116,7 @@ impl<'a> MacroScope<'a> {
         let value = match found {
             Some(value) => value,
             None => {
-                let Some(text) = self.path(analyzer, &path.normalized()) else {
+                let Some(text) = self.path(analyzer, &path.normalized().replace("r#", "")) else {
                     return ValueSet::default();
                 };
                 let remaining = analyzer.macro_targets_left.unwrap_or_default();
@@ -130,11 +149,19 @@ impl<'a> MacroScope<'a> {
         result
     }
 
-    pub(super) fn items(&mut self, analyzer: &mut Analyzer<'_>, block: Ast<'_>) {
+    pub(super) fn items(&mut self, analyzer: &mut Analyzer<'_>, block: Ast<'_>, depth: usize) {
         self.mark = analyzer.scope_mark();
         let mut names = Vec::new();
-        for item in block.children() {
+        for (item, conditional) in super::expr_values::active_statements(block) {
+            if conditional && (item.kind().ends_with("_item") || item.kind() == "use_declaration") {
+                self.incomplete = true;
+                continue;
+            }
             if item.kind() == "use_declaration" {
+                if !super::expr_values::within_macro_depth(item, depth) {
+                    self.incomplete = true;
+                    continue;
+                }
                 let (aliases, wildcard) = imports::local_aliases(item);
                 self.incomplete |= wildcard;
                 names.extend(aliases);
@@ -143,12 +170,13 @@ impl<'a> MacroScope<'a> {
             let Some(name) = item.field("name") else {
                 continue;
             };
+            let name = name.text().trim_start_matches("r#");
             let kind = item.kind();
             if matches!(
                 kind,
                 "mod_item" | "struct_item" | "enum_item" | "type_item" | "trait_item"
             ) {
-                self.prefixes.insert(name.text().into(), String::new());
+                self.prefixes.insert(name.into(), String::new());
             }
             if matches!(kind, "function_item" | "const_item" | "static_item")
                 || (kind == "struct_item"
@@ -156,7 +184,7 @@ impl<'a> MacroScope<'a> {
                         .field("body")
                         .is_some_and(|body| body.kind() == "field_declaration_list"))
             {
-                self.values.insert(name.text().into(), ValueSet::default());
+                self.values.insert(name.into(), ValueSet::default());
             }
         }
 

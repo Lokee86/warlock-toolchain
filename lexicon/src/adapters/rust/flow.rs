@@ -99,7 +99,7 @@ impl<'a> Analyzer<'a> {
             return self.eval_block_body(block);
         }
         let mut scope = super::macro_scope::MacroScope::default();
-        scope.items(self, block);
+        scope.items(self, block, 0);
         self.macro_imports.push(scope);
         let value = self.eval_block_body(block);
         self.macro_imports.pop();
@@ -109,27 +109,14 @@ impl<'a> Analyzer<'a> {
     fn eval_block_body(&mut self, block: Ast<'_>) -> ValueSet {
         let mut last = ValueSet::default();
         let mark = self.scope_mark();
-        let mut enabled = Some(true);
-        for statement in block.children() {
-            if statement.kind() == "attribute_item" {
-                match super::expr_values::cfg_enabled(statement) {
-                    Some(false) => enabled = Some(false),
-                    None if enabled != Some(false) => enabled = None,
-                    _ => {}
-                }
-                continue;
-            }
-            let gate = enabled.replace(true);
-            if gate == Some(false) {
-                continue;
-            }
+        for (statement, conditional) in super::expr_values::active_statements(block) {
             match statement.kind() {
                 "let_declaration" => {
                     let start = self.scope_mark();
                     self.eval_local(statement);
                     // A conditional shadow leaves the prior binding live on
                     // other builds. Neither array layout is authoritative.
-                    if gate.is_none() {
+                    if conditional {
                         for binding in &self.bindings[start..] {
                             if let Some(previous) = &binding.previous {
                                 self.env
@@ -163,10 +150,26 @@ impl<'a> Analyzer<'a> {
         last
     }
 
+    pub(super) fn macro_binding(&self, name: &str) -> Option<&ValueSet> {
+        let plain = self.env.get(name);
+        let raw = self.env.get(&format!("r#{name}"));
+        if plain.is_some()
+            && raw.is_some()
+            && let Some(latest) = self
+                .bindings
+                .iter()
+                .rev()
+                .find(|binding| binding.name.trim_start_matches("r#") == name)
+        {
+            return self.env.get(&latest.name);
+        }
+        plain.or(raw)
+    }
+
     pub(super) fn declared_since(&self, mark: usize, name: &str) -> bool {
         self.bindings[mark..]
             .iter()
-            .any(|binding| binding.name == name)
+            .any(|binding| binding.name.trim_start_matches("r#") == name)
     }
 
     pub(crate) fn scope_mark(&self) -> usize {

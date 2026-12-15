@@ -66,6 +66,8 @@ impl ScanEngine {
             None => SourceState::scan(&self.repository, verified_previous.as_ref())?,
         };
 
+        scan.validate_manifests(&self.enabled_languages)?;
+
         // If we had an existing snapshot (e.g., upgraded from legacy .lexicon/repo) without a
         // matching source-state-v1, trigger a clean baseline refresh so source-state-v1 is anchored.
         let upgrading_state = current_id.is_some() && verified_previous.is_none();
@@ -173,6 +175,7 @@ impl ScanEngine {
         }
 
         let scan = SourceState::scan(&self.repository, loaded_state.as_ref())?;
+        scan.validate_manifests(&self.enabled_languages)?;
         let languages = scan
             .present_languages
             .into_iter()
@@ -250,6 +253,7 @@ impl ScanEngine {
             Err(error) => return Err(error.into()),
         };
         let scan = SourceState::scan(&self.repository, loaded_state.as_ref())?;
+        scan.validate_manifests(&self.enabled_languages)?;
         let (manifest, _) = prune_disabled_languages(manifest, &self.enabled_languages);
         let languages = self.rebuild_languages(requested, &scan.present_languages)?;
         let plans = languages

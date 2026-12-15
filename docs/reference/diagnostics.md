@@ -15,7 +15,7 @@ Use the process exit code to decide whether a retry or a change to the invocatio
 | Exit code | `exit_class` | Meaning | Applies to |
 | --- | --- | --- | --- |
 | `0` | `ok` | Command succeeded cleanly with no blocking findings or errors. | `lexicon`, `arcana`, `pitlord` |
-| `1` | `findings` / `operational_error` | In `pitlord`: policy violations, scan guard findings, or diff regressions. In `lexicon` and `arcana`: general operational/runtime failure (e.g. ambiguous lookup). | `lexicon`, `arcana`, `pitlord` |
+| `1` | `findings` / `operational_error` | Pitlord reports a blocking result, including unmet expectations. Lexicon and Arcana report a general operational failure (e.g. ambiguous lookup). | `lexicon`, `arcana`, `pitlord` |
 | `2` | `usage_error` | Unknown command/flag, missing required argument, invalid flag value, or malformed command arguments. | `lexicon`, `arcana`, `pitlord` |
 | `3` | `state_error` | Uninitialized or corrupt repository state, snapshot, manifest, graph, malformed Arcana facts file or policy schema error. An unreadable or missing Arcana manifest file is I/O error 7. | `lexicon`, `arcana`, `pitlord` |
 | `4` | `lock_conflict` | Repository or store lock currently held by another process. | `lexicon`, `arcana` |
@@ -36,7 +36,7 @@ Leave `LEXICON_PERF` unset when parsing stderr. Profiling adds timing lines even
 
 Pitlord uses the last `--format` value unless the environment override or a separate `--json` flag selects JSON. Lookup accepts explicit boolean forms such as `--json=true`. Values consumed by options such as `--repo` and `--policy` do not select the diagnostic format.
 
-Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. Pitlord findings use normal reports without a diagnostic envelope. Blocking policy and scan guard findings exit 1. A diff exits 1 only for introduced findings. A diff containing only resolved findings exits 0.
+Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. Pitlord exit 1 uses the command's normal report without a diagnostic envelope. `check` returns 1 for blocking findings or unmet expectations, including missing diagnostics requested by `--homunculus-manifest`. `scan` returns 1 for guard findings and `docs` for documentation findings. `diff` returns 1 only for introduced findings and 0 for resolved findings alone. `calibrate --fail-on-mismatch` and `verify-mutation` return 1 on a mismatch.
 
 ### Schema
 

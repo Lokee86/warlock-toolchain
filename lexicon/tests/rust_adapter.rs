@@ -401,6 +401,34 @@ fn ignored() -> i32 { 0 }
 fn selected() -> i32 { 2 }
 fn generic<T>() -> i32 { 3 }
 
+mod types { pub mod helper {} }
+mod m { pub fn choose() -> bool { false } }
+mod actual { pub fn choose() -> bool { true } }
+fn chained() {
+    assert!({ use m::choose as chosen; use crate::actual as m; chosen() });
+}
+fn qualified() {
+    assert!({ use crate::actual as m; matches!(m::choose(), true) });
+}
+fn module_only() {
+    assert!({ use crate::types::helper; helper() == 1 });
+}
+fn named_struct() {
+    assert!({ struct helper { x: bool } helper() == 1 });
+}
+fn wildcard() {
+    assert!({ use std::fmt::*; crate::selected() == 2 });
+}
+fn grouped() {
+    assert!({ use crate::{selected as chosen, sub::*}; chosen() == 2 });
+}
+fn cycle() {
+    assert!({ use a::b as a; a::ignored(); crate::selected() == 2 });
+}
+fn shadow_scope() {
+    assert!({ let helper = selected; { let helper = ignored; helper(); } helper() == 2 });
+}
+
 fn locally_bound() {
     let helper = selected;
     assert_eq!(helper(), 2);
@@ -447,7 +475,38 @@ pub fn caller() -> Vec<i32> {
     repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     let skipped = node(&analysis.records, "demo::demo::ignored");
-    for name in ["bounded", "many", "deep", "renamed"] {
+    for name in ["chained", "qualified"] {
+        let caller = format!("demo::demo::{name}");
+        assert_edge(
+            &analysis.records,
+            &caller,
+            "demo::demo::actual::choose",
+            "calls",
+        );
+        let owner = node(&analysis.records, &caller);
+        let wrong = node(&analysis.records, "demo::demo::m::choose");
+        assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
+            if edge.source == owner.id && edge.target == wrong.id && edge.relation.ends_with("calls"))));
+    }
+    for name in ["module_only", "named_struct"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::helper",
+            "calls",
+        );
+    }
+    for name in ["selected", "ignored"] {
+        assert_edge(
+            &analysis.records,
+            "demo::demo::shadow_scope",
+            &format!("demo::demo::{name}"),
+            "calls",
+        );
+    }
+    for name in [
+        "bounded", "many", "deep", "renamed", "wildcard", "grouped", "cycle",
+    ] {
         let caller = format!("demo::demo::{name}");
         assert_edge(&analysis.records, &caller, "demo::demo::selected", "calls");
         let owner = node(&analysis.records, &caller);

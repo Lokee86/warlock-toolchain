@@ -14,7 +14,7 @@ pub(crate) fn statement_macro(
         let name = path.normalized();
         let resolution = call_resolution::macro_call(analyzer.context, analyzer.function, &name);
         expr_calls::record(analyzer, statement, resolution);
-        expr_values::scan_macro_token_tree(analyzer, invocation, &name, 0);
+        expr_values::scan_macro_token_tree(analyzer, invocation, &name, 0, &mut Default::default());
     }
 }
 

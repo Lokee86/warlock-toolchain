@@ -19,6 +19,7 @@ mod function_index;
 mod implementations;
 mod imports;
 mod items;
+mod macro_scope;
 mod model;
 mod orchestrator;
 mod parser;

@@ -1,6 +1,7 @@
 use super::ast::Ast;
 use super::expr_calls::record;
 use super::flow::Analyzer;
+use super::macro_scope::MacroScope;
 use super::model::ValueSet;
 use super::{call_resolution, resolve};
 
@@ -119,7 +120,7 @@ pub(crate) fn macro_call(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Va
     if analyzer.record_calls {
         let resolution = call_resolution::macro_call(analyzer.context, analyzer.function, &name);
         record(analyzer, expression, resolution);
-        scan_macro_token_tree(analyzer, expression, &name, 0);
+        scan_macro_token_tree(analyzer, expression, &name, 0, &mut Default::default());
     }
     ValueSet {
         builtin: matches!(
@@ -191,6 +192,7 @@ pub(crate) fn scan_macro_token_tree(
     invocation: Ast<'_>,
     macro_name: &str,
     depth: usize,
+    scope: &mut MacroScope<'_>,
 ) {
     let short_name = macro_name.rsplit("::").next().unwrap_or(macro_name);
     if matches!(
@@ -229,7 +231,7 @@ pub(crate) fn scan_macro_token_tree(
     if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens)
         && within_macro_depth(parsed.root(), depth)
     {
-        walk_macro_expression(analyzer, parsed.root(), depth);
+        walk_macro_expression(analyzer, parsed.root(), depth, scope);
     } else {
         incomplete_macro(analyzer, tokens);
     }
@@ -256,21 +258,17 @@ fn incomplete_macro(analyzer: &mut Analyzer<'_>, region: Ast<'_>) {
     });
 }
 
-// Bind into an empty map so a new local replaces an outer callable of
-// the same name instead of merging the two values.
-fn bind_macro_pattern(analyzer: &mut Analyzer<'_>, pattern: Ast<'_>, value: &ValueSet) {
-    let mut outer = std::mem::take(&mut analyzer.env);
-    analyzer.bind_pattern(pattern, value);
-    outer.append(&mut analyzer.env);
-    analyzer.env = outer;
-}
-
-fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>, depth: usize) {
+fn walk_macro_expression(
+    analyzer: &mut Analyzer<'_>,
+    node: Ast<'_>,
+    depth: usize,
+    scope: &mut MacroScope<'_>,
+) {
     let depth = depth + 1;
     match node.kind() {
         "macro_invocation" => {
             if let Some(path) = node.field("macro") {
-                scan_macro_token_tree(analyzer, node, &path.normalized(), depth);
+                scan_macro_token_tree(analyzer, node, &path.normalized(), depth, scope);
             }
             return;
         }
@@ -278,10 +276,10 @@ fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>, depth: usiz
         "closure_expression" | "token_tree" | "macro_definition" | "attribute_item" => return,
         "let_declaration" | "let_condition" => {
             if let Some(input) = node.field("value") {
-                walk_macro_expression(analyzer, input, depth);
+                walk_macro_expression(analyzer, input, depth, scope);
             }
             if let Some(otherwise) = node.field("alternative") {
-                walk_macro_expression(analyzer, otherwise, depth);
+                walk_macro_expression(analyzer, otherwise, depth, scope);
             }
             if let Some(pattern) = node.field("pattern") {
                 let value = node
@@ -293,84 +291,57 @@ fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>, depth: usiz
                                 "identifier" | "scoped_identifier" | "generic_function"
                             )
                     })
-                    .map(|value| super::expr_calls::path_value(analyzer, value))
+                    .map(|value| scope.value(analyzer, value))
                     .unwrap_or_default();
-                bind_macro_pattern(analyzer, pattern, &value);
+                scope.bind(analyzer, pattern, &value);
             }
             return;
         }
         "match_arm" | "for_expression" | "if_expression" | "while_expression" => {
-            let saved = analyzer.env.clone();
             if node.kind() == "for_expression"
                 && let Some(input) = node.field("value")
             {
-                walk_macro_expression(analyzer, input, depth);
+                walk_macro_expression(analyzer, input, depth, scope);
             }
+            let mut local = MacroScope::child(scope);
             if let Some(pattern) = node.field("pattern") {
-                bind_macro_pattern(analyzer, pattern, &ValueSet::default());
+                local.bind(analyzer, pattern, &ValueSet::default());
                 if let Some(guard) = pattern.field("condition") {
-                    walk_macro_expression(analyzer, guard, depth);
+                    walk_macro_expression(analyzer, guard, depth, &mut local);
                 }
             }
             if let Some(condition) = node.field("condition") {
-                walk_macro_expression(analyzer, condition, depth);
+                walk_macro_expression(analyzer, condition, depth, &mut local);
             }
             if let Some(body) = node.field(match node.kind() {
                 "match_arm" => "value",
                 "if_expression" => "consequence",
                 _ => "body",
             }) {
-                walk_macro_expression(analyzer, body, depth);
+                walk_macro_expression(analyzer, body, depth, &mut local);
             }
-            analyzer.env = saved;
             if let Some(otherwise) = node.field("alternative") {
-                walk_macro_expression(analyzer, otherwise, depth);
+                walk_macro_expression(analyzer, otherwise, depth, scope);
             }
             return;
         }
         kind if kind.ends_with("_item") || kind.ends_with("_pattern") => return,
         "block" => {
-            // Block-local definitions shadow names only inside this macro argument.
-            let saved = analyzer.env.clone();
-            for item in node.children() {
-                match item.kind() {
-                    "function_item" | "const_item" | "static_item" | "struct_item" => {
-                        if let Some(name) = item.field("name") {
-                            analyzer.env.insert(name.text().into(), ValueSet::default());
-                        }
-                    }
-                    "use_declaration" => {
-                        let Some(aliases) = super::imports::local_aliases(item) else {
-                            incomplete_macro(analyzer, node);
-                            analyzer.env = saved;
-                            return;
-                        };
-                        for (name, path) in aliases {
-                            if name == "_" {
-                                continue;
-                            }
-                            let value = call_resolution::function_item(
-                                analyzer.context,
-                                analyzer.function,
-                                &path,
-                            );
-                            analyzer.env.insert(name, value);
-                        }
-                    }
-                    _ => {}
-                }
+            let mut local = MacroScope::child(scope);
+            local.items(analyzer, node);
+            if local.incomplete {
+                incomplete_macro(analyzer, node);
             }
             for statement in node.children() {
-                walk_macro_expression(analyzer, statement, depth);
+                walk_macro_expression(analyzer, statement, depth, &mut local);
             }
-            analyzer.env = saved;
             return;
         }
         "call_expression" => {
             if let Some(function) = node.field("function") {
                 let path = function.field("function").unwrap_or(function);
                 if matches!(path.kind(), "identifier" | "scoped_identifier") {
-                    let value = super::expr_calls::path_value(analyzer, path);
+                    let value = scope.value(analyzer, path);
                     if !value.callables.is_empty() {
                         let resolution =
                             super::call_support::from_callable_values(analyzer.context, &value);
@@ -382,6 +353,6 @@ fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>, depth: usiz
         _ => {}
     }
     for child in node.children() {
-        walk_macro_expression(analyzer, child, depth);
+        walk_macro_expression(analyzer, child, depth, scope);
     }
 }

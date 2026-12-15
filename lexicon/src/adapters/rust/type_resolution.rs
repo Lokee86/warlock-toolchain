@@ -1,5 +1,5 @@
 use super::ast::{Ast, ParsedSource};
-use crate::adapters::rust::model::{Context, FunctionInfo, ValueSet};
+use crate::adapters::rust::model::{Context, FunctionInfo, OpaqueImport, ValueSet};
 use crate::adapters::rust::resolve::{
     clean_path, resolve_qns, resolve_trait_ids, resolve_type_ids,
 };
@@ -214,6 +214,22 @@ fn value_from_shape(
             result
         }
         TypeShape::Path(text, args) => {
+            if text == "Self"
+                && let Some(self_type) = function
+                    .self_type
+                    .as_deref()
+                    .filter(|value| *value != "Self")
+            {
+                if !aliases.insert("Self".to_owned()) {
+                    return ValueSet {
+                        unknown: true,
+                        ..Default::default()
+                    };
+                }
+                let value = value_from_type_inner(context, self_type, function, aliases);
+                aliases.remove("Self");
+                return value;
+            }
             if let Some(bounds) = function.generic_bounds.get(text) {
                 let mut result = ValueSet {
                     dynamic_callable: bounds.iter().any(|b| b.contains("Fn")),
@@ -307,7 +323,12 @@ pub(crate) fn is_builtin_path(context: &Context, raw: &str, function: &FunctionI
     context
         .imports
         .get(&function.module_qn)
-        .is_some_and(|scope| scope.builtin_aliases.contains(root))
+        .and_then(|scope| scope.opaque.get(root))
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|(kind, _)| *kind != OpaqueImport::External)
+        })
 }
 
 pub(crate) fn is_external_path(context: &Context, raw: &str, function: &FunctionInfo) -> bool {
@@ -317,9 +338,7 @@ pub(crate) fn is_external_path(context: &Context, raw: &str, function: &Function
         return false;
     }
     if context
-        .crates
-        .iter()
-        .find(|item| item.qn == function.crate_qn)
+        .crate_by_qn(&function.crate_qn)
         .is_some_and(|item| item.external_crates.contains(root))
     {
         return true;
@@ -327,5 +346,10 @@ pub(crate) fn is_external_path(context: &Context, raw: &str, function: &Function
     context
         .imports
         .get(&function.module_qn)
-        .is_some_and(|scope| scope.external_aliases.contains(root))
+        .and_then(|scope| scope.opaque.get(root))
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|(kind, _)| *kind == OpaqueImport::External)
+        })
 }

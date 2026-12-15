@@ -4,10 +4,18 @@ use crate::adapters::rust::model::{Context, FunctionInfo, ValueSet};
 use crate::adapters::rust::resolve;
 use std::collections::BTreeMap;
 
+struct LocalBinding {
+    name: String,
+    previous: Option<ValueSet>,
+    array: Option<Vec<ValueSet>>,
+}
+
 pub(crate) struct Analyzer<'a> {
+    bindings: Vec<LocalBinding>,
     pub(crate) context: &'a Context,
     pub(crate) function: &'a FunctionInfo,
     pub(crate) env: BTreeMap<String, ValueSet>,
+    pub(crate) local_arrays: BTreeMap<String, Vec<ValueSet>>,
     pub(crate) result: AnalysisResult,
     pub(crate) record_calls: bool,
 }
@@ -62,9 +70,11 @@ impl<'a> Analyzer<'a> {
                 .merge(&resolve::value_from_type(context, return_type, function));
         }
         Self {
+            bindings: Vec::new(),
             context,
             function,
             env,
+            local_arrays: BTreeMap::new(),
             result,
             record_calls,
         }
@@ -78,9 +88,39 @@ impl<'a> Analyzer<'a> {
 
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
         let mut last = ValueSet::default();
+        let mark = self.scope_mark();
+        let mut enabled = Some(true);
         for statement in block.children() {
+            if statement.kind() == "attribute_item" {
+                match super::expr_values::cfg_enabled(statement) {
+                    Some(false) => enabled = Some(false),
+                    None if enabled != Some(false) => enabled = None,
+                    _ => {}
+                }
+                continue;
+            }
+            let gate = std::mem::replace(&mut enabled, Some(true));
+            if gate == Some(false) {
+                continue;
+            }
             match statement.kind() {
-                "let_declaration" => self.eval_local(statement),
+                "let_declaration" => {
+                    let start = self.scope_mark();
+                    self.eval_local(statement);
+                    // A conditional shadow leaves the prior binding live on
+                    // other builds. Neither array layout is authoritative.
+                    if gate.is_none() {
+                        for binding in &self.bindings[start..] {
+                            if let Some(previous) = &binding.previous {
+                                self.env
+                                    .entry(binding.name.clone())
+                                    .or_default()
+                                    .merge(previous);
+                                self.local_arrays.remove(&binding.name);
+                            }
+                        }
+                    }
+                }
                 "expression_statement" => {
                     if let Some(expression) = statement.children().next() {
                         let has_semicolon = statement.tokens().any(|token| token.kind() == ";");
@@ -94,33 +134,113 @@ impl<'a> Analyzer<'a> {
                         }
                     }
                 }
-                "empty_statement" | "attribute_item" | "label" | "shebang" => {}
+                "empty_statement" | "label" | "shebang" => {}
                 kind if kind.ends_with("_item") || kind.ends_with("_declaration") => {}
                 _ => last = self.eval_expr(statement),
             }
         }
+        self.restore_scope(mark);
         last
     }
 
-    fn eval_local(&mut self, local: Ast<'_>) {
-        let mut value = self.eval_optional(local.field("value"));
-        if let Some(ty) = local.field("type") {
-            value.merge(&resolve::value_from_type(
-                self.context,
-                &ty.spaced(),
-                self.function,
-            ));
+    pub(crate) fn scope_mark(&self) -> usize {
+        self.bindings.len()
+    }
+
+    pub(crate) fn restore_scope(&mut self, mark: usize) {
+        for LocalBinding {
+            name,
+            previous,
+            array,
+        } in self.bindings.drain(mark..).rev()
+        {
+            self.local_arrays.remove(&name);
+            if let Some(array) = array {
+                self.local_arrays.insert(name.clone(), array);
+            }
+            if let Some(previous) = previous {
+                self.env.insert(name, previous);
+            } else {
+                self.env.remove(&name);
+            }
         }
-        if let Some(pattern) = local.field("pattern") {
-            self.bind_pattern(pattern, &value);
+    }
+
+    fn declare(&mut self, name: String, value: ValueSet) {
+        self.bindings.push(LocalBinding {
+            previous: self.env.insert(name.clone(), value),
+            array: self.local_arrays.remove(&name),
+            name,
+        });
+    }
+
+    pub(crate) fn declare_pattern(&mut self, pattern: Ast<'_>, value: &ValueSet) {
+        // Collect a pattern's own bindings separately from shadowed names.
+        let outer = std::mem::take(&mut self.env);
+        self.bind_pattern(pattern, value);
+        for (name, local) in std::mem::replace(&mut self.env, outer) {
+            self.declare(name, local);
+        }
+    }
+
+    fn eval_local(&mut self, local: Ast<'_>) {
+        let pattern = local.field("pattern");
+        let value_node = local.field("value");
+        let is_mut = local
+            .raw_children()
+            .any(|child| child.kind() == "mutable_specifier");
+        let array_binding = (!is_mut)
+            .then_some(pattern)
+            .flatten()
+            .filter(|node| node.kind() == "identifier")
+            .and_then(|_| super::expr_eval::unwrap_shared_ref(value_node?));
+        let (mut value, mut tracked) = match array_binding {
+            Some(literal)
+                if literal.kind() == "array_expression" && literal.field("length").is_none() =>
+            {
+                super::expr_values::array_elements(self, literal.children())
+            }
+            Some(source) if source.kind() == "identifier" => {
+                let positions = self.local_arrays.get(source.text()).cloned();
+                (self.eval_optional(value_node), positions)
+            }
+            _ => (self.eval_optional(value_node), None),
+        };
+        if let Some(ty) = local.field("type") {
+            let static_value = resolve::value_from_type(self.context, &ty.spaced(), self.function);
+            if let Some(items) = tracked.as_mut()
+                && let Some(static_element) = static_value.contained_values.first()
+            {
+                for item in items.iter_mut() {
+                    if item.callables.is_empty() && item.types.is_empty() && item.traits.is_empty()
+                    {
+                        item.merge(static_element);
+                    }
+                }
+            }
+            value.merge(&static_value);
         }
         self.eval_optional(local.field("alternative"));
+        if let Some(pattern) = pattern {
+            if pattern.kind() == "identifier" {
+                let name = pattern.text();
+                self.declare(name.to_owned(), value);
+                if let Some(elements) = tracked {
+                    self.local_arrays.insert(name.to_owned(), elements);
+                }
+            } else {
+                self.declare_pattern(pattern, &value);
+            }
+        }
     }
 
     pub(crate) fn bind_pattern(&mut self, pattern: Ast<'_>, value: &ValueSet) {
         match pattern.kind() {
             "identifier" | "shorthand_field_identifier" => {
-                self.assign_name(pattern.text(), value);
+                self.env
+                    .entry(pattern.text().into())
+                    .or_default()
+                    .merge(value);
             }
             "captured_pattern" | "or_pattern" | "slice_pattern" => {
                 for child in pattern.children() {
@@ -187,6 +307,7 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(crate) fn assign_name(&mut self, name: &str, value: &ValueSet) {
+        self.local_arrays.remove(name);
         self.env.entry(name.into()).or_default().merge(value);
     }
 

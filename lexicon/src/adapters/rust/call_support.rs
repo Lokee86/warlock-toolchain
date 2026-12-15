@@ -61,10 +61,13 @@ pub(crate) fn propagate_arguments(
     output: &mut std::collections::BTreeMap<(String, usize), ValueSet>,
 ) {
     for target in targets {
-        let Some(info) = context.functions.get(target) else {
+        let Some(open) = context.open_parameters.get(target) else {
             continue;
         };
-        for (index, value) in arguments.iter().enumerate().take(info.parameters.len()) {
+        for (index, value) in arguments.iter().enumerate().take(open.len()) {
+            if !open[index] || value.is_empty() {
+                continue;
+            }
             output
                 .entry((target.clone(), index))
                 .or_default()
@@ -100,7 +103,13 @@ pub(crate) fn callable_targets(
     function: &FunctionInfo,
     text: &str,
 ) -> BTreeSet<String> {
-    let qns = resolve::resolve_qns(context, text, function);
+    let qns = resolve::resolve_value_qns(
+        context,
+        text,
+        &function.module_qn,
+        &function.crate_qn,
+        function.self_type.as_deref(),
+    );
     let mut targets = BTreeSet::new();
     for qn in qns {
         if let Some(id) = context.symbols.get(&qn)

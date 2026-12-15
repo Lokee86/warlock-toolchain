@@ -14,6 +14,7 @@ pub(crate) fn structure(
     item: Ast<'_>,
     owner: &str,
     module: &str,
+    crate_qn: &str,
     source: &SourceFile,
 ) {
     let Some(name) = item.field("name") else {
@@ -29,19 +30,29 @@ pub(crate) fn structure(
         return;
     };
     let tuple = body.kind() == "ordered_field_declaration_list";
+    let mut constructor_scope = super::resolve::visibility_scope(item, module, crate_qn);
     let mut position = 0;
+    let mut field_modifier = None;
     for child in body.children() {
         let (field_name, field_type, field_span) = if tuple {
-            if matches!(child.kind(), "visibility_modifier" | "attribute_item") {
+            // children() omits comments between the modifier and its field.
+            if child.kind() == "visibility_modifier" {
+                field_modifier = Some(child);
+                continue;
+            }
+            if child.kind() == "attribute_item" {
                 continue;
             }
             let name = position.to_string();
             position += 1;
             let mut span = child.span();
-            if let Some(visibility) = child
-                .previous_named_sibling()
-                .filter(|node| node.kind() == "visibility_modifier")
-            {
+            let modifier = field_modifier.take();
+            // The struct and every field must be visible to call its constructor.
+            let field_scope = super::resolve::modifier_scope(modifier, module, crate_qn);
+            if field_scope.len() > constructor_scope.len() {
+                constructor_scope = field_scope;
+            }
+            if let Some(visibility) = modifier {
                 span.start = item_span(visibility).start;
             } else {
                 span = item_span(child);
@@ -85,6 +96,9 @@ pub(crate) fn structure(
             span,
             "tuple-struct-constructor",
         );
+        context
+            .value_visibility
+            .insert(qn.clone(), constructor_scope);
         context.constructors.insert(qn.clone(), constructor.clone());
         context.constructor_types.insert(constructor, qn);
     }
@@ -95,6 +109,7 @@ pub(crate) fn enumeration(
     item: Ast<'_>,
     owner: &str,
     module: &str,
+    crate_qn: &str,
     source: &SourceFile,
 ) {
     let Some(name) = item.field("name") else {
@@ -122,6 +137,10 @@ pub(crate) fn enumeration(
             span,
             "enum-variant",
         );
+        context.value_visibility.insert(
+            variant_qn.clone(),
+            super::resolve::visibility_scope(item, module, crate_qn),
+        );
         context.constructors.insert(variant_qn, variant_id.clone());
         context
             .constructor_types
@@ -135,6 +154,7 @@ pub(crate) fn value_type(
     item: Ast<'_>,
     owner: &str,
     module: &str,
+    crate_qn: &str,
     source: &SourceFile,
 ) {
     let (Some(name), Some(value_type)) = (item.field("name"), item.field("type")) else {
@@ -148,6 +168,10 @@ pub(crate) fn value_type(
     );
     context.symbols.insert(qn.clone(), id.clone());
     define_and_contain(context, owner, &id, span, &source.relative);
+    context.value_visibility.insert(
+        qn.clone(),
+        super::resolve::visibility_scope(item, module, crate_qn),
+    );
     context.value_types.insert(qn, type_tokens(value_type));
 }
 

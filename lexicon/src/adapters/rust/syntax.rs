@@ -81,10 +81,8 @@ pub(crate) fn generic_bounds(signature: Ast<'_>) -> BTreeMap<String, Vec<String>
         .into_iter()
         .flat_map(Ast::children)
         .filter_map(|node| match node.kind() {
-            "constrained_type_parameter" => Some(node),
-            "optional_type_parameter" => node
-                .field("name")
-                .filter(|name| name.kind() == "constrained_type_parameter"),
+            "constrained_type_parameter" | "type_identifier" => Some(node),
+            "optional_type_parameter" => node.field("name"),
             _ => None,
         });
     let predicates = signature
@@ -94,16 +92,21 @@ pub(crate) fn generic_bounds(signature: Ast<'_>) -> BTreeMap<String, Vec<String>
         .flat_map(Ast::children)
         .filter(|node| node.kind() == "where_predicate");
     for entry in parameters.chain(predicates) {
+        if entry.kind() == "type_identifier" {
+            // Unbounded parameters still shadow concrete types of the same name.
+            result.entry(entry.normalized()).or_default();
+            continue;
+        }
         let Some(name) = entry.field("name").or_else(|| entry.field("left")) else {
             continue;
         };
         let Some(bounds) = entry.field("bounds") else {
             continue;
         };
-        let paths: Vec<_> = bounds.children().filter_map(bound_path).collect();
-        if !paths.is_empty() {
-            result.entry(name.normalized()).or_default().extend(paths);
-        }
+        result
+            .entry(name.normalized())
+            .or_default()
+            .extend(bounds.children().filter_map(bound_path));
     }
     result
 }

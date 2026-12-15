@@ -1,7 +1,7 @@
 use super::ast::{Ast, NodeRef};
 use super::declarations::{item_expression, item_span};
 use crate::adapters::rust::dependencies::dependency_attributes;
-use crate::adapters::rust::model::{Context, PendingImport};
+use crate::adapters::rust::model::{Context, ImportBinding, OpaqueImport, PendingImport};
 use crate::adapters::rust::paths::{span_start, span_value};
 use crate::adapters::rust::resolve;
 
@@ -55,6 +55,7 @@ pub(crate) fn record(
         module_qn: module.into(),
         crate_qn: crate_qn.into(),
         item: NodeRef::new(&source.syntax, argument),
+        visibility: resolve::visibility_scope(item, module, crate_qn),
         expression,
         span: span_value(span, &source.relative),
     });
@@ -92,19 +93,80 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
     let builtin = builtin_root(&binding.path);
     let external = !builtin && external_root(context, &binding.path, &item.crate_qn);
     if builtin || external {
+        if binding.glob {
+            let scope = context.imports.entry(item.module_qn.clone()).or_default();
+            let changed = !scope.has_unindexed_glob;
+            scope.has_unindexed_glob = true;
+            return changed;
+        }
         let alias = binding
             .alias
             .clone()
             .unwrap_or_else(|| binding.path.split("::").last().unwrap_or_default().into());
+        if alias == "_" {
+            return false;
+        }
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
-        return if builtin {
-            scope.builtin_aliases.insert(alias)
+        // A tuple variant, a constructor and a type may all be capitalized.
+        // Only allow a globbed value alongside a known type-only import.
+        let kind = if external {
+            OpaqueImport::External
+        } else if binding.path.trim_start_matches("::") == "std::process::Command" {
+            OpaqueImport::BuiltinType
         } else {
-            scope.external_aliases.insert(alias)
+            OpaqueImport::Builtin
         };
+        return scope
+            .opaque
+            .entry(alias)
+            .or_default()
+            .insert((kind, item.visibility.clone()));
     }
     let targets = resolve::resolve_any_qns(context, &binding.path, &item.module_qn, &item.crate_qn);
+    // A single use may forward both an indexed type and an opaque value.
     let mut changed = false;
+    if !binding.glob
+        && let Some((parent_path, item_name)) = binding.path.rsplit_once("::")
+    {
+        let parent_modules =
+            resolve::resolve_any_qns(context, parent_path, &item.module_qn, &item.crate_qn);
+        let forwarded: Vec<_> = parent_modules
+            .iter()
+            .flat_map(|parent| {
+                resolve::expand_module_reexport(
+                    context,
+                    &format!("{parent}::{item_name}"),
+                    &item.module_qn,
+                    true,
+                )
+                .1
+            })
+            .map(|kind| (kind, item.visibility.clone()))
+            .collect();
+        if !forwarded.is_empty() {
+            let alias = binding.alias.clone().unwrap_or_else(|| item_name.into());
+            if alias == "_" {
+                return false;
+            }
+            let scope = context.imports.entry(item.module_qn.clone()).or_default();
+            // Only this use path was provisional. An independent import may
+            // supply the same alias in another namespace.
+            if targets.is_empty()
+                && let Some(entries) = scope.bindings.get_mut(&alias)
+            {
+                let before = entries.len();
+                entries.retain(|entry| entry.path != binding.path);
+                changed |= entries.len() != before;
+            }
+            let imports = scope.opaque.entry(alias).or_default();
+            for entry in forwarded {
+                changed |= imports.insert(entry);
+            }
+            if targets.is_empty() {
+                return changed;
+            }
+        }
+    }
     if binding.glob {
         for target in &targets {
             if context.modules.contains_key(target) {
@@ -113,7 +175,7 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                     .entry(item.module_qn.clone())
                     .or_default()
                     .glob_modules
-                    .insert(target.clone());
+                    .insert((target.clone(), item.visibility.clone()));
             }
         }
     } else {
@@ -121,16 +183,38 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             .alias
             .clone()
             .unwrap_or_else(|| binding.path.split("::").last().unwrap_or_default().into());
+        // An alias can carry a type without carrying the identically named
+        // private function. Preserve the namespaces across named re-exports.
+        let mut values = resolve::resolve_value_qns(
+            context,
+            &binding.path,
+            &item.module_qn,
+            &item.crate_qn,
+            None,
+        );
+        values.retain(|qn| {
+            targets.contains(qn)
+                && resolve::has_value(context, qn)
+                && resolve::value_visible(context, qn, &item.module_qn)
+        });
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
-        let values = scope.bindings.entry(alias).or_default();
-        for target in &targets {
-            if !values.contains(target) {
-                values.push(target.clone());
-                changed = true;
-            }
+        let entries = scope.bindings.entry(alias).or_default();
+        let entry = ImportBinding {
+            path: binding.path.clone(),
+            visibility: item.visibility.clone(),
+            names: targets.clone(),
+            values,
+        };
+        if let Some(old) = entries
+            .iter_mut()
+            .find(|old| old.path == entry.path && old.visibility == entry.visibility)
+        {
+            changed |= old != &entry;
+            *old = entry;
+        } else if !entry.names.is_empty() {
+            entries.push(entry);
+            changed = true;
         }
-        values.sort();
-        values.dedup();
     }
     if emit {
         if targets.is_empty() {
@@ -264,8 +348,6 @@ fn external_root(context: &Context, path: &str, crate_qn: &str) -> bool {
         .next()
         .unwrap_or_default();
     context
-        .crates
-        .iter()
-        .find(|item| item.qn == crate_qn)
+        .crate_by_qn(crate_qn)
         .is_some_and(|item| item.external_crates.contains(root))
 }

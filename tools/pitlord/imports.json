@@ -54,5 +54,9 @@
   ],
   "archivist-links": [
     "archivist-core"
+  ],
+  "archivist-codemap": [
+    "arcana",
+    "archivist-core"
   ]
 }

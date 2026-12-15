@@ -36,11 +36,25 @@ pub(crate) struct SourceState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SourceScan {
+    ambiguous_manifest: Option<String>,
     pub(crate) state: SourceState,
     pub(crate) present_languages: Vec<String>,
     pub(crate) changes: Vec<Change>,
     pub(crate) clean_against_previous: bool,
     pub(crate) pyproject_config_unchanged: bool,
+}
+
+impl SourceScan {
+    pub(crate) fn validate_manifests(&self, enabled: &[String]) -> Result<(), RepositoryError> {
+        if let Some(key) = &self.ambiguous_manifest
+            && crate::languages::language_enabled("rust", enabled)
+        {
+            return Err(RepositoryError::new(format!(
+                "ambiguous Cargo manifest paths normalize to {key:?}"
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl SourceState {
@@ -94,8 +108,17 @@ impl SourceState {
         let mut stat_skips = 0_u64;
         let clock_monotonic = previous.is_none_or(|prev| scan_started_ns >= prev.recorded_at_ns);
 
+        let mut manifests = BTreeSet::new();
+        let mut ambiguous_manifest = None;
         for (relative, (full_path, stamp)) in discovered {
             let normalized = relative.to_string_lossy().replace('\\', "/");
+            // A stale or repaired manifest must not disappear behind a
+            // different file with the same slash-normalized inventory key.
+            if normalized.rsplit('/').next() == Some("Cargo.toml")
+                && !manifests.insert(normalized.clone())
+            {
+                ambiguous_manifest = Some(normalized.clone());
+            }
             present_languages.extend(for_path(&normalized));
             if clock_monotonic
                 && !force_rehash.contains(&normalized)
@@ -182,6 +205,7 @@ impl SourceState {
 
         Ok(SourceScan {
             state,
+            ambiguous_manifest,
             present_languages: present_languages.into_iter().collect(),
             changes,
             clean_against_previous,
@@ -232,11 +256,14 @@ impl SourceState {
                 force_full_scan = true;
                 continue;
             }
-            #[cfg(not(windows))]
-            if relative.to_string_lossy().contains('\\') {
+            let native = relative.to_string_lossy();
+            // A literal replacement character can alias invalid native bytes too.
+            if native.contains(char::REPLACEMENT_CHARACTER)
+                || (cfg!(not(windows)) && native.contains('\\'))
+            {
                 force_full_scan = true;
             }
-            let normalized = relative.to_string_lossy().replace('\\', "/");
+            let normalized = native.replace('\\', "/");
             if IgnorePolicy::is_ignore_file(&relative) {
                 force_full_scan = true;
             }
@@ -382,6 +409,7 @@ impl SourceState {
             changes,
             clean_against_previous,
             pyproject_config_unchanged,
+            ambiguous_manifest: None,
         })
     }
 }
@@ -1381,6 +1409,44 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn scan_rejects_ambiguous_cargo_manifest_inventory() {
+        let repo = temp_repo("manifest-conflict");
+        for dir in ["fixture/bad", r"fixture\bad"] {
+            fs::create_dir_all(repo.join(dir)).unwrap();
+            fs::write(repo.join(dir).join("Cargo.toml"), "invalid").unwrap();
+        }
+        let scan = SourceState::scan(&repo, None).unwrap();
+        scan.validate_manifests(&["python".into()]).unwrap();
+        let err = scan.validate_manifests(&[]).unwrap_err();
+        assert!(err.to_string().contains("ambiguous Cargo manifest"));
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    // APFS need not accept invalid UTF-8 names.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn targeted_manifest_scan_checks_lossy_aliases() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let repo = temp_repo("targeted-manifest-conflict");
+        let add = |name: &[u8]| {
+            let dir = repo.join(std::ffi::OsStr::from_bytes(name));
+            fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("Cargo.toml");
+            fs::write(&file, "invalid").unwrap();
+            file
+        };
+        add(b"bad\xfe");
+        let previous = SourceState::scan(&repo, None).unwrap();
+        previous.validate_manifests(&[]).unwrap();
+        let alias = add(b"bad\xff");
+        let scan = SourceState::scan_paths(&repo, Some(&previous.state), &[alias]).unwrap();
+        assert!(scan.validate_manifests(&["rust".into()]).is_err());
+        fs::remove_dir_all(repo).unwrap();
     }
 
     #[cfg(not(windows))]

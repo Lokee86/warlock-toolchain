@@ -6,7 +6,11 @@ use super::items::{self, ModuleScope};
 use super::model::{Context, CrateContext};
 use super::paths::{relative_path, span_value};
 
-pub(crate) fn extract(context: &mut Context) {
+pub(crate) fn extract(
+    context: &mut Context,
+    unloadable_manifests: &[PathBuf],
+    package_roots: &[PathBuf],
+) {
     let crates = context.crates.clone();
     let mut active = HashSet::new();
     for crate_context in &crates {
@@ -29,11 +33,31 @@ pub(crate) fn extract(context: &mut Context) {
         .filter(|path| !processed.contains(path))
         .cloned()
         .collect();
+    let rejected: HashSet<_> = unloadable_manifests
+        .iter()
+        .filter_map(|manifest| manifest.parent().map(path_key))
+        .collect();
+    let loaded: HashSet<_> = package_roots.iter().map(|root| path_key(root)).collect();
+    let owners: std::collections::HashMap<_, _> = crates
+        .iter()
+        .map(|krate| (path_key(&krate.package_root), krate))
+        .collect();
+    let mut excluded = HashSet::new();
     for path in remaining {
-        if let Some(crate_context) = crates
-            .iter()
-            .filter(|candidate| path.starts_with(&candidate.package_root))
-            .max_by_key(|candidate| candidate.package_root.as_os_str().len())
+        let key = path_key(&path);
+        let boundary = key
+            .ancestors()
+            .find(|dir| rejected.contains(*dir) || loaded.contains(*dir));
+        if boundary.is_some_and(|dir| rejected.contains(dir)) {
+            excluded.insert(path);
+            continue;
+        }
+        // A package with no analyzable target must not hide a healthy ancestor.
+        // Never cross a rejected manifest to find that ancestor.
+        if let Some(crate_context) = key
+            .ancestors()
+            .take_while(|dir| !rejected.contains(*dir))
+            .find_map(|dir| owners.get(dir))
         {
             process_file(
                 context,
@@ -54,7 +78,37 @@ pub(crate) fn extract(context: &mut Context) {
             );
         }
     }
+    // Fallback files can explicitly include a module under a rejected manifest
+    // in either traversal order. Prune only after all such references resolve.
+    if !excluded.is_empty() {
+        for (path, _) in &context.processed {
+            excluded.remove(path);
+        }
+        for path in excluded {
+            context.sources.remove(&path);
+        }
+    }
     crate::adapters::rust::relationships::finalize_structure(context);
+}
+
+fn path_key(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        // Preserve case-only siblings on case-sensitive Windows volumes.
+        PathBuf::from(super::paths::filesystem_path(path))
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
+#[test]
+fn fallback_keys_keep_distinct_package_names() {
+    assert_ne!(
+        path_key(Path::new("crates/Foo")),
+        path_key(Path::new("crates/foo"))
+    );
 }
 
 pub(crate) fn process_file(

@@ -9,6 +9,7 @@ pub mod markdown;
 pub mod model;
 pub mod pathutil;
 pub mod scan;
+pub mod state;
 
 pub use config::{CONFIG_FILES, Config, DEFAULT_INDEX_FILE};
 pub use diagnostics::{ArchivistError, Diagnostic, Severity};

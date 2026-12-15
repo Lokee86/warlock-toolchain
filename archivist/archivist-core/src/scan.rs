@@ -18,7 +18,16 @@ pub fn scan_docs_tree(
     config: &Config,
     ignore: &IgnoreMatcher,
 ) -> Result<DocsTree, ArchivistError> {
-    let docs_root = config.docs_root_path(repo_root);
+    let root = crate::pathutil::clean_path(&std::path::absolute(repo_root)?);
+    let repo_root = root.as_path();
+    let docs_root =
+        crate::pathutil::verify_no_symlink_components(repo_root, Path::new(&config.docs_root))
+            .map_err(|err| ArchivistError::UnsafePath(err.to_string()))?;
+    if Path::new(&config.index_file).file_name() != Some(config.index_file.as_ref()) {
+        return Err(ArchivistError::InvalidConfig(
+            "index_file must be a file name".into(),
+        ));
+    }
     let includes = build_globset(&config.files.include_patterns)?;
     let mut folders = BTreeMap::new();
     if docs_root.is_dir() {
@@ -45,8 +54,7 @@ fn walk_folder(
     includes: &GlobSet,
     folders: &mut BTreeMap<PathBuf, FolderInfo>,
 ) -> Result<(), ArchivistError> {
-    let mut entries: Vec<_> = fs::read_dir(folder_abs)?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut entries: Vec<_> = fs::read_dir(folder_abs)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.file_name());
 
     let mut direct_files = Vec::new();
@@ -60,12 +68,14 @@ fn walk_folder(
     for entry in entries {
         let path = entry.path();
         let meta = fs::symlink_metadata(&path)?;
+        #[cfg(windows)]
+        if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x0400 != 0 {
+            continue;
+        }
         if meta.file_type().is_symlink() {
             continue;
         }
-        let rel = path
-            .strip_prefix(repo_root)
-            .unwrap_or(&path);
+        let rel = path.strip_prefix(repo_root).unwrap_or(&path);
         let rel_str = normalize_rel_path(rel);
         if meta.is_dir() {
             if ignore.is_ignored(&rel_str, true) {
@@ -95,7 +105,10 @@ fn walk_folder(
         folder_abs.to_path_buf(),
         FolderInfo {
             path: folder_abs.to_path_buf(),
-            index_path: folder_abs.join(&config.index_file),
+            index_path: crate::pathutil::verify_no_symlink_components(
+                folder_abs,
+                Path::new(&config.index_file),
+            )?,
             direct_files,
             stub_files,
             subfolders,
@@ -112,8 +125,9 @@ fn build_globset(patterns: &[String]) -> Result<GlobSet, ArchivistError> {
         if pat.is_empty() {
             continue;
         }
-        let glob = Glob::new(&pat)
-            .map_err(|err| ArchivistError::InvalidConfig(format!("invalid include pattern '{pat}': {err}")))?;
+        let glob = Glob::new(&pat).map_err(|err| {
+            ArchivistError::InvalidConfig(format!("invalid include pattern '{pat}': {err}"))
+        })?;
         builder.add(glob);
     }
     builder

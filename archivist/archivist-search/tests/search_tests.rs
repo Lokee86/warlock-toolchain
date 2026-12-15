@@ -47,7 +47,10 @@ Cache invalidation uses exact snapshot fingerprints and mtime checks to avoid st
     let hits = reloaded.search("snapshot fingerprint invalidation", 5);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, "docs/guides/caching.md");
-    assert_eq!(hits[0].heading, "Caching Architecture > Invalidation Policy");
+    assert_eq!(
+        hits[0].heading,
+        "Caching Architecture > Invalidation Policy"
+    );
     assert!(hits[0].snippet.contains("fingerprint"));
 
     // Bounded line-range reader returns exact lines and rejects escapes.
@@ -57,5 +60,30 @@ Cache invalidation uses exact snapshot fingerprints and mtime checks to avoid st
     assert_eq!(slice.lines[0], "## Invalidation Policy");
     assert!(read_lines(&dir, Path::new("../outside.md"), 1, 5).is_err());
 
-    let _ = fs::remove_dir_all(&dir);
+    let file = dir.join("docs/guides/install.md");
+    let mtime = fs::metadata(&file).unwrap().modified().unwrap();
+    let original = fs::read_to_string(&file).unwrap();
+    fs::write(&file, original.replace("cargo", "maven")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    assert_eq!(reloaded.refresh(&dir, &cfg, &ignore).unwrap().reindexed, 1);
+    assert_eq!(reloaded.search("maven", 1).len(), 1);
+    assert!(reloaded.search("cargo", 1).is_empty());
+    fs::write(&file, [0xff, 0xfe]).unwrap();
+    assert!(reloaded.refresh(&dir, &cfg, &ignore).is_err());
+    fs::remove_file(&file).unwrap();
+    assert_eq!(reloaded.refresh(&dir, &cfg, &ignore).unwrap().removed, 1);
+
+    assert!(read_lines(&dir, Path::new("docs"), 1, 5).is_err());
+    assert!(read_lines(&dir, Path::new("docs/guides/caching.md"), 0, 5).is_err());
+    fs::File::create(&file)
+        .unwrap()
+        .set_len(archivist_search::MAX_DOC_BYTES + 1)
+        .unwrap();
+    assert!(read_lines(&dir, &file, 1, 1).is_err());
+    fs::remove_dir_all(&dir).unwrap();
 }

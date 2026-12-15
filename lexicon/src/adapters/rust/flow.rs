@@ -7,17 +7,24 @@ use std::collections::BTreeMap;
 struct LocalBinding {
     name: String,
     previous: Option<ValueSet>,
+    previous_index: Option<usize>,
     array: Option<Vec<ValueSet>>,
 }
 
 pub(crate) struct Analyzer<'a> {
     bindings: Vec<LocalBinding>,
+    binding_indices: BTreeMap<String, usize>,
     pub(crate) context: &'a Context,
     pub(crate) function: &'a FunctionInfo,
     pub(crate) env: BTreeMap<String, ValueSet>,
     pub(crate) local_arrays: BTreeMap<String, Vec<ValueSet>>,
     pub(crate) result: AnalysisResult,
     pub(crate) record_calls: bool,
+    pub(crate) macro_bytes_left: usize,
+    pub(crate) macro_parses_left: usize,
+    pub(super) macro_imports: Vec<super::macro_scope::MacroScope<'static>>,
+    pub(super) import_targets_left: Option<usize>,
+    pub(super) macro_targets_left: Option<usize>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -71,12 +78,18 @@ impl<'a> Analyzer<'a> {
         }
         Self {
             bindings: Vec::new(),
+            binding_indices: BTreeMap::new(),
             context,
             function,
             env,
             local_arrays: BTreeMap::new(),
             result,
             record_calls,
+            macro_bytes_left: 1024 * 1024,
+            macro_parses_left: 256,
+            macro_imports: Vec::new(),
+            import_targets_left: Some(4096),
+            macro_targets_left: Some(4096),
         }
     }
 
@@ -87,37 +100,67 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
+        // Block imports can determine a returned callback even when only
+        // the caller contains a macro. Use the same bindings in both passes.
+        if self.macro_imports.is_empty()
+            && !block.text().contains("use")
+            && !block.text().contains('!')
+            && !block.text().contains("r#")
+        {
+            return self.eval_block_body(block);
+        }
+        let mut scope = super::macro_scope::MacroScope::default();
+        scope.items(self, block, 0);
+        if self.record_calls && scope.incomplete() {
+            super::expr_values::incomplete_region(self, block, "block scope");
+        }
+        self.macro_imports.push(scope);
+        let value = self.eval_block_body(block);
+        self.macro_imports.pop();
+        value
+    }
+
+    fn eval_block_body(&mut self, block: Ast<'_>) -> ValueSet {
         let mut last = ValueSet::default();
         let mark = self.scope_mark();
-        let mut enabled = Some(true);
-        for statement in block.children() {
-            if statement.kind() == "attribute_item" {
-                match super::expr_values::cfg_enabled(statement) {
-                    Some(false) => enabled = Some(false),
-                    None if enabled != Some(false) => enabled = None,
-                    _ => {}
-                }
-                continue;
-            }
-            let gate = std::mem::replace(&mut enabled, Some(true));
-            if gate == Some(false) {
-                continue;
-            }
+        for (statement, conditional) in super::expr_values::active_statements(block) {
             match statement.kind() {
                 "let_declaration" => {
                     let start = self.scope_mark();
+                    // A disabled let may reveal a module function or an import,
+                    // neither of which is necessarily present in the value map.
+                    let fallback = if conditional
+                        && !self.macro_imports.is_empty()
+                        && let Some(name) = statement
+                            .field("pattern")
+                            .filter(|p| p.kind() == "identifier")
+                    {
+                        Some(super::expr_calls::path_value(self, name))
+                    } else {
+                        None
+                    };
                     self.eval_local(statement);
                     // A conditional shadow leaves the prior binding live on
                     // other builds. Neither array layout is authoritative.
-                    if gate.is_none() {
+                    if conditional {
                         for binding in &self.bindings[start..] {
-                            if let Some(previous) = &binding.previous {
-                                self.env
-                                    .entry(binding.name.clone())
-                                    .or_default()
-                                    .merge(previous);
-                                self.local_arrays.remove(&binding.name);
+                            let value = self.env.entry(binding.name.clone()).or_default();
+                            // A block import can hide the saved outer value.
+                            // Use the lexical alternative if its targets differ.
+                            if let Some(visible) = &fallback
+                                && binding
+                                    .previous
+                                    .as_ref()
+                                    .is_none_or(|saved| saved.callables != visible.callables)
+                            {
+                                value.merge(visible);
+                                value.dynamic_callable |= visible.callables.is_empty();
+                            } else if let Some(previous) = &binding.previous {
+                                value.merge(previous);
+                            } else {
+                                value.dynamic_callable = true;
                             }
+                            self.local_arrays.remove(&binding.name);
                         }
                     }
                 }
@@ -143,6 +186,27 @@ impl<'a> Analyzer<'a> {
         last
     }
 
+    pub(super) fn local_binding(&self, name: &str) -> Option<&ValueSet> {
+        if self.macro_imports.is_empty() {
+            return self.env.get(name);
+        }
+        // Both spellings refer to the innermost binding, even when an
+        // initializer copies it before the macro is visited.
+        let name = name.trim_start_matches("r#");
+        if let Some(index) = self.binding_indices.get(name) {
+            return self.env.get(&self.bindings[*index].name);
+        }
+        self.env
+            .get(name)
+            .or_else(|| self.env.get(&format!("r#{name}")))
+    }
+
+    pub(super) fn declared_since(&self, mark: usize, name: &str) -> bool {
+        self.binding_indices
+            .get(name)
+            .is_some_and(|index| *index >= mark)
+    }
+
     pub(crate) fn scope_mark(&self) -> usize {
         self.bindings.len()
     }
@@ -151,9 +215,18 @@ impl<'a> Analyzer<'a> {
         for LocalBinding {
             name,
             previous,
+            previous_index,
             array,
         } in self.bindings.drain(mark..).rev()
         {
+            if !self.macro_imports.is_empty() {
+                let key = name.trim_start_matches("r#");
+                if let Some(index) = previous_index {
+                    self.binding_indices.insert(key.into(), index);
+                } else {
+                    self.binding_indices.remove(key);
+                }
+            }
             self.local_arrays.remove(&name);
             if let Some(array) = array {
                 self.local_arrays.insert(name.clone(), array);
@@ -167,7 +240,14 @@ impl<'a> Analyzer<'a> {
     }
 
     fn declare(&mut self, name: String, value: ValueSet) {
+        let previous_index = if !self.macro_imports.is_empty() {
+            self.binding_indices
+                .insert(name.trim_start_matches("r#").into(), self.bindings.len())
+        } else {
+            None
+        };
         self.bindings.push(LocalBinding {
+            previous_index,
             previous: self.env.insert(name.clone(), value),
             array: self.local_arrays.remove(&name),
             name,

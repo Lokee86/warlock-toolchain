@@ -43,6 +43,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "archivist-cli"
+version = "0.4.0"
+dependencies = [
+ "archivist-codemap",
+ "archivist-core",
+ "archivist-links",
+ "archivist-policy",
+ "archivist-search",
+ "archivist-watch",
+ "ctrlc",
+ "serde_json",
+]
+
+[[package]]
 name = "archivist-codemap"
 version = "0.4.0"
 dependencies = [
@@ -92,6 +106,17 @@ name = "archivist-search"
 version = "0.4.0"
 dependencies = [
  "archivist-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "archivist-watch"
+version = "0.4.0"
+dependencies = [
+ "archivist-core",
+ "archivist-links",
+ "archivist-search",
  "serde",
  "serde_json",
 ]

@@ -48,8 +48,7 @@ The product family should ship and operate as deterministic analysis libraries w
 
 ## Lexicon work
 
-- Follow the revised [Authoritative Frontend Re-port](authoritative-frontend-re-port.md): the mandatory C/C++ Clang cutover is cancelled and production retains Tree-sitter. Preserve existing native frontends, distinguish restoration from new compiler migrations, and require measured semantic value and wall-time/RSS acceptance independently for each proposal.
-- **Next frontend priority — Python:** restore the pre-port CPython `ast` frontend behind the Rust adapter. Gate production cutover on categorized semantic parity and matched cold/unchanged/one-file-edit wall-time and RSS measurements; diagnose resolver, materialization, interstack and publication overhead separately. RustPython remains current until acceptance. See Phase 6 of the [frontend plan](authoritative-frontend-re-port.md).
+- Follow the [Authoritative Frontend Re-port](authoritative-frontend-re-port.md) decisions. C/C++ retains Tree-sitter and Python retains RustPython. The mandatory Clang cutover and CPython restoration are cancelled. See the [Phase 5 measurements](../development/lexicon-phase5-acceptance-2026-12-14.md) for the Hermes results and open checks. Require measured semantic value, wall time and peak RSS evidence for any future frontend change.
 - Continue semantic-fact coverage where judged consumers need richer language semantics.
 - Improve adapter correctness and unresolved-evidence quality before adding speculative cross-language inference.
 - Measure initialization and incremental scan cost on substantially larger repositories.

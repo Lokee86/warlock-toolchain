@@ -118,7 +118,7 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
             return Err(format!("unexpected argument {argument:?}"));
         }
     }
-    let Some(pattern) = pattern.filter(|value| !value.trim().is_empty()) else {
+    let Some(pattern) = pattern.filter(|value| !value.is_empty()) else {
         return Err("grep requires a pattern".to_owned());
     };
     let root = resolve_repository(repository.as_deref())?;
@@ -136,8 +136,7 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
         },
     )?;
     if json {
-        let encoded =
-            serde_json::to_string_pretty(&result).map_err(|error| error.to_string())?;
+        let encoded = serde_json::to_string_pretty(&result).map_err(|error| error.to_string())?;
         writeln!(stdout, "{encoded}").map_err(io_error)?;
         return Ok(());
     }
@@ -145,7 +144,12 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
         let header = match &group.symbol {
             Some(sym) => format!(
                 "{} ({}, {}:{}-{}, in_degree={})",
-                sym.qualified_name, sym.kind, sym.path, sym.start_line, sym.end_line, group.in_degree
+                sym.qualified_name,
+                sym.kind,
+                sym.path,
+                sym.start_line,
+                sym.end_line,
+                group.in_degree
             ),
             None => format!("{} (file-level, in_degree=0)", group.path),
         };
@@ -157,7 +161,7 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
     if result.truncated.hits > 0 || result.truncated.files > 0 {
         writeln!(
             stdout,
-            "# truncated: {} hit(s) omitted, {} file(s) unreadable (searched {} indexed file(s))",
+            "# truncated: {} hit(s) omitted, {} file(s) skipped (changed, unavailable or unsafe) (searched {} indexed file(s))",
             result.truncated.hits, result.truncated.files, result.files_searched
         )
         .map_err(io_error)?;

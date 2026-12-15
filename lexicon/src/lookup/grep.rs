@@ -1,17 +1,20 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
 use regex::RegexBuilder;
 use serde::Serialize;
 
-use super::{LookupNode, SnapshotLookup};
+use super::{LookupError, LookupNode, SnapshotLookup};
+use crate::repository::source_state::is_symlink_or_reparse;
 
 pub const DEFAULT_GREP_LIMIT: usize = 300;
 pub const MAX_GREP_LIMIT: usize = 1_000;
 const MAX_HIT_CHARS: usize = 160;
 
 #[derive(Debug, Clone)]
+/// Search one match per line. The hit budget is clamped to 1..=1000.
 pub struct GrepOptions {
     pub pattern: String,
     pub fixed: bool,
@@ -57,12 +60,14 @@ pub struct GrepGroup {
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+/// Files skipped before search and matching lines omitted by the hit budget.
 pub struct GrepTruncated {
     pub files: usize,
     pub hits: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+/// Counts cover verified files searched and matching lines retained.
 pub struct GrepResult {
     pub pattern: String,
     pub files_searched: usize,
@@ -81,12 +86,19 @@ struct SymbolSpan<'a> {
 impl SnapshotLookup {
     /// Regex or literal search over the snapshot's indexed source files, with
     /// hits grouped by their innermost enclosing symbol and ranked by incoming
-    /// edge count (`in_degree`) descending, then `path` ascending.
+    /// edge count (in_degree) descending, then path and line ascending.
+    /// Requires a full lookup. No refresh is performed. Only regular UTF-8
+    /// files with matching manifest digests are searched. Missing, changed,
+    /// redirected and unreadable sources count toward truncated.files.
+    /// The limit selects the highest ranked lines across all verified files.
     pub fn grep(
         &self,
         repository_root: &Path,
         options: &GrepOptions,
     ) -> Result<GrepResult, String> {
+        if !self.relationships_loaded {
+            return Err(LookupError::RelationshipsNotLoaded.to_string());
+        }
         if options.pattern.is_empty() {
             return Err("grep requires a non-empty pattern".to_owned());
         }
@@ -112,22 +124,29 @@ impl SnapshotLookup {
             *in_degree.entry(stored.record.target.as_str()).or_default() += 1;
         }
 
-        let mut indexed_files: BTreeSet<String> = BTreeSet::new();
+        let root = fs::canonicalize(repository_root).map_err(|error| {
+            format!("resolve repository {}: {error}", repository_root.display())
+        })?;
+        let mut indexed_files = BTreeMap::new();
+        for (path, digest) in &self.source_files {
+            let path = normalize_path(path);
+            if prefix
+                .as_deref()
+                .is_some_and(|p| !path_under_prefix(&path, p))
+            {
+                continue;
+            }
+            let expected = indexed_files.entry(path).or_insert(Some(digest.as_str()));
+            if *expected != Some(digest.as_str()) {
+                *expected = None;
+            }
+        }
         let mut symbols_by_file: HashMap<String, Vec<SymbolSpan<'_>>> = HashMap::new();
 
         for node in self.nodes.values() {
             let path = normalize_path(&node.node.path);
-            if path.is_empty() || path.starts_with('.') {
-                continue;
-            }
-            if let Some(prefix) = prefix.as_deref()
-                && !path_under_prefix(&path, prefix)
-            {
-                continue;
-            }
-            indexed_files.insert(path.clone());
-            if node.node.kind != "file"
-                && node.node.kind != "repository"
+            if indexed_files.contains_key(&path)
+                && !matches!(node.node.kind.as_str(), "file" | "repository" | "directory")
                 && let Some(span) = &node.node.span
                 && span.start_line > 0
                 && span.end_line >= span.start_line
@@ -144,62 +163,69 @@ impl SnapshotLookup {
             spans.sort_by_key(|span| (span.start_line, span.end_line));
         }
 
-        let files_searched = indexed_files.len();
-        let mut total_hits = 0usize;
+        let mut files_searched = 0;
         let mut truncated = GrepTruncated::default();
-        let mut groups_map: BTreeMap<(String, Option<String>), GrepGroup> = BTreeMap::new();
-
-        for rel_path in indexed_files {
-            let full_path = repository_root.join(&rel_path);
-            let Ok(content) = fs::read_to_string(&full_path) else {
+        let mut retained = BTreeMap::new();
+        for (path, expected) in &indexed_files {
+            let Some(content) = expected.and_then(|digest| verified_source(&root, path, digest))
+            else {
                 truncated.files += 1;
                 continue;
             };
-            let spans = symbols_by_file.get(&rel_path).map(Vec::as_slice).unwrap_or(&[]);
-            for (index, line_text) in content.lines().enumerate() {
-                if !regex.is_match(line_text) {
+            files_searched += 1;
+            let spans = symbols_by_file.get(path).map(Vec::as_slice).unwrap_or(&[]);
+            let mut pending = spans.iter().copied().peekable();
+            let mut active = Vec::new();
+            for (index, text) in content.lines().enumerate() {
+                if !regex.is_match(text) {
                     continue;
                 }
-                if total_hits >= max_hits {
+                let line = (index + 1) as u64;
+                while let Some(span) = pending.next_if(|s| s.start_line <= line) {
+                    active.push(span);
+                }
+                active.retain(|s| s.end_line >= line);
+                let enclosing = active
+                    .iter()
+                    .copied()
+                    .min_by_key(|s| (s.end_line - s.start_line, Reverse(s.start_line)));
+                let degree = enclosing
+                    .and_then(|s| in_degree.get(s.node.node.id.as_str()))
+                    .copied()
+                    .unwrap_or(0);
+                let key = (Reverse(degree), path, line);
+                if retained.len() == max_hits {
                     truncated.hits += 1;
-                    continue;
+                    if retained
+                        .last_key_value()
+                        .is_some_and(|(last, _)| key >= *last)
+                    {
+                        continue;
+                    }
+                    retained.pop_last();
                 }
-                total_hits += 1;
-                let line_number = (index + 1) as u64;
-                let enclosing = innermost_enclosing(spans, line_number);
-                let key = (
-                    rel_path.clone(),
-                    enclosing.map(|span| span.node.node.id.clone()),
-                );
-                let group = groups_map.entry(key).or_insert_with(|| match enclosing {
-                    Some(span) => GrepGroup {
-                        symbol: Some(GrepSymbolRef {
-                            id: span.node.node.id.clone(),
-                            qualified_name: span.node.node.qualified_name.clone(),
-                            kind: span.node.node.kind.clone(),
-                            path: rel_path.clone(),
-                            start_line: span.start_line,
-                            end_line: span.end_line,
-                        }),
-                        path: rel_path.clone(),
-                        in_degree: in_degree
-                            .get(span.node.node.id.as_str())
-                            .copied()
-                            .unwrap_or(0),
-                        hits: Vec::new(),
-                    },
-                    None => GrepGroup {
-                        symbol: None,
-                        path: rel_path.clone(),
-                        in_degree: 0,
-                        hits: Vec::new(),
-                    },
-                });
-                group.hits.push(GrepHit {
-                    line: line_number,
-                    text: cap_line(line_text.trim()),
-                });
+                retained.insert(key, (enclosing, cap_line(text.trim())));
             }
+        }
+
+        let total_hits = retained.len();
+        let mut groups_map = BTreeMap::new();
+        for ((Reverse(in_degree), path, line), (enclosing, text)) in retained {
+            let key = (path, enclosing.map(|s| &s.node.node.id));
+            let group = groups_map.entry(key).or_insert_with(|| GrepGroup {
+                symbol: enclosing.map(|span| GrepSymbolRef {
+                    id: span.node.node.id.clone(),
+                    qualified_name: span.node.node.qualified_name.clone(),
+                    kind: span.node.node.kind.clone(),
+                    path: path.clone(),
+                    start_line: span.start_line,
+                    end_line: span.end_line,
+                }),
+                path: path.clone(),
+                in_degree,
+                hits: Vec::new(),
+            });
+            group.hits.push(GrepHit { line, text });
         }
 
         let mut groups: Vec<GrepGroup> = groups_map.into_values().collect();
@@ -225,28 +251,26 @@ impl SnapshotLookup {
     }
 }
 
-fn innermost_enclosing<'a>(spans: &[SymbolSpan<'a>], line: u64) -> Option<SymbolSpan<'a>> {
-    let mut best: Option<SymbolSpan<'a>> = None;
-    for &span in spans {
-        if span.start_line > line {
-            break;
+fn verified_source(root: &Path, relative: &str, digest: &str) -> Option<String> {
+    let mut path = root.to_owned();
+    for part in relative.split('/') {
+        if part.is_empty() || matches!(part, "." | "..") || (cfg!(windows) && part.contains(':')) {
+            return None;
         }
-        if line <= span.end_line {
-            let width = span.end_line - span.start_line;
-            let replace = match best {
-                None => true,
-                Some(current) => {
-                    let current_width = current.end_line - current.start_line;
-                    width < current_width
-                        || (width == current_width && span.start_line > current.start_line)
-                }
-            };
-            if replace {
-                best = Some(span);
-            }
+        path.push(part);
+        if is_symlink_or_reparse(&fs::symlink_metadata(&path).ok()?) {
+            return None;
         }
     }
-    best
+    let resolved = fs::canonicalize(&path).ok()?;
+    if !resolved.starts_with(root) || !resolved.is_file() {
+        return None;
+    }
+    let bytes = fs::read(resolved).ok()?;
+    if crate::content_id(&bytes) != digest {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 fn normalize_path(path: &str) -> String {
@@ -254,7 +278,12 @@ fn normalize_path(path: &str) -> String {
 }
 
 fn normalize_prefix(prefix: &str) -> String {
-    normalize_path(prefix).trim_end_matches('/').to_owned()
+    let path = normalize_path(prefix);
+    if path == "." {
+        String::new()
+    } else {
+        path.trim_end_matches('/').to_owned()
+    }
 }
 
 fn path_under_prefix(path: &str, prefix: &str) -> bool {

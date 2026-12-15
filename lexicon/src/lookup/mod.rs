@@ -24,6 +24,7 @@ pub struct SnapshotLookup {
     edges: Vec<StoredEdge>,
     unresolved: Vec<StoredUnresolved>,
     relationships_loaded: bool,
+    source_files: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]

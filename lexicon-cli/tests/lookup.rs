@@ -323,7 +323,7 @@ fn lexicon_grep_groups_by_enclosing_symbol_ranks_by_in_degree_and_tracks_truncat
 
     fs::write(
         repo.join("pkg").join("core.py"),
-        "MARKER = 'top'\n\ndef hot():\n    return 'MATCH_TOKEN'\n\ndef cold():\n    return 'MATCH_TOKEN'\n",
+        "MARKER = 'top'\n\ndef cold():\n    return 'MATCH_TOKEN'\n\ndef hot():\n    return 'MATCH_TOKEN'\n",
     )
     .unwrap();
     fs::write(
@@ -355,6 +355,8 @@ fn lexicon_grep_groups_by_enclosing_symbol_ranks_by_in_degree_and_tracks_truncat
     let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(parsed["total_hits"], 2);
     assert_eq!(parsed["truncated"]["hits"], 0);
+    assert_eq!(parsed["truncated"]["files"], 0);
+    assert_eq!(parsed["files_searched"], 2);
     let groups = parsed["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 2);
     // `hot` has incoming calls from caller_one + caller_two, so it ranks ahead of `cold`.
@@ -382,6 +384,71 @@ fn lexicon_grep_groups_by_enclosing_symbol_ranks_by_in_degree_and_tracks_truncat
     let limited: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(limited["total_hits"], 1);
     assert_eq!(limited["truncated"]["hits"], 1);
+    assert_eq!(limited["groups"][0]["symbol"], groups[0]["symbol"]);
+}
+
+#[test]
+fn grep_preserves_literal_patterns_and_skips_unverified_source() {
+    let dir = TestDir::new();
+    let repo = dir.path().join("repo");
+    let file = repo.join(".config/a.py");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let original = "foo=bar\nfoo=baz\n";
+    fs::write(&file, original).unwrap();
+    lexicon::Lexicon::initialize_with_host_and_languages(
+        &repo,
+        lexicon::AdapterHost::new(dir.path().join("adapters")),
+        &["python".to_owned()],
+    )
+    .unwrap();
+    let (code, _, stderr) = invoke(["grep", "[", "--repo", repo.to_str().unwrap()]);
+    assert_eq!(code, 2, "{stderr}");
+    let run = || {
+        let (code, stdout, stderr) = invoke([
+            "grep",
+            "-F",
+            "foo=bar",
+            "--in=.config",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+    };
+    let result = run();
+    assert_eq!(result["pattern"], "foo=bar");
+    assert_eq!(result["total_hits"], 1);
+    assert_eq!(result["files_searched"], 1);
+    assert_eq!(result["truncated"]["files"], 0);
+    fs::write(&file, "foo=bar # edited\n").unwrap();
+    let stale = run();
+    assert_eq!(stale["total_hits"], 0);
+    assert_eq!(stale["files_searched"], 0);
+    assert_eq!(stale["truncated"]["files"], 1);
+
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("other");
+        fs::rename(repo.join(".config"), &outside).unwrap();
+        fs::write(outside.join("a.py"), original).unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join(".config")).unwrap();
+        let redirected = run();
+        assert_eq!(redirected["total_hits"], 0);
+        assert_eq!(redirected["truncated"]["files"], 1);
+    }
+}
+
+#[test]
+fn grep_diagnostics_respect_option_values_and_usage_errors() {
+    for flag in ["--repo", "--snapshot", "--path", "--in"] {
+        let (code, _, stderr) = invoke(["grep", flag, "--json", "token", "--bad"]);
+        assert_eq!(code, 2, "{stderr}");
+        assert!(!stderr.starts_with('{'), "{stderr}");
+    }
+    let (code, _, stderr) = invoke(["grep", "--json"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.starts_with('{'), "{stderr}");
 }
 
 struct TestDir(PathBuf);

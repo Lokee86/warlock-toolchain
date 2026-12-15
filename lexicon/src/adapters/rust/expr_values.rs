@@ -146,6 +146,7 @@ pub(crate) fn contained<'a>(
         builtin: true,
         ..ValueSet::default()
     };
+    let mut element: Option<ValueSet> = None;
     for value in values {
         let item = analyzer.eval_expr(value);
         result.contained_types.extend(item.types.iter().cloned());
@@ -154,7 +155,10 @@ pub(crate) fn contained<'a>(
             .extend(item.contained_types.iter().cloned());
         result.callables.extend(item.callables.iter().cloned());
         result.dynamic_callable |= item.dynamic_callable;
-        result.contained_values.push(item);
+        element.get_or_insert_with(ValueSet::default).merge(&item);
+    }
+    if let Some(element) = element {
+        result.contained_values.push(element);
     }
     result
 }
@@ -165,8 +169,7 @@ pub(crate) fn tuple<'a>(
 ) -> ValueSet {
     let tuple_elements: Vec<_> = values.map(|value| analyzer.eval_expr(value)).collect();
     let mut result = ValueSet {
-        tuple_elements: tuple_elements.clone(),
-        contained_values: tuple_elements,
+        tuple_elements,
         builtin: true,
         ..ValueSet::default()
     };

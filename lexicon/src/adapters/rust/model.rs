@@ -1,7 +1,7 @@
 use super::ast::{NodeRef, ParsedSource};
 use crate::adapters::rust::contract::Facts;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ pub(crate) struct CrateContext {
     pub(crate) node_id: String,
     pub(crate) root: PathBuf,
     pub(crate) package_root: PathBuf,
+    pub(crate) is_library: bool,
     pub(crate) local_crates: BTreeMap<String, BTreeSet<String>>,
     pub(crate) external_crates: BTreeSet<String>,
 }
@@ -84,6 +85,21 @@ impl ValueSet {
         self.unknown |= other.unknown;
         self.dynamic_callable |= other.dynamic_callable;
         changed
+    }
+
+    pub(crate) fn accepts_propagated_values(&self) -> bool {
+        self.unknown
+            || self.dynamic_callable
+            || !self.traits.is_empty()
+            || (self.types.is_empty() && !self.builtin && !self.external)
+            || self
+                .tuple_elements
+                .iter()
+                .any(Self::accepts_propagated_values)
+            || self
+                .contained_values
+                .iter()
+                .any(Self::accepts_propagated_values)
     }
 
     pub(crate) fn callable(id: String, dynamic: bool) -> Self {
@@ -187,7 +203,9 @@ pub(crate) struct Context {
     pub(crate) crates: Vec<CrateContext>,
     pub(crate) modules: BTreeMap<String, String>,
     pub(crate) symbols: BTreeMap<String, String>,
-    pub(crate) short_names: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) short_names: BTreeMap<String, Vec<(String, String)>>,
+    pub(crate) visible_crates: HashMap<String, HashSet<String>>,
+    pub(crate) open_parameters: HashMap<String, Vec<bool>>,
     pub(crate) types: BTreeMap<String, String>,
     pub(crate) traits: BTreeMap<String, String>,
     pub(crate) macros: BTreeMap<String, String>,

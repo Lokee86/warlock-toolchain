@@ -61,10 +61,13 @@ pub(crate) fn propagate_arguments(
     output: &mut std::collections::BTreeMap<(String, usize), ValueSet>,
 ) {
     for target in targets {
-        let Some(info) = context.functions.get(target) else {
+        let Some(open) = context.open_parameters.get(target) else {
             continue;
         };
-        for (index, value) in arguments.iter().enumerate().take(info.parameters.len()) {
+        for (index, value) in arguments.iter().enumerate().take(open.len()) {
+            if !open[index] {
+                continue;
+            }
             output
                 .entry((target.clone(), index))
                 .or_default()

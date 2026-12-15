@@ -51,6 +51,8 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
         modules: BTreeMap::new(),
         symbols: BTreeMap::new(),
         short_names: BTreeMap::new(),
+        visible_crates: Default::default(),
+        open_parameters: Default::default(),
         types: BTreeMap::new(),
         traits: BTreeMap::new(),
         macros: BTreeMap::new(),

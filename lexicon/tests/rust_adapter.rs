@@ -380,3 +380,217 @@ fn rust_resolves_renamed_imports_from_implicit_workspace_members() {
         "imports",
     );
 }
+
+#[test]
+fn rust_array_literals_merge_elements_and_tuples_preserve_destructuring() {
+    let repo = TempRepository::new("array-tuple-values");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"arr_tuple\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct Alpha;
+pub struct Beta;
+
+impl Alpha {
+    pub fn new() -> Self { Self }
+    pub fn run_a(&self) {}
+}
+
+impl Beta {
+    pub fn new() -> Self { Self }
+    pub fn run_b(&self) {}
+}
+
+pub fn first_cb() {}
+pub fn second_cb() {}
+
+pub fn call_array_elements(index: usize) {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    for cb in callbacks {
+        cb();
+    }
+    callbacks[index]();
+}
+
+pub fn tuple_flows() {
+    let pair = (Alpha::new(), Beta::new());
+    pair.0.run_a();
+    pair.1.run_b();
+
+    let (a, b) = (Alpha::new(), Beta::new());
+    a.run_a();
+    b.run_b();
+
+    if let Some((wa, wb)) = Some((Alpha::new(), Beta::new())) {
+        wa.run_a();
+        wb.run_b();
+    }
+}
+"#,
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "arr_tuple::arr_tuple::call_array_elements",
+        "arr_tuple::arr_tuple::first_cb",
+        "possible-calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "arr_tuple::arr_tuple::call_array_elements",
+        "arr_tuple::arr_tuple::second_cb",
+        "possible-calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "arr_tuple::arr_tuple::tuple_flows",
+        "arr_tuple::arr_tuple::Alpha::run_a",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "arr_tuple::arr_tuple::tuple_flows",
+        "arr_tuple::arr_tuple::Beta::run_b",
+        "calls",
+    );
+}
+
+#[test]
+fn rust_short_names_isolate_unrelated_crates_and_explicit_builtin_imports() {
+    let repo = TempRepository::new("short-name-scope");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crate_a\", \"crate_b\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "crate_a/Cargo.toml",
+        "[package]\nname = \"crate_a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "crate_a/src/lib.rs",
+        r#"
+pub mod cli {
+    pub struct Command;
+    impl Command {
+        pub fn status(&self) {}
+    }
+}
+
+pub mod runner {
+    use std::process::Command;
+
+    pub fn spawn(mut cmd: Command) {
+        let _ = cmd.status();
+    }
+}
+
+pub fn probe() {
+    only_in_b();
+}
+"#,
+    );
+    repo.write(
+        "crate_b/Cargo.toml",
+        "[package]\nname = \"crate_b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("crate_b/src/lib.rs", "pub fn only_in_b() {}\n");
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let probe = node(&analysis.records, "crate_a::crate_a::probe");
+    let only_in_b = node(&analysis.records, "crate_b::crate_b::only_in_b");
+    assert!(!analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.source == probe.id
+                && edge.target == only_in_b.id
+                && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+    )));
+
+    let spawn = node(&analysis.records, "crate_a::crate_a::runner::spawn");
+    let cli_status = node(&analysis.records, "crate_a::crate_a::cli::Command::status");
+    assert!(!analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.source == spawn.id
+                && edge.target == cli_status.id
+                && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+    )));
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Unresolved(value)
+            if value.source == spawn.id
+                && value.relation == "calls"
+                && value.reason == "builtin-target"
+    )));
+}
+
+#[test]
+fn rust_concrete_parameters_and_returns_stay_isolated_from_generic_wrappers() {
+    let repo = TempRepository::new("concrete-isolation");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"concrete_iso\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub struct Alpha;
+pub struct Beta;
+
+impl Alpha {
+    pub fn new() -> Self { Self }
+    pub fn check(&self) -> Alpha {
+        self.ping();
+        Alpha::new()
+    }
+    pub fn ping(&self) {}
+}
+
+impl Beta {
+    pub fn new() -> Self { Self }
+    pub fn ping(&self) {}
+}
+
+pub fn with_ctx<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+pub fn drive() {
+    let a = with_ctx(|| Alpha::new());
+    let _b = with_ctx(|| Beta::new());
+    let checked = a.check();
+    checked.ping();
+}
+"#,
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "concrete_iso::concrete_iso::Alpha::check",
+        "concrete_iso::concrete_iso::Alpha::ping",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "concrete_iso::concrete_iso::drive",
+        "concrete_iso::concrete_iso::Alpha::ping",
+        "calls",
+    );
+    let check = node(
+        &analysis.records,
+        "concrete_iso::concrete_iso::Alpha::check",
+    );
+    let beta_ping = node(&analysis.records, "concrete_iso::concrete_iso::Beta::ping");
+    assert!(!analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.source == check.id
+                && edge.target == beta_ping.id
+                && matches!(edge.relation.as_str(), "calls" | "possible-calls")
+    )));
+}

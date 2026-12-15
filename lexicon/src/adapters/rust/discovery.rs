@@ -376,6 +376,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
             let Some(root) = source_path_for(context, &root) else {
                 continue;
             };
+            let is_library = is_importable_library(&target);
             let qn = format!("{}::{}", package.name, target.name);
             let path = relative_path(&context.repo, package_root.join("Cargo.toml"));
             let mut attributes = std::collections::BTreeMap::new();
@@ -409,6 +410,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
                     node_id,
                     root,
                     package_root: package_root.clone(),
+                    is_library,
                     local_crates: local_crates.clone(),
                     external_crates: external_crates.clone(),
                 });

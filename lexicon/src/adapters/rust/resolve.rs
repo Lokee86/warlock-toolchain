@@ -2,7 +2,7 @@ use crate::adapters::rust::model::{Context, FunctionInfo};
 pub(crate) use crate::adapters::rust::type_resolution::{
     is_builtin_path, is_external_path, value_from_type,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) fn resolve_type_ids(
     context: &Context,
@@ -145,9 +145,35 @@ fn resolve_in_scope(
         );
     }
     if suffix.is_none() {
-        return context.short_names.get(&path).cloned().unwrap_or_default();
+        if context.imports.get(module_qn).is_some_and(|scope| {
+            scope.builtin_aliases.contains(&path) || scope.external_aliases.contains(&path)
+        }) {
+            return BTreeSet::new();
+        }
+        let Some(candidates) = context.short_names.get(&path) else {
+            return BTreeSet::new();
+        };
+        if let Some(visible) = context.visible_crates.get(crate_qn) {
+            return candidates
+                .iter()
+                .filter(|(owner_crate, _)| visible.contains(owner_crate.as_str()))
+                .map(|(_, qn)| qn.clone())
+                .collect();
+        }
+        return candidates.iter().map(|(_, qn)| qn.clone()).collect();
     }
     BTreeSet::new()
+}
+
+fn owner_crate_qn<'a>(qn: &'a str, crate_qns: &HashSet<&str>) -> &'a str {
+    let mut candidate = qn;
+    while !crate_qns.contains(candidate) {
+        let Some((parent, _)) = candidate.rsplit_once("::") else {
+            return qn;
+        };
+        candidate = parent;
+    }
+    candidate
 }
 
 pub(crate) fn index_symbols(context: &mut Context) {
@@ -167,7 +193,56 @@ pub(crate) fn index_symbols(context: &mut Context) {
             index.entry(name.to_owned()).or_default().insert(qn.clone());
         }
     }
-    context.short_names = index;
+    let crate_qns: HashSet<&str> = context.crates.iter().map(|item| item.qn.as_str()).collect();
+    context.short_names = index
+        .into_iter()
+        .map(|(name, qns)| {
+            let entries = qns
+                .into_iter()
+                .map(|qn| (owner_crate_qn(&qn, &crate_qns).to_owned(), qn))
+                .collect();
+            (name, entries)
+        })
+        .collect();
+
+    let mut package_libraries: HashMap<&std::path::Path, Vec<&str>> = HashMap::new();
+    for item in &context.crates {
+        if item.is_library {
+            package_libraries
+                .entry(item.package_root.as_path())
+                .or_default()
+                .push(item.qn.as_str());
+        }
+    }
+    let mut direct: HashMap<&str, Vec<&str>> = HashMap::new();
+    for item in &context.crates {
+        let entry = direct.entry(item.qn.as_str()).or_default();
+        if let Some(libraries) = package_libraries.get(item.package_root.as_path()) {
+            entry.extend(libraries.iter().copied());
+        }
+        for targets in item.local_crates.values() {
+            entry.extend(targets.iter().map(String::as_str));
+        }
+    }
+    let mut visible_crates = HashMap::with_capacity(context.crates.len());
+    for item in &context.crates {
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut stack = vec![item.qn.as_str()];
+        while let Some(current) = stack.pop() {
+            if !visited.insert(current.to_owned()) {
+                continue;
+            }
+            if let Some(nexts) = direct.get(current) {
+                for &next in nexts {
+                    if !visited.contains(next) {
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        visible_crates.insert(item.qn.clone(), visited);
+    }
+    context.visible_crates = visible_crates;
 }
 
 fn existing(context: &Context, candidates: impl IntoIterator<Item = String>) -> BTreeSet<String> {

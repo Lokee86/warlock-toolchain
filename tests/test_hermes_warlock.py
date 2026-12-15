@@ -329,8 +329,9 @@ class StockHermesDiscovery(unittest.TestCase):
             env = {**os.environ, "HERMES_HOME": str(home), "WARLOCK_REPO": str(repo),
                    "WARLOCK_HOME": BUNDLE, "WARLOCK_TEST_VERSION": WARLOCK_VERSION,
                    "PYTHONDONTWRITEBYTECODE": "1"}
+            # Stock discovery populates a fresh dependency cache in this profile.
             probe = subprocess.run([sys.executable, "-c", PROFILE_PROBE], env=env, capture_output=True,
-                                   encoding="utf-8", errors="replace", timeout=60)
+                                   encoding="utf-8", errors="replace", timeout=240)
             self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
 
 

@@ -108,10 +108,8 @@ A consumer failure does not invalidate the already-published Lexicon snapshot.
 Register Arcana after Lexicon has a valid snapshot:
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.warlock/lexicon \
-  --state /path/to/repository/.warlock/arcana \
-  --register
+cd /path/to/repository
+arcana sync --register
 ```
 
 Later successful Lexicon scans can invoke the registered one-shot Arcana sync. Explicit `arcana sync` remains valid.

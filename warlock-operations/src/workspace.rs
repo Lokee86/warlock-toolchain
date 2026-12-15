@@ -587,6 +587,36 @@ pub(crate) fn relative(value: &str) -> Result<&Path> {
 
 /// Checks each existing prefix so intermediate symlinks and reparse points are rejected.
 // The gateway authorizes only the two conventional, checkout-local layouts.
+fn same_state_path(selected: &Path, expected: &Path) -> bool {
+    if selected == expected {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // canonicalize() gives the checkout an extended-length drive prefix.
+        // Accept the ordinary spelling without following any state redirects.
+        use std::path::Prefix;
+        let mut left = selected.components();
+        let mut right = expected.components();
+        if let (Some(Component::Prefix(a)), Some(Component::Prefix(b))) =
+            (left.next(), right.next())
+            && let (Prefix::Disk(drive), Prefix::VerbatimDisk(canonical)) = (a.kind(), b.kind())
+        {
+            return drive == canonical && left.as_path() == right.as_path();
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+fn state_selection_accepts_drive_spelling_without_redirects() {
+    let store = Path::new(r"\\?\C:\repo\.arcana");
+    assert!(same_state_path(Path::new(r"C:\repo\.arcana"), store));
+    assert!(!same_state_path(Path::new(r"D:\repo\.arcana"), store));
+    assert!(!same_state_path(Path::new(r"C:\other\.arcana"), store));
+}
+
 fn local_state(root: &Path, tool: &str) -> Result<PathBuf> {
     let preferred = Path::new(".warlock").join(tool);
     let legacy = PathBuf::from(format!(".{tool}"));
@@ -601,7 +631,7 @@ fn local_state(root: &Path, tool: &str) -> Result<PathBuf> {
         root.join(&preferred)
     };
     for relative in [preferred, legacy] {
-        if selected == root.join(&relative) {
+        if same_state_path(&selected, &root.join(&relative)) {
             confined(root, &relative)?;
             return Ok(relative);
         }

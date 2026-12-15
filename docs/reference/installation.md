@@ -54,7 +54,7 @@ Then verify the deterministic repository-analysis path against a repository:
 
 ```bash
 cd /path/to/repository
-lexicon init
+lexicon init --repo .
 arcana sync --register
 ```
 

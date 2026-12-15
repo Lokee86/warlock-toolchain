@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,6 +24,7 @@ def independent_full(binary: Path, source: Path, adapters: Path, edits: list[str
             [str(binary), "init", "--repo", str(repo), "--adapters",
              str(adapters), "--languages", "python"],
             capture_output=True, text=True, timeout=65,
+            env=dict(os.environ, LEXICON_STATE_DIR=".lexicon"),
         )
         if result.returncode:
             raise RuntimeError(f"independent full init failed: {result.stderr[-600:]}")
@@ -32,6 +34,7 @@ def independent_full(binary: Path, source: Path, adapters: Path, edits: list[str
             [str(binary), "export", "--repo", str(repo), "--output",
              str(output), "--languages", "python"],
             capture_output=True, text=True, timeout=35,
+            env=dict(os.environ, LEXICON_STATE_DIR=".lexicon"),
         )
         if result.returncode:
             raise RuntimeError(f"independent export failed: {result.stderr[-600:]}")

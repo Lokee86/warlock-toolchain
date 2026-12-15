@@ -49,10 +49,8 @@ lexicon init --repo /path/to/repository
 Synchronize and register Arcana:
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.warlock/lexicon \
-  --state /path/to/repository/.warlock/arcana \
-  --register
+cd /path/to/repository
+arcana sync --register
 ```
 
 Later repository updates normally begin with:

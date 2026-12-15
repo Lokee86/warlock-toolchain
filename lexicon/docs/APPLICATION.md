@@ -40,7 +40,7 @@ Lexicon can invoke deterministic one-shot consumers after a successful scan has 
 {
   "version": 1,
   "command": "/absolute/path/to/arcana",
-  "args": ["sync", "--lexicon", "/repo/.lexicon", "--state", "/repo/.arcana"],
+  "args": ["sync", "--lexicon", "/repo/.warlock/lexicon", "--state", "/repo/.warlock/arcana"],
   "timeout": "30s"
 }
 ```
@@ -140,7 +140,7 @@ lexicon export --output /tmp/lexicon-export --languages python,go
 ```
 
 ```go
-err := (objectstore.Store{Root: "/repo/.lexicon"}).Export(
+err := (objectstore.Store{Root: "/repo/.warlock/lexicon"}).Export(
     "CURRENT", "/tmp/lexicon-export", []string{"python", "go"},
 )
 ```

@@ -22,8 +22,16 @@ pub fn find_adapter_root_from(
 ) -> Result<PathBuf, String> {
     if let Some(path) = explicit.or_else(|| environment.filter(|path| !path.as_os_str().is_empty()))
     {
-        if !path.as_os_str().is_empty() && is_adapter_root(path) {
-            return absolute(path);
+        // Resolve native components before validating. A symlink followed by
+        // ".." need not identify the lexically cleaned directory.
+        if !path.as_os_str().is_empty()
+            && let Ok(resolved) = path.canonicalize()
+            && is_adapter_root(&resolved)
+        {
+            if resolved.to_str().is_none() {
+                return Err("adapter root cannot be stored as UTF-8".into());
+            }
+            return Ok(resolved);
         }
         return Err(format!(
             "adapter root not found at {}; use --adapters or LEXICON_ADAPTERS",
@@ -40,7 +48,7 @@ pub fn find_adapter_root_from(
     let adjacent = bin.join("adapters");
     let sibling = super::path::clean_path(&bin.join("../adapters"));
     if !is_adapter_root(&adjacent) && is_adapter_root(&sibling) {
-        return absolute(&sibling);
+        return Ok(sibling);
     }
     // Native analysis needs no payload. Keep the trusted install path for
     // later scans, even if helpers have not been installed yet.
@@ -53,13 +61,4 @@ fn is_adapter_root(path: &Path) -> bool {
             || path.join("csharp").is_dir()
             || path.join("go-semantic").is_dir()
             || path.join("typescript").is_dir())
-}
-
-fn absolute(path: &Path) -> Result<PathBuf, String> {
-    if path.is_absolute() {
-        return Ok(super::path::clean_path(path));
-    }
-    std::env::current_dir()
-        .map(|current| super::path::clean_path(&current.join(path)))
-        .map_err(|error| error.to_string())
 }

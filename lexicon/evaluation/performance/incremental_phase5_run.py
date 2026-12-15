@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -103,6 +104,7 @@ def main() -> int:
                     [str(args.binary), "export", "--repo", str(repo),
                      "--output", str(export_dir), "--languages", "python"],
                     capture_output=True, text=True, timeout=args.step_timeout,
+                    env=dict(os.environ, LEXICON_STATE_DIR=".lexicon"),
                 )
                 record["export_exit"] = exported.returncode
                 record["export_error"] = exported.stderr[-600:]

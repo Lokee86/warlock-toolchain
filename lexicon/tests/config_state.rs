@@ -124,6 +124,26 @@ fn explicit_adapters_fail_closed_and_checkout_markers_do_not_authorize_helpers()
     assert!(find(None, Some(&missing)).is_err());
     assert_eq!(
         find(Some(&checkout.join("adapters")), None).unwrap(),
-        checkout.join("adapters")
+        checkout.join("adapters").canonicalize().unwrap()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_adapter_root_validates_the_resolved_directory() {
+    let root = TestDirectory::new("adapter-parent");
+    let bundle = root.path.join("bundle");
+    let outer = root.path.join("outer");
+    fs::create_dir_all(bundle.join("bin")).unwrap();
+    fs::create_dir_all(bundle.join("adapters/python")).unwrap();
+    fs::create_dir_all(outer.join("adapters/python")).unwrap();
+    std::os::unix::fs::symlink(bundle.join("bin"), outer.join("link")).unwrap();
+    let selection = outer.join("link/../adapters");
+    for (flag, env) in [
+        (Some(selection.as_path()), None),
+        (None, Some(selection.as_path())),
+    ] {
+        let actual = find_adapter_root_from(&root.path, flag, env, None, None).unwrap();
+        assert_eq!(actual, bundle.join("adapters").canonicalize().unwrap());
+    }
 }

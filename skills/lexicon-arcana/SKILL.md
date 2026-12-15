@@ -17,7 +17,7 @@ If Lexicon has not been initialized and structured analysis is useful, initializ
 
 ```text
 cd <repo>
-lexicon init
+lexicon init --repo .
 arcana sync --register
 ```
 

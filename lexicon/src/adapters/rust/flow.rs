@@ -95,7 +95,7 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
-        if !self.record_calls {
+        if !self.record_calls || !block.text().contains('!') {
             return self.eval_block_body(block);
         }
         let mut scope = super::macro_scope::MacroScope::default();
@@ -119,7 +119,7 @@ impl<'a> Analyzer<'a> {
                 }
                 continue;
             }
-            let gate = std::mem::replace(&mut enabled, Some(true));
+            let gate = enabled.replace(true);
             if gate == Some(false) {
                 continue;
             }
@@ -161,6 +161,12 @@ impl<'a> Analyzer<'a> {
         }
         self.restore_scope(mark);
         last
+    }
+
+    pub(super) fn declared_since(&self, mark: usize, name: &str) -> bool {
+        self.bindings[mark..]
+            .iter()
+            .any(|binding| binding.name == name)
     }
 
     pub(crate) fn scope_mark(&self) -> usize {

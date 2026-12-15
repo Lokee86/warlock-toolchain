@@ -11,6 +11,7 @@ pub(super) struct MacroScope<'a> {
     outer: Option<&'a MacroScope<'a>>,
     values: BTreeMap<String, ValueSet>,
     prefixes: BTreeMap<String, String>,
+    mark: usize,
     pub(super) incomplete: bool,
 }
 
@@ -72,20 +73,26 @@ impl<'a> MacroScope<'a> {
                 local = scope.outer;
             }
             if found.is_none() {
+                // A let shadows an item from its own or an enclosing block.
+                // An inner item shadows a let from a previous block.
                 found = analyzer.env.get(name);
-            }
-            if found.is_none() {
                 for scope in analyzer.macro_imports.iter().rev() {
-                    if let Some(binding) = scope.values.get(name) {
-                        found = Some(binding);
+                    let binding = scope.values.get(name);
+                    if binding.is_none() && !scope.incomplete {
+                        continue;
+                    }
+                    if analyzer.declared_since(scope.mark, name) {
                         break;
                     }
-                    if scope.incomplete {
+                    let Some(binding) = binding else {
                         return ValueSet::default();
-                    }
+                    };
+                    found = Some(binding);
+                    break;
                 }
             }
         }
+        let mut cost = 1;
         let resolved;
         let value = match found {
             Some(value) => value,
@@ -93,6 +100,13 @@ impl<'a> MacroScope<'a> {
                 let Some(text) = self.path(analyzer, &path.normalized()) else {
                     return ValueSet::default();
                 };
+                let remaining = analyzer.macro_targets_left.unwrap_or_default();
+                cost = lookup_cost(analyzer.context, &text, remaining);
+                if cost > remaining {
+                    analyzer.macro_targets_left = None;
+                    super::expr_values::incomplete_macro(analyzer, path);
+                    return ValueSet::default();
+                }
                 resolved =
                     call_resolution::function_item(analyzer.context, analyzer.function, &text);
                 &resolved
@@ -101,7 +115,7 @@ impl<'a> MacroScope<'a> {
         // Charge candidates before copying inherited sets or queuing edges.
         let left = analyzer
             .macro_targets_left
-            .and_then(|n| n.checked_sub(value.callables.len().max(1)));
+            .and_then(|n| n.checked_sub(value.callables.len().max(cost)));
         if left.is_none() {
             analyzer.macro_targets_left = None;
             super::expr_values::incomplete_macro(analyzer, path);
@@ -116,7 +130,8 @@ impl<'a> MacroScope<'a> {
         result
     }
 
-    pub(super) fn items(&mut self, analyzer: &Analyzer<'_>, block: Ast<'_>) {
+    pub(super) fn items(&mut self, analyzer: &mut Analyzer<'_>, block: Ast<'_>) {
+        self.mark = analyzer.scope_mark();
         let mut names = Vec::new();
         for item in block.children() {
             if item.kind() == "use_declaration" {
@@ -154,23 +169,35 @@ impl<'a> MacroScope<'a> {
                 || context.type_aliases.contains_key(qn)
                 || context.traits.contains_key(qn)
         };
+        let mut remaining = analyzer.macro_targets_left;
+        for (_, path) in &names {
+            remaining = remaining.and_then(|n| n.checked_sub(lookup_cost(context, path, n)));
+            if remaining.is_none() {
+                self.incomplete = true;
+                analyzer.macro_targets_left = Some(0);
+                return;
+            }
+        }
+        analyzer.macro_targets_left = remaining;
         let aliases: BTreeMap<_, _> = names
             .iter()
-            .filter(|(name, path)| {
-                // A function imported as m from m::f cannot itself supply m::.
-                if path.split("::").next() == Some(name.as_str()) {
-                    return false;
-                }
+            .filter(|(_, path)| {
                 let targets = resolve::resolve_qns(context, path, analyzer.function);
                 targets.is_empty() || targets.iter().any(|qn| is_prefix(qn))
             })
             .map(|(name, path)| (name.as_str(), path.as_str()))
             .collect();
-        for (name, path) in &names {
+        // Resolve every alias against the same enclosing scope. Installing
+        // one earlier must not rewrite a later prefix a second time.
+        let paths: Vec<_> = names
+            .iter()
+            .map(|(name, path)| self.import_path(analyzer, name, path, &aliases))
+            .collect();
+        for ((name, _), path) in names.iter().zip(paths) {
             if name == "_" {
                 continue;
             }
-            let Some(path) = self.import_path(analyzer, path, &aliases) else {
+            let Some(path) = path else {
                 self.incomplete = true;
                 continue;
             };
@@ -197,14 +224,19 @@ impl<'a> MacroScope<'a> {
     fn import_path(
         &self,
         analyzer: &Analyzer<'_>,
+        name: &str,
         path: &str,
         aliases: &BTreeMap<&str, &str>,
     ) -> Option<String> {
         let mut path = path.to_owned();
+        let mut defining = name;
         for _ in 0..64 {
             if let Some((first, rest)) = path.split_once("::")
-                && let Some(prefix) = aliases.get(first)
+                && first != defining
+                && let Some((alias, prefix)) = aliases.get_key_value(first)
             {
+                // In use m::sub as m, the first m refers to the outer module.
+                defining = alias;
                 path = format!("{prefix}::{rest}");
                 continue;
             }
@@ -212,4 +244,20 @@ impl<'a> MacroScope<'a> {
         }
         None
     }
+}
+
+// Bound the short-name fallback before it allocates candidate strings.
+// Qualified paths do not use this index.
+fn lookup_cost(context: &super::model::Context, path: &str, remaining: usize) -> usize {
+    let Some(groups) = context.short_names.get(path.trim_start_matches("r#")) else {
+        return 1;
+    };
+    let mut total = 0;
+    for entries in groups.values() {
+        total += entries.len();
+        if total > remaining {
+            break;
+        }
+    }
+    total.max(1)
 }

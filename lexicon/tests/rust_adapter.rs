@@ -1563,7 +1563,35 @@ fn selected() -> i32 { 2 }
 fn generic<T>() -> i32 { 3 }
 
 mod types { pub mod helper {} }
-mod m { pub fn choose() -> bool { false } }
+mod m {
+    pub fn choose() -> bool { false }
+    pub mod sub { pub fn choose() -> bool { true } }
+}
+fn ordered() {
+    assert!({ use m::choose as chosen; use m::sub as m; chosen() });
+}
+fn reversed() {
+    assert!({ use m::sub as m; use m::choose as chosen; chosen() });
+}
+fn inner_import() {
+    let f = ignored;
+    { use crate::selected as f; assert!(f() == 2); }
+}
+fn same_block() {
+    use crate::ignored as f;
+    let f = selected;
+    assert!(f() == 2);
+}
+fn expired() {
+    { let selected = ignored; }
+    assert!(selected() == 2);
+}
+fn inner_items() {
+    let f = ignored;
+    { fn f() -> i32 { 2 } assert!(f() == 2); }
+    { const f: fn() -> i32 = selected; assert!(f() == 2); }
+    { static f: fn() -> i32 = selected; assert!(f() == 2); }
+}
 mod actual { pub fn choose() -> bool { true } }
 fn chained() {
     assert!({ use m::choose as chosen; use crate::actual as m; chosen() });
@@ -1671,6 +1699,21 @@ pub fn caller() -> Vec<i32> {
            if edge.source == owner.id && edge.target == target && edge.relation.ends_with("calls"))
         })
     };
+    for name in ["ordered", "reversed"] {
+        assert!(has_call(
+            name,
+            &node(&analysis.records, "demo::demo::m::sub::choose").id
+        ));
+        assert!(!has_call(name, &ordinary.id));
+    }
+    for name in ["inner_import", "same_block", "expired"] {
+        assert!(has_call(
+            name,
+            &node(&analysis.records, "demo::demo::selected").id
+        ));
+        assert!(!has_call(name, &skipped.id));
+    }
+    assert!(!has_call("inner_items", &skipped.id));
     assert!(!has_call("blocked", &ordinary.id));
     assert!(!has_call("reassigned", &skipped.id));
     assert!(has_call("same_name", &ordinary.id));

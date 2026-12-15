@@ -38,9 +38,11 @@ Semantic propagation uses a bounded fixed-point pass over the parsed function se
 
 ## Calls in macro arguments
 
-The Rust adapter reparses a macro's delimited argument list at its original source location. In expression-shaped input such as `assert_eq!(helper::<u8>(), 1)` or `vec![sub::build()]` it records resolved path calls, including calls inside nested arguments. A known local function binding takes precedence over a same-named module function. A function declaration alone contributes no call.
+This section covers the native adapter in `lexicon/src/adapters/rust/`, used by `lexicon init --languages rust` and subsequent scans. The standalone `syn` adapter invoked by `cargo run` above records only the outer macro.
 
-The adapter skips token-only macros such as `stringify!` and `cfg!` at any nesting level. It cannot infer how an arbitrary macro expands. Calls in custom macro syntax can be missed or counted even when expansion discards them. This pass only records resolved identifier and path calls, and does not model method dispatch or general data flow inside macros.
+The native adapter reparses a macro's delimited argument list at its original source location. In expression-shaped input such as `assert_eq!(helper::<u8>(), 1)` or `vec![sub::build()]` it records resolved path calls, including calls inside nested arguments. A known local function binding takes precedence over a same-named module function. Local patterns in blocks, loops and match arms shadow outer names. Function declarations and closure bodies contribute no calls to the enclosing function.
+
+For each function the argument pass permits up to 256 parses and 1 MiB of cumulative argument bytes, including nested reparses. Traversal stops at 64 syntax levels. Deeper or over-budget arguments can omit calls. The adapter skips token-only macros such as `stringify!` and `cfg!` at any nesting level. It cannot infer how an arbitrary macro expands. Calls in custom macro syntax can be missed or counted even when expansion discards them. This pass only records resolved identifier and path calls, and does not model method dispatch or general data flow inside macros.
 
 ## Conservative boundaries
 

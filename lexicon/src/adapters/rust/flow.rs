@@ -10,6 +10,8 @@ pub(crate) struct Analyzer<'a> {
     pub(crate) env: BTreeMap<String, ValueSet>,
     pub(crate) result: AnalysisResult,
     pub(crate) record_calls: bool,
+    pub(crate) macro_bytes_left: usize,
+    pub(crate) macro_parses_left: usize,
 }
 
 impl<'a> Analyzer<'a> {
@@ -67,6 +69,8 @@ impl<'a> Analyzer<'a> {
             env,
             result,
             record_calls,
+            macro_bytes_left: 1024 * 1024,
+            macro_parses_left: 256,
         }
     }
 

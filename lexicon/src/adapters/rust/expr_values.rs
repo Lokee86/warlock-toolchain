@@ -119,7 +119,7 @@ pub(crate) fn macro_call(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Va
     if analyzer.record_calls {
         let resolution = call_resolution::macro_call(analyzer.context, analyzer.function, &name);
         record(analyzer, expression, resolution);
-        scan_macro_token_tree(analyzer, expression, &name);
+        scan_macro_token_tree(analyzer, expression, &name, 0);
     }
     ValueSet {
         builtin: matches!(
@@ -190,6 +190,7 @@ pub(crate) fn scan_macro_token_tree(
     analyzer: &mut Analyzer<'_>,
     invocation: Ast<'_>,
     macro_name: &str,
+    depth: usize,
 ) {
     let short_name = macro_name.rsplit("::").next().unwrap_or(macro_name);
     if matches!(
@@ -216,22 +217,94 @@ pub(crate) fn scan_macro_token_tree(
     else {
         return;
     };
+    let bytes = tokens.range().len();
+    if bytes > analyzer.macro_bytes_left || analyzer.macro_parses_left == 0 {
+        return;
+    }
+    analyzer.macro_bytes_left -= bytes;
+    analyzer.macro_parses_left -= 1;
     // Parse the delimited arguments in place, preserving their source spans.
     // Only call expressions count. Tokens in item declarations are not calls.
     if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens) {
-        walk_macro_expression(analyzer, parsed.root());
+        walk_macro_expression(analyzer, parsed.root(), depth);
     }
 }
 
-fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>) {
+// Bind into an empty map so a new local replaces an outer callable of
+// the same name instead of merging the two values.
+fn bind_macro_pattern(analyzer: &mut Analyzer<'_>, pattern: Ast<'_>, value: &ValueSet) {
+    let mut outer = std::mem::take(&mut analyzer.env);
+    analyzer.bind_pattern(pattern, value);
+    outer.append(&mut analyzer.env);
+    analyzer.env = outer;
+}
+
+fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>, depth: usize) {
+    if depth >= 64 {
+        return;
+    }
+    let depth = depth + 1;
     match node.kind() {
         "macro_invocation" => {
             if let Some(path) = node.field("macro") {
-                scan_macro_token_tree(analyzer, node, &path.normalized());
+                scan_macro_token_tree(analyzer, node, &path.normalized(), depth);
             }
             return;
         }
-        "token_tree" | "macro_definition" | "attribute_item" => return,
+        // A closure has its own owner. Its body is not a call by the enclosing function.
+        "closure_expression" | "token_tree" | "macro_definition" | "attribute_item" => return,
+        "let_declaration" | "let_condition" => {
+            if let Some(input) = node.field("value") {
+                walk_macro_expression(analyzer, input, depth);
+            }
+            if let Some(otherwise) = node.field("alternative") {
+                walk_macro_expression(analyzer, otherwise, depth);
+            }
+            if let Some(pattern) = node.field("pattern") {
+                let value = node
+                    .field("value")
+                    .filter(|value| {
+                        pattern.kind() == "identifier"
+                            && matches!(
+                                value.kind(),
+                                "identifier" | "scoped_identifier" | "generic_function"
+                            )
+                    })
+                    .map(|value| super::expr_calls::path_value(analyzer, value))
+                    .unwrap_or_default();
+                bind_macro_pattern(analyzer, pattern, &value);
+            }
+            return;
+        }
+        "match_arm" | "for_expression" | "if_expression" | "while_expression" => {
+            let saved = analyzer.env.clone();
+            if node.kind() == "for_expression"
+                && let Some(input) = node.field("value")
+            {
+                walk_macro_expression(analyzer, input, depth);
+            }
+            if let Some(pattern) = node.field("pattern") {
+                bind_macro_pattern(analyzer, pattern, &ValueSet::default());
+                if let Some(guard) = pattern.field("condition") {
+                    walk_macro_expression(analyzer, guard, depth);
+                }
+            }
+            if let Some(condition) = node.field("condition") {
+                walk_macro_expression(analyzer, condition, depth);
+            }
+            if let Some(body) = node.field(match node.kind() {
+                "match_arm" => "value",
+                "if_expression" => "consequence",
+                _ => "body",
+            }) {
+                walk_macro_expression(analyzer, body, depth);
+            }
+            analyzer.env = saved;
+            if let Some(otherwise) = node.field("alternative") {
+                walk_macro_expression(analyzer, otherwise, depth);
+            }
+            return;
+        }
         kind if kind.ends_with("_item") || kind.ends_with("_pattern") => return,
         "block" => {
             // Block-local definitions shadow names only inside this macro argument.
@@ -245,24 +318,7 @@ fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>) {
                 }
             }
             for statement in node.children() {
-                walk_macro_expression(analyzer, statement);
-                if statement.kind() == "let_declaration"
-                    && let Some(name) = statement
-                        .field("pattern")
-                        .filter(|p| p.kind() == "identifier")
-                {
-                    let value = statement
-                        .field("value")
-                        .filter(|value| {
-                            matches!(
-                                value.kind(),
-                                "identifier" | "scoped_identifier" | "generic_function"
-                            )
-                        })
-                        .map(|value| super::expr_calls::path_value(analyzer, value))
-                        .unwrap_or_default();
-                    analyzer.env.insert(name.text().into(), value);
-                }
+                walk_macro_expression(analyzer, statement, depth);
             }
             analyzer.env = saved;
             return;
@@ -283,6 +339,6 @@ fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>) {
         _ => {}
     }
     for child in node.children() {
-        walk_macro_expression(analyzer, child);
+        walk_macro_expression(analyzer, child, depth);
     }
 }

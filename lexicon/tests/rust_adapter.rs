@@ -413,12 +413,35 @@ pub fn caller() -> Vec<i32> {
     assert_eq!(format!("{}", generic::<Vec<u8>>()), "3");
     assert!({ fn ignored() {} true });
     assert!({ let ignored = selected; ignored() == 2 });
+    assert!([selected].iter().all(|ignored| ignored() == 2));
+    assert!({ let (ignored,) = (selected,); ignored() == 2 });
+    assert!(match Some(selected) { Some(ignored) => ignored() == 2, None => false });
+    assert!(if let Some(ignored) = Some(selected) { ignored() == 2 } else { false });
+    assert!({ for ignored in [selected] { ignored(); } true });
     vec![sub::build()]
 }
 "#,
     );
 
+    let source = repo.0.join("src/lib.rs");
+    let mut code = fs::read_to_string(&source).unwrap();
+    code.push_str(&format!(
+        "fn bounded() {{ {}ignored(){}; selected(); }}",
+        "m!(".repeat(42),
+        ")".repeat(42)
+    ));
+    repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "demo::demo::bounded",
+        "demo::demo::selected",
+        "calls",
+    );
+    let bounded = node(&analysis.records, "demo::demo::bounded");
+    let skipped = node(&analysis.records, "demo::demo::ignored");
+    assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
+        if edge.source == bounded.id && edge.target == skipped.id && edge.relation.ends_with("calls"))));
     assert_edge(
         &analysis.records,
         "demo::demo::caller",
@@ -468,6 +491,6 @@ pub fn caller() -> Vec<i32> {
             FactRecord::Edge(edge)
                 if edge.source == caller.id && edge.target == ignored.id && edge.relation == "calls"
         )),
-        "stringify! must not produce a call edge to demo::ignored"
+        "unevaluated tokens and shadowed names must not call demo::ignored"
     );
 }

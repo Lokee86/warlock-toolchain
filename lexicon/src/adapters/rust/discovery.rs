@@ -141,7 +141,12 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
 pub(crate) fn add_unloadable_manifests(context: &mut Context, manifests: &[PathBuf]) {
     let repository = stable_id("rust", "repository", &context.repository);
     for manifest in manifests {
-        let path = relative_path(&context.repo, manifest);
+        // This is diagnostic text, not a node or span path. Preserve Unix
+        // backslashes so a failed manifest cannot name a healthy sibling.
+        let path = manifest
+            .strip_prefix(&context.repo)
+            .map(super::paths::filesystem_path)
+            .unwrap_or_else(|_| relative_path(&context.repo, manifest));
         context.facts.add_unresolved(
             &repository,
             "contains",

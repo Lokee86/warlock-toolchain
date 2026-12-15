@@ -88,6 +88,8 @@ fn backslash_in_rust_filename_yields_a_valid_fact_path() {
     );
     write(&repo.path, "src/lib.rs", "pub fn app() {}");
     write(&repo.path, r"src/other\name.rs", "pub fn other() {}");
+    write(&repo.path, r"fixture\bad/Cargo.toml", "invalid");
+    write(&repo.path, "fixture/bad/Cargo.toml", "invalid");
     let host = AdapterHost::new(repo.path.join("adapters"));
     let analysis = host
         .analyze(&AdapterRequest {
@@ -96,6 +98,11 @@ fn backslash_in_rust_filename_yields_a_valid_fact_path() {
             ..Default::default()
         })
         .unwrap();
+    for path in [r"fixture\bad/Cargo.toml", "fixture/bad/Cargo.toml"] {
+        assert!(analysis.records.iter().any(|record| matches!(record,
+            lexicon::FactRecord::Unresolved(issue) if issue.reason == "compiler-analysis-failed" && issue.expression == path
+        )));
+    }
     assert!(analysis.records.iter().any(|record| matches!(record,
         lexicon::FactRecord::Node(node) if node.path == "src/other/name.rs"
     )));

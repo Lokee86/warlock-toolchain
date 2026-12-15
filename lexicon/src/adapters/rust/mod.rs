@@ -19,6 +19,7 @@ mod function_index;
 mod implementations;
 mod imports;
 mod items;
+mod macro_scope;
 mod model;
 mod orchestrator;
 mod parser;
@@ -75,6 +76,7 @@ impl LanguageAdapter for RustAdapter {
                 ("implementations.rs", include_bytes!("implementations.rs")),
                 ("imports.rs", include_bytes!("imports.rs")),
                 ("items.rs", include_bytes!("items.rs")),
+                ("macro_scope.rs", include_bytes!("macro_scope.rs")),
                 ("model.rs", include_bytes!("model.rs")),
                 ("parser.rs", include_bytes!("parser.rs")),
                 ("paths.rs", include_bytes!("paths.rs")),

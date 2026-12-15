@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use arcana::repository::{RepositoryQuerySnapshot, normalize_repository_path};
+use arcana::repository::RepositoryQuerySnapshot;
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
 
 use crate::codemap::{CodeTarget, CodemapEntry};
@@ -15,29 +15,25 @@ pub fn verify_against_arcana(
     let query = RepositoryQuerySnapshot::open(&manifest_path)
         .map_err(|err| ArchivistError::InvalidConfig(format!("open Arcana snapshot: {err}")))?;
 
+    let lookup_error = |err| ArchivistError::InvalidConfig(format!("query Arcana snapshot: {err}"));
     let mut diagnostics = Vec::new();
     for entry in entries {
         let found = match &entry.target {
-            CodeTarget::File { path } => {
-                let norm = normalize_repository_path(path).unwrap_or_else(|_| path.clone());
-                query
-                    .node_ids_by_path(&norm)
-                    .map(|ids| !ids.is_empty())
-                    .unwrap_or(false)
-            }
+            CodeTarget::File { path } => !query
+                .node_ids_by_path(path)
+                .map_err(lookup_error)?
+                .is_empty(),
             CodeTarget::Folder { path } => {
-                let prefix = normalize_repository_path(path).unwrap_or_else(|_| path.clone());
-                query
-                    .search_matches(&prefix, 1)
-                    .map(|(count, _)| count > 0)
-                    .unwrap_or(false)
+                // Prefix queries include exact matches. A folder must contain a descendant.
+                let descendants = query.node_ids_by_path_prefix(path).map_err(lookup_error)?;
+                descendants.len() > query.node_ids_by_path(path).map_err(lookup_error)?.len()
             }
             CodeTarget::Symbol { path, symbol } => {
-                let by_name = query.node_ids_by_name(symbol).unwrap_or_default();
+                let by_name = query.node_ids_by_name(symbol).map_err(lookup_error)?;
                 if let Some(expected_path) = path {
-                    let norm = normalize_repository_path(expected_path)
-                        .unwrap_or_else(|_| expected_path.clone());
-                    let by_path = query.node_ids_by_path(&norm).unwrap_or_default();
+                    let by_path = query
+                        .node_ids_by_path(expected_path)
+                        .map_err(lookup_error)?;
                     by_name.iter().any(|id| by_path.binary_search(id).is_ok())
                 } else {
                     !by_name.is_empty()
@@ -48,7 +44,10 @@ pub fn verify_against_arcana(
             diagnostics.push(
                 Diagnostic::error(
                     "CODEMAP_MISSING_TARGET",
-                    format!("authored codemap target {:?} not found in Arcana snapshot", entry.target),
+                    format!(
+                        "authored codemap target {:?} not found in Arcana snapshot",
+                        entry.target
+                    ),
                 )
                 .with_location(&entry.doc_path, Some(entry.line)),
             );
@@ -89,9 +88,10 @@ pub fn recommend_codemap_targets(
     let mut scored: std::collections::BTreeMap<CodeTarget, (f64, Vec<String>)> =
         std::collections::BTreeMap::new();
     for term in terms {
-        if let Ok((count, matches)) = query.search_matches(&term, 8)
-            && count > 0
-        {
+        let (count, matches) = query.search_matches(&term, 8).map_err(|err| {
+            ArchivistError::InvalidConfig(format!("search Arcana snapshot: {err}"))
+        })?;
+        if count > 0 {
             for (_rank, _fields, node) in matches {
                 let target = if node.fact.name == node.fact.path
                     || node.fact.path.ends_with(&node.fact.name)

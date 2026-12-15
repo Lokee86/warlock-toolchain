@@ -39,6 +39,9 @@ pub struct MarkdownLink {
     pub line: usize,
     pub is_image: bool,
     pub kind: LinkKind,
+    /// Byte offset in the original document. Reference uses have no destination here.
+    #[serde(skip)]
+    pub destination_offset: Option<usize>,
 }
 
 /// Heading-bounded document section used by both link/policy analysis and
@@ -84,6 +87,8 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
 
     for (idx, &raw_line) in lines.iter().enumerate().skip(body_start_idx) {
         let line_no = idx + 1;
+        // Each raw line is a slice of text. Masking code spans preserves byte width.
+        let line_start = raw_line.as_ptr() as usize - text.as_ptr() as usize;
         if let Some((ch, min_len)) = fence_marker {
             current_body.push(raw_line.to_owned());
             if is_closing_fence(raw_line, ch, min_len) {
@@ -105,13 +110,13 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 &mut current_body,
             );
             let base_slug = github_slug(heading_text);
-            let count = slug_counts.entry(base_slug.clone()).or_insert(0);
-            let slug = if *count == 0 {
-                base_slug
-            } else {
-                format!("{base_slug}-{count}")
-            };
-            *count += 1;
+            let mut slug = base_slug.clone();
+            while slug_counts.contains_key(&slug) {
+                let next = slug_counts.get_mut(&base_slug).unwrap();
+                *next += 1;
+                slug = format!("{base_slug}-{next}");
+            }
+            slug_counts.insert(slug.clone(), 0);
 
             while heading_stack
                 .last()
@@ -149,6 +154,9 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line: line_no,
                 is_image: false,
                 kind: LinkKind::ReferenceDef,
+                destination_offset: Some(
+                    line_start + cap.get(2).unwrap().start() + usize::from(cap[2].starts_with('<')),
+                ),
             });
             current_body.push(raw_line.to_owned());
             continue;
@@ -167,6 +175,9 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line: line_no,
                 is_image,
                 kind: LinkKind::Inline,
+                destination_offset: Some(
+                    line_start + cap.get(3).unwrap().start() + usize::from(cap[3].starts_with('<')),
+                ),
             });
         }
         for cap in REF_USE_RE.captures_iter(&masked) {
@@ -188,6 +199,9 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line: line_no,
                 is_image: false,
                 kind: LinkKind::Html,
+                destination_offset: Some(
+                    line_start + cap.get(1).unwrap().start() + usize::from(cap[1].starts_with('<')),
+                ),
             });
         }
         current_body.push(raw_line.to_owned());
@@ -203,10 +217,11 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line,
                 is_image,
                 kind: LinkKind::Reference,
+                destination_offset: None,
             });
         }
     }
-    links.sort_by_key(|link| link.line);
+    links.sort_by_key(|link| (link.line, link.destination_offset));
 
     flush_chunk(
         &mut chunks,
@@ -249,7 +264,8 @@ fn flush_chunk(
     heading_path: &str,
     body_lines: &mut Vec<String>,
 ) {
-    let body = body_lines.join("\n").trim().to_owned();
+    // Preserve leading blank lines for consumers reporting source locations.
+    let body = body_lines.join("\n").trim_end().to_owned();
     body_lines.clear();
     if !heading_path.is_empty() || !body.is_empty() {
         chunks.push(SectionChunk {
@@ -298,8 +314,29 @@ fn parse_atx_heading(line: &str) -> Option<(usize, &str)> {
     if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
     }
-    let text = rest.trim().trim_end_matches('#').trim_end();
+    let text = rest.trim_end();
+    let body = text.trim_end_matches('#');
+    let text = if body.ends_with([' ', '\t']) {
+        body.trim()
+    } else {
+        text.trim()
+    };
     Some((level, text))
+}
+
+/// Yields zero-based line numbers and text outside fenced code blocks.
+pub fn prose_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut fence = None;
+    text.lines().enumerate().filter(move |(_, line)| {
+        if let Some((ch, min)) = fence {
+            if is_closing_fence(line, ch, min) {
+                fence = None;
+            }
+            return false;
+        }
+        fence = opening_fence(line);
+        fence.is_none()
+    })
 }
 
 fn opening_fence(line: &str) -> Option<(char, usize)> {

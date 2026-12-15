@@ -27,10 +27,9 @@ pub fn plan_indexes(tree: &DocsTree, config: &Config) -> Result<ReconcileResult,
                 old_text: existing,
                 new_text: rendered,
             });
-            result.messages.push(format!(
-                "update index {}",
-                folder.index_path.display()
-            ));
+            result
+                .messages
+                .push(format!("update index {}", folder.index_path.display()));
         }
     }
     Ok(result)
@@ -42,9 +41,7 @@ fn reconcile_folder_index(
     config: &Config,
     existing: Option<&str>,
 ) -> String {
-    let descriptions = existing
-        .map(extract_entry_descriptions)
-        .unwrap_or_default();
+    let descriptions = existing.map(extract_entry_descriptions).unwrap_or_default();
 
     let files_body = render_files_body(folder, &descriptions);
     let stubs_body = render_stubs_body(folder, &descriptions);
@@ -67,9 +64,20 @@ fn reconcile_folder_index(
             updated = splice_marker_block(&updated, prefix, "folders", &folders_body);
             return updated;
         }
+        // A nonempty page without managed regions belongs to the author.
+        if !text.trim().is_empty() {
+            return text.to_owned();
+        }
     }
 
-    render_fresh_index(tree, folder, config, &files_body, &stubs_body, &folders_body)
+    render_fresh_index(
+        tree,
+        folder,
+        config,
+        &files_body,
+        &stubs_body,
+        &folders_body,
+    )
 }
 
 fn render_fresh_index(

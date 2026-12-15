@@ -123,6 +123,8 @@ Later successful Lexicon scans can invoke the registered one-shot Arcana sync. E
 
 `.warlock/arcana/` is Arcana-owned generated state and should also normally be ignored.
 
+The [Rust adapter](../../lexicon/adapters/rust/README.md#calls-in-macro-arguments) records resolved function and path calls inside expression-like macro arguments. These edges describe the written arguments. Custom expansion can change which calls execute.
+
 ## Runtime ownership
 
 As of `0.2.0`, the Rust `lexicon` crate and separate `lexicon-cli` crate are the sole Lexicon implementation. The legacy Go engine (`cmd/`, `internal/`, `go.mod`) and legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`) are retired; only `lexicon/adapters/go-semantic/` remains in Go to invoke Go's type checker for Go repositories.

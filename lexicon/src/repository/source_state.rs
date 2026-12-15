@@ -1426,7 +1426,8 @@ mod tests {
         fs::remove_dir_all(repo).unwrap();
     }
 
-    #[cfg(unix)]
+    // APFS need not accept invalid UTF-8 names.
+    #[cfg(target_os = "linux")]
     #[test]
     fn targeted_manifest_scan_checks_lossy_aliases() {
         use std::os::unix::ffi::OsStrExt;

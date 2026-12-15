@@ -52,11 +52,17 @@ impl ScanEngine {
             Err(error) => return Err(error.into()),
         };
 
-        // Trust loaded source-state-v1 only when its digest matches the published manifest.
+        // An inventory saved with Rust disabled can collapse distinct native
+        // manifest names. Rediscover them before first publishing Rust facts,
+        // even if the watcher only reported an unrelated path.
+        let enabling_rust = paths.is_some()
+            && manifest.language("rust").is_none()
+            && crate::languages::language_enabled("rust", &self.enabled_languages);
         let verified_previous = loaded_state.filter(|state| {
             current_id.is_some()
                 && !manifest.state_commit.is_empty()
                 && state.state_digest == manifest.state_commit
+                && !(enabling_rust && state.entries.keys().any(|p| p.ends_with("/Cargo.toml")))
         });
 
         let scan = match paths {

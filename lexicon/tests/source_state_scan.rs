@@ -8,6 +8,31 @@ use lexicon::adapters::python::PythonAdapter;
 use lexicon::{AdapterHost, FactRecord, Lexicon, doctor};
 use support::TestDirectory;
 
+#[cfg(unix)]
+#[test]
+fn enabling_rust_revalidates_manifest_aliases_on_unrelated_watch_events() {
+    let root = TestDirectory::new("enable-rust");
+    let repo = root.path.join("repo");
+    let adapters = root.path.join("adapters");
+    fs::create_dir_all(adapters.join("python")).unwrap();
+    write(&repo, "app.py", "answer = 42\n");
+    for name in ["fixtures/bad/crate", r"fixtures/bad\crate"] {
+        let dir = repo.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Cargo.toml"), "invalid").unwrap();
+    }
+    let mut host = AdapterHost::new(&adapters);
+    host.register("python", Arc::new(PythonAdapter));
+    Lexicon::initialize_with_host_and_languages(&repo, host, &["python".into()]).unwrap();
+    lexicon::update_enabled_languages(&repo, &["python".into(), "rust".into()]).unwrap();
+    let lex = Lexicon::open(&repo).unwrap();
+    let err = lex.scan_paths(&["app.py".into()]).unwrap_err();
+    assert!(
+        err.to_string().contains("ambiguous Cargo manifest"),
+        "{err}"
+    );
+}
+
 #[test]
 fn direct_scan_never_creates_mirror_and_tracks_modify_add_rename_delete() {
     let root = TestDirectory::new("source-state-direct-scan");

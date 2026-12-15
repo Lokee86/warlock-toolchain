@@ -91,7 +91,9 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
             && !arg.contains('=')
             && !matches!(
                 (command, arg.trim_start_matches('-')),
-                ("diff", "full") | ("calibrate", "fail-on-mismatch" | "skip-revision-check")
+                ("check", "no-tighten")
+                    | ("diff", "full")
+                    | ("calibrate", "fail-on-mismatch" | "skip-revision-check")
             )
         {
             iter.next();

@@ -109,6 +109,7 @@ impl AnalyzerRegistry {
                 Arc::new(crate::boundary_cohesion::BoundaryCohesionAnalyzer),
                 Arc::new(crate::hub_bottleneck::HubBottleneckAnalyzer),
                 Arc::new(crate::impact_blast_radius::ImpactBlastRadiusAnalyzer),
+                Arc::new(crate::cyclomatic_complexity::CyclomaticComplexityAnalyzer::default()),
             ],
         );
         let _ = registry.register_group(
@@ -644,7 +645,7 @@ mod tests {
     #[test]
     fn registry_resolves_groups_and_rejects_invalid_specs() {
         let mut registry = AnalyzerRegistry::built_in();
-        assert_eq!(registry.architecture_analyzers().len(), 10);
+        assert_eq!(registry.architecture_analyzers().len(), 11);
         assert!(registry.analyzer("dependency-pressure").is_ok());
         assert!(registry.analyzer("dependency-knots").is_ok());
         assert!(registry.analyzer("dependency-depth").is_ok());
@@ -1185,7 +1186,7 @@ mod tests {
         };
         assert_eq!(
             AnalyzerRegistry::built_in().architecture_analyzers().len(),
-            10
+            11
         );
 
         let r1 = engine

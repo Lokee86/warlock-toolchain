@@ -22,6 +22,9 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
         .trim_start_matches("warlock_pitlord_")
         .replace('_', "-");
     let mut args = vec![command.clone()];
+    if command == "check" {
+        args.push("--no-tighten".into());
+    }
     let mut output = json!({});
     let format = options.word("format").unwrap_or("json");
     let allow_gate = matches!(

@@ -153,6 +153,11 @@ pub trait GraphSource {
         options: &InspectOptions,
     ) -> Result<ArchitectureSummary, PitlordError>;
 
+    /// Verify the bytes used by a live policy against a snapshot file digest.
+    fn matches_file_digest(&self, _expected: u64, _bytes: &[u8]) -> bool {
+        false
+    }
+
     /// Optional fast file-content digest map (`normalized path -> content_id`) for change-aware
     /// snapshot diff scoping (P9). Returns `None` when unsupported by a mock/source.
     fn load_file_digests(

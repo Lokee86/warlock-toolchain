@@ -283,6 +283,31 @@ fn native_index_graph_refactor_and_policy_workflow() {
         "warlock_pitlord_analyze",
         json!({"policy":"policy.json"}),
     );
+    // A read-only MCP check must evaluate complexity without rewriting policy state.
+    let limits = r#"{"version":1,"entries":{"src/lib.rs#route":20}}"#;
+    fs::write(repo.join("limits.json"), limits).unwrap();
+    let cc = json!({"version":1, "rules":[{
+        "type":"max_cyclomatic_complexity", "id":"complexity", "max_complexity":5,
+        "ratchet_file":"limits.json", "ratchet_tighten":true
+    }]});
+    fs::write(repo.join("cc.json"), cc.to_string()).unwrap();
+    let check = ws
+        .prepare("warlock_pitlord_check", &json!({"policy":"cc.json"}))
+        .unwrap();
+    assert!(check.approval().is_none());
+    assert_eq!(check.execute(false).unwrap()["passed"], true);
+    // Same-length source edits invalidate the snapshot even if spans still fit.
+    let indexed = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, indexed.replace("route", "other")).unwrap();
+    let stale = call(&ws, "warlock_pitlord_check", json!({"policy":"cc.json"}));
+    assert_eq!(stale["passed"], false, "{stale}");
+    assert!(stale.to_string().contains("stale"), "{stale}");
+    fs::write(&entry, indexed).unwrap();
+    call(&ws, "warlock_pitlord_baseline", json!({"policy":"cc.json"}));
+    assert_eq!(
+        fs::read_to_string(repo.join("limits.json")).unwrap(),
+        limits
+    );
     let baseline = call(
         &ws,
         "warlock_pitlord_baseline",

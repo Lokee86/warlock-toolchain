@@ -19,6 +19,7 @@
         "oneOf": [
           {"$ref": "#/$defs/forbidDependency"},
           {"$ref": "#/$defs/requireOwnership"},
+          {"$ref": "#/$defs/maxCyclomaticComplexity"},
           {"$ref": "#/$defs/forbidAreaCycles"},
           {"$ref": "#/$defs/forbidContent"},
           {"$ref": "#/$defs/requireContent"},
@@ -203,6 +204,27 @@
         "severity": {"$ref": "#/$defs/severity"},
         "path": {"$ref": "#/$defs/nonEmptyString"}
       }
+    },
+    "maxCyclomaticComplexity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "max_complexity"],
+      "properties": {
+        "id": {"$ref": "#/$defs/nonEmptyString"},
+        "type": {"const": "max_cyclomatic_complexity"},
+        "message": {"type": "string"},
+        "severity": {"$ref": "#/$defs/severity"},
+        "max_complexity": {"type": "integer", "minimum": 1},
+        "warn_complexity": {"type": "integer", "minimum": 0},
+        "areas": {"$ref": "#/$defs/stringList"},
+        "include_paths": {"$ref": "#/$defs/stringList"},
+        "exclude_paths": {"$ref": "#/$defs/stringList"},
+        "ignore_functions": {"$ref": "#/$defs/stringList"},
+        "ratchet_file": {"$ref": "#/$defs/nonEmptyString"},
+        "ratchet_tighten": {"type": "boolean"}
+      },
+      "if": {"required": ["ratchet_tighten"], "properties": {"ratchet_tighten": {"const": true}}},
+      "then": {"required": ["ratchet_file"]}
     },
     "forbidPath": {
       "type": "object",

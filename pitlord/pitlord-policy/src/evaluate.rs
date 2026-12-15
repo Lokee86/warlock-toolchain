@@ -4,12 +4,13 @@ use std::path::Path;
 use pitlord_core::Graph;
 
 use crate::area_cycles::evaluate_area_cycle_rule;
+use crate::complexity::evaluate_complexity_rule;
 use crate::dependency::evaluate_dependency_rule;
 use crate::filesystem::evaluate_repository_rules;
 use crate::model::{
     Area, Diagnostic, Document, Expectation, RULE_FORBID_AREA_CYCLES, RULE_FORBID_CONTENT,
-    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP,
-    RULE_REQUIRE_PATH, Summary,
+    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_MAX_CYCLOMATIC_COMPLEXITY, RULE_REQUIRE_CONTENT,
+    RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Summary,
 };
 use crate::ownership::evaluate_ownership_rule;
 
@@ -42,12 +43,23 @@ pub fn requires_graph(document: &Document) -> bool {
     document.rules.iter().any(|rule| {
         matches!(
             rule.rule_type.as_str(),
-            RULE_FORBID_DEPENDENCY | RULE_REQUIRE_OWNERSHIP | RULE_FORBID_AREA_CYCLES
+            RULE_FORBID_DEPENDENCY
+                | RULE_REQUIRE_OWNERSHIP
+                | RULE_FORBID_AREA_CYCLES
+                | RULE_MAX_CYCLOMATIC_COMPLEXITY
         )
     })
 }
 
 pub fn requires_repository(document: &Document) -> bool {
+    has_filesystem_rules(document)
+        || document
+            .rules
+            .iter()
+            .any(|r| r.rule_type == RULE_MAX_CYCLOMATIC_COMPLEXITY)
+}
+
+fn has_filesystem_rules(document: &Document) -> bool {
     document.rules.iter().any(|rule| {
         matches!(
             rule.rule_type.as_str(),
@@ -87,6 +99,27 @@ fn collect_source_prefixes(document: &Document, include_ownership: bool) -> Vec<
                     }
                 }
             }
+            RULE_MAX_CYCLOMATIC_COMPLEXITY if include_ownership => {
+                // Arcana needs literal source prefixes. Complexity does not require outgoing edges.
+                let paths = rule.include_paths.iter().chain(
+                    rule.areas
+                        .iter()
+                        .filter_map(|id| areas.get(id))
+                        .flat_map(|area| &area.paths),
+                );
+                let mut any = false;
+                for path in paths {
+                    any = true;
+                    let root = match path.split_once('*') {
+                        Some((prefix, _)) => prefix.rsplit_once('/').map_or(".", |(dir, _)| dir),
+                        None => path,
+                    };
+                    add(&[root.to_owned()]);
+                }
+                if !any {
+                    add(&[".".into()]);
+                }
+            }
             _ => {}
         }
     }
@@ -95,6 +128,15 @@ fn collect_source_prefixes(document: &Document, include_ownership: bool) -> Vec<
 }
 
 pub fn evaluate(document: &Document, graph: &Graph, repository_root: &Path) -> Vec<Diagnostic> {
+    evaluate_with_snapshot(document, graph, repository_root, |_, _| true)
+}
+
+pub(crate) fn evaluate_with_snapshot(
+    document: &Document,
+    graph: &Graph,
+    repository_root: &Path,
+    matches_snapshot: impl Fn(&str, &[u8]) -> bool,
+) -> Vec<Diagnostic> {
     let areas = area_index(document);
     let mut diagnostics = Vec::new();
 
@@ -103,6 +145,9 @@ pub fn evaluate(document: &Document, graph: &Graph, repository_root: &Path) -> V
             RULE_FORBID_DEPENDENCY => evaluate_dependency_rule(rule, &areas, graph),
             RULE_REQUIRE_OWNERSHIP => evaluate_ownership_rule(rule, &areas, graph),
             RULE_FORBID_AREA_CYCLES => evaluate_area_cycle_rule(rule, &areas, graph),
+            RULE_MAX_CYCLOMATIC_COMPLEXITY => {
+                evaluate_complexity_rule(rule, &areas, graph, repository_root, &matches_snapshot)
+            }
             _ => None,
         };
         if let Some(d) = diag {
@@ -110,7 +155,7 @@ pub fn evaluate(document: &Document, graph: &Graph, repository_root: &Path) -> V
         }
     }
 
-    if requires_repository(document) {
+    if has_filesystem_rules(document) {
         diagnostics.extend(evaluate_repository_rules(document, repository_root));
     }
 

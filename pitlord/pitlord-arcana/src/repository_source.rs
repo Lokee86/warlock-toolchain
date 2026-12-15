@@ -457,6 +457,12 @@ impl GraphSource for RepositoryGraphSource {
         })
     }
 
+    fn matches_file_digest(&self, expected: u64, bytes: &[u8]) -> bool {
+        // Arcana stores the identity of Lexicon's canonical SHA-256 string.
+        let id = format!("sha256:{}", pitlord_core::sha256_hex(bytes));
+        arcana::repository::ContentId::from_bytes(id.as_bytes()).as_u64() == expected
+    }
+
     fn load_file_digests(
         &self,
         snapshot: &Path,

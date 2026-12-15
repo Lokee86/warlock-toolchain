@@ -1160,6 +1160,16 @@ pub mod late { pub use external::execute; }
 pub fn reordered() { crate::moved::through(); crate::relayed::alias(); }
 pub mod typed_alias { pub struct Item { pub n: u8 } impl Item { pub fn ping(&self) {} } }
 pub mod builtin_alias { pub use std::mem::drop as Item; }
+pub mod both {
+    pub use crate::typed_alias::Item;
+    pub use std::mem::drop as Item;
+}
+pub mod competing { pub fn Item(_: u8) {} }
+pub mod chained {
+    pub use crate::both::Item;
+    pub use crate::competing::*;
+}
+pub fn call_chained(x: crate::chained::Item) { x.ping(); crate::chained::Item(x); }
 pub mod type_first {
     use crate::typed_alias::Item;
     use crate::builtin_alias::Item;
@@ -1254,6 +1264,13 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
             "{expression}"
         );
     }
+    assert_edge(
+        records,
+        "ns::ns::call_chained",
+        "ns::ns::typed_alias::Item::ping",
+        "calls",
+    );
+    assert_no_call_edge(records, "ns::ns::call_chained", "ns::ns::competing::Item");
     for user in ["type_first", "type_last"] {
         assert_edge(
             records,

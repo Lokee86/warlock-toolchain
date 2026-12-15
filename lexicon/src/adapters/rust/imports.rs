@@ -119,8 +119,9 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
         };
     }
     let targets = resolve::resolve_any_qns(context, &binding.path, &item.module_qn, &item.crate_qn);
-    if targets.is_empty()
-        && !binding.glob
+    // A single use may forward both an indexed type and an opaque value.
+    let mut changed = false;
+    if !binding.glob
         && let Some((parent_path, item_name)) = binding.path.rsplit_once("::")
     {
         let parent_modules =
@@ -142,25 +143,27 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             }
             let scope = context.imports.entry(item.module_qn.clone()).or_default();
             if imported_type {
-                scope.imported_types.insert(alias.clone());
+                changed |= scope.imported_types.insert(alias.clone());
             }
             // Only this use path was provisional. An independent import may
             // supply the same alias in another namespace.
-            let mut removed = false;
-            if let Some(entries) = scope.bindings.get_mut(&alias) {
+            if targets.is_empty()
+                && let Some(entries) = scope.bindings.get_mut(&alias)
+            {
                 let before = entries.len();
                 entries.retain(|entry| entry.path != binding.path);
-                removed = entries.len() != before;
+                changed |= entries.len() != before;
             }
-            let added = if reexported_builtin {
+            changed |= if reexported_builtin {
                 scope.builtin_aliases.insert(alias)
             } else {
                 scope.external_aliases.insert(alias)
             };
-            return removed || added;
+            if targets.is_empty() {
+                return changed;
+            }
         }
     }
-    let mut changed = false;
     if binding.glob {
         for target in &targets {
             if context.modules.contains_key(target) {
@@ -203,7 +206,7 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             .iter_mut()
             .find(|old| old.path == entry.path && old.visibility == entry.visibility)
         {
-            changed = old != &entry;
+            changed |= old != &entry;
             *old = entry;
         } else if !entry.names.is_empty() {
             entries.push(entry);

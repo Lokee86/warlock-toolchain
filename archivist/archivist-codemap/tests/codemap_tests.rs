@@ -79,6 +79,15 @@ fn verifies_codemap_targets_in_process_against_arcana_and_builds_reverse_index()
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].code, "CODEMAP_MISSING_TARGET");
 
+    assert_eq!(entries[0].line, 6);
+    let folders = extract_codemap_entries(
+        Path::new("docs/map.md"),
+        "## Code map\n\x60src/\x60\n\x60engine/\x60\n\x60\x60\x60\n\x60example/missing.rs\x60\n\x60\x60\x60\n",
+        &CodemapConfig::default(),
+    );
+    let issues = verify_against_arcana(&dir, &folders).unwrap();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(issues[0].message.contains("engine"));
     let rev = ReverseIndex::build(&entries);
     assert_eq!(rev.docs_for_file("src/engine.rs").len(), 1);
     assert_eq!(rev.docs_for_symbol("run_scan").len(), 1);
@@ -119,4 +128,19 @@ fn verifies_codemap_targets_in_process_against_arcana_and_builds_reverse_index()
     assert!(!rewritten.contains("ghost"));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn generated_code_targets_round_trip() {
+    use archivist_codemap::parse_code_target;
+    for raw in [
+        "Cargo.toml",
+        "src/",
+        "src/lib.rs#run",
+        "#run_scan",
+        "crate::run_scan",
+    ] {
+        let target = parse_code_target(raw).unwrap();
+        assert_eq!(parse_code_target(&target.display_token()), Some(target));
+    }
 }

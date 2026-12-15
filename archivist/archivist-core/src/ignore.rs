@@ -33,7 +33,7 @@ struct IgnoreRule {
 impl IgnoreMatcher {
     pub fn load(repo_root: &Path, extra_excludes: &[String]) -> Result<Self, ArchivistError> {
         let mut lines = Vec::new();
-        let ignore_path = repo_root.join(IGNORE_FILE_NAME);
+        let ignore_path = crate::verify_no_symlink_components(repo_root, Path::new(IGNORE_FILE_NAME))?;
         if ignore_path.is_file() {
             let content = fs::read_to_string(&ignore_path)?;
             lines.extend(content.lines().map(str::to_owned));
@@ -60,8 +60,9 @@ impl IgnoreMatcher {
             let normalized = rest.trim_matches('/').replace('\\', "/");
             let mut builder = GlobSetBuilder::new();
             let add_glob = |b: &mut GlobSetBuilder, pat: &str| -> Result<(), ArchivistError> {
-                let glob = Glob::new(pat)
-                    .map_err(|err| ArchivistError::InvalidConfig(format!("invalid ignore pattern '{pat}': {err}")))?;
+                let glob = Glob::new(pat).map_err(|err| {
+                    ArchivistError::InvalidConfig(format!("invalid ignore pattern '{pat}': {err}"))
+                })?;
                 b.add(glob);
                 Ok(())
             };
@@ -86,7 +87,10 @@ impl IgnoreMatcher {
     }
 
     pub fn is_ignored(&self, rel_path: &str, is_dir: bool) -> bool {
-        let normalized = rel_path.replace('\\', "/").trim_start_matches("./").to_owned();
+        let normalized = rel_path
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .to_owned();
         if normalized
             .split('/')
             .any(|seg| DEFAULT_IGNORED_DIRS.contains(&seg))
@@ -96,8 +100,9 @@ impl IgnoreMatcher {
         let mut ignored = false;
         for rule in &self.rules {
             if rule.dir_only && !is_dir {
-                // Directory-only patterns also match descendants via `/**`.
-                if rule.matcher.is_match(&normalized) && normalized.contains('/') {
+                if let Some((parent, _)) = normalized.rsplit_once('/')
+                    && rule.matcher.is_match(parent)
+                {
                     ignored = !rule.negated;
                 }
                 continue;

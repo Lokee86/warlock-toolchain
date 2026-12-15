@@ -1,12 +1,10 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
 use archivist_core::filetxn::sha256_hex;
-use archivist_core::pathutil::{create_state_dir_all, reject_symlink_path};
 use serde::{Deserialize, Serialize};
 
 const CACHE_VERSION: u32 = 1;
@@ -28,12 +26,8 @@ pub struct ValidationCache {
 
 impl ValidationCache {
     pub fn load(state_root: &Path, policy_fingerprint: &str) -> Self {
-        let path = state_root.join("cache").join("validation.json");
-        let Ok(bytes) = fs::read(&path) else {
-            return Self::empty(policy_fingerprint);
-        };
-        match serde_json::from_slice::<Self>(&bytes) {
-            Ok(cache)
+        match archivist_core::state::load_json::<Self>(state_root, "cache/validation.json") {
+            Ok(Some(cache))
                 if cache.version == CACHE_VERSION
                     && cache.policy_fingerprint == policy_fingerprint =>
             {
@@ -61,11 +55,19 @@ impl ValidationCache {
             .ok()?
             .as_secs();
         let entry = self.entries.get(rel_path)?;
-        (entry.size == size && entry.mtime_secs == mtime_secs)
-            .then_some(entry.diagnostics.as_slice())
+        (entry.size == size
+            && entry.mtime_secs == mtime_secs
+            && entry.content_sha256 == sha256_hex(&fs::read_to_string(abs_path).ok()?))
+        .then_some(entry.diagnostics.as_slice())
     }
 
-    pub fn record(&mut self, rel_path: &str, abs_path: &Path, text: &str, diagnostics: Vec<Diagnostic>) {
+    pub fn record(
+        &mut self,
+        rel_path: &str,
+        abs_path: &Path,
+        text: &str,
+        diagnostics: Vec<Diagnostic>,
+    ) {
         let Ok(meta) = fs::metadata(abs_path) else {
             return;
         };
@@ -87,14 +89,6 @@ impl ValidationCache {
     }
 
     pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
-        let cache_dir = state_root.join("cache");
-        create_state_dir_all(&cache_dir)?;
-        let path = cache_dir.join("validation.json");
-        reject_symlink_path(&path)?;
-        let encoded = serde_json::to_vec_pretty(self)
-            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
-        let mut file = fs::File::create(&path)?;
-        file.write_all(&encoded)?;
-        Ok(())
+        archivist_core::state::save_json(state_root, "cache/validation.json", self)
     }
 }

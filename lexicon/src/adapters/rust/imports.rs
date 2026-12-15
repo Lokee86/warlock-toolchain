@@ -257,6 +257,28 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
     changed
 }
 
+/// Block-local aliases are not installed in the surrounding module.
+/// A wildcard cannot be enumerated safely by the macro argument pass.
+pub(super) fn local_aliases(item: Ast<'_>) -> (Vec<(String, String)>, bool) {
+    let mut entries = Vec::new();
+    let Some(argument) = item.field("argument") else {
+        return (Vec::new(), true);
+    };
+    flatten(argument, "", &mut entries);
+    let wildcard = entries.iter().any(|entry| entry.glob);
+    let aliases = entries
+        .into_iter()
+        .filter(|entry| !entry.glob)
+        .map(|entry| {
+            let name = entry
+                .alias
+                .unwrap_or_else(|| entry.path.rsplit("::").next().unwrap_or_default().into());
+            (name.trim_start_matches("r#").to_owned(), entry.path)
+        })
+        .collect();
+    (aliases, wildcard)
+}
+
 fn flatten(tree: Ast<'_>, prefix: &str, output: &mut Vec<Binding>) {
     match tree.kind() {
         "scoped_use_list" => {
@@ -311,11 +333,10 @@ fn flatten(tree: Ast<'_>, prefix: &str, output: &mut Vec<Binding>) {
 }
 
 fn join_path(prefix: &str, path: &str) -> String {
-    let path = path.trim_start_matches("::");
     if prefix.is_empty() {
         path.into()
     } else {
-        format!("{prefix}::{path}")
+        format!("{prefix}::{}", path.trim_start_matches("::"))
     }
 }
 

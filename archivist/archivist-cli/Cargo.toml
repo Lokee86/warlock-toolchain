@@ -23,6 +23,7 @@ archivist-policy = { path = "../archivist-policy" }
 archivist-search = { path = "../archivist-search" }
 archivist-watch = { path = "../archivist-watch" }
 ctrlc = "3"
+jiff = { version = "1", default-features = false, features = ["std"] }
 serde_json = "1"
 
 [lints]

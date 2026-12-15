@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use atomicwrites::{AllowOverwrite, AtomicFile};
+use atomicwrites::{AllowOverwrite, AtomicFile, DisallowOverwrite};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -104,6 +104,18 @@ struct PendingWal {
     entries: Vec<PendingWalEntry>,
 }
 
+/// Serialize document edits and finish any interrupted rollback before planning changes.
+pub fn lock_documents(
+    repo: &Path,
+    config: &crate::Config,
+    state: &Path,
+) -> Result<crate::StateLock, ArchivistError> {
+    let docs = verify_no_symlink_components(repo, Path::new(&config.docs_root))?;
+    let lock = crate::StateLock::acquire(state)?;
+    recover_pending_txn(&docs, state)?;
+    Ok(lock)
+}
+
 /// Applies a batch of `FileUpdate`s under `trusted_root` using default OS-tuned
 /// concurrency and AV-friendly write semantics.
 pub fn apply_updates(
@@ -127,13 +139,14 @@ pub fn apply_updates_with_options(
     options: &WriteOptions,
     wal_state_root: Option<&Path>,
 ) -> Result<Vec<AppliedReceipt>, ArchivistError> {
-    let coalesced = coalesce_and_filter_updates(updates);
+    let coalesced = coalesce_and_filter_updates(updates)?;
     if coalesced.is_empty() {
         return Ok(Vec::new());
     }
 
     // Phase 1: parallel path validation + pre-image read/verify (read-only).
     let verified = verify_phase_parallel(trusted_root, &coalesced)?;
+    crate::pathutil::check_destinations(verified.iter().map(|item| item.safe_path.as_path()))?;
 
     // Optional single-file pre-image WAL written once before any target doc is touched.
     let wal_path = if let Some(state_root) = wal_state_root {
@@ -164,15 +177,14 @@ pub fn apply_updates_with_options(
     }
 
     // Phase 2: bounded parallel commit with transient-lock retries.
-    let commit_result = commit_phase_bounded(&verified, options);
-
-    if commit_result.is_ok()
-        && let Some(path) = wal_path
-    {
-        let _ = fs::remove_file(path);
+    let mut effective = options.clone();
+    if wal_path.is_none() {
+        effective.mode = WriteMode::Atomic;
     }
-
-    commit_result?;
+    commit_phase_bounded(&verified, &effective)?;
+    if let Some(path) = wal_path {
+        fs::remove_file(path)?;
+    }
 
     Ok(verified
         .into_iter()
@@ -190,36 +202,62 @@ pub fn recover_pending_txn(
     trusted_root: &Path,
     state_root: &Path,
 ) -> Result<usize, ArchivistError> {
-    let wal_path = state_root.join(PENDING_TXN_REL);
-    if !wal_path.is_file() {
+    let wal_path = verify_no_symlink_components(state_root, Path::new(PENDING_TXN_REL))?;
+    let Some(wal): Option<PendingWal> = crate::state::load_json(state_root, PENDING_TXN_REL)?
+    else {
         return Ok(0);
-    }
-    let bytes = fs::read(&wal_path)?;
-    let wal: PendingWal = serde_json::from_slice(&bytes)
-        .map_err(|e| ArchivistError::InvalidConfig(format!("corrupt pending WAL: {e}")))?;
-
-    let mut restored = 0usize;
+    };
+    // Check the whole batch before rollback. Leave unrelated edits and the log intact.
+    let mut targets = Vec::new();
     for entry in &wal.entries {
-        let safe_path = verify_no_symlink_components(trusted_root, &entry.path)
-            .map_err(|err| ArchivistError::UnsafePath(err.to_string()))?;
-        match &entry.before_text {
-            Some(prev) => {
-                if let Some(parent) = safe_path.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                write_file_in_place(&safe_path, prev.as_bytes())?;
-                restored += 1;
-            }
-            None => {
-                if safe_path.exists() {
-                    let _ = fs::remove_file(&safe_path);
-                    restored += 1;
-                }
-            }
+        let path = verify_no_symlink_components(trusted_root, &entry.path)?;
+        if path == wal_path {
+            return Err(ArchivistError::UnsafePath(
+                "transaction targets its own recovery log".into(),
+            ));
         }
+        let current = read_current(&path)?;
+        let unchanged = current == entry.before_text;
+        if !unchanged
+            && current.as_deref().map(sha256_hex).as_ref() != Some(&entry.expected_after_sha256)
+        {
+            return Err(ArchivistError::Conflict(format!(
+                "cannot recover {}: unexpected contents, check {}",
+                path.display(),
+                wal_path.display()
+            )));
+        }
+        targets.push((path, entry, unchanged));
     }
-    let _ = fs::remove_file(&wal_path);
+    crate::pathutil::check_destinations(targets.iter().map(|(p, _, _)| p.as_path()))?;
+    let mut restored = 0;
+    for (path, entry, unchanged) in targets {
+        if unchanged {
+            continue;
+        }
+        reject_symlink_path(&path)?;
+        if sha256_hex(&fs::read_to_string(&path)?) != entry.expected_after_sha256 {
+            return Err(ArchivistError::Conflict(format!(
+                "file changed during recovery: {}",
+                path.display()
+            )));
+        }
+        match &entry.before_text {
+            Some(before) => write_file_atomic(&path, before.as_bytes(), true)?,
+            None => fs::remove_file(&path)?,
+        }
+        restored += 1;
+    }
+    fs::remove_file(wal_path)?;
     Ok(restored)
+}
+
+fn read_current(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 struct VerifiedUpdate {
@@ -230,12 +268,18 @@ struct VerifiedUpdate {
     after_sha256: String,
 }
 
-fn coalesce_and_filter_updates(updates: &[FileUpdate]) -> Vec<FileUpdate> {
+fn coalesce_and_filter_updates(updates: &[FileUpdate]) -> Result<Vec<FileUpdate>, ArchivistError> {
     // Preserve first-seen order while coalescing duplicate target paths.
     let mut order: Vec<PathBuf> = Vec::with_capacity(updates.len());
     let mut by_path: BTreeMap<PathBuf, FileUpdate> = BTreeMap::new();
     for u in updates {
         if let Some(existing) = by_path.get_mut(&u.path) {
+            if u.old_text.as_ref() != Some(&existing.new_text) {
+                return Err(ArchivistError::Conflict(format!(
+                    "conflicting writes to {}",
+                    u.path.display()
+                )));
+            }
             existing.new_text = u.new_text.clone();
         } else {
             order.push(u.path.clone());
@@ -250,7 +294,7 @@ fn coalesce_and_filter_updates(updates: &[FileUpdate]) -> Vec<FileUpdate> {
             out.push(u);
         }
     }
-    out
+    Ok(out)
 }
 
 fn verify_phase_parallel(
@@ -311,11 +355,7 @@ fn verify_phase_parallel(
 fn verify_one(trusted_root: &Path, update: &FileUpdate) -> Result<VerifiedUpdate, ArchivistError> {
     let safe_path = verify_no_symlink_components(trusted_root, &update.path)
         .map_err(|err| ArchivistError::UnsafePath(err.to_string()))?;
-    let current = match fs::read_to_string(&safe_path) {
-        Ok(text) => Some(text),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        Err(err) => return Err(err.into()),
-    };
+    let current = read_current(&safe_path)?;
     if current != update.old_text {
         return Err(ArchivistError::Conflict(format!(
             "file changed on disk before transaction commit: {}",
@@ -337,12 +377,15 @@ fn commit_phase_bounded(
     verified: &[VerifiedUpdate],
     options: &WriteOptions,
 ) -> Result<(), ArchivistError> {
-    let workers = options.max_concurrent_writes.max(1).min(verified.len().max(1));
+    let workers = options
+        .max_concurrent_writes
+        .clamp(1, 32)
+        .min(verified.len().max(1));
     if workers <= 1 || verified.len() < 2 {
         for item in verified {
-            write_with_retry(&item.safe_path, item.new_text.as_bytes(), options)?;
+            write_with_retry(item, options)?;
             if options.batch_yield_ms > 0 {
-                thread::sleep(Duration::from_millis(options.batch_yield_ms));
+                thread::sleep(Duration::from_millis(options.batch_yield_ms.min(60_000)));
             }
         }
         return Ok(());
@@ -365,9 +408,7 @@ fn commit_phase_bounded(
                         break;
                     }
                     let item = &verified[i];
-                    if let Err(err) =
-                        write_with_retry(&item.safe_path, item.new_text.as_bytes(), options)
-                    {
+                    if let Err(err) = write_with_retry(item, options) {
                         let mut guard = err_ref.lock().unwrap();
                         if guard.is_none() {
                             *guard = Some(err);
@@ -375,7 +416,7 @@ fn commit_phase_bounded(
                         break;
                     }
                     if options.batch_yield_ms > 0 {
-                        thread::sleep(Duration::from_millis(options.batch_yield_ms));
+                        thread::sleep(Duration::from_millis(options.batch_yield_ms.min(60_000)));
                     }
                 }
             });
@@ -388,54 +429,73 @@ fn commit_phase_bounded(
     Ok(())
 }
 
-fn write_with_retry(
-    path: &Path,
-    bytes: &[u8],
-    options: &WriteOptions,
-) -> Result<(), ArchivistError> {
-    let attempts = options.retry_attempts + 1;
-    let mut last_err: Option<io::Error> = None;
-
+fn write_with_retry(item: &VerifiedUpdate, options: &WriteOptions) -> Result<(), ArchivistError> {
+    let path = &item.safe_path;
+    let bytes = item.new_text.as_bytes();
+    let attempts = options.retry_attempts.min(32) + 1;
     for attempt in 0..attempts {
-        let res = if options.mode.use_in_place() {
-            write_file_in_place(path, bytes)
-        } else {
-            write_file_atomic(path, bytes)
-        };
-        match res {
+        let result = (|| -> io::Result<()> {
+            reject_symlink_path(path)?;
+            if read_current(path)? != item.old_text {
+                return Err(io::Error::other(format!(
+                    "file changed before write: {}",
+                    path.display()
+                )));
+            }
+            if options.mode.use_in_place() && item.old_text.is_some() {
+                return write_file_in_place(path, bytes);
+            }
+            write_file_atomic(path, bytes, item.old_text.is_some())
+        })();
+        match result {
             Ok(()) => return Ok(()),
             Err(err) if is_transient_lock_error(&err) && attempt + 1 < attempts => {
-                let delay_ms = RETRY_BACKOFF_MS
-                    .get(attempt)
-                    .copied()
-                    .unwrap_or(400);
-                thread::sleep(Duration::from_millis(delay_ms));
-                last_err = Some(err);
+                thread::sleep(Duration::from_millis(
+                    *RETRY_BACKOFF_MS.get(attempt).unwrap_or(&400),
+                ));
             }
-            Err(err) => return Err(ArchivistError::Io(err)),
+            Err(err) => return Err(err.into()),
         }
     }
-    Err(ArchivistError::Io(
-        last_err.unwrap_or_else(|| io::Error::other("write failed after retries")),
-    ))
+    unreachable!("at least one write attempt")
 }
 
 fn write_file_in_place(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
+    let mut file = OpenOptions::new().write(true).open(path)?;
+    #[cfg(windows)]
+    let links = winapi_util::file::information(&file)?.number_of_links();
+    #[cfg(unix)]
+    let links = {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata()?.nlink()
+    };
+    #[cfg(not(any(windows, unix)))]
+    let links = 0;
+    if links != 1 {
+        drop(file);
+        return write_file_atomic(path, bytes, true);
+    }
+    file.set_len(0)?;
     file.write_all(bytes)?;
-    file.flush()
+    file.sync_data()
 }
 
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    AtomicFile::new(path, AllowOverwrite)
-        .write(|file| file.write_all(bytes))
-        .map_err(|err| match err {
-            atomicwrites::Error::Internal(io_err) | atomicwrites::Error::User(io_err) => io_err,
-        })
+fn write_file_atomic(path: &Path, bytes: &[u8], overwrite: bool) -> io::Result<()> {
+    AtomicFile::new(
+        path,
+        if overwrite {
+            AllowOverwrite
+        } else {
+            DisallowOverwrite
+        },
+    )
+    .write(|file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })
+    .map_err(|err| match err {
+        atomicwrites::Error::Internal(io_err) | atomicwrites::Error::User(io_err) => io_err,
+    })
 }
 
 fn is_transient_lock_error(err: &io::Error) -> bool {
@@ -447,14 +507,14 @@ fn is_transient_lock_error(err: &io::Error) -> bool {
 }
 
 fn write_pending_wal(state_root: &Path, wal: &PendingWal) -> Result<PathBuf, ArchivistError> {
-    let wal_path = state_root.join(PENDING_TXN_REL);
+    let wal_path = verify_no_symlink_components(state_root, Path::new(PENDING_TXN_REL))?;
     if let Some(parent) = wal_path.parent() {
         create_state_dir_all(parent)?;
     }
     reject_symlink_path(&wal_path)?;
     let encoded = serde_json::to_vec(wal)
         .map_err(|e| ArchivistError::InvalidConfig(format!("encode pending WAL: {e}")))?;
-    write_file_atomic(&wal_path, &encoded)?;
+    write_file_atomic(&wal_path, &encoded, false)?;
     Ok(wal_path)
 }
 

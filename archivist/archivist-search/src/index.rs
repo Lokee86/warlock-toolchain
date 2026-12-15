@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
+use std::io::Read;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -8,11 +8,11 @@ use archivist_core::config::Config;
 use archivist_core::diagnostics::ArchivistError;
 use archivist_core::ignore::IgnoreMatcher;
 use archivist_core::markdown::{SectionChunk, parse_markdown};
-use archivist_core::pathutil::{create_state_dir_all, normalize_rel_path, reject_symlink_path};
+use archivist_core::pathutil::{clean_path, normalize_rel_path};
 use archivist_core::scan::scan_docs_tree;
 use serde::{Deserialize, Serialize};
 
-const INDEX_VERSION: u32 = 1;
+const INDEX_VERSION: u32 = 2;
 pub const MAX_DOC_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +21,7 @@ pub struct IndexedDocument {
     pub title: String,
     pub size: u64,
     pub mtime_secs: u64,
+    pub content_sha256: String,
     pub chunks: Vec<SectionChunk>,
 }
 
@@ -49,37 +50,26 @@ pub struct RefreshStats {
 
 impl SearchIndex {
     pub fn load(state_root: &Path) -> Self {
-        let path = state_root.join("cache").join("search-index.json");
-        let Ok(bytes) = fs::read(&path) else {
-            return Self::default();
-        };
-        match serde_json::from_slice::<Self>(&bytes) {
-            Ok(index) if index.version == INDEX_VERSION => index,
+        match archivist_core::state::load_json::<Self>(state_root, "cache/search-index.json") {
+            Ok(Some(index)) if index.version == INDEX_VERSION => index,
             _ => Self::default(),
         }
     }
 
     pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
-        let dir = state_root.join("cache");
-        create_state_dir_all(&dir)?;
-        let path = dir.join("search-index.json");
-        reject_symlink_path(&path)?;
-        let encoded = serde_json::to_vec(self)
-            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
-        let mut file = fs::File::create(&path)?;
-        file.write_all(&encoded)?;
-        Ok(())
+        archivist_core::state::save_json(state_root, "cache/search-index.json", self)
     }
 
     /// Incrementally refreshes indexed Markdown documents under `config.docs_root`
-    /// by checking `(size, mtime_secs)` and re-parsing only changed/added files.
+    /// by checking the content digest and re-parsing only changed/added files.
     pub fn refresh(
         &mut self,
         repo_root: &Path,
         config: &Config,
         ignore: &IgnoreMatcher,
     ) -> Result<RefreshStats, ArchivistError> {
-        let tree = scan_docs_tree(repo_root, config, ignore)?;
+        let repo_root = clean_path(&std::path::absolute(repo_root)?);
+        let tree = scan_docs_tree(&repo_root, config, ignore)?;
         let mut seen = BTreeSet::new();
         let mut reindexed = 0usize;
 
@@ -91,13 +81,11 @@ impl SearchIndex {
                 .chain(folder.index_path.is_file().then_some(&folder.index_path));
 
             for abs_path in candidates {
-                let Ok(meta) = fs::metadata(abs_path) else {
-                    continue;
-                };
+                let meta = fs::metadata(abs_path)?;
                 if !meta.is_file() || meta.len() > MAX_DOC_BYTES {
                     continue;
                 }
-                let rel = abs_path.strip_prefix(repo_root).unwrap_or(abs_path);
+                let rel = abs_path.strip_prefix(&repo_root).unwrap_or(abs_path);
                 let rel_str = normalize_rel_path(rel);
                 seen.insert(rel_str.clone());
 
@@ -109,16 +97,13 @@ impl SearchIndex {
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
 
+                let text = read_document(abs_path)?;
+                let content_sha256 = archivist_core::sha256_hex(&text);
                 if let Some(existing) = self.documents.get(&rel_str)
-                    && existing.size == size
-                    && existing.mtime_secs == mtime_secs
+                    && existing.content_sha256 == content_sha256
                 {
                     continue;
                 }
-
-                let Ok(text) = fs::read_to_string(abs_path) else {
-                    continue;
-                };
                 let stem = abs_path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -129,6 +114,7 @@ impl SearchIndex {
                     IndexedDocument {
                         path: rel_str,
                         title: parsed.title,
+                        content_sha256,
                         size,
                         mtime_secs,
                         chunks: parsed.chunks,
@@ -150,4 +136,24 @@ impl SearchIndex {
             removed,
         })
     }
+}
+
+pub(crate) fn read_document(path: &Path) -> Result<String, ArchivistError> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() || meta.len() > MAX_DOC_BYTES {
+        return Err(ArchivistError::InvalidConfig(format!(
+            "expected a regular file of at most {MAX_DOC_BYTES} bytes: {}",
+            path.display()
+        )));
+    }
+    let mut text = String::new();
+    fs::File::open(path)?
+        .take(MAX_DOC_BYTES + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_DOC_BYTES {
+        return Err(ArchivistError::InvalidConfig(format!(
+            "file exceeds {MAX_DOC_BYTES} bytes"
+        )));
+    }
+    Ok(text)
 }

@@ -20,6 +20,10 @@ fn resolve_call(
 
     if let Some((receiver, name)) = expr.rsplit_once('.') {
         if receiver.is_empty() {
+            // A masked control or block closer can leave a postfix call on this row.
+            if name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                add_unresolved(records, source_id, "calls", expr, "dynamic-target");
+            }
             return;
         }
         if receiver == "self" {

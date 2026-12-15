@@ -9,6 +9,16 @@ fn multiline_literal_part(node: Node<'_>) -> bool {
     owner.start_position().row != owner.end_position().row
 }
 
+fn interpolation_body(node: Node<'_>, text: &str) -> Option<std::ops::Range<usize>> {
+    if text.starts_with("#{") && text.ends_with('}') {
+        Some(node.start_byte() + 2..node.end_byte() - 1)
+    } else if text.starts_with("#@") || text.starts_with("#$") {
+        Some(node.start_byte() + 1..node.end_byte())
+    } else {
+        None
+    }
+}
+
 fn visit(
     node: Node<'_>,
     bytes: &[u8],
@@ -43,12 +53,12 @@ fn visit(
     } else if kind == "interpolation"
         && node.parent().is_some_and(|parent| parent.kind() != "heredoc_body")
         && multiline_literal_part(node)
-        && text.starts_with("#{") && text.ends_with('}')
+        && let Some(body) = interpolation_body(node, text)
     {
         // Keep executable code visible when the masked literal leaves "#"
         // as the first non-whitespace character on an interpolation row.
-        lines.multiline_content.push(node.start_byte()..node.start_byte() + 2);
-        lines.multiline_content.push(node.end_byte() - 1..node.end_byte());
+        lines.multiline_content.push(node.start_byte()..body.start);
+        lines.multiline_content.push(body.end..node.end_byte());
         lines.interpolation_separators.push(node.start_byte());
     } else if kind == "heredoc_body" {
         // Keep interpolations in the original source so control and literal
@@ -58,11 +68,11 @@ fn visit(
         for child in node.named_children(&mut cursor) {
             if child.kind() == "interpolation"
                 && let Ok(code) = child.utf8_text(bytes)
-                && code.starts_with("#{") && code.ends_with('}')
+                && let Some(body) = interpolation_body(child, code)
             {
-                lines.multiline_content.push(start..child.start_byte() + 2);
+                lines.multiline_content.push(start..body.start);
                 lines.interpolation_separators.push(child.start_byte());
-                start = child.end_byte() - 1;
+                start = body.end;
             }
         }
         lines.multiline_content.push(start..node.end_byte());

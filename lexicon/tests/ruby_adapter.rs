@@ -873,6 +873,65 @@ end
 }
 
 #[test]
+fn shorthand_interpolation_reads_variables_without_reading_literal_text() {
+    let records = analyze(&[(
+        "shorthand.rb",
+        r##"class Host
+  def run
+    text = "
+@literal #@quoted
+"
+    other = <<~TEXT
+      @literal #@document #@@shared
+    TEXT
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    let run = id_for(&nodes, "Host#run");
+    let reads = |name: &str| {
+        records.iter().any(|record| {
+            matches!(record,
+        FactRecord::Edge(e) if e.source == run && e.relation == "reads"
+            && nodes.get(&e.target).is_some_and(|node| node.name == name))
+        })
+    };
+    for name in ["@quoted", "@document", "@@shared"] {
+        assert!(reads(name), "{name}");
+    }
+    assert!(!reads("@literal"));
+}
+
+#[test]
+fn postfix_calls_after_control_and_block_closers_keep_dynamic_evidence() {
+    let records = analyze(&[(
+        "postfix.rb",
+        r#"class Host
+  def run
+    value = begin
+      Object.new
+    end.foo()
+    items.map do |item|
+      item
+    end.bar()
+  end
+end
+"#,
+    )]);
+    let nodes = nodes(&records);
+    let run = id_for(&nodes, "Host#run");
+    for suffix in [".foo", ".bar"] {
+        assert!(
+            records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+            if u.source == run && u.relation == "calls" && u.reason == "dynamic-target"
+                && u.expression.ends_with(suffix))),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
 fn blocks_on_headers_and_multiline_interpolation_preserve_call_sources() {
     let records = analyze(&[(
         "headers.rb",

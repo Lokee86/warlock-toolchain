@@ -14,7 +14,7 @@ fn discover_semantics(
     let mut module_functions = BTreeSet::<String>::new();
 
     for (line_index, raw) in source.lines().enumerate() {
-        let line = lines.code(line_index, raw);
+        let line = SemanticLines::code(raw);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }

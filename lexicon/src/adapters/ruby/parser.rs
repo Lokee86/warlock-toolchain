@@ -44,7 +44,7 @@ pub(super) struct SemanticLines {
     pub(super) blocks: BTreeMap<usize, usize>,
     multiline_content: Vec<std::ops::Range<usize>>,
     control_ends: BTreeSet<usize>,
-    heredoc: BTreeMap<usize, String>,
+    heredoc_separators: Vec<usize>,
 }
 
 impl SemanticLines {
@@ -68,15 +68,14 @@ impl SemanticLines {
                 .collect::<String>();
             source.replace_range(range.clone(), &masked);
         }
+        for &start in &self.heredoc_separators {
+            source.replace_range(start..start + 1, ";");
+        }
         Ok(source)
     }
 
-    pub(super) fn code<'a>(&'a self, row: usize, raw: &'a str) -> &'a str {
-        self.heredoc
-            .get(&row)
-            .map(String::as_str)
-            .unwrap_or(raw)
-            .trim_matches(|ch: char| ch.is_whitespace() || ch == ';')
+    pub(super) fn code(raw: &str) -> &str {
+        raw.trim_matches(|ch: char| ch.is_whitespace() || ch == ';')
     }
 }
 
@@ -185,7 +184,11 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), Adapter
     for e in entries {
         let p = e.path();
         let n = e.file_name().to_string_lossy().to_string();
-        if e.file_type().map_err(AdapterError::from)?.is_dir() {
+        let kind = e.file_type().map_err(AdapterError::from)?;
+        if kind.is_symlink() && p.is_dir() {
+            continue;
+        }
+        if kind.is_dir() {
             if !EXCLUDED.contains(&n.as_str()) {
                 walk(root, &p, files)?;
             }

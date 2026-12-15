@@ -11,7 +11,7 @@ fn visit(
     let text = node.utf8_text(bytes).unwrap_or("");
     if kind == "do_block" && node.start_position().row < node.end_position().row {
         *lines.blocks.entry(node.start_position().row).or_default() += 1;
-    } else if kind == "string_content" && text.contains('\n') {
+    } else if matches!(kind, "string_content" | "comment") && text.contains('\n') {
         // Literal text can resemble a scope closer or a method definition.
         // Interpolation is a separate subtree and remains executable.
         lines.multiline_content.push(node.byte_range());
@@ -28,21 +28,21 @@ fn visit(
             lines.control_ends.insert(start);
         }
     } else if kind == "heredoc_body" {
-        // Only interpolation is executable. Preserve its original row numbers.
-        for row in node.start_position().row + 1..=node.end_position().row {
-            lines.heredoc.entry(row).or_default();
-        }
-    } else if kind == "interpolation"
-        && node.parent().is_some_and(|parent| parent.kind() == "heredoc_body")
-        && let Some(code) = text.strip_prefix("#{").and_then(|s| s.strip_suffix('}'))
-    {
-        for (offset, part) in code.lines().enumerate() {
-            let line = lines.heredoc.entry(node.start_position().row + offset).or_default();
-            if !line.is_empty() {
-                line.push_str("; ");
+        // Keep interpolations in the original source so control and literal
+        // masks inside them apply too. Separate adjacent expressions on a row.
+        let mut start = node.start_byte();
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "interpolation"
+                && let Ok(code) = child.utf8_text(bytes)
+                && code.starts_with("#{") && code.ends_with('}')
+            {
+                lines.multiline_content.push(start..child.start_byte() + 2);
+                lines.heredoc_separators.push(child.start_byte());
+                start = child.end_byte() - 1;
             }
-            line.push_str(part);
         }
+        lines.multiline_content.push(start..node.end_byte());
     }
     let mut next = scope.clone();
     if matches!(kind, "module" | "class") {

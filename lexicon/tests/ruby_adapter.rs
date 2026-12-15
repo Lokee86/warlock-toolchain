@@ -831,6 +831,46 @@ end
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn ruby_named_directory_link_is_not_a_source_file() {
+    let root = repository(&[("host.rb", "class Host; end")]);
+    std::os::unix::fs::symlink(&root.path, root.path.join("cache.rb")).unwrap();
+    let records = analyze_root(&root.path);
+    assert!(nodes(&records).values().any(|n| n.qualified_name == "Host"));
+}
+
+#[test]
+fn comments_and_interpolated_control_flow_keep_the_method_frame() {
+    let records = analyze(&[(
+        "comment.rb",
+        r##"class Host
+  def run
+=begin
+end # example
+=end
+    first()
+    doc = <<~TEXT
+      #{
+        if ready
+          helper()
+        end # branch
+      }
+    TEXT
+    after_call()
+  end
+  def first; end
+  def helper; end
+  def after_call; end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    for target in ["Host#first", "Host#helper", "Host#after_call"] {
+        assert_call(&records, &nodes, "Host#run", target);
+    }
+}
+
 #[test]
 fn bare_do_blocks_and_heredocs_preserve_namespace_and_valid_sources() {
     let records = analyze(&[(

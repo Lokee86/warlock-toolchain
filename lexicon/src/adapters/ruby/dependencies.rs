@@ -230,7 +230,11 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         // Use the parser's directory boundary. Following directory symlinks here
         // can introduce dependencies from outside the scan or recurse in cycles.
-        if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_symlink() && path.is_dir() {
+            continue;
+        }
+        if kind.is_dir() {
             let name = entry.file_name().to_string_lossy().to_string();
             if !EXCLUDED.contains(&name.as_str()) {
                 collect(root, &path, out);

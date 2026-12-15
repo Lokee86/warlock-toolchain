@@ -54,6 +54,8 @@ The matrix protects independently usable component boundaries, immutable publica
 | `arcana.query.v1` capabilities required by consumers are negotiated before a combined build is accepted | root workflow protocol verification |
 | Lexicon and Arcana remain independently installable | workflow packaging/install smoke tests |
 | Lexicon and Arcana have no internal dependencies. Crates may use only approved direct dependencies, and crate cycles fail CI | [Import rules and graph checks](architecture-verification.md#rust-imports), `scripts/test_architecture.py` |
+| Combined build fixtures ignore inherited Lexicon and Arcana state overrides | `scripts/test_workflow.py::test_build_fixture_does_not_initialize_live_state` |
+| Checkout and bundle installs preflight runtimes and preserve command links, source trees and unrelated adapter directories | `scripts/test_workflow.py` |
 | Combined release bundles contain L+A executables, Lexicon adapters, the production L+A skill, installer, and legal metadata | `scripts/test_workflow.py` |
 | macOS release archives run all three CLI entry points after extraction on the matching native runner | macOS matrix jobs in `.github/workflows/release.yml` |
 | The Hermes launcher enforces its release pin. Stock Hermes discovers all five skills and all 58 tools and passes form consent to the bundled server. Queries stay bound to authorized snapshots and policy reports retain findings | `tests/test_hermes_warlock.py` and the [Hermes plugin manual](../../integrations/hermes/README.md) |

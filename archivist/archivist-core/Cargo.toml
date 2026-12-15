@@ -1,0 +1,21 @@
+[package]
+name = "archivist-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core models, config, ignore rules, Markdown AST/chunker, state safety, and atomic file transactions for Archivist"
+publish = false
+
+[dependencies]
+atomicwrites = "0.4"
+fs2 = "0.4"
+globset = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
+
+[lints]
+workspace = true

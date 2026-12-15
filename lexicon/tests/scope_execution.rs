@@ -76,6 +76,31 @@ fn scope_expands_go_packages_and_rust_crates() {
     assert!(!repository.join("other.rs").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn backslash_in_rust_filename_yields_a_valid_fact_path() {
+    use lexicon::{AdapterHost, AdapterRequest};
+    let repo = TestDirectory::new("rust-literal-backslash");
+    write(
+        &repo.path,
+        "Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n",
+    );
+    write(&repo.path, "src/lib.rs", "pub fn app() {}");
+    write(&repo.path, r"src/other\name.rs", "pub fn other() {}");
+    let host = AdapterHost::new(repo.path.join("adapters"));
+    let analysis = host
+        .analyze(&AdapterRequest {
+            language: "rust".into(),
+            repository: repo.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(analysis.records.iter().any(|record| matches!(record,
+        lexicon::FactRecord::Node(node) if node.path == "src/other/name.rs"
+    )));
+}
+
 #[test]
 fn rust_scoped_missing_implicit_bin_retries_against_the_full_tree() {
     use lexicon::{AdapterHost, FactRecord, Lexicon};

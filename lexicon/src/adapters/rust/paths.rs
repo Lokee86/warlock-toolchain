@@ -38,13 +38,19 @@ pub(crate) fn relative_path(repo: &Path, path: impl AsRef<Path>) -> String {
 }
 
 pub(crate) fn normalize_path(path: &Path) -> String {
-    let value = path
-        .to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/");
+    // Published fact paths use slash separators on every platform.
+    let value = path.to_string_lossy().replace('\\', "/");
     if value.is_empty() { ".".into() } else { value }
 }
 
 pub(crate) fn comparable_path(path: &Path) -> String {
+    let value = filesystem_path(path);
+    #[cfg(windows)]
+    let value = value.to_ascii_lowercase();
+    value
+}
+
+pub(crate) fn filesystem_path(path: &Path) -> String {
     let value = path
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/");
@@ -54,12 +60,9 @@ pub(crate) fn comparable_path(path: &Path) -> String {
             .strip_prefix("//?/UNC/")
             .or_else(|| value.strip_prefix("//?/unc/"))
         {
-            return format!("//{unc}").to_ascii_lowercase();
+            return format!("//{unc}");
         }
-        value
-            .strip_prefix("//?/")
-            .unwrap_or(&value)
-            .to_ascii_lowercase()
+        value.strip_prefix("//?/").unwrap_or(&value).to_owned()
     }
     #[cfg(not(windows))]
     {
@@ -196,7 +199,7 @@ mod tests {
 fn literal_backslashes_do_not_alias_nested_directories() {
     let repo = Path::new("/repo");
     let manifest = repo.join(r"a\b/Cargo.toml");
-    assert_eq!(relative_path(repo, &manifest), r"a\b/Cargo.toml");
+    assert_eq!(relative_path(repo, &manifest), "a/b/Cargo.toml");
     assert_ne!(
         comparable_path(&manifest),
         comparable_path(&repo.join("a/b/Cargo.toml"))

@@ -94,12 +94,21 @@ pub(crate) fn extract(
 fn path_key(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        PathBuf::from(super::paths::comparable_path(path))
+        // Preserve case-only siblings on case-sensitive Windows volumes.
+        PathBuf::from(super::paths::filesystem_path(path))
     }
     #[cfg(not(windows))]
     {
         path.to_path_buf()
     }
+}
+
+#[test]
+fn fallback_keys_keep_distinct_package_names() {
+    assert_ne!(
+        path_key(Path::new("crates/Foo")),
+        path_key(Path::new("crates/foo"))
+    );
 }
 
 pub(crate) fn process_file(

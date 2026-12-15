@@ -41,7 +41,7 @@ The active command families are:
 
 Lexicon also provides direct bounded semantic lookup commands (`find`, `show`, `refs`, and `calls`) with automatic pre-query freshness refresh and flat snapshot-bound lookup indexes.
 
-Run `lexicon grep PATTERN [--repo PATH] [--snapshot ID] [--in PATH] [--fixed] [--ignore-case] [--limit N] [--json]` for regex or literal search. Grep reads the selected manifest (default `CURRENT`) without a refresh. It counts mismatched and unavailable sources in `truncated.files`. Scan before searching edited files. The [search contract](../../lexicon/docs/APPLICATION.md#commands) covers ranking, limits and grouping.
+Run `lexicon grep PATTERN [--repo PATH] [--snapshot ID] [--in PATH] [--fixed] [--ignore-case] [--limit N] [--json]` for regex or literal search. Grep reads the selected manifest (default `CURRENT`) without a refresh. It counts mismatched, unavailable and oversized (over 64 MiB) sources in `truncated.files`. Scan before searching edited files. The [search contract](../../lexicon/docs/APPLICATION.md#commands) covers ranking, limits and grouping.
 
 Use Arcana for deeper graph traversal, reachability, impact, paths, call chains, and architecture-community analysis.
 

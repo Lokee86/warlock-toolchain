@@ -385,6 +385,18 @@ fn lexicon_grep_groups_by_enclosing_symbol_ranks_by_in_degree_and_tracks_truncat
     assert_eq!(limited["total_hits"], 1);
     assert_eq!(limited["truncated"]["hits"], 1);
     assert_eq!(limited["groups"][0]["symbol"], groups[0]["symbol"]);
+
+    // An oversized replacement sorts before the remaining valid source.
+    fs::File::create(repo.join("pkg/a.py"))
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    let (code, stdout, stderr) = invoke(["grep", "MATCH_TOKEN", "--repo", repo_str, "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let remaining: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(remaining["truncated"]["files"], 1);
+    assert_eq!(remaining["files_searched"], 1);
+    assert_eq!(remaining["total_hits"], 2);
 }
 
 #[test]

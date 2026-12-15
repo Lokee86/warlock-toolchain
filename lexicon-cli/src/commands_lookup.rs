@@ -176,7 +176,7 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
     if result.truncated.hits > 0 || result.truncated.files > 0 {
         writeln!(
             stdout,
-            "# truncated: {} hit(s) omitted, {} file(s) skipped (changed, unavailable or unsafe) (searched {} indexed file(s))",
+            "# truncated: {} hit(s) omitted, {} file(s) skipped (changed, unavailable, oversized or unsafe) (searched {} indexed file(s))",
             result.truncated.hits, result.truncated.files, result.files_searched
         )
         .map_err(io_error)?;

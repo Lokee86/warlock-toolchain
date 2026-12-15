@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use regex::RegexBuilder;
@@ -12,6 +13,7 @@ use crate::repository::source_state::is_symlink_or_reparse;
 pub const DEFAULT_GREP_LIMIT: usize = 300;
 pub const MAX_GREP_LIMIT: usize = 1_000;
 const MAX_HIT_CHARS: usize = 160;
+const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 /// Search one match per line. The hit budget is clamped to 1..=1000.
@@ -89,7 +91,7 @@ impl SnapshotLookup {
     /// edge count (in_degree) descending, then path and line ascending.
     /// Requires a full lookup. No refresh is performed. Only regular UTF-8
     /// files with matching manifest digests are searched. Missing, changed,
-    /// redirected and unreadable sources count toward truncated.files.
+    /// redirected, unreadable or oversized (>64 MiB) sources count toward truncated.files.
     /// The limit selects the highest ranked lines across all verified files.
     pub fn grep(
         &self,
@@ -266,8 +268,15 @@ fn verified_source(root: &Path, relative: &str, digest: &str) -> Option<String> 
     if !resolved.starts_with(root) || !resolved.is_file() {
         return None;
     }
-    let bytes = fs::read(resolved).ok()?;
-    if crate::content_id(&bytes) != digest {
+    let file = fs::File::open(resolved).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES {
+        return None;
+    }
+    // Bound the actual read as well, even if the file grows after inspection.
+    let mut bytes = Vec::with_capacity(metadata.len() as usize + 1);
+    file.take(metadata.len() + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 != metadata.len() || crate::content_id(&bytes) != digest {
         return None;
     }
     String::from_utf8(bytes).ok()

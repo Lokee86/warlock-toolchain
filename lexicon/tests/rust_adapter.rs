@@ -1541,3 +1541,659 @@ fn rust_resolves_renamed_imports_from_implicit_workspace_members() {
         "imports",
     );
 }
+
+#[test]
+fn short_macro_calls_do_not_depend_on_byte_offset() {
+    let repo = TempRepository::new("macro-offsets");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let code = format!(
+        "fn f()->i32 {{42}}\nfn start(){{ assert_eq!(f(),42); }}\nfn vector(){{ let _=vec![f()]; }}\n{}\nfn later(){{ assert_eq!(f(),42); }}\nfn last(){{ let _=vec![f()]; }}\n",
+        " ".repeat(350)
+    );
+    repo.write("src/lib.rs", &code);
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    for name in ["start", "vector", "later", "last"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::f",
+            "calls",
+        );
+    }
+}
+
+#[test]
+fn rust_resolves_function_calls_inside_macro_token_trees_and_skips_stringify() {
+    let repo = TempRepository::new("macro-body-calls");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub mod sub {
+    pub fn build() -> i32 { 42 }
+}
+
+fn helper() -> i32 { 1 }
+fn nested(x: i32) -> i32 { x + 1 }
+fn ignored() -> i32 { 0 }
+fn selected() -> i32 { 2 }
+fn generic<T>() -> i32 { 3 }
+
+mod types { pub mod helper {} }
+mod m {
+    pub fn choose() -> bool { false }
+    pub mod sub { pub fn choose() -> bool { true } }
+}
+fn ordered() {
+    assert!({ use m::choose as chosen; use m::sub as m; chosen() });
+}
+fn reversed() {
+    assert!({ use m::sub as m; use m::choose as chosen; chosen() });
+}
+fn inner_import() {
+    let f = ignored;
+    { use crate::selected as f; assert!(f() == 2); }
+}
+fn same_block() {
+    use crate::ignored as f;
+    let f = selected;
+    assert!(f() == 2);
+}
+fn expired() {
+    { let selected = ignored; }
+    assert!(selected() == 2);
+}
+fn inner_items() {
+    let f = ignored;
+    { fn f() -> i32 { 2 } assert!(f() == 2); }
+    { const f: fn() -> i32 = selected; assert!(f() == 2); }
+    { static f: fn() -> i32 = selected; assert!(f() == 2); }
+}
+mod actual { pub fn choose() -> bool { true } }
+fn chained() {
+    assert!({ use m::choose as chosen; use crate::actual as m; chosen() });
+}
+fn qualified() {
+    assert!({ use crate::actual as m; matches!(m::choose(), true) });
+}
+fn module_only() {
+    assert!({ use crate::types::helper; helper() == 1 });
+}
+fn enclosing() {
+    use crate::actual as m;
+    assert!(m::choose());
+    let _ = format!("{}", m::choose());
+}
+fn same_name() {
+    assert!({ use m::choose as m; !m() });
+}
+fn blocked() {
+    assert!({
+        mod m { pub fn choose() -> bool { true } }
+        use m::choose as chosen;
+        chosen() && crate::selected() == 2
+    });
+}
+fn reassigned() {
+    assert!({
+        let mut f: fn() -> i32 = ignored;
+        f = selected;
+        f() == 2
+    });
+}
+
+mod local {
+    pub mod mem { pub fn drop(_: i32) {} }
+}
+fn absolute() {
+    assert!({
+        use crate::local as std;
+        use ::std::mem::drop as discard;
+        discard(1);
+        true
+    });
+}
+fn relative_path() {
+    assert!({
+        use crate::local as std;
+        use std::mem::drop as discard;
+        discard(1);
+        true
+    });
+}
+fn raw_name() {
+    let f = ignored;
+    assert!({ use crate::selected as r#f; f() == 2 });
+    assert!({ let r#f = selected; f() == 2 });
+    assert!({ let f = selected; r#f() == 2 });
+}
+fn raw_prefix() {
+    assert!({ use crate::actual as r#m; m::choose() });
+}
+fn gated_import() {
+    #[cfg(any())] use crate::ignored as selected;
+    assert!(selected() == 2);
+}
+fn gated_alias() {
+    #[cfg(any())] use crate::m as actual;
+    assert!(actual::choose());
+}
+fn gated_items() {
+    assert!({ #[cfg(any())] use crate::ignored as selected; selected() == 2 });
+}
+fn gated_local() {
+    assert!({
+        let f = selected;
+        #[cfg(any())] let f = ignored;
+        #[cfg(any())] ignored();
+        f() == 2
+    });
+}
+fn feature_alias() {
+    #[cfg(feature = "alt")] use crate::m as actual;
+    assert!(actual::choose() || crate::selected() == 2);
+}
+fn r#type() -> i32 { 2 }
+fn direct_raw() { assert!(r#type() == 2); }
+fn imported_raw() { assert!({use crate::r#type as f; f() == 2}); }
+fn direct_alias() { assert!({use crate::selected as f; use f as g; g() == 2}); }
+fn forward_alias() { assert!({use f as g; use crate::selected as f; g() == 2}); }
+fn saved() {
+    use crate::selected as ignored;
+    let f = ignored;
+    assert!(f() == 2);
+}
+fn saved_module() {
+    use crate::actual as m;
+    let f = m::choose;
+    assert!(f());
+}
+fn optional_binding() {
+    #[cfg(feature="alt")] let selected = ignored;
+    assert!(selected() == if cfg!(feature="alt") {0} else {2});
+}
+fn commented_gate() { #[cfg(any(/*none*/))] assert!(ignored() == 1); }
+fn copied_raw() {
+    let ignored = ignored;
+    let r#ignored = selected;
+    let f = ignored;
+    assert!(f() == 2);
+}
+fn copied_plain() {
+    let r#ignored = ignored;
+    let ignored = selected;
+    let f = r#ignored;
+    assert!(f() == 2);
+}
+fn ordinary_glob() { use crate::types::*; ignored(); crate::selected(); }
+fn raw_stack() {
+    let f = ignored;
+    {let r#f = selected; assert!(f() == 2);}
+    assert!(f() == 0);
+}
+fn factory() -> fn() -> i32 { selected }
+fn from_result() {
+    use crate::factory;
+    let f = factory();
+    assert!(f() == 2);
+}
+fn from_generic() {
+    use crate::generic as build;
+    let f = build::<i32>;
+    assert!(f() == 3);
+}
+fn raw_plain() {
+    assert!({ use crate::r#selected as f; f() == 2 });
+}
+fn plain_direct() { assert!(r#selected() == 2); }
+fn conditional_import() {
+    let f = ignored;
+    {
+        use crate::selected as f;
+        #[cfg(feature = "alt")] let f = ignored;
+        assert!(f() == if cfg!(feature="alt") {0} else {2});
+    }
+}
+mod inner_factory { pub fn factory() -> fn() -> i32 { crate::selected } }
+mod outer_factory {
+    fn factory() -> fn() -> i32 { crate::ignored }
+    pub fn maker() -> fn() -> i32 {
+        use crate::inner_factory::factory;
+        factory()
+    }
+    pub fn imported() {
+        use crate::inner_factory::factory;
+        let cb = factory();
+        assert!(cb() == 2);
+    }
+}
+fn renamed_factory() {
+    use crate::inner_factory::factory as make;
+    let cb = make();
+    assert!(cb() == 2);
+}
+fn qualified_factory() {
+    use crate::inner_factory as m;
+    let cb = m::factory();
+    assert!(cb() == 2);
+}
+fn from_summary() {
+    let cb = outer_factory::maker();
+    assert!(cb() == 2);
+}
+fn conditional_prefix() {
+    use crate::actual as m;
+    {
+        #[cfg(feature = "alt")] use crate::m::sub as m;
+        m::choose();
+        helper();
+        assert!(selected() == 2);
+    }
+}
+fn ordinary_after() {}
+fn named_struct() {
+    assert!({ struct helper { x: bool } helper() == 1 });
+}
+fn wildcard() {
+    assert!({ use std::fmt::*; crate::selected() == 2 });
+}
+fn grouped() {
+    assert!({ use crate::{selected as chosen, sub::*}; chosen() == 2 });
+}
+fn cycle() {
+    assert!({ use a::b as a; a::ignored(); crate::selected() == 2 });
+}
+fn shadow_scope() {
+    assert!({ let helper = selected; { let helper = ignored; helper(); } helper() == 2 });
+}
+
+fn locally_bound() {
+    let helper = selected;
+    assert_eq!(helper(), 2);
+}
+
+pub fn caller() -> Vec<i32> {
+    assert_eq!(nested(helper()), 2);
+    let _s = stringify!(ignored());
+    assert_eq!(stringify!(ignored()), "ignored()");
+    assert_eq!(format!("{}", generic::<Vec<u8>>()), "3");
+    assert!({ fn ignored() {} true });
+    assert!({ let ignored = selected; ignored() == 2 });
+    assert!([selected].iter().all(|ignored| ignored() == 2));
+    assert!({ let (ignored,) = (selected,); ignored() == 2 });
+    assert!(match Some(selected) { Some(ignored) => ignored() == 2, None => false });
+    assert!(if let Some(ignored) = Some(selected) { ignored() == 2 } else { false });
+    assert!({ for ignored in [selected] { ignored(); } true });
+    assert!({ const ignored: fn() -> i32 = selected; ignored() == 2 });
+    assert!({ static ignored: fn() -> i32 = selected; ignored() == 2 });
+    vec![sub::build()]
+}
+"#,
+    );
+
+    let source = repo.0.join("src/lib.rs");
+    let mut code = fs::read_to_string(&source).unwrap();
+    code.push_str(&format!(
+        "fn bounded() {{ {}ignored(){}; selected(); }}",
+        "m!(".repeat(42),
+        ")".repeat(42)
+    ));
+    code.push_str(
+        "fn renamed() { assert!({ use crate::{selected as ignored}; ignored() == 2 }); }",
+    );
+    code.push_str(&format!(
+        "fn many() {{ {} assert!(ignored() == 0); selected(); }}",
+        "assert!(true);".repeat(256)
+    ));
+    code.push_str(&format!(
+        "fn deep() {{ assert!({{ crate::selected(); let {}ignored{} = selected; ignored() == 2 }}); }}",
+        "(".repeat(70),
+        ",)".repeat(70)
+    ));
+    code.push_str(&format!(
+        "fn fanout() {{ use crate::ordinary_after; assert!({{ {} ignored() == 0 }}); stringify!(ignored()); assert!(ignored() == 0); let cb = ordinary_after; cb(); {{ use crate::inner_factory::factory as late; late(); assert!(true); }} }}",
+        "selected();".repeat(4096)
+    ));
+    code.push_str(&format!(
+        "fn ordinary_depth() {{ use crate::{}ignored{}; crate::selected(); }}",
+        "{".repeat(70),
+        "}".repeat(70)
+    ));
+    code.push_str("fn ordinary_chain() { use crate::ignored as a0;");
+    for i in 0..65 {
+        code.push_str(&format!("use a{i} as a{};", i + 1));
+    }
+    code.push_str("crate::selected(); }");
+    code.push_str(&format!(
+        "fn ordinary_limit() {{ {} crate::selected(); }}",
+        "use crate::ignored as _;".repeat(4097)
+    ));
+    repo.write("src/lib.rs", &code);
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let skipped = node(&analysis.records, "demo::demo::ignored");
+    for name in ["copied_raw", "copied_plain"] {
+        let owner = format!("demo::demo::{name}");
+        assert_edge(&analysis.records, &owner, "demo::demo::selected", "calls");
+        assert_no_call_edge(&analysis.records, &owner, "demo::demo::ignored");
+    }
+    assert_edge(
+        &analysis.records,
+        "demo::demo::fanout",
+        "demo::demo::ordinary_after",
+        "calls",
+    );
+    for name in ["fanout", "outer_factory::maker"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::inner_factory::factory",
+            "calls",
+        );
+    }
+    let caller = "demo::demo::from_summary";
+    assert_edge(
+        &analysis.records,
+        caller,
+        "demo::demo::selected",
+        "possible-calls",
+    );
+    assert_no_call_edge(&analysis.records, caller, "demo::demo::ignored");
+    assert_edge(
+        &analysis.records,
+        "demo::demo::conditional_prefix",
+        "demo::demo::helper",
+        "calls",
+    );
+    for name in ["actual", "m", "m::sub"] {
+        assert_no_call_edge(
+            &analysis.records,
+            "demo::demo::conditional_prefix",
+            &format!("demo::demo::{name}::choose"),
+        );
+    }
+    for name in [
+        "outer_factory::imported",
+        "qualified_factory",
+        "renamed_factory",
+    ] {
+        let owner = format!("demo::demo::{name}");
+        assert_edge(
+            &analysis.records,
+            &owner,
+            "demo::demo::inner_factory::factory",
+            "calls",
+        );
+        assert_edge(
+            &analysis.records,
+            &owner,
+            "demo::demo::selected",
+            "possible-calls",
+        );
+        assert_no_call_edge(
+            &analysis.records,
+            &owner,
+            "demo::demo::outer_factory::factory",
+        );
+        assert_no_call_edge(&analysis.records, &owner, "demo::demo::ignored");
+    }
+    let factory = node(&analysis.records, "demo::demo::factory");
+    let owner = node(&analysis.records, "demo::demo::from_result");
+    assert_eq!(
+        analysis
+            .records
+            .iter()
+            .filter(|r| matches!(r, FactRecord::Edge(e)
+        if e.source == owner.id && e.target == factory.id && e.relation.ends_with("calls")))
+            .count(),
+        1
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::from_result",
+        "demo::demo::selected",
+        "possible-calls",
+    );
+    for name in ["raw_plain", "plain_direct"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::selected",
+            "calls",
+        );
+    }
+    assert_edge(
+        &analysis.records,
+        "demo::demo::from_generic",
+        "demo::demo::generic",
+        "calls",
+    );
+    for target in ["ignored", "selected"] {
+        assert_edge(
+            &analysis.records,
+            "demo::demo::conditional_import",
+            &format!("demo::demo::{target}"),
+            "possible-calls",
+        );
+    }
+    for name in ["direct_raw", "imported_raw"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::r#type",
+            "calls",
+        );
+    }
+    for name in ["direct_alias", "forward_alias", "saved"] {
+        let owner = format!("demo::demo::{name}");
+        assert_edge(&analysis.records, &owner, "demo::demo::selected", "calls");
+        assert_no_call_edge(&analysis.records, &owner, "demo::demo::ignored");
+    }
+    for target in ["selected", "ignored"] {
+        let target = format!("demo::demo::{target}");
+        assert_edge(
+            &analysis.records,
+            "demo::demo::optional_binding",
+            &target,
+            "possible-calls",
+        );
+        assert_edge(&analysis.records, "demo::demo::raw_stack", &target, "calls");
+    }
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::commented_gate",
+        "demo::demo::ignored",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::saved_module",
+        "demo::demo::actual::choose",
+        "calls",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::saved_module",
+        "demo::demo::m::choose",
+    );
+    let ordinary = node(&analysis.records, "demo::demo::m::choose");
+    let has_call = |caller: &str, target: &str| {
+        let owner = node(&analysis.records, &format!("demo::demo::{caller}"));
+        analysis.records.iter().any(|r| {
+            matches!(r, FactRecord::Edge(edge)
+           if edge.source == owner.id && edge.target == target && edge.relation.ends_with("calls"))
+        })
+    };
+    for name in ["ordered", "reversed"] {
+        assert!(has_call(
+            name,
+            &node(&analysis.records, "demo::demo::m::sub::choose").id
+        ));
+        assert!(!has_call(name, &ordinary.id));
+    }
+    for name in ["inner_import", "same_block", "expired"] {
+        assert!(has_call(
+            name,
+            &node(&analysis.records, "demo::demo::selected").id
+        ));
+        assert!(!has_call(name, &skipped.id));
+    }
+    assert!(!has_call("inner_items", &skipped.id));
+    let drop = node(&analysis.records, "demo::demo::local::mem::drop");
+    assert!(!has_call("absolute", &drop.id));
+    assert!(has_call("relative_path", &drop.id));
+    for name in [
+        "gated_local",
+        "gated_items",
+        "gated_import",
+        "raw_name",
+        "feature_alias",
+    ] {
+        assert!(
+            has_call(name, &node(&analysis.records, "demo::demo::selected").id),
+            "{name}"
+        );
+        assert!(!has_call(name, &skipped.id), "{name}");
+    }
+    assert!(!has_call("feature_alias", &ordinary.id));
+    assert!(!has_call(
+        "feature_alias",
+        &node(&analysis.records, "demo::demo::actual::choose").id
+    ));
+    let fanout = node(&analysis.records, "demo::demo::fanout");
+    assert_eq!(
+        analysis
+            .records
+            .iter()
+            .filter(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == fanout.id && u.reason == "incomplete-analysis" && u.span.is_some()))
+            .count(),
+        3
+    );
+    assert!(!has_call("blocked", &ordinary.id));
+    assert!(!has_call("reassigned", &skipped.id));
+    assert!(has_call("same_name", &ordinary.id));
+    let same = node(&analysis.records, "demo::demo::same_name");
+    assert!(
+        !analysis
+            .records
+            .iter()
+            .any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == same.id && u.reason == "incomplete-analysis"))
+    );
+    for name in [
+        "chained",
+        "qualified",
+        "enclosing",
+        "gated_alias",
+        "raw_prefix",
+    ] {
+        let caller = format!("demo::demo::{name}");
+        assert_edge(
+            &analysis.records,
+            &caller,
+            "demo::demo::actual::choose",
+            "calls",
+        );
+        assert!(!has_call(name, &ordinary.id));
+    }
+    for name in ["module_only", "named_struct"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::helper",
+            "calls",
+        );
+    }
+    for name in ["selected", "ignored"] {
+        assert_edge(
+            &analysis.records,
+            "demo::demo::shadow_scope",
+            &format!("demo::demo::{name}"),
+            "calls",
+        );
+    }
+    for name in [
+        "bounded",
+        "many",
+        "deep",
+        "renamed",
+        "wildcard",
+        "grouped",
+        "cycle",
+        "blocked",
+        "fanout",
+        "conditional_prefix",
+        "ordinary_glob",
+        "ordinary_depth",
+        "ordinary_chain",
+        "ordinary_limit",
+    ] {
+        let caller = format!("demo::demo::{name}");
+        assert_edge(&analysis.records, &caller, "demo::demo::selected", "calls");
+        let owner = node(&analysis.records, &caller);
+        assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
+            if edge.source == owner.id && edge.target == skipped.id && edge.relation.ends_with("calls"))));
+        if name != "renamed" {
+            assert!(
+                analysis
+                    .records
+                    .iter()
+                    .any(|r| matches!(r, FactRecord::Unresolved(u)
+                if u.source == owner.id && u.reason == "incomplete-analysis" && u.span.is_some())),
+                "{caller}"
+            );
+        }
+    }
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::helper",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::nested",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::sub::build",
+        "calls",
+    );
+
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::generic",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::locally_bound",
+        "demo::demo::selected",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::selected",
+        "calls",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::locally_bound",
+        "demo::demo::helper",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::ignored",
+    );
+}

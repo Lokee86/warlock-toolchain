@@ -61,7 +61,21 @@ pub fn parse_frontmatter(text: &str) -> Result<Option<ParsedFrontmatter>, String
                 _ => BTreeMap::new(),
             }
         }
-        FrontmatterFormat::Yaml => parse_simple_yaml(&lines[1..end_idx]),
+        FrontmatterFormat::Yaml if raw_block.trim().is_empty() => BTreeMap::new(),
+        FrontmatterFormat::Yaml => {
+            let mapping: yaml_serde::Mapping = yaml_serde::from_str(&raw_block)
+                .map_err(|e| format!("invalid YAML frontmatter: {e}"))?;
+            mapping
+                .into_iter()
+                .map(|(key, value)| {
+                    let yaml_serde::Value::String(key) = key else {
+                        return Err("frontmatter keys must be strings".to_owned());
+                    };
+                    let value = serde_json::to_value(value).map_err(|e| e.to_string())?;
+                    Ok((key, value))
+                })
+                .collect::<Result<_, String>>()?
+        }
     };
 
     Ok(Some(ParsedFrontmatter {
@@ -139,9 +153,7 @@ pub fn validate_frontmatter(
                         .with_location(path, Some(1)),
                     );
                 }
-                if spec.required
-                    && value.as_str().is_some_and(|s| s.trim().is_empty())
-                {
+                if spec.required && value.as_str().is_some_and(|s| s.trim().is_empty()) {
                     diags.push(
                         Diagnostic::error(
                             "FM_REQUIRED_FIELD",
@@ -215,25 +227,17 @@ pub fn normalize_frontmatter(
         return Ok(None);
     }
     let parsed = parse_frontmatter(text)?;
-    let (format, mut fields, body) = match parsed {
-        Some(fm) => {
-            let lines: Vec<&str> = text.lines().collect();
-            let body_lines = if fm.body_start_line > 0 && fm.body_start_line <= lines.len() {
-                lines[fm.body_start_line - 1..].join("\n")
-            } else {
-                String::new()
-            };
-            (fm.format, fm.fields, body_lines)
+    let mut fields = parsed
+        .as_ref()
+        .map(|fm| fm.fields.clone())
+        .unwrap_or_default();
+    let format = parsed.as_ref().map(|fm| fm.format).unwrap_or_else(|| {
+        if config.default_format.eq_ignore_ascii_case("toml") {
+            FrontmatterFormat::Toml
+        } else {
+            FrontmatterFormat::Yaml
         }
-        None => {
-            let fmt = if config.default_format.eq_ignore_ascii_case("toml") {
-                FrontmatterFormat::Toml
-            } else {
-                FrontmatterFormat::Yaml
-            };
-            (fmt, BTreeMap::new(), text.to_owned())
-        }
-    };
+    });
 
     if config.unknown_fields.eq_ignore_ascii_case("remove") && !config.fields.is_empty() {
         fields.retain(|k, _| config.fields.contains_key(k));
@@ -270,19 +274,32 @@ pub fn normalize_frontmatter(
         }
     }
 
-    let rendered_fm = serialize_frontmatter(format, &fields)?;
-    let mut new_text = rendered_fm;
-    if !body.is_empty() {
-        new_text.push_str(&body);
-        if text.ends_with('\n') && !new_text.ends_with('\n') {
-            new_text.push('\n');
-        }
+    if parsed
+        .as_ref()
+        .map_or(fields.is_empty(), |fm| fields == fm.fields)
+    {
+        return Ok(None);
     }
-    if new_text == text {
-        Ok(None)
-    } else {
-        Ok(Some(new_text))
+    // Only replace the header. Markdown whitespace and the final newline are significant.
+    let header_len = parsed.as_ref().map_or(0, |fm| {
+        text.split_inclusive('\n')
+            .take(fm.body_start_line - 1)
+            .map(str::len)
+            .sum()
+    });
+    let mut header = serialize_frontmatter(format, &fields)?;
+    if parse_frontmatter(&header)?.is_none_or(|fm| fm.fields != fields) {
+        return Err("cannot safely round-trip frontmatter".into());
     }
+    if text
+        .lines()
+        .next()
+        .is_some_and(|first| text[first.len()..].starts_with("\r\n"))
+    {
+        header = header.replace('\n', "\r\n");
+    }
+    header.push_str(&text[header_len..]);
+    Ok(Some(header))
 }
 
 fn serialize_frontmatter(
@@ -293,28 +310,12 @@ fn serialize_frontmatter(
         FrontmatterFormat::Yaml => {
             let mut out = String::from("---\n");
             for (key, value) in fields {
-                match value {
-                    Value::String(s) => {
-                        if s.contains(':') || s.contains('#') || is_iso_date(s) {
-                            out.push_str(&format!("{key}: \"{s}\"\n"));
-                        } else {
-                            out.push_str(&format!("{key}: {s}\n"));
-                        }
-                    }
-                    Value::Bool(b) => out.push_str(&format!("{key}: {b}\n")),
-                    Value::Number(n) => out.push_str(&format!("{key}: {n}\n")),
-                    Value::Null => out.push_str(&format!("{key}: null\n")),
-                    Value::Array(items) => {
-                        out.push_str(&format!("{key}:\n"));
-                        for item in items {
-                            let s = match item {
-                                Value::String(s) => s.clone(),
-                                other => other.to_string(),
-                            };
-                            out.push_str(&format!("  - {s}\n"));
-                        }
-                    }
-                    Value::Object(_) => out.push_str(&format!("{key}: {value}\n")),
+                if let Some(date) = value.as_str().filter(|s| is_iso_date(s)) {
+                    let name = yaml_serde::to_string(key).map_err(|e| e.to_string())?;
+                    out.push_str(&format!("{}: \"{date}\"\n", name.trim_end()));
+                } else {
+                    let field = BTreeMap::from([(key, value)]);
+                    out.push_str(&yaml_serde::to_string(&field).map_err(|e| e.to_string())?);
                 }
             }
             out.push_str("---\n");
@@ -323,8 +324,8 @@ fn serialize_frontmatter(
         FrontmatterFormat::Toml => {
             let mut table = toml::Table::new();
             for (k, v) in fields {
-                let tv: toml::Value =
-                    serde_json::from_value(v.clone()).map_err(|e| format!("TOML encode {k}: {e}"))?;
+                let tv: toml::Value = serde_json::from_value(v.clone())
+                    .map_err(|e| format!("TOML encode {k}: {e}"))?;
                 table.insert(k.clone(), tv);
             }
             let body = toml::to_string(&table).map_err(|e| e.to_string())?;
@@ -343,8 +344,22 @@ fn deterministic_uuid(rel_path: &Path) -> String {
     b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
     format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
-        b[14], b[15]
+        b[0],
+        b[1],
+        b[2],
+        b[3],
+        b[4],
+        b[5],
+        b[6],
+        b[7],
+        b[8],
+        b[9],
+        b[10],
+        b[11],
+        b[12],
+        b[13],
+        b[14],
+        b[15]
     )
 }
 
@@ -361,13 +376,7 @@ fn matches_type(value: &Value, expected: &str) -> bool {
 }
 
 fn is_iso_date(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes[..4].iter().all(u8::is_ascii_digit)
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
-        && bytes[8..10].iter().all(u8::is_ascii_digit)
+    s.len() == 10 && s.parse::<jiff::civil::Date>().is_ok()
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -381,59 +390,4 @@ fn is_uuid(s: &str) -> bool {
             .iter()
             .enumerate()
             .all(|(i, b)| matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit())
-}
-
-fn parse_simple_yaml(lines: &[&str]) -> BTreeMap<String, Value> {
-    let mut map = BTreeMap::new();
-    let mut current_list_key: Option<String> = None;
-    let mut current_list: Vec<Value> = Vec::new();
-
-    for &raw in lines {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some(item) = trimmed.strip_prefix("- ")
-            && current_list_key.is_some()
-        {
-            current_list.push(parse_yaml_scalar(item.trim()));
-            continue;
-        }
-        if let Some(key) = current_list_key.take() {
-            map.insert(key, Value::Array(std::mem::take(&mut current_list)));
-        }
-        if let Some((key, val)) = raw.split_once(':') {
-            let key = key.trim().to_owned();
-            let val = val.trim();
-            if val.is_empty() {
-                current_list_key = Some(key);
-            } else {
-                map.insert(key, parse_yaml_scalar(val));
-            }
-        }
-    }
-    if let Some(key) = current_list_key.take() {
-        map.insert(key, Value::Array(current_list));
-    }
-    map
-}
-
-fn parse_yaml_scalar(raw: &str) -> Value {
-    if (raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2)
-        || (raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2)
-    {
-        return Value::String(raw[1..raw.len() - 1].to_owned());
-    }
-    match raw {
-        "true" | "True" | "TRUE" => Value::Bool(true),
-        "false" | "False" | "FALSE" => Value::Bool(false),
-        "null" | "~" => Value::Null,
-        _ => {
-            if let Ok(n) = raw.parse::<i64>() {
-                Value::Number(n.into())
-            } else {
-                Value::String(raw.to_owned())
-            }
-        }
-    }
 }

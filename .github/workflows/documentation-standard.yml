@@ -75,7 +75,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           CARGO_NET_OFFLINE: "true"
-        run: python -u scripts/check_architecture.py --bin-dir ../checker/target/release --base "$BASE_SHA" --output ../reports
+        run: |
+          # A force push can leave the previous tip outside every fetched ref.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && ! "$BASE_SHA" =~ ^0+$ ]] && ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-write-fetch-head origin "$BASE_SHA"
+          fi
+          python -u scripts/check_architecture.py --bin-dir ../checker/target/release --base "$BASE_SHA" --output ../reports
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:

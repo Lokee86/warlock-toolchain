@@ -30,10 +30,10 @@ pub fn run_sync_with_executable(
         ));
     }
     let lexicon_root = storage_root(&command.lexicon, ".lexicon");
+    repository_state::prepare(&command.state, &lexicon_root)?;
     if command.register {
         reject_symlink_path(&lexicon_root.join("consumers/arcana.json"))?;
     }
-    repository_state::prepare(&command.state, &lexicon_root)?;
     let _lock = SyncLock::acquire(&command.state)?;
     let current = LexiconSnapshotMetadata::current(&lexicon_root)?;
     let output = snapshot_directory(&command.state, current.id())?;

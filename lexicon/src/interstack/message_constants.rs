@@ -25,6 +25,13 @@ impl Resolver<'_> {
                     continue;
                 };
                 self.file_signaled = true;
+                if let Some(contrib) = self.current_contribution.as_mut() {
+                    let values = contrib.constants.entry(capture[1].to_owned()).or_default();
+                    let val = capture[2].to_owned();
+                    if !values.contains(&val) {
+                        values.push(val);
+                    }
+                }
                 self.constants
                     .entry(capture[1].to_owned())
                     .or_default()

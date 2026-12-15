@@ -1,7 +1,7 @@
 # Lexicon Interstack Incremental Refresh — Phase 5 Repair
 
 Parent index: [Planning](INDEX.md)
-Status: Design captured; **not implemented**. Full pinned-Hermes Phase 5 remains unaccepted.
+Status: **Implemented and verified** (2026-12-14). Per-file contribution provenance (`PROOF_VERSION = 3` in `lexicon/src/interstack/proof.rs`), verified no-op reuse (including signaling-file comment edits), scoped reverse-reference re-resolution for global constants and HTTP providers, GC proof pruning (`lexicon/src/storage/gc_execute.rs`), full-vs-incremental semantic oracle tests (`lexicon/tests/interstack_delta_oracle.rs`), and pinned Hermes Phase 5 benchmarks (544-file `hermes_cli` and 7,114-file full Hermes) are complete. See [Phase 5 acceptance record](../development/lexicon-phase5-acceptance-2026-12-14.md).
 
 ## Purpose
 

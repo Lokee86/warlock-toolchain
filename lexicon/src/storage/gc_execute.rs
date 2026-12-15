@@ -100,6 +100,45 @@ impl Store {
             })?;
             result.deleted_bootstrap_snapshots.push(snapshot);
         }
+        prune_orphaned_interstack_proofs(self, &preserved_facts)?;
         Ok(result)
     }
+}
+
+fn prune_orphaned_interstack_proofs(
+    store: &Store,
+    preserved_facts: &BTreeSet<&String>,
+) -> Result<(), StorageError> {
+    let dir = store.root().join("interstack-proofs");
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(operation(format!(
+                "read Lexicon interstack proofs: {error}"
+            )));
+        }
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir()
+            || path.extension().and_then(|value| value.to_str()) != Some("json")
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let id = format!("sha256:{stem}");
+        if !preserved_facts.contains(&id) {
+            fs::remove_file(&path).map_err(|error| {
+                operation(format!(
+                    "delete orphaned Lexicon interstack proof {}: {error}",
+                    path.display()
+                ))
+            })?;
+        }
+    }
+    Ok(())
 }

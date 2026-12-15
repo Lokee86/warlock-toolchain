@@ -1,7 +1,8 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{EdgeRecord, SourceSpan, UnresolvedRecord};
@@ -10,11 +11,89 @@ use super::http::{HttpContract, HttpProducer};
 use super::model::{Library, Node, SourceFile, SourceIndex};
 use super::source::collect_source_files;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub(crate) struct FileInterstackContribution {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) constants: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) http_providers: BTreeMap<String, Vec<HttpProducer>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) http_contracts: Vec<HttpContract>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) http_provider_sources: Vec<HttpProducer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) http_client_sources: Vec<HttpProducer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) nodes: Vec<Node>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) edges: Vec<EdgeRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unresolved: Vec<UnresolvedRecord>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) used_constants: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) used_http_providers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) uses_global_callables: bool,
+}
+
+impl FileInterstackContribution {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.constants.is_empty()
+            && self.http_providers.is_empty()
+            && self.http_contracts.is_empty()
+            && self.http_provider_sources.is_empty()
+            && self.http_client_sources.is_empty()
+            && self.nodes.is_empty()
+            && self.edges.is_empty()
+            && self.unresolved.is_empty()
+            && self.used_constants.is_empty()
+            && self.used_http_providers.is_empty()
+            && !self.uses_global_callables
+    }
+
+    pub(crate) fn has_signals(&self) -> bool {
+        !self.constants.is_empty()
+            || !self.http_providers.is_empty()
+            || !self.http_contracts.is_empty()
+            || !self.http_provider_sources.is_empty()
+            || !self.http_client_sources.is_empty()
+            || !self.nodes.is_empty()
+            || !self.edges.is_empty()
+            || !self.unresolved.is_empty()
+    }
+
+    pub(crate) fn canonicalize(&mut self) {
+        for values in self.constants.values_mut() {
+            values.sort();
+            values.dedup();
+        }
+        let mut nodes_by_id = BTreeMap::new();
+        for node in self.nodes.drain(..) {
+            nodes_by_id.insert(node.id.clone(), node);
+        }
+        self.nodes = nodes_by_id.into_values().collect();
+
+        let mut edges_by_key = BTreeMap::new();
+        for edge in self.edges.drain(..) {
+            edges_by_key.insert(edge_sort_key(&edge), edge);
+        }
+        self.edges = edges_by_key.into_values().collect();
+
+        let mut unresolved_by_key = BTreeMap::new();
+        for item in self.unresolved.drain(..) {
+            unresolved_by_key.insert(unresolved_sort_key(&item), item);
+        }
+        self.unresolved = unresolved_by_key.into_values().collect();
+    }
+}
+
 pub(crate) struct ProofInputs {
     pub(crate) signal_files: BTreeSet<String>,
     pub(crate) eligible_files: BTreeSet<String>,
     pub(crate) constants: HashMap<String, HashSet<String>>,
     pub(crate) http_providers: HashMap<String, Vec<HttpProducer>>,
+    pub(crate) file_contributions: BTreeMap<String, FileInterstackContribution>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -54,6 +133,7 @@ pub(crate) struct Resolver<'a> {
     pub(crate) http_sources: Vec<HttpProducer>,
     pub(crate) http_providers: HashMap<String, Vec<HttpProducer>>,
     pub(crate) file_signaled: bool,
+    pub(crate) current_contribution: Option<FileInterstackContribution>,
 }
 
 pub fn resolve(
@@ -125,16 +205,20 @@ pub(crate) fn resolve_detailed(
         http_sources: Vec::new(),
         http_providers: HashMap::new(),
         file_signaled: false,
+        current_contribution: None,
     };
 
     let mut signal_files = BTreeSet::new();
     let eligible_files: BTreeSet<String> = files.iter().map(|file| file.path.clone()).collect();
+    let mut file_contributions: BTreeMap<String, FileInterstackContribution> = BTreeMap::new();
 
     let detection_started = crate::perf::start();
     let phase = crate::perf::start();
     for file in &files {
         resolver.file_signaled = false;
+        resolver.begin_file_contribution(file_contributions.remove(&file.path));
         resolver.collect_constants(file);
+        resolver.store_file_contribution(&file.path, &mut file_contributions);
         if resolver.file_signaled {
             signal_files.insert(file.path.clone());
         }
@@ -149,8 +233,10 @@ pub(crate) fn resolve_detailed(
     let phase = crate::perf::start();
     for file in &files {
         resolver.file_signaled = false;
+        resolver.begin_file_contribution(file_contributions.remove(&file.path));
         resolver.detect_http_consumers(file);
         resolver.detect_message_consumers(file);
+        resolver.store_file_contribution(&file.path, &mut file_contributions);
         if resolver.file_signaled {
             signal_files.insert(file.path.clone());
         }
@@ -165,7 +251,9 @@ pub(crate) fn resolve_detailed(
     let phase = crate::perf::start();
     for file in &files {
         resolver.file_signaled = false;
+        resolver.begin_file_contribution(file_contributions.remove(&file.path));
         resolver.collect_http_path_providers(file);
+        resolver.store_file_contribution(&file.path, &mut file_contributions);
         if resolver.file_signaled {
             signal_files.insert(file.path.clone());
         }
@@ -180,6 +268,7 @@ pub(crate) fn resolve_detailed(
     let mut stages = [Duration::ZERO; 6];
     for file in &files {
         resolver.file_signaled = false;
+        resolver.begin_file_contribution(file_contributions.remove(&file.path));
         let started = crate::perf::start();
         resolver.detect_http_producers(file);
         if let Some(started) = started {
@@ -210,9 +299,13 @@ pub(crate) fn resolve_detailed(
         if let Some(started) = started {
             stages[5] += started.elapsed();
         }
+        resolver.store_file_contribution(&file.path, &mut file_contributions);
         if resolver.file_signaled {
             signal_files.insert(file.path.clone());
         }
+    }
+    for contrib in file_contributions.values_mut() {
+        contrib.canonicalize();
     }
     if detection_started.is_some() {
         for (label, elapsed) in [
@@ -253,19 +346,17 @@ pub(crate) fn resolve_detailed(
         eligible_files,
         constants: resolver.constants,
         http_providers: resolver.http_providers,
+        file_contributions,
     };
     Ok((resolver.result, proof_inputs))
 }
 
-/// Runs the exact production interstack detectors on a single source file using
-/// the repository's previously proved global constants and HTTP path providers.
-/// Returns `true` if the file triggers any interstack detector or constant/provider.
-pub(crate) fn probe_single_file(
+/// Extracts only the globally visible providers (`constants` and `http_providers`)
+/// from a single source file using the exact production detectors.
+pub(crate) fn extract_file_providers(
     file: &SourceFile,
     library: &Library,
-    global_constants: &HashMap<String, HashSet<String>>,
-    global_http_providers: &HashMap<String, Vec<HttpProducer>>,
-) -> bool {
+) -> (BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<HttpProducer>>) {
     let libraries = std::slice::from_ref(library);
     let index = SourceIndex::new(libraries);
     let mut resolver = Resolver {
@@ -285,15 +376,47 @@ pub(crate) fn probe_single_file(
         http_sources: Vec::new(),
         http_providers: HashMap::new(),
         file_signaled: false,
+        current_contribution: Some(FileInterstackContribution::default()),
+    };
+    resolver.collect_constants(file);
+    resolver.collect_http_path_providers(file);
+    let mut contrib = resolver.current_contribution.unwrap_or_default();
+    contrib.canonicalize();
+    (contrib.constants, contrib.http_providers)
+}
+
+/// Runs the exact production interstack detectors on a single source file using
+/// the repository's global constants and HTTP path providers, returning the file's
+/// canonical contribution.
+pub(crate) fn extract_file_contribution(
+    file: &SourceFile,
+    library: &Library,
+    global_constants: &HashMap<String, HashSet<String>>,
+    global_http_providers: &HashMap<String, Vec<HttpProducer>>,
+) -> FileInterstackContribution {
+    let libraries = std::slice::from_ref(library);
+    let index = SourceIndex::new(libraries);
+    let mut resolver = Resolver {
+        index,
+        result: ResolveResult {
+            repository: library.repository.clone(),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            unresolved: Vec::new(),
+            summary: Summary::default(),
+        },
+        nodes: HashMap::new(),
+        edges: HashMap::new(),
+        unresolved: HashMap::new(),
+        constants: global_constants.clone(),
+        http: Vec::new(),
+        http_sources: Vec::new(),
+        http_providers: global_http_providers.clone(),
+        file_signaled: false,
+        current_contribution: Some(FileInterstackContribution::default()),
     };
 
     resolver.collect_constants(file);
-    if resolver.file_signaled {
-        return true;
-    }
-    resolver.constants = global_constants.clone();
-    resolver.http_providers = global_http_providers.clone();
-
     resolver.detect_http_consumers(file);
     resolver.detect_message_consumers(file);
     resolver.collect_http_path_providers(file);
@@ -303,10 +426,124 @@ pub(crate) fn probe_single_file(
     resolver.detect_boundary_config(file);
     resolver.detect_process_contracts(file);
     resolver.detect_state_contracts(file);
-    resolver.file_signaled
+    let mut contrib = resolver.current_contribution.unwrap_or_default();
+    contrib.canonicalize();
+    contrib
+}
+
+/// Deterministically merges per-file interstack contributions (in sorted path
+/// order) and executes the final HTTP producer linking pass, producing the
+/// exact same `ResolveResult` as a full `resolve_detailed` run.
+pub(crate) fn resolve_from_contributions(
+    repository: String,
+    contributions: &BTreeMap<String, FileInterstackContribution>,
+) -> ResolveResult {
+    // Sort by normalized file path so merge order matches `collect_source_files`.
+    let mut ordered: Vec<(&str, &FileInterstackContribution)> = contributions
+        .iter()
+        .map(|(key, contrib)| {
+            let path = key.split_once(':').map(|(_, path)| path).unwrap_or(key.as_str());
+            (path, contrib)
+        })
+        .collect();
+    ordered.sort_by(|left, right| left.0.cmp(right.0));
+
+    let empty_libraries: [Library; 0] = [];
+    let mut resolver = Resolver {
+        index: SourceIndex::new(&empty_libraries),
+        result: ResolveResult {
+            repository,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            unresolved: Vec::new(),
+            summary: Summary::default(),
+        },
+        nodes: HashMap::new(),
+        edges: HashMap::new(),
+        unresolved: HashMap::new(),
+        constants: HashMap::new(),
+        http: Vec::new(),
+        http_sources: Vec::new(),
+        http_providers: HashMap::new(),
+        file_signaled: false,
+        current_contribution: None,
+    };
+
+    for (_, contrib) in &ordered {
+        for contract in &contrib.http_contracts {
+            resolver.http.push(contract.clone());
+        }
+        for producer in &contrib.http_provider_sources {
+            resolver.http_sources.push(producer.clone());
+        }
+    }
+    for (_, contrib) in &ordered {
+        for producer in &contrib.http_client_sources {
+            resolver.http_sources.push(producer.clone());
+        }
+        for node in &contrib.nodes {
+            resolver.nodes.insert(node.id.clone(), node.clone());
+        }
+        for edge in &contrib.edges {
+            resolver.edges.insert(edge_sort_key(edge), edge.clone());
+        }
+        for item in &contrib.unresolved {
+            resolver
+                .unresolved
+                .insert(unresolved_sort_key(item), item.clone());
+        }
+    }
+    resolver.resolve_http_producers();
+    resolver.finish();
+    resolver.result
 }
 
 impl Resolver<'_> {
+    fn begin_file_contribution(&mut self, existing: Option<FileInterstackContribution>) {
+        self.current_contribution = Some(existing.unwrap_or_default());
+    }
+
+    fn store_file_contribution(
+        &mut self,
+        path: &str,
+        contributions: &mut BTreeMap<String, FileInterstackContribution>,
+    ) {
+        if let Some(contrib) = self.current_contribution.take()
+            && !contrib.is_empty()
+        {
+            contributions.insert(path.to_owned(), contrib);
+        }
+    }
+
+    pub(crate) fn get_existing_node(&mut self, id: &str) -> Option<Node> {
+        let node = self.nodes.get(id)?.clone();
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.nodes.push(node.clone());
+        }
+        Some(node)
+    }
+
+    pub(crate) fn lookup_http_providers(&mut self, helper_name: &str) -> Vec<HttpProducer> {
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.used_http_providers.insert(helper_name.to_owned());
+        }
+        self.http_providers
+            .get(helper_name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn lookup_callable_by_name(
+        &mut self,
+        name: &str,
+        preferred_path: &str,
+    ) -> Option<Node> {
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.uses_global_callables = true;
+        }
+        self.index.callable_by_name(name, preferred_path)
+    }
+
     fn finish(&mut self) {
         self.result.nodes = self.nodes.values().cloned().collect();
         self.result.edges = self.edges.values().cloned().collect();
@@ -316,6 +553,9 @@ impl Resolver<'_> {
     pub(crate) fn add_node(&mut self, node: Node) {
         if !node.id.is_empty() {
             self.file_signaled = true;
+            if let Some(contrib) = self.current_contribution.as_mut() {
+                contrib.nodes.push(node.clone());
+            }
             self.nodes.insert(node.id.clone(), node);
         }
     }
@@ -325,6 +565,9 @@ impl Resolver<'_> {
             return;
         }
         self.file_signaled = true;
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.edges.push(edge.clone());
+        }
         self.edges.insert(edge_sort_key(&edge), edge);
     }
 
@@ -337,10 +580,16 @@ impl Resolver<'_> {
             return;
         }
         self.file_signaled = true;
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.unresolved.push(item.clone());
+        }
         self.unresolved.insert(unresolved_sort_key(&item), item);
     }
 
-    pub(crate) fn unique_string(&self, name: &str) -> Option<String> {
+    pub(crate) fn unique_string(&mut self, name: &str) -> Option<String> {
+        if let Some(contrib) = self.current_contribution.as_mut() {
+            contrib.used_constants.insert(name.to_owned());
+        }
         let values = self.constants.get(name)?;
         (values.len() == 1).then(|| values.iter().next().expect("one value").clone())
     }

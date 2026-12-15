@@ -32,17 +32,21 @@ pub(crate) fn structure(
     let tuple = body.kind() == "ordered_field_declaration_list";
     let mut constructor_scope = super::resolve::visibility_scope(item, module, crate_qn);
     let mut position = 0;
+    let mut field_modifier = None;
     for child in body.children() {
         let (field_name, field_type, field_span) = if tuple {
-            if matches!(child.kind(), "visibility_modifier" | "attribute_item") {
+            // children() omits comments between the modifier and its field.
+            if child.kind() == "visibility_modifier" {
+                field_modifier = Some(child);
+                continue;
+            }
+            if child.kind() == "attribute_item" {
                 continue;
             }
             let name = position.to_string();
             position += 1;
             let mut span = child.span();
-            let modifier = child
-                .previous_named_sibling()
-                .filter(|node| node.kind() == "visibility_modifier");
+            let modifier = field_modifier.take();
             // The struct and every field must be visible to call its constructor.
             let field_scope = super::resolve::modifier_scope(modifier, module, crate_qn);
             if field_scope.len() > constructor_scope.len() {

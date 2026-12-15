@@ -137,14 +137,18 @@ impl<'a> Analyzer<'a> {
             .then_some(pattern)
             .flatten()
             .filter(|node| node.kind() == "identifier")
-            .and_then(|_| super::expr_eval::unwrap_shared_ref(value_node?))
-            .filter(|literal| {
-                literal.kind() == "array_expression" && literal.field("length").is_none()
-            });
-        let (mut value, mut tracked) = if let Some(literal) = array_binding {
-            super::expr_values::array_elements(self, literal.children())
-        } else {
-            (self.eval_optional(value_node), None)
+            .and_then(|_| super::expr_eval::unwrap_shared_ref(value_node?));
+        let (mut value, mut tracked) = match array_binding {
+            Some(literal)
+                if literal.kind() == "array_expression" && literal.field("length").is_none() =>
+            {
+                super::expr_values::array_elements(self, literal.children())
+            }
+            Some(source) if source.kind() == "identifier" => {
+                let positions = self.local_arrays.get(source.text()).cloned();
+                (self.eval_optional(value_node), positions)
+            }
+            _ => (self.eval_optional(value_node), None),
         };
         if let Some(ty) = local.field("type") {
             let static_value = resolve::value_from_type(self.context, &ty.spaced(), self.function);

@@ -444,6 +444,14 @@ pub fn index_mut_array_stays_sound() {
     callbacks[0]();
 }
 
+pub fn index_copied_array() {
+    let callbacks: [fn(); 2] = [first_cb, second_cb];
+    let copied = callbacks;
+    let alias = &copied;
+    copied[0]();
+    alias[0]();
+}
+
 pub fn index_array_shadowing_scalar() {
     let callbacks = 0;
     {
@@ -520,6 +528,7 @@ pub fn wrapped_tuple_destructuring() {
         "arr_tuple::arr_tuple::index_array_constant_zero",
         "arr_tuple::arr_tuple::index_ref_array_constant",
         "arr_tuple::arr_tuple::index_array_shadowing_scalar",
+        "arr_tuple::arr_tuple::index_copied_array",
     ] {
         assert_edge(
             &analysis.records,
@@ -1044,7 +1053,8 @@ mod consumer {
 mod types {
     struct Private(pub u8);
     pub struct Restricted(pub u8, u8);
-    pub struct Public(pub u8);
+    pub struct Public(pub /* one */ u8, pub // two
+        u8);
     pub fn local() { Private(0); Restricted(1, 2); }
 }
 mod factories {
@@ -1055,7 +1065,7 @@ mod exports {
     pub use crate::types::*;
     pub use crate::factories::*;
 }
-pub fn make() { crate::exports::Private(0); crate::exports::Restricted(1, 2); crate::exports::Public(3); }
+pub fn make() { crate::exports::Private(0); crate::exports::Restricted(1, 2); crate::exports::Public(3, 4); }
 "#);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     let records = &analysis.records;

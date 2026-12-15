@@ -81,7 +81,7 @@ For bounded semantic lookups directly against the published snapshot, use `lexic
 
 `CURRENT` names the published immutable snapshot. Readers resolve it and then read the referenced manifest and objects. `source-state-v1` tracks racy-stat-guarded file stamps and SHA-256 content hashes directly against the working tree without duplicating source files into `.lexicon/repo/` (legacy `.lexicon/repo/` mirrors upgrade cleanly on the next scan).
 
-The interstack cache stores a checksum and per-file contributions in `interstack-proofs/<digest>.json`. A scan reuses unchanged contributions and updates affected constant and HTTP consumers. Missing or damaged proofs, changed shared objects and unsafe global dependencies trigger full analysis. Garbage collection keeps proofs for retained snapshots and consumer pins.
+The interstack cache stores a checksum and per-file contributions in `interstack-proofs/<digest>.json`. Before reusing contributions, a scan checks the current eligible file inventory against the manifest. It updates affected constant and HTTP consumers and falls back to full resolution for untracked sources or possible changes to Rails handlers. Missing or damaged proofs, changed shared objects and unsafe global dependencies trigger full analysis. Garbage collection keeps proofs for retained snapshots and consumer pins.
 
 Legacy mirror publication uses `StateRepository::try_has_staged_changes`. A failed Git diff stops publication before amendment. The older boolean probe remains conservative for callers that cannot report errors.
 

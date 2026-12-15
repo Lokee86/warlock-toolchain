@@ -1,10 +1,10 @@
-# Lexicon Phase 5 — Incremental & Interstack Delta-Refresh Acceptance (2026-12-14)
+# Lexicon Phase 5 — Incremental and Interstack Refresh Measurements (2026-12-14)
 
 Parent index: [Development Documentation](INDEX.md)
 
 ## Purpose
 
-Record completed Phase 5 production acceptance on the pinned Hermes commit `7798df0a83721df7ff44b9ba023d56b85b351d1e` after implementing `InterstackProof` v3 scoped delta re-resolution and GC proof pruning on top of `source-state-v1`.
+Record partial Phase 5 results on the pinned Hermes commit `7798df0a83721df7ff44b9ba023d56b85b351d1e` after implementing `InterstackProof` v3 scoped delta re-resolution and GC proof pruning on top of `source-state-v1`.
 
 ## Overview
 
@@ -53,6 +53,8 @@ Raw evidence: `lexicon/evaluation/performance/incremental-phase5-hermes-full-202
 
 ### Gate summary
 
+**Production acceptance remains open.** These runs lack a paired ten-file baseline, a complete comparison of edited facts against full scans on the pinned checkout, a paired peak RSS assessment, and the `recover` and `post_recovery_unchanged` steps. The fixtures below check specific semantics. They cannot establish full-checkout parity.
+
 - `unchanged` ≤ 5 s: **PASS** (0.206 s, exact fact digest match)
 - `edit_once` ≤ 10 s and ≤ 20% of full adapter (20.136 s): **PASS** (1.210 s = 6.0% of full adapter, 0 unrelated dependency fact-object reads, 1 interstack object checked)
 - `add_file` / `remove_file` / `rename_file`: conservative fail-closed when Python `shared_object_id` changes; all complete cleanly in ~29–32 s.
@@ -60,7 +62,7 @@ Raw evidence: `lexicon/evaluation/performance/incremental-phase5-hermes-full-202
 
 ## Notes
 
-These measurements apply to the recorded Windows build and pinned checkout. The time for ten edits and structural changes is outside the single-edit gate. The regression tests compare incremental results with a fresh full scan independently of those timings.
+These measurements apply to the recorded Windows build and pinned checkout. They predate the proof checksum and source inventory checks added in review. Refresh now walks eligible file metadata before reuse, so the no-walk target and revised timings still need verification. The time for ten edits and structural changes is outside the single-edit gate. The regression tests compare incremental results with a fresh full scan independently of those timings.
 
 ## Related docs
 

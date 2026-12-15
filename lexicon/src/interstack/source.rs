@@ -25,6 +25,20 @@ pub(crate) fn collect_source_files(
     load_sources(&descriptors)
 }
 
+/// The checkout can contain eligible sources omitted by the language adapters
+/// (for example, a newly created file matched by .lexiconignore).
+pub(crate) fn has_untracked_sources(
+    root: &Path,
+    allowed_languages: &HashSet<String>,
+    tracked: &HashSet<String>,
+) -> Result<bool, ScanExecutionError> {
+    let mut descriptors = Vec::new();
+    walk(root, root, allowed_languages, &mut descriptors)?;
+    Ok(descriptors
+        .iter()
+        .any(|file| !tracked.contains(&file.relative)))
+}
+
 pub(crate) fn load_single_source(
     root: &Path,
     relative_path: &str,

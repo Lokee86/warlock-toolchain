@@ -235,6 +235,17 @@ pub(crate) fn try_incremental_refresh(
             }
         }
     }
+    let allowed_languages: HashSet<String> = ordinary
+        .iter()
+        .map(|entry| entry.language.clone())
+        .collect();
+    let tracked_paths = current_files
+        .values()
+        .map(|(_, file)| normalize_source_path(&file.path))
+        .collect();
+    if super::source::has_untracked_sources(source_root, &allowed_languages, &tracked_paths)? {
+        return Ok(None);
+    }
     let removed: Vec<String> = proof
         .files
         .keys()
@@ -319,10 +330,6 @@ pub(crate) fn try_incremental_refresh(
         }));
     }
 
-    let allowed_languages: HashSet<String> = ordinary
-        .iter()
-        .map(|entry| entry.language.clone())
-        .collect();
     let mut loaded_sources: HashMap<String, Option<SourceFile>> = HashMap::new();
     let mut new_file_constants: HashMap<String, BTreeMap<String, Vec<String>>> = HashMap::new();
     let mut new_file_providers: HashMap<String, BTreeMap<String, Vec<HttpProducer>>> =

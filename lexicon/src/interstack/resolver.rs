@@ -411,7 +411,7 @@ pub(crate) fn extract_file_contribution(
         constants: global_constants.clone(),
         http: Vec::new(),
         http_sources: Vec::new(),
-        http_providers: global_http_providers.clone(),
+        http_providers: HashMap::new(),
         file_signaled: false,
         current_contribution: Some(FileInterstackContribution::default()),
     };
@@ -420,6 +420,9 @@ pub(crate) fn extract_file_contribution(
     resolver.detect_http_consumers(file);
     resolver.detect_message_consumers(file);
     resolver.collect_http_path_providers(file);
+    // Retain local provenance, but resolve against the rebuilt map, which
+    // already contains this file's providers exactly once.
+    resolver.http_providers = global_http_providers.clone();
     resolver.detect_http_producers(file);
     resolver.detect_message_producers(file);
     resolver.detect_config_reads(file);

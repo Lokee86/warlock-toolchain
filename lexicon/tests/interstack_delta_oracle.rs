@@ -384,3 +384,112 @@ fn gc_prunes_orphaned_interstack_proofs_and_retains_current() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn newly_eligible_untracked_source_requires_full_resolution() {
+    let root = temp_dir("untracked-source");
+    let repo = root.join("repo");
+    let adapters = root.join("adapters");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&adapters).unwrap();
+    let languages = vec!["python".to_owned()];
+    fs::write(repo.join(".lexiconignore"), "ignored_constants.py\n").unwrap();
+    fs::write(repo.join("constants.py"), "ENV_KEY = 'FIRST'\n").unwrap();
+    let reader =
+        "import os\nfrom constants import ENV_KEY\ndef read():\n    return os.getenv(ENV_KEY)\n";
+    fs::write(repo.join("reader.py"), reader).unwrap();
+    let (lex, _) =
+        Lexicon::initialize_with_host_and_languages(&repo, AdapterHost::new(&adapters), &languages)
+            .unwrap();
+    let (_, initial) =
+        assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "tracked");
+    let has_first = |records: &[FactRecord]| {
+        records
+            .iter()
+            .any(|r| matches!(r, FactRecord::Node(n) if n.name == "FIRST"))
+    };
+    assert!(has_first(&initial));
+    fs::write(repo.join("ignored_constants.py"), "ENV_KEY = 'SECOND'\n").unwrap();
+    fs::write(
+        repo.join("another.py"),
+        "import os\ndef other():\n    return os.getenv('STABLE_MODE')\n",
+    )
+    .unwrap();
+    lex.scan().unwrap();
+    let (_, updated) = assert_interstack_matches_fresh_full(
+        &lex,
+        &repo,
+        &adapters,
+        &languages,
+        "untracked-source",
+    );
+    assert!(!has_first(&updated));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rails_routes_follow_controller_changes_and_misses() {
+    let root = temp_dir("rails");
+    let repo = root.join("repo");
+    let adapters = root.join("adapters");
+    fs::create_dir_all(repo.join("config")).unwrap();
+    fs::create_dir_all(&adapters).unwrap();
+    let languages = vec!["ruby".to_owned()];
+    let routes = repo.join("config/routes.rb");
+    let controller = repo.join("users_controller.rb");
+    let route = "get '/users', to: 'users#index'\n";
+    let handler = "class UsersController\n  def index\n  end\nend\n";
+    fs::write(&routes, route).unwrap();
+    fs::write(&controller, handler).unwrap();
+    let (lex, _) =
+        Lexicon::initialize_with_host_and_languages(&repo, AdapterHost::new(&adapters), &languages)
+            .unwrap();
+    let (initial, records) =
+        assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "rails-init");
+    assert!(
+        records
+            .iter()
+            .any(|r| matches!(r, FactRecord::Edge(e) if e.relation == "handled-by"))
+    );
+    fs::write(&routes, format!("{route}# comment\n")).unwrap();
+    lex.scan().unwrap();
+    let (edited, _) =
+        assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "rails-comment");
+    assert_eq!(edited, initial);
+    for (stage, method) in [("rails-missing", "other"), ("rails-restored", "index")] {
+        fs::write(&controller, handler.replace("index", method)).unwrap();
+        lex.scan().unwrap();
+        let (current, _) =
+            assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, stage);
+        assert_eq!(current == initial, method == "index");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn local_http_candidates_are_counted_once_after_refresh() {
+    let root = temp_dir("http-count");
+    let repo = root.join("repo");
+    let adapters = root.join("adapters");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&adapters).unwrap();
+    let languages = vec!["python".to_owned()];
+    let source = "import requests\ndef users_endpoint_url():\n    if flag:\n        return '/api/v1/users'\n    return '/api/v2/users'\n\ndef fetch_users():\n    return requests.get(users_endpoint_url())\n";
+    fs::write(repo.join("api.py"), source).unwrap();
+    let (lex, _) =
+        Lexicon::initialize_with_host_and_languages(&repo, AdapterHost::new(&adapters), &languages)
+            .unwrap();
+    let (initial, _) =
+        assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "http-count");
+    fs::write(repo.join("api.py"), format!("{source}# comment\n")).unwrap();
+    lex.scan().unwrap();
+    let (edited, _) = assert_interstack_matches_fresh_full(
+        &lex,
+        &repo,
+        &adapters,
+        &languages,
+        "http-count-edited",
+    );
+    assert_eq!(edited, initial);
+    fs::remove_dir_all(root).unwrap();
+}

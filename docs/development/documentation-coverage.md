@@ -62,7 +62,7 @@ Current coverage contains two independently usable analysis products plus shared
 | State path validation and write refusal | [Lexicon application](../../lexicon/docs/APPLICATION.md#transaction-and-recovery), [Arcana application](../../arcana/docs/APPLICATION.md#sync) |
 | Lexicon analysis, immutable publication, recovery, and incremental scan | [Lexicon architecture](../../lexicon/docs/ARCHITECTURE.md), [Lexicon Rust migration](../../lexicon/docs/RUST_MIGRATION.md) |
 | Arcana verified ingestion, graph publication, overlays, and compaction | [Arcana architecture](../../arcana/docs/ARCHITECTURE.md), [Repository snapshots](../../arcana/docs/repository-snapshots.md) |
-| Combined build, protocol verification, packaging, and installation on Windows and Linux x86-64 and macOS Apple Silicon and Intel | [Release workflow](release-workflow.md) |
+| Combined build, protocol verification, packaging and installation of all five executables on Windows and Linux x86-64 and macOS Apple Silicon and Intel | [Release workflow](release-workflow.md) |
 | Higher-level agent/task/context orchestration | Warlock or another consumer; not owned by this repository |
 
 ## Interactive query runtime

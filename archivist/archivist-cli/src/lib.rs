@@ -84,7 +84,8 @@ pub fn run_with_cache(
     let tail = &arguments[1..];
     match command {
         "version" | "--version" => {
-            let _ = writeln!(stdout, "scribe {}", env!("CARGO_PKG_VERSION"));
+            let version = option_env!("SCRIBE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+            let _ = writeln!(stdout, "scribe {version}");
             0
         }
         "help" | "-h" | "--help" => {

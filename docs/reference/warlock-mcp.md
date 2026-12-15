@@ -4,11 +4,11 @@ Parent index: [Reference](INDEX.md)
 
 ## Purpose
 
-Give local MCP clients the 58 Warlock operations for repository indexing, snapshot-bound queries, architecture diagnostics, and policy review.
+Give local MCP clients 67 Warlock operations for repository indexing, snapshot-bound queries, architecture diagnostics, policy review and Markdown maintenance.
 
 ## Overview
 
-`warlock-mcp` serves the linked Warlock Rust operations over stdio using MCP `2025-11-25`. It registers the same names and schemas as native Mercury. Call `warlock_help` for the manual, five skill guides, or an exact tool schema. [Warlock manual](../../warlock-operations/MANUAL.md) · [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+`warlock-mcp` serves the linked Warlock Rust operations over stdio using MCP `2025-11-25`. It registers the same names and schemas as native Mercury. Call `warlock_help` for the manual, six skill guides, or an exact tool schema. [Warlock manual](../../warlock-operations/MANUAL.md) · [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 ## Install and configure
 

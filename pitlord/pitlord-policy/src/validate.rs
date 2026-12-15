@@ -5,8 +5,8 @@ use pitlord_core::PitlordError;
 
 use crate::model::{
     Area, DEFAULT_RELATIONS, Document, RULE_FORBID_AREA_CYCLES, RULE_FORBID_CONTENT,
-    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_MAX_CYCLOMATIC_COMPLEXITY,
-    RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Rule, VERSION,
+    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_MAX_CYCLOMATIC_COMPLEXITY, RULE_REQUIRE_CONTENT,
+    RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Rule, VERSION,
 };
 use crate::normalize::{
     normalize_glob, normalize_globs, normalize_includes, normalize_kinds, normalize_names,
@@ -540,8 +540,15 @@ fn normalize_complexity_rule(
         .filter(|s| !s.is_empty())
         .collect();
     rule.ratchet_file = rule.ratchet_file.trim().replace('\\', "/");
+    if rule.ratchet_tighten && rule.ratchet_file.is_empty() {
+        return Err(PitlordError::policy(format!(
+            "rule {} requires ratchet_file to tighten limits",
+            rule.id
+        )));
+    }
     if !rule.ratchet_file.is_empty()
-        && (Path::new(&rule.ratchet_file).is_absolute()
+        && (rule.ratchet_file.contains(':')
+            || Path::new(&rule.ratchet_file).is_absolute()
             || rule.ratchet_file.split('/').any(|part| part == ".."))
     {
         return Err(PitlordError::policy(format!(

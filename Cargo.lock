@@ -1159,6 +1159,7 @@ dependencies = [
 name = "pitlord-core"
 version = "0.4.0"
 dependencies = [
+ "atomicwrites",
  "serde",
  "serde_json",
  "sha2 0.10.9",

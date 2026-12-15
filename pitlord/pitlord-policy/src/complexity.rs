@@ -3,7 +3,8 @@ use std::path::Path;
 
 use pitlord_core::{
     ComplexityMeasurement, ComplexityRatchet, Graph, Node, RatchetDecision, Span,
-    is_ignored_function, matches_wildcard, measure_graph_complexity,
+    complexity::{measure_sources, repository_file},
+    is_ignored_function, matches_wildcard,
 };
 
 use crate::model::{Area, Diagnostic, Evidence, Rule};
@@ -16,18 +17,39 @@ pub fn evaluate_complexity_rule(
 ) -> Option<Diagnostic> {
     let max_cc = rule.max_complexity.max(1);
     let warn_cc = rule.warn_complexity;
-    let all_measurements = measure_graph_complexity(graph, repository_root, "");
-
-    let scoped: Vec<ComplexityMeasurement> = all_measurements
-        .into_iter()
-        .filter(|m| matches_rule_scope(m, rule, areas))
-        .filter(|m| !is_ignored_function(m, &rule.ignore_functions))
-        .collect();
-
-    let ratchet_path = (!rule.ratchet_file.is_empty()).then(|| repository_root.join(&rule.ratchet_file));
-    let mut ratchet = ratchet_path
+    let failure = |err: pitlord_core::PitlordError| Diagnostic {
+        rule_id: rule.id.clone(),
+        severity: "error".into(),
+        message: format!("cannot check cyclomatic complexity: {err}"),
+        evidence: Vec::new(),
+    };
+    let mut scoped = match measure_sources(
+        graph,
+        repository_root,
+        "",
+        |path| matches_rule_scope(path, rule, areas),
+        true,
+    ) {
+        Ok(measurements) => measurements,
+        Err(err) => return Some(failure(err)),
+    };
+    scoped.retain(|m| !is_ignored_function(m, &rule.ignore_functions));
+    let ratchet_path = if rule.ratchet_file.is_empty() {
+        None
+    } else {
+        match repository_file(repository_root, &rule.ratchet_file) {
+            Ok(path) => Some(path),
+            Err(err) => return Some(failure(err)),
+        }
+    };
+    let mut ratchet = match ratchet_path
         .as_deref()
-        .and_then(|p| ComplexityRatchet::load(p).ok());
+        .map(ComplexityRatchet::load)
+        .transpose()
+    {
+        Ok(doc) => doc,
+        Err(err) => return Some(failure(err)),
+    };
 
     let mut error_evidence = Vec::new();
     let mut warn_evidence = Vec::new();
@@ -90,9 +112,13 @@ pub fn evaluate_complexity_rule(
         && error_evidence.is_empty()
         && let (Some(path), Some(doc)) = (ratchet_path.as_deref(), ratchet.as_mut())
     {
-        let update = doc.ratchet(&scoped, max_cc, false);
-        if update.changed() && update.regressed.is_empty() {
-            let _ = doc.save(path);
+        // A scoped graph cannot prove that an unobserved function was removed.
+        let update = doc.tighten_observed(&scoped, max_cc);
+        if update.changed()
+            && update.regressed.is_empty()
+            && let Err(err) = doc.save(path)
+        {
+            return Some(failure(err));
         }
     }
 
@@ -138,12 +164,8 @@ pub fn evaluate_complexity_rule(
     None
 }
 
-fn matches_rule_scope(
-    m: &ComplexityMeasurement,
-    rule: &Rule,
-    areas: &BTreeMap<String, Area>,
-) -> bool {
-    if is_path_match(&m.path, &rule.exclude_paths) {
+fn matches_rule_scope(path: &str, rule: &Rule, areas: &BTreeMap<String, Area>) -> bool {
+    if is_path_match(path, &rule.exclude_paths) {
         return false;
     }
 
@@ -156,10 +178,10 @@ fn matches_rule_scope(
     let area_ok = has_area_filter
         && rule.areas.iter().any(|area_id| {
             areas.get(area_id).is_some_and(|area| {
-                is_path_match(&m.path, &area.paths) && !is_path_match(&m.path, &area.exclude_paths)
+                is_path_match(path, &area.paths) && !is_path_match(path, &area.exclude_paths)
             })
         });
-    let include_ok = has_include_filter && is_path_match(&m.path, &rule.include_paths);
+    let include_ok = has_include_filter && is_path_match(path, &rule.include_paths);
     area_ok || include_ok
 }
 
@@ -167,7 +189,8 @@ fn is_path_match(path: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|pat| {
         let pat = pat.trim().trim_end_matches('/');
         !pat.is_empty()
-            && (path == pat
+            && (pat == "."
+                || path == pat
                 || path.starts_with(&format!("{pat}/"))
                 || matches_wildcard(pat, path))
     })

@@ -9,8 +9,8 @@ use crate::dependency::evaluate_dependency_rule;
 use crate::filesystem::evaluate_repository_rules;
 use crate::model::{
     Area, Diagnostic, Document, Expectation, RULE_FORBID_AREA_CYCLES, RULE_FORBID_CONTENT,
-    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_MAX_CYCLOMATIC_COMPLEXITY,
-    RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Summary,
+    RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH, RULE_MAX_CYCLOMATIC_COMPLEXITY, RULE_REQUIRE_CONTENT,
+    RULE_REQUIRE_OWNERSHIP, RULE_REQUIRE_PATH, Summary,
 };
 use crate::ownership::evaluate_ownership_rule;
 
@@ -52,6 +52,14 @@ pub fn requires_graph(document: &Document) -> bool {
 }
 
 pub fn requires_repository(document: &Document) -> bool {
+    has_filesystem_rules(document)
+        || document
+            .rules
+            .iter()
+            .any(|r| r.rule_type == RULE_MAX_CYCLOMATIC_COMPLEXITY)
+}
+
+fn has_filesystem_rules(document: &Document) -> bool {
     document.rules.iter().any(|rule| {
         matches!(
             rule.rule_type.as_str(),
@@ -91,12 +99,25 @@ fn collect_source_prefixes(document: &Document, include_ownership: bool) -> Vec<
                     }
                 }
             }
-            RULE_MAX_CYCLOMATIC_COMPLEXITY => {
-                add(&rule.include_paths);
-                for area_id in &rule.areas {
-                    if let Some(area) = areas.get(area_id) {
-                        add(&area.paths);
-                    }
+            RULE_MAX_CYCLOMATIC_COMPLEXITY if include_ownership => {
+                // Arcana needs literal source prefixes. Complexity does not require outgoing edges.
+                let paths = rule.include_paths.iter().chain(
+                    rule.areas
+                        .iter()
+                        .filter_map(|id| areas.get(id))
+                        .flat_map(|area| &area.paths),
+                );
+                let mut any = false;
+                for path in paths {
+                    any = true;
+                    let root = match path.split_once('*') {
+                        Some((prefix, _)) => prefix.rsplit_once('/').map_or(".", |(dir, _)| dir),
+                        None => path,
+                    };
+                    add(&[root.to_owned()]);
+                }
+                if !any {
+                    add(&[".".into()]);
                 }
             }
             _ => {}
@@ -125,7 +146,7 @@ pub fn evaluate(document: &Document, graph: &Graph, repository_root: &Path) -> V
         }
     }
 
-    if requires_repository(document) {
+    if has_filesystem_rules(document) {
         diagnostics.extend(evaluate_repository_rules(document, repository_root));
     }
 

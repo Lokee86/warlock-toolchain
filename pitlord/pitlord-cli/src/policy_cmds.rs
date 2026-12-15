@@ -36,7 +36,11 @@ pub fn run_validate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
         )?;
     } else if let Some(path) = baseline {
         let doc = pitlord_policy::baseline::load(Path::new(path))?;
-        writeln!(stdout, "baseline valid: {} entry/entries", doc.entries.len())?;
+        writeln!(
+            stdout,
+            "baseline valid: {} entry/entries",
+            doc.entries.len()
+        )?;
     } else if let Some(path) = manifest {
         let (doc, expected) = pitlord_policy::from_homunculus(Path::new(path))?;
         writeln!(
@@ -76,7 +80,7 @@ pub fn run_check(
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["no-tighten"])?;
     let repo = parsed.get_or("repo", ".");
     let snapshot = parsed.opt_non_empty("snapshot").map(PathBuf::from);
     let policy = parsed.opt_non_empty("policy").map(PathBuf::from);
@@ -96,7 +100,7 @@ pub fn run_check(
     }
 
     let source = RepositoryGraphSource::new();
-    let mut result = pitlord_policy::checker::run(
+    let mut result = pitlord_policy::checker::run_with_tightening(
         &CheckRequest {
             repository: PathBuf::from(&repo),
             snapshot,
@@ -104,6 +108,7 @@ pub fn run_check(
             homunculus_manifest: manifest,
         },
         &source,
+        !parsed.flag_bool("no-tighten"),
     )?;
 
     if let Some(baseline_path) = baseline {
@@ -160,7 +165,7 @@ pub fn run_baseline(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
     }
 
     let source = RepositoryGraphSource::new();
-    let result = pitlord_policy::checker::run(
+    let result = pitlord_policy::checker::run_with_tightening(
         &CheckRequest {
             repository: PathBuf::from(&repo),
             snapshot,
@@ -168,6 +173,7 @@ pub fn run_baseline(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
             homunculus_manifest: manifest,
         },
         &source,
+        false,
     )?;
 
     let baseline_doc = pitlord_policy::baseline::build(&result.report.diagnostics);
@@ -209,6 +215,15 @@ pub fn run_diff(
     };
 
     let doc: Document = pitlord_policy::load(Path::new(policy_path))?;
+    if doc
+        .rules
+        .iter()
+        .any(|rule| rule.rule_type == pitlord_policy::RULE_MAX_CYCLOMATIC_COMPLEXITY)
+    {
+        return Err(PitlordError::invalid(
+            "complexity uses live source text. Run pitlord check --no-tighten in each checkout to compare revisions.",
+        ));
+    }
     let repo_path = Path::new(&repo);
     let before_snap = resolve_snapshot(repo_path, Some(Path::new(before_path)))?;
     let after_snap = resolve_snapshot(repo_path, after_raw.map(Path::new))?;

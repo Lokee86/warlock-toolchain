@@ -80,7 +80,10 @@ fn sample_graph() -> Graph {
 
 #[test]
 fn computes_cc_ignoring_comments_and_strings_across_languages() {
-    assert_eq!(compute_cyclomatic_complexity("fn f() { let s = \"if && ||\"; /* while */ }", "rs"), 1);
+    assert_eq!(
+        compute_cyclomatic_complexity("fn f() { let s = \"if && ||\"; /* while */ }", "rs"),
+        1
+    );
     // 1 + if + && + || + for + if + 3 match arms (`=>`) = 9
     assert_eq!(compute_cyclomatic_complexity(sample_rust_file(), "rs"), 9);
     // Python: 1 + if + and + elif + for + except = 6
@@ -138,24 +141,142 @@ fn policy_enforces_thresholds_ignores_files_and_functions_and_ratchets() {
     let seeded = ratchet.ratchet(&measurements, 5, true);
     assert_eq!(seeded.added, 1);
     assert_eq!(ratchet.entries.get("src/lib.rs#tangled"), Some(&9));
-    ratchet.save(&root.join(&doc.rules[0].ratchet_file)).unwrap();
+    ratchet.entries.insert("other/mod.rs#outside".into(), 27);
+    ratchet
+        .save(&root.join(&doc.rules[0].ratchet_file))
+        .unwrap();
 
     assert!(evaluate(&doc, &graph, &root).is_empty());
 
     // 5. Regression: bumping `tangled` above ratcheted ceiling 9 fails!
-    let worse = sample_rust_file().replace("return 2,", "return 2,\n                    2 => return 3,");
+    let worse =
+        sample_rust_file().replace("return 2,", "return 2,\n                    2 => return 3,");
     fs::write(root.join("src/lib.rs"), worse).unwrap();
     let regressed = evaluate(&doc, &graph, &root);
     assert_eq!(regressed.len(), 1);
-    assert!(regressed[0].evidence[0].issue.contains("complexity-ratchet-regression"));
+    assert!(
+        regressed[0].evidence[0]
+            .issue
+            .contains("complexity-ratchet-regression")
+    );
 
     // 6. Improvement: reducing `tangled` from 9 -> 7 auto-tightens ratchet ceiling to 7!
-    let better = sample_rust_file()
-        .replace("0 => return 1,\n                    1 => return 2,\n", "");
+    let better =
+        sample_rust_file().replace("0 => return 1,\n                    1 => return 2,\n", "");
     fs::write(root.join("src/lib.rs"), better).unwrap();
     assert!(evaluate(&doc, &graph, &root).is_empty());
     let reloaded = ComplexityRatchet::load(&root.join(&doc.rules[0].ratchet_file)).unwrap();
     assert_eq!(reloaded.entries.get("src/lib.rs#tangled"), Some(&7));
 
-    let _ = fs::remove_dir_all(&root);
+    assert_eq!(reloaded.entries.get("other/mod.rs#outside"), Some(&27));
+    let path = root.join(&doc.rules[0].ratchet_file);
+    fs::write(&path, "{bad").unwrap();
+    assert!(evaluate(&doc, &graph, &root)[0].message.contains("ratchet"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{bad");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn policy_loads_complete_source_scope_and_requires_live_files() {
+    use pitlord_policy::{requires_repository, source_prefixes};
+    let root = temp_repo("scope");
+    let mut doc = Document {
+        version: 1,
+        includes: vec![],
+        areas: vec![],
+        rules: vec![Rule {
+            id: "cc".into(),
+            rule_type: RULE_MAX_CYCLOMATIC_COMPLEXITY.into(),
+            max_complexity: 5,
+            ..Rule::default()
+        }],
+    };
+    doc.normalize_and_validate().unwrap();
+    assert_eq!(source_prefixes(&doc), ["."]);
+    assert!(requires_repository(&doc));
+    let graph = sample_graph();
+    assert_eq!(evaluate(&doc, &graph, &root)[0].severity, "error");
+    fs::write(root.join("src/lib.rs"), sample_rust_file()).unwrap();
+    for scope in [".", "src/*.rs", "*.rs"] {
+        doc.rules[0].include_paths = vec![scope.into()];
+        doc.normalize_and_validate().unwrap();
+        assert!(source_prefixes(&doc).iter().all(|p| !p.contains('*')));
+        assert_eq!(evaluate(&doc, &graph, &root).len(), 1, "{scope}");
+    }
+    doc.rules[0].ratchet_tighten = true;
+    assert!(doc.normalize_and_validate().is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn logical_operators_skip_nullish_and_rust_closure_syntax() {
+    assert_eq!(
+        compute_cyclomatic_complexity("return a ?? b?.value;", "ts"),
+        1
+    );
+    assert_eq!(
+        compute_cyclomatic_complexity("fn f() { let f = || 1; if a || b {} }", "rs"),
+        3
+    );
+    assert_eq!(
+        compute_cyclomatic_complexity("/* /* nested */ if a && b */ if c {}", "rs"),
+        2
+    );
+}
+
+#[test]
+fn policy_schema_includes_the_complexity_rule() {
+    let schema: serde_json::Value =
+        serde_json::from_slice(pitlord_policy::POLICY_SCHEMA_V1_BYTES).unwrap();
+    let rule = &schema["$defs"]["maxCyclomaticComplexity"];
+    assert_eq!(
+        rule["properties"]["type"]["const"],
+        RULE_MAX_CYCLOMATIC_COMPLEXITY
+    );
+    assert_eq!(rule["properties"]["max_complexity"]["minimum"], 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn ratchet_cannot_follow_a_link_out_of_the_checkout() {
+    let root = temp_repo("link");
+    let outside = temp_repo("outside");
+    fs::write(root.join("src/lib.rs"), sample_rust_file()).unwrap();
+    let bytes = r#"{"version":1,"entries":{"src/lib.rs#tangled":20}}"#;
+    fs::write(outside.join("limits.json"), bytes).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("tools")).unwrap();
+    let doc = Document {
+        version: 1,
+        includes: vec![],
+        areas: vec![],
+        rules: vec![Rule {
+            id: "cc".into(),
+            rule_type: RULE_MAX_CYCLOMATIC_COMPLEXITY.into(),
+            max_complexity: 5,
+            ratchet_file: "tools/limits.json".into(),
+            ratchet_tighten: true,
+            ..Rule::default()
+        }],
+    };
+    assert_eq!(evaluate(&doc, &sample_graph(), &root)[0].severity, "error");
+    assert_eq!(
+        fs::read_to_string(outside.join("limits.json")).unwrap(),
+        bytes
+    );
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(outside).unwrap();
+}
+
+#[test]
+fn same_name_measurements_tighten_once_to_the_highest_score() {
+    let root = temp_repo("duplicates");
+    fs::write(root.join("src/lib.rs"), sample_rust_file()).unwrap();
+    let mut measurements = measure_graph_complexity(&sample_graph(), &root, "");
+    measurements[0].symbol = "tangled".into();
+    let mut doc = ComplexityRatchet::default();
+    doc.entries.insert("src/lib.rs#tangled".into(), 15);
+    let update = doc.tighten_observed(&measurements, 5);
+    assert_eq!(update.tightened, 1);
+    assert_eq!(doc.entries["src/lib.rs#tangled"], 9);
+    fs::remove_dir_all(root).unwrap();
 }

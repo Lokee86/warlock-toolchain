@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use pitlord_core::{Graph, GraphSource, LoadOptions, PitlordError};
 
 use crate::evaluate::{
-    build_summary, compare_expectation, evaluate as evaluate_policy,
-    relationship_source_prefixes, required_relations, requires_graph, source_prefixes,
+    build_summary, compare_expectation, evaluate as evaluate_policy, relationship_source_prefixes,
+    required_relations, requires_graph, source_prefixes,
 };
 use crate::homunculus::from_homunculus;
 use crate::load::load;
@@ -31,6 +31,15 @@ fn non_empty_path(path: Option<&PathBuf>) -> Option<&Path> {
 }
 
 pub fn run(request: &CheckRequest, source: &dyn GraphSource) -> Result<CheckResult, PitlordError> {
+    run_with_tightening(request, source, true)
+}
+
+/// Read-only hosts and baseline generation must not edit repository policy files.
+pub fn run_with_tightening(
+    request: &CheckRequest,
+    source: &dyn GraphSource,
+    allow_tightening: bool,
+) -> Result<CheckResult, PitlordError> {
     let policy_path = non_empty_path(request.policy_path.as_ref());
     let homunculus_path = non_empty_path(request.homunculus_manifest.as_ref());
     if policy_path.is_some() == homunculus_path.is_some() {
@@ -39,7 +48,7 @@ pub fn run(request: &CheckRequest, source: &dyn GraphSource) -> Result<CheckResu
         ));
     }
 
-    let (document, expected, policy_source) = if let Some(manifest) = homunculus_path {
+    let (mut document, expected, policy_source) = if let Some(manifest) = homunculus_path {
         let (doc, exp) = from_homunculus(manifest)?;
         (doc, Some(exp), manifest.display().to_string())
     } else if let Some(pol) = policy_path {
@@ -49,13 +58,21 @@ pub fn run(request: &CheckRequest, source: &dyn GraphSource) -> Result<CheckResu
         unreachable!()
     };
 
+    if !allow_tightening {
+        for rule in &mut document.rules {
+            rule.ratchet_tighten = false;
+        }
+    }
     let repository_root = if request.repository.as_os_str().is_empty() {
         Path::new(".")
     } else {
         request.repository.as_path()
     };
     let snapshot_path = if requires_graph(&document) {
-        pitlord_arcana::resolve_snapshot(repository_root, non_empty_path(request.snapshot.as_ref()))?
+        pitlord_arcana::resolve_snapshot(
+            repository_root,
+            non_empty_path(request.snapshot.as_ref()),
+        )?
     } else {
         PathBuf::new()
     };

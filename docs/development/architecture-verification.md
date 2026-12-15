@@ -31,6 +31,32 @@ The current policy protects:
 - absence of Grimoire from active build, install, and release surfaces;
 - generated-state ignore ownership.
 
+## Cyclomatic complexity
+
+For a local estimate, run `pitlord scan --repo . --analyzers cyclomatic-complexity` against a checkout with an up-to-date Arcana snapshot. The scanner counts decision points in callable source spans, starting at one. It reports scores above 15 as warnings and above 25 as high severity. Treat the result as a heuristic. Spans can contain nested functions and language-specific syntax can affect the count.
+
+To enforce a limit, add a rule to a policy and use `pitlord check`. For example, this policy checks Rust sources under `src/` and excludes generated code.
+
+```json
+{
+  "version": 1,
+  "rules": [{
+    "id": "branch-count",
+    "type": "max_cyclomatic_complexity",
+    "include_paths": ["src/*.rs"],
+    "exclude_paths": ["src/generated"],
+    "warn_complexity": 12,
+    "max_complexity": 20
+  }]
+}
+```
+
+An omitted scope checks all callable sources. `ignore_functions` matches a symbol, qualified name or `path#symbol`. The wildcard `*` can cross directories. Missing or inaccessible source files in scope fail the policy. Snapshot-only diffs lack the original source text. Compare live checkouts with matching snapshots using `pitlord check --no-tighten`.
+
+For legacy code, set `ratchet_file` to a repository-relative JSON file with reviewed ceilings such as `{"version":1,"entries":{"src/lib.rs#route":27}}`. Unlisted functions must meet the policy limit. With `ratchet_tighten` enabled, a check without complexity errors can lower observed ceilings and remove entries that meet the limit. Review the diff before committing. Unobserved entries stay intact. Same-name functions in one file share the highest observed score. Baseline generation, MCP checks and `--no-tighten` leave the file unchanged.
+
+The repository CI checker remains pinned. Adding a detector to this workspace does not enable complexity enforcement in that job.
+
 ## Rust imports
 
 [`imports.json`](../../tools/pitlord/imports.json) lists each package's permitted direct internal dependencies. Permission never passes through another crate. For example, MCP can use Warlock operations, but it cannot import Arcana through that permission.

@@ -167,7 +167,8 @@ fn is_excluded_path(path: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|pat| {
         let pat = pat.trim().trim_end_matches('/');
         !pat.is_empty()
-            && (path == pat
+            && (pat == "."
+                || path == pat
                 || path.starts_with(&format!("{pat}/"))
                 || matches_wildcard(pat, path))
     })
@@ -180,7 +181,7 @@ fn build_finding(
     summary: String,
     evidence_msg: String,
 ) -> Finding {
-    let key = m.key();
+    let key = format!("{}#{}", m.path, m.qualified_name);
     let scope = Scope {
         kind: "function".to_owned(),
         id: m.qualified_name.clone(),
@@ -214,5 +215,30 @@ fn build_finding(
         required_outcome: "Reduce branching complexity below the configured threshold or ratchet ceiling.".to_owned(),
         recommended_action: "Extract cohesive helper functions, flatten guard clauses, or simplify nested conditionals.".to_owned(),
         suggested_fix: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_named_methods_get_independent_findings_and_root_exclusions_apply() {
+        let method = |owner: &str| ComplexityMeasurement {
+            path: "src/lib.rs".into(),
+            symbol: "parse".into(),
+            qualified_name: format!("{owner}::parse"),
+            start_line: 1,
+            end_line: 8,
+            complexity: 27,
+            decision_points: 26,
+        };
+        let methods = [method("Header"), method("Body")];
+        let mut cfg = CyclomaticComplexityConfig::default();
+        let findings = evaluate_measurements(&methods, &cfg, None);
+        assert_eq!(findings.len(), 2);
+        assert_ne!(findings[0].id, findings[1].id);
+        cfg.exclude_paths.push(".".into());
+        assert!(evaluate_measurements(&methods, &cfg, None).is_empty());
     }
 }

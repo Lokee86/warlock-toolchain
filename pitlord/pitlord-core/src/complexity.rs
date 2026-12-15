@@ -1,12 +1,50 @@
+use atomicwrites::{AllowOverwrite, AtomicFile};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::PitlordError;
 use crate::graph::{Graph, Node};
 use crate::path::posix_clean;
+
+/// Resolve an input or baseline under the checkout without traversing redirects.
+pub fn repository_file(root: &Path, relative: &str) -> Result<PathBuf, PitlordError> {
+    let mut path = root.to_path_buf();
+    let invalid = || PitlordError::policy(format!("unsafe repository file: {relative}"));
+    if relative.is_empty() || relative.contains([':', '\\']) {
+        return Err(invalid());
+    }
+    for component in Path::new(relative).components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(part) => path.push(part),
+            _ => return Err(invalid()),
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                #[cfg(windows)]
+                let redirected = {
+                    use std::os::windows::fs::MetadataExt;
+                    meta.file_attributes() & 0x0400 != 0
+                };
+                #[cfg(not(windows))]
+                let redirected = meta.is_symlink();
+                if redirected || (!meta.is_dir() && !meta.is_file()) {
+                    return Err(invalid());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(PitlordError::io(format!("inspect {relative}: {err}"))),
+        }
+    }
+    if path == root || path.is_dir() {
+        return Err(invalid());
+    }
+    Ok(path)
+}
 
 pub const COMPLEXITY_RATCHET_VERSION: u32 = 1;
 
@@ -40,9 +78,17 @@ pub struct ComplexityRatchet {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RatchetDecision {
     Pass,
-    WithinRatchet { ceiling: usize },
-    Regressed { ceiling: usize, measured: usize },
-    ExceededNew { max_complexity: usize, measured: usize },
+    WithinRatchet {
+        ceiling: usize,
+    },
+    Regressed {
+        ceiling: usize,
+        measured: usize,
+    },
+    ExceededNew {
+        max_complexity: usize,
+        measured: usize,
+    },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -61,17 +107,17 @@ impl RatchetUpdate {
 
 impl ComplexityRatchet {
     pub fn load(path: &Path) -> Result<Self, PitlordError> {
-        if !path.exists() {
+        if !path
+            .try_exists()
+            .map_err(|e| PitlordError::io(e.to_string()))?
+        {
             return Ok(Self {
                 version: COMPLEXITY_RATCHET_VERSION,
                 entries: BTreeMap::new(),
             });
         }
         let raw = fs::read_to_string(path).map_err(|err| {
-            PitlordError::io(format!(
-                "read complexity ratchet {}: {err}",
-                path.display()
-            ))
+            PitlordError::io(format!("read complexity ratchet {}: {err}", path.display()))
         })?;
         let mut doc: Self = serde_json::from_str(&raw).map_err(|err| {
             PitlordError::policy(format!(
@@ -104,15 +150,19 @@ impl ComplexityRatchet {
             version: COMPLEXITY_RATCHET_VERSION,
             entries: self.entries.clone(),
         };
-        let encoded = serde_json::to_string_pretty(&doc).map_err(|err| {
-            PitlordError::io(format!("encode complexity ratchet: {err}"))
-        })?;
-        fs::write(path, format!("{encoded}\n")).map_err(|err| {
-            PitlordError::io(format!(
-                "write complexity ratchet {}: {err}",
-                path.display()
-            ))
-        })
+        let encoded = serde_json::to_string_pretty(&doc)
+            .map_err(|err| PitlordError::io(format!("encode complexity ratchet: {err}")))?;
+        AtomicFile::new(path, AllowOverwrite)
+            .write(|file| {
+                writeln!(file, "{encoded}")?;
+                file.sync_all()
+            })
+            .map_err(|err| {
+                PitlordError::io(format!(
+                    "write complexity ratchet {}: {err}",
+                    path.display()
+                ))
+            })
     }
 
     pub fn evaluate_entry(
@@ -146,11 +196,36 @@ impl ComplexityRatchet {
         max_complexity: usize,
         seed_missing: bool,
     ) -> RatchetUpdate {
+        self.update(measurements, max_complexity, seed_missing, true)
+    }
+
+    pub fn tighten_observed(
+        &mut self,
+        measurements: &[ComplexityMeasurement],
+        max_complexity: usize,
+    ) -> RatchetUpdate {
+        self.update(measurements, max_complexity, false, false)
+    }
+
+    fn update(
+        &mut self,
+        measurements: &[ComplexityMeasurement],
+        max_complexity: usize,
+        seed_missing: bool,
+        prune: bool,
+    ) -> RatchetUpdate {
         let mut update = RatchetUpdate::default();
         let mut live_keys = BTreeSet::new();
 
+        // Overloads can share a path and symbol. Only tighten to the largest measurement.
+        let mut maxima = BTreeMap::new();
         for m in measurements {
-            let key = m.key();
+            let slot = maxima.entry(m.key()).or_insert(m);
+            if m.complexity > slot.complexity {
+                *slot = m;
+            }
+        }
+        for (key, m) in maxima {
             live_keys.insert(key.clone());
             if let Some(&ceiling) = self.entries.get(&key) {
                 if m.complexity <= max_complexity {
@@ -168,6 +243,9 @@ impl ComplexityRatchet {
             }
         }
 
+        if !prune {
+            return update;
+        }
         let stale: Vec<String> = self
             .entries
             .keys()
@@ -197,6 +275,17 @@ pub fn measure_graph_complexity(
     repo_root: &Path,
     path_prefix: &str,
 ) -> Vec<ComplexityMeasurement> {
+    // Exploratory scans can run against a detached snapshot without a checkout.
+    measure_sources(graph, repo_root, path_prefix, |_| true, false).unwrap_or_default()
+}
+
+pub fn measure_sources(
+    graph: &Graph,
+    repo_root: &Path,
+    path_prefix: &str,
+    includes: impl Fn(&str) -> bool,
+    require_source: bool,
+) -> Result<Vec<ComplexityMeasurement>, PitlordError> {
     let prefix = {
         let cleaned = posix_clean(path_prefix);
         if cleaned.is_empty() || cleaned == "." {
@@ -218,7 +307,7 @@ pub fn measure_graph_complexity(
         {
             continue;
         }
-        if node.span.is_none() {
+        if node.span.is_none() || !includes(&norm_path) {
             continue;
         }
         by_file.entry(norm_path).or_default().push(node);
@@ -226,14 +315,16 @@ pub fn measure_graph_complexity(
 
     let mut results = Vec::new();
     for (rel_path, nodes) in by_file {
-        let abs = repo_root.join(&rel_path);
-        let Ok(content) = fs::read_to_string(&abs) else {
-            continue;
+        let read = || {
+            let path = repository_file(repo_root, &rel_path)?;
+            fs::read_to_string(path).map_err(|e| PitlordError::io(format!("read {rel_path}: {e}")))
+        };
+        let content = match read() {
+            Ok(content) => content,
+            Err(err) if require_source => return Err(err),
+            Err(_) => continue,
         };
         let lines: Vec<&str> = content.lines().collect();
-        if lines.is_empty() {
-            continue;
-        }
         let ext = Path::new(&rel_path)
             .extension()
             .and_then(|e| e.to_str())
@@ -246,6 +337,11 @@ pub fn measure_graph_complexity(
             let start = span.start_line.max(1) as usize;
             let end = span.end_line.max(span.start_line).max(1) as usize;
             if start > lines.len() {
+                if require_source {
+                    return Err(PitlordError::policy(format!(
+                        "source span is stale: {rel_path}:{start}"
+                    )));
+                }
                 continue;
             }
             let clamped_end = end.min(lines.len());
@@ -279,7 +375,7 @@ pub fn measure_graph_complexity(
             .then_with(|| a.start_line.cmp(&b.start_line))
             .then_with(|| a.symbol.cmp(&b.symbol))
     });
-    results
+    Ok(results)
 }
 
 #[derive(Copy, Clone, Eq, PartialEq)]
@@ -317,6 +413,18 @@ pub fn compute_cyclomatic_complexity(source: &str, ext: &str) -> usize {
             let pair = [b, bytes[i + 1]];
             match family {
                 LangFamily::Rust => {
+                    let prev = cleaned[..i].trim_end();
+                    let closure = pair == *b"||"
+                        && (prev.is_empty()
+                            || prev.ends_with(['=', '(', '{', '[', ',', ':'])
+                            || prev
+                                .split_whitespace()
+                                .next_back()
+                                .is_some_and(|word| matches!(word, "move" | "return" | "async")));
+                    if closure {
+                        i += 2;
+                        continue;
+                    }
                     if pair == *b"&&" || pair == *b"||" || pair == *b"=>" {
                         decisions += 1;
                         i += 2;
@@ -336,7 +444,11 @@ pub fn compute_cyclomatic_complexity(source: &str, ext: &str) -> usize {
         // Single-character ternary `?` in C-like languages (skip `?.` and `??`).
         if family == LangFamily::CLike && b == b'?' {
             let next = bytes.get(i + 1).copied().unwrap_or(0);
-            if next != b'.' && next != b'?' {
+            if next == b'?' {
+                i += 2;
+                continue;
+            }
+            if next != b'.' {
                 decisions += 1;
             }
             i += 1;
@@ -363,8 +475,14 @@ fn is_decision_keyword(word: &str, family: LangFamily) -> bool {
     match family {
         LangFamily::Rust => matches!(word, "if" | "for" | "while"),
         LangFamily::CLike => matches!(word, "if" | "for" | "while" | "case" | "catch"),
-        LangFamily::Python => matches!(word, "if" | "elif" | "for" | "while" | "except" | "and" | "or" | "case"),
-        LangFamily::Ruby => matches!(word, "if" | "elsif" | "unless" | "for" | "while" | "until" | "when" | "rescue"),
+        LangFamily::Python => matches!(
+            word,
+            "if" | "elif" | "for" | "while" | "except" | "and" | "or" | "case"
+        ),
+        LangFamily::Ruby => matches!(
+            word,
+            "if" | "elsif" | "unless" | "for" | "while" | "until" | "when" | "rescue"
+        ),
         LangFamily::LotusScript => {
             matches!(
                 word.to_ascii_lowercase().as_str(),
@@ -409,10 +527,20 @@ fn strip_comments_and_strings(source: &str, family: LangFamily) -> String {
             && bytes.get(i + 1) == Some(&b'*')
         {
             i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
+            let mut depth = 1;
+            while i + 1 < bytes.len() && depth > 0 {
+                match &bytes[i..i + 2] {
+                    b"/*" if family == LangFamily::Rust => {
+                        depth += 1;
+                        i += 2;
+                    }
+                    b"*/" => {
+                        depth -= 1;
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
             }
-            i = (i + 2).min(bytes.len());
             out.push(' ');
             continue;
         }
@@ -474,7 +602,7 @@ fn strip_comments_and_strings(source: &str, family: LangFamily) -> String {
             continue;
         }
 
-        out.push(b as char);
+        out.push(if b.is_ascii() { b as char } else { '_' });
         i += 1;
     }
     out

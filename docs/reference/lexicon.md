@@ -34,7 +34,7 @@ The active command families are:
 | `status` | Report repository, snapshot, enabled/detected languages, and consumers. |
 | `doctor` | Validate repository state, adapters, storage, and consumer configuration. |
 | `export` | Reconstruct verified JSONL from an immutable snapshot. |
-| `gc` | Remove unreachable immutable state while preserving current/retained/pinned snapshots. |
+| `gc` | Remove unreachable immutable state and orphaned interstack proofs while preserving current, retained and pinned snapshots. Use `--dry-run` to preview proof IDs. |
 | `consumer` | Manage deterministic post-publication consumers such as Arcana. |
 | `version` | Report build identity. |
 

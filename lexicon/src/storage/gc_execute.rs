@@ -41,7 +41,11 @@ impl Store {
             add_manifest_objects(&mut required_facts, &manifest)?;
             self.add_topology_references(snapshot, &manifest, &mut required_topology)?;
         }
-        let preserved_facts = plan.preserved_objects.iter().collect::<BTreeSet<_>>();
+        let preserved_facts = plan
+            .preserved_objects
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>();
         let preserved_topology = plan
             .preserved_topology_objects
             .iter()
@@ -58,18 +62,28 @@ impl Store {
             ));
         }
 
+        if super::gc_storage::orphaned_interstack_proofs(self, &preserved_facts)?
+            != plan.delete_interstack_proofs
+        {
+            return Err(operation(
+                "interstack proof inventory changed during GC, preview again",
+            ));
+        }
         let mut result = GcResult {
             dry_run,
             deleted_snapshots: Vec::new(),
             deleted_objects: Vec::new(),
             deleted_topology_objects: Vec::new(),
             deleted_bootstrap_snapshots: Vec::new(),
+            deleted_interstack_proofs: Vec::new(),
+            proof_cleanup_errors: Vec::new(),
         };
         if dry_run {
             result.deleted_snapshots = plan.delete_snapshots;
             result.deleted_objects = plan.delete_objects;
             result.deleted_topology_objects = plan.delete_topology_objects;
             result.deleted_bootstrap_snapshots = plan.delete_bootstrap_snapshots;
+            result.deleted_interstack_proofs = plan.delete_interstack_proofs;
             return Ok(result);
         }
 
@@ -100,52 +114,16 @@ impl Store {
             })?;
             result.deleted_bootstrap_snapshots.push(snapshot);
         }
-        prune_orphaned_interstack_proofs(self, &preserved_facts)?;
+        // Proofs are disposable cache files. Preserve the deletion receipt if
+        // cleanup fails after snapshots or objects have already been removed.
+        let dir = self.root().join("interstack-proofs");
+        for id in plan.delete_interstack_proofs {
+            let path = dir.join(format!("{}.json", id.trim_start_matches("sha256:")));
+            match fs::remove_file(path) {
+                Ok(()) => result.deleted_interstack_proofs.push(id),
+                Err(error) => result.proof_cleanup_errors.push(format!("{id}: {error}")),
+            }
+        }
         Ok(result)
     }
-}
-
-fn prune_orphaned_interstack_proofs(
-    store: &Store,
-    preserved_facts: &BTreeSet<&String>,
-) -> Result<(), StorageError> {
-    let dir = store.root().join("interstack-proofs");
-    // A redirected cache directory must never turn GC into an external delete.
-    match fs::symlink_metadata(&dir) {
-        Ok(metadata) if !metadata.is_dir() => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-        _ => {}
-    }
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(operation(format!(
-                "read Lexicon interstack proofs: {error}"
-            )));
-        }
-    };
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        if !entry.file_type()?.is_file()
-            || path.extension().and_then(|value| value.to_str()) != Some("json")
-        {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
-            continue;
-        };
-        let id = format!("sha256:{stem}");
-        if crate::validate_sha256_id(&id).is_ok() && !preserved_facts.contains(&id) {
-            fs::remove_file(&path).map_err(|error| {
-                operation(format!(
-                    "delete orphaned Lexicon interstack proof {}: {error}",
-                    path.display()
-                ))
-            })?;
-        }
-    }
-    Ok(())
 }

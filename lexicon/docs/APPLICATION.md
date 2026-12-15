@@ -123,6 +123,8 @@ Each snapshot manifest records the internal state commit, adapter and schema ver
 
 ## Object garbage collection
 
+`gc --dry-run` lists orphaned interstack proof IDs. Applying a plan checks that the deletion list still matches the proof directory before removing snapshots or objects. The CLI reports each removed proof and returns an error if proof cleanup was incomplete. The storage API keeps completed deletions and individual proof errors in the same result.
+
 Objectstore garbage collection retains the snapshot named by `CURRENT` and the configured number of newest snapshot manifests. It also retains every snapshot named by a `snapshot_id` field in `.lexicon/consumer-state/*.json`; those pins protect consumer work that still refers to an older immutable snapshot. A pinned snapshot that is missing, or a pin file that is malformed or lacks a valid `snapshot_id`, is a hard error and aborts collection.
 
 The planner follows every preserved manifest's file and shared-object references. Execution deletes only unreferenced snapshot manifests and fact objects. Planning and deletion are deterministic, and execution rejects a plan if `CURRENT` changed after planning. `Store.GarbageCollect(options, dryRun)` performs the bounded plan-and-execute transaction; `dryRun` returns the same deletion lists without removing any files. The explicit planning and execution methods remain available when callers need to inspect a plan before applying it.

@@ -199,14 +199,17 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
         .map_err(failure)?;
     let review = digest(format!("{:?}:{retain}:{plan:?}", workspace.root).as_bytes());
     let summary = format!(
-        "{} snapshots, {} objects, {} topology objects, {} bootstrap snapshots",
+        "{} snapshots, {} objects, {} topology objects, {} bootstrap snapshots, {} interstack proofs",
         plan.delete_snapshots.len(),
         plan.delete_objects.len(),
         plan.delete_topology_objects.len(),
-        plan.delete_bootstrap_snapshots.len()
+        plan.delete_bootstrap_snapshots.len(),
+        plan.delete_interstack_proofs.len()
     );
     if !apply {
-        return Ok(json!({"preview": review, "summary": summary, "retain": retain}));
+        return Ok(
+            json!({"preview": review, "summary": summary, "retain": retain, "delete_interstack_proofs": plan.delete_interstack_proofs}),
+        );
     }
     if args.word("preview") != Some(&review) {
         return Err(Error::new(
@@ -215,9 +218,13 @@ fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
         ));
     }
     let deleted = store.execute_gc(plan, false).map_err(failure)?;
-    Ok(
-        json!({"summary": summary, "deleted_snapshots": deleted.deleted_snapshots, "deleted_objects": deleted.deleted_objects}),
-    )
+    Ok(json!({
+        "summary": summary,
+        "deleted_snapshots": deleted.deleted_snapshots,
+        "deleted_objects": deleted.deleted_objects,
+        "deleted_interstack_proofs": deleted.deleted_interstack_proofs,
+        "proof_cleanup_errors": deleted.proof_cleanup_errors,
+    }))
 }
 
 #[derive(Deserialize)]

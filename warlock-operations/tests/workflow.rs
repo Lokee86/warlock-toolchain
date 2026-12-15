@@ -279,9 +279,31 @@ fn native_index_graph_refactor_and_policy_workflow() {
         false
     );
     let before_gc = call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5}));
-    call(
+    let proofs = repo.join(".lexicon/interstack-proofs");
+    fs::create_dir_all(&proofs).unwrap();
+    let digest = "a".repeat(64);
+    let orphan = proofs.join(format!("{digest}.json"));
+    fs::write(&orphan, "{}").unwrap();
+    let stale = ws
+        .prepare(
+            "warlock_lexicon_gc_apply",
+            &json!({"retain":5,"preview":before_gc["preview"]}),
+        )
+        .unwrap();
+    assert_eq!(stale.execute(true).unwrap_err().code, "stale_preview");
+    assert!(orphan.exists());
+    let preview = call(&ws, "warlock_lexicon_gc_preview", json!({"retain":5}));
+    let ids = preview["delete_interstack_proofs"].as_array().unwrap();
+    assert!(ids.contains(&json!(format!("sha256:{digest}"))));
+    let applied = call(
         &ws,
         "warlock_lexicon_gc_apply",
-        json!({"retain":5,"preview":before_gc["preview"]}),
+        json!({"retain":5,"preview":preview["preview"]}),
     );
+    assert_eq!(
+        applied["deleted_interstack_proofs"],
+        preview["delete_interstack_proofs"]
+    );
+    assert_eq!(applied["proof_cleanup_errors"], json!([]));
+    assert!(!orphan.exists());
 }

@@ -365,9 +365,21 @@ fn gc_prunes_orphaned_interstack_proofs_and_retains_current() {
         .store()
         .plan_gc(lexicon::GcOptions { keep_snapshots: 1 })
         .unwrap();
-    lex.store().execute_gc(plan.clone(), true).unwrap();
+    assert_eq!(plan.delete_interstack_proofs, [first_id.clone()]);
+    let preview = lex.store().execute_gc(plan.clone(), true).unwrap();
+    assert_eq!(
+        preview.deleted_interstack_proofs,
+        plan.delete_interstack_proofs
+    );
     assert!(first_proof.exists());
-    lex.store().execute_gc(plan, false).unwrap();
+    let late = proofs_dir.join(format!("{}.json", "a".repeat(64)));
+    fs::write(&late, "{}").unwrap();
+    assert!(lex.store().execute_gc(plan.clone(), false).is_err());
+    assert!(first_proof.exists() && late.exists());
+    fs::remove_file(late).unwrap();
+    let result = lex.store().execute_gc(plan, false).unwrap();
+    assert_eq!(result.deleted_interstack_proofs, [first_id]);
+    assert!(result.proof_cleanup_errors.is_empty());
     assert!(
         unrelated.exists(),
         "GC must only prune content-addressed proofs"

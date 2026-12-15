@@ -58,5 +58,8 @@
   "archivist-codemap": [
     "arcana",
     "archivist-core"
+  ],
+  "archivist-search": [
+    "archivist-core"
   ]
 }

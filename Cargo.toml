@@ -18,6 +18,7 @@ members = [
     "archivist/archivist-policy",
     "archivist/archivist-links",
     "archivist/archivist-codemap",
+    "archivist/archivist-search",
 ]
 # Standalone rust adapter has its own edition-2021 manifest and lockfile for adapter packaging.
 exclude = [

@@ -2,7 +2,11 @@
 
 Parent index: [Reference](INDEX.md)
 
-## Choosing state directories
+## Purpose
+
+Locate the Lexicon index and Arcana graph, and keep existing consumers working when their paths change.
+
+## Overview
 
 Run these commands from the target checkout. Use `lexicon init` only for a new index or an intentional rebuild.
 
@@ -39,3 +43,11 @@ Keeping the existing directories requires no migration. For a deliberate move, s
 Copy each complete store into its corresponding absent destination while writers are stopped. Avoid combining two stores. Clear stale overrides or set them to the copied roots. Reopen the checkout and run `lexicon status`, `lexicon doctor` and `arcana sync --register` from the repository root. Registration refreshes absolute paths. Review custom consumer commands and arguments individually. Confirm both `CURRENT` files match and verify a subsequent scan updates Arcana. Rebuild missing vectors with `arcana vectorize` using the original embedding settings.
 
 A fresh rebuild can reproduce current facts and graphs. It cannot restore snapshot history, pinned consumers, custom settings or previously computed vectors. Preserve backups until verification succeeds. To roll back, stop writers, select the original roots explicitly, restore the original registration paths and rerun the checks. If a schema is unsupported, keep the stores intact and use compatible binaries. Older CLI releases can return different exit codes.
+
+## Related docs
+
+See the [Lexicon lifecycle](lexicon.md), [Arcana synchronization](arcana.md) and [Warlock MCP guide](warlock-mcp.md).
+
+## Notes
+
+The change affects default paths only. It does not move or delete existing stores. A repository can use a legacy Lexicon index with a new Arcana graph, or the reverse.

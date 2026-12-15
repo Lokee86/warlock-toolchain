@@ -52,7 +52,14 @@ impl fmt::Display for RepositoryStoreReadError {
     }
 }
 
-impl std::error::Error for RepositoryStoreReadError {}
+impl std::error::Error for RepositoryStoreReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl From<io::Error> for RepositoryStoreReadError {
     fn from(error: io::Error) -> Self {

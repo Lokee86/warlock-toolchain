@@ -61,7 +61,7 @@ fn lookup_commands_enforce_selector_and_result_bounds() {
     assert!(stderr.contains("ambiguous"));
 
     let (code, _, stderr) = invoke(["find", "target", "--repo", repo, "--limit", "201"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("--limit must not exceed 200"));
 
     let (code, stdout, stderr) = invoke(["find", "repo", "--repo", repo]);

@@ -175,7 +175,19 @@ impl fmt::Display for SyncError {
     }
 }
 
-impl std::error::Error for SyncError {}
+impl std::error::Error for SyncError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::Json(e) => Some(e),
+            Self::Lexicon(e) => Some(e),
+            Self::Repository(e) => Some(e),
+            Self::Incremental(e) => Some(e),
+            Self::Command(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl From<io::Error> for SyncError {
     fn from(error: io::Error) -> Self {

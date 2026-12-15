@@ -14,6 +14,7 @@ The matrix protects independently usable component boundaries, immutable publica
 
 | Contract | Primary verification owner |
 | --- | --- |
+| CLI errors preserve human output by default and pair JSON diagnostics with the process exit class when requested | `lexicon-cli/src/lib.rs`, `arcana/src/cli_diagnostics.rs`, `pitlord/pitlord-cli/tests/diagnostics.rs` |
 | Lexicon adapters integrate the authoritative language frontend and own normalized semantic facts | Lexicon adapter, frontend-boundary, contract, scan, and publication tests |
 | Rust migration preserves facts-v1 identities, validation, ordering, and canonical JSONL against pinned historical oracles; the Go language adapter additionally preserves its frozen semantic fixture corpus byte-for-byte | `lexicon/tests/facts_contract.rs`, `lexicon/src/identity.rs` tests, `lexicon/evaluation/rust_migration/compare.py`, and `lexicon/src/adapters/go/oracle_parity_tests.rs` |
 | The private Go semantic-helper protocol is versioned, fail-closed, repository-relative, and independent of facts-v1 IDs and persistence state | `lexicon/adapters/go-semantic/protocol_test.go`, `lexicon/src/adapters/go/protocol.rs`, and native protocol/fact validation tests |

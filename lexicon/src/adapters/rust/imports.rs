@@ -93,7 +93,10 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
     let external = !builtin && external_root(context, &binding.path, &item.crate_qn);
     if builtin || external {
         if binding.glob {
-            return false;
+            let scope = context.imports.entry(item.module_qn.clone()).or_default();
+            let changed = !scope.has_unindexed_glob;
+            scope.has_unindexed_glob = true;
+            return changed;
         }
         let alias = binding
             .alias
@@ -103,6 +106,14 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             return false;
         }
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
+        // Use the original standard-library item name, not a renamed alias.
+        if builtin
+            && binding.path.rsplit("::").next().is_some_and(|name| {
+                name.starts_with(char::is_uppercase) && name.chars().any(char::is_lowercase)
+            })
+        {
+            scope.imported_types.insert(alias.clone());
+        }
         return if builtin {
             scope.builtin_aliases.insert(alias)
         } else {

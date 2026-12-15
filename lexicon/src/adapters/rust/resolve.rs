@@ -115,13 +115,32 @@ fn resolve_in_scope(
             return reexported;
         }
     }
-    if context.imports.get(module_qn).is_some_and(|scope| {
-        scope.builtin_aliases.contains(first) || scope.external_aliases.contains(first)
-    }) {
+    if let Some(scope) = context.imports.get(module_qn)
+        && (scope.builtin_aliases.contains(first) || scope.external_aliases.contains(first))
+    {
+        if suffix.is_none() && scope.imported_types.contains(first) {
+            return existing(
+                context,
+                scope
+                    .glob_modules
+                    .iter()
+                    .map(|module| format!("{module}::{path}")),
+            )
+            .into_iter()
+            .filter(|qn| has_value(context, qn))
+            .collect();
+        }
         return BTreeSet::new();
     }
+    // Imports from unindexed modules may supply the name. A bare-name
+    // heuristic cannot establish a definite call into an unrelated module.
+    let unindexed_glob = suffix.is_none()
+        && context
+            .imports
+            .get(module_qn)
+            .is_some_and(|scope| scope.has_unindexed_glob);
     let mut base = module_qn;
-    while base != crate_qn {
+    while !unindexed_glob && base != crate_qn {
         let Some((parent, _)) = base.rsplit_once("::") else {
             break;
         };
@@ -157,7 +176,7 @@ fn resolve_in_scope(
         );
     }
     if suffix.is_none() {
-        if is_prelude_builtin(&path) {
+        if unindexed_glob || is_prelude_builtin(&path) {
             return BTreeSet::new();
         }
         let Some(by_crate) = context.short_names.get(&path) else {
@@ -341,13 +360,19 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
                         return expanded;
                     }
                 }
-                if !scope.glob_modules.is_empty() && !has_qn(context, candidate) {
+                if !scope.glob_modules.is_empty() {
                     let expanded: BTreeSet<_> = scope
                         .glob_modules
                         .iter()
                         .filter_map(|target| {
                             let qn = format!("{target}::{rest}");
-                            has_qn(context, &qn).then_some(qn)
+                            // A function can coexist with a named-field struct of the same name.
+                            let visible = (has_value(context, &qn)
+                                && !has_value(context, candidate))
+                                || (has_type(context, &qn) && !has_type(context, candidate))
+                                || (context.macros.contains_key(&qn)
+                                    && !context.macros.contains_key(candidate));
+                            visible.then_some(qn)
                         })
                         .collect();
                     if !expanded.is_empty() {
@@ -382,6 +407,22 @@ pub(crate) fn clean_path(raw: &str) -> String {
         }
     }
     output
+}
+
+fn has_type(context: &Context, qn: &str) -> bool {
+    context.modules.contains_key(qn)
+        || context.types.contains_key(qn)
+        || context.traits.contains_key(qn)
+        || context.type_aliases.contains_key(qn)
+}
+
+fn has_value(context: &Context, qn: &str) -> bool {
+    context.constructors.contains_key(qn)
+        || context.value_types.contains_key(qn)
+        || context
+            .symbols
+            .get(qn)
+            .is_some_and(|id| context.functions.contains_key(id))
 }
 
 fn has_qn(context: &Context, qn: &str) -> bool {

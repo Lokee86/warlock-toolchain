@@ -1030,6 +1030,25 @@ pub mod facade {
     pub fn Item() {}
     pub fn first() {}
 }
+pub mod only_glob {
+    pub use crate::source::*;
+    pub fn Item() {}
+}
+pub fn from_glob(x: crate::only_glob::Item) { x.ping(); }
+pub mod values { pub fn Command() {} }
+pub mod runner {
+    use std::process::Command;
+    use crate::values::*;
+    pub fn run() { Command(); }
+}
+pub mod sibling {
+    pub fn swap() {}
+}
+pub mod glob_user {
+    use std::mem::*;
+    fn local_call() {}
+    pub fn run(a: &mut u32, b: &mut u32) { swap(a, b); local_call(); }
+}
 pub fn typed(x: facade::Item) { x.ping(); }
 pub fn direct() { crate::facade::first(); }
 pub struct T;
@@ -1040,6 +1059,14 @@ fn id<T>(x: T) -> T { x }
 pub fn generic() { id(Alpha).run(); }
 fn first() {}
 fn second() {}
+fn third() {}
+pub fn conditional() { [#[cfg(any())] first as fn(), second as fn(), third][1](); }
+pub fn uncertain() { [#[cfg(unix)] first as fn(), second as fn(), third][1](); }
+pub fn shadowed() {
+    let a: [fn(); 2] = [first, second];
+    { let a = 1; let _ = a; }
+    a[0]();
+}
 pub fn local() { let a: [fn(); 2] = [#[cfg(all())] first, second]; a[1](); }
 pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
 "#,
@@ -1054,6 +1081,13 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
     );
     assert_edge(records, "ns::ns::direct", "ns::ns::facade::first", "calls");
     assert_no_call_edge(records, "ns::ns::direct", "ns::ns::source::first");
+    assert_no_call_edge(records, "ns::ns::glob_user::run", "ns::ns::sibling::swap");
+    assert_edge(
+        records,
+        "ns::ns::glob_user::run",
+        "ns::ns::glob_user::local_call",
+        "calls",
+    );
     // Propagated values for unconstrained T are possibilities, not fixed return types.
     assert_edge(
         records,
@@ -1062,6 +1096,34 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
         "possible-calls",
     );
     assert_no_call_edge(records, "ns::ns::generic", "ns::ns::T::run");
+    assert_edge(
+        records,
+        "ns::ns::from_glob",
+        "ns::ns::source::Item::ping",
+        "calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::runner::run",
+        "ns::ns::values::Command",
+        "calls",
+    );
+    assert_edge(records, "ns::ns::shadowed", "ns::ns::first", "calls");
+    assert_no_call_edge(records, "ns::ns::shadowed", "ns::ns::second");
+    assert_edge(records, "ns::ns::conditional", "ns::ns::third", "calls");
+    assert_no_call_edge(records, "ns::ns::conditional", "ns::ns::second");
+    assert_edge(
+        records,
+        "ns::ns::uncertain",
+        "ns::ns::third",
+        "possible-calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::uncertain",
+        "ns::ns::second",
+        "possible-calls",
+    );
     for caller in ["ns::ns::local", "ns::ns::inline"] {
         assert_edge(records, caller, "ns::ns::second", "calls");
         assert_no_call_edge(records, caller, "ns::ns::first");

@@ -4,6 +4,12 @@ use crate::adapters::rust::model::{Context, FunctionInfo, ValueSet};
 use crate::adapters::rust::resolve;
 use std::collections::BTreeMap;
 
+struct LocalBinding {
+    name: String,
+    previous: Option<ValueSet>,
+    array: Option<Vec<ValueSet>>,
+}
+
 pub(crate) struct Analyzer<'a> {
     pub(crate) context: &'a Context,
     pub(crate) function: &'a FunctionInfo,
@@ -80,9 +86,10 @@ impl<'a> Analyzer<'a> {
 
     pub(crate) fn eval_block(&mut self, block: Ast<'_>) -> ValueSet {
         let mut last = ValueSet::default();
+        let mut bindings = Vec::new();
         for statement in block.children() {
             match statement.kind() {
-                "let_declaration" => self.eval_local(statement),
+                "let_declaration" => self.eval_local(statement, &mut bindings),
                 "expression_statement" => {
                     if let Some(expression) = statement.children().next() {
                         let has_semicolon = statement.tokens().any(|token| token.kind() == ";");
@@ -101,10 +108,26 @@ impl<'a> Analyzer<'a> {
                 _ => last = self.eval_expr(statement),
             }
         }
+        for LocalBinding {
+            name,
+            previous,
+            array,
+        } in bindings.into_iter().rev()
+        {
+            self.local_arrays.remove(&name);
+            if let Some(array) = array {
+                self.local_arrays.insert(name.clone(), array);
+            }
+            if let Some(previous) = previous {
+                self.env.insert(name, previous);
+            } else {
+                self.env.remove(&name);
+            }
+        }
         last
     }
 
-    fn eval_local(&mut self, local: Ast<'_>) {
+    fn eval_local(&mut self, local: Ast<'_>, bindings: &mut Vec<LocalBinding>) {
         let pattern = local.field("pattern");
         let value_node = local.field("value");
         let is_mut = local
@@ -113,26 +136,19 @@ impl<'a> Analyzer<'a> {
         let array_binding = (!is_mut)
             .then_some(pattern)
             .flatten()
-            .filter(|node| node.kind() == "identifier")
-            .and_then(|ident| {
-                let literal = super::expr_eval::unwrap_shared_ref(value_node?)?;
-                (literal.kind() == "array_expression" && literal.field("length").is_none())
-                    .then_some((ident.text().to_owned(), literal))
+            .filter(|node| node.kind() == "identifier" && !self.env.contains_key(node.text()))
+            .and_then(|_| super::expr_eval::unwrap_shared_ref(value_node?))
+            .filter(|literal| {
+                literal.kind() == "array_expression" && literal.field("length").is_none()
             });
-        let (mut value, mut tracked) = if let Some((name, literal)) = array_binding {
-            let already_bound = self.env.contains_key(&name);
-            let (merged, elements) = super::expr_values::array_elements(self, literal.children());
-            let tracked = (!already_bound)
-                .then_some(elements)
-                .flatten()
-                .map(|items| (name, items));
-            (merged, tracked)
+        let (mut value, mut tracked) = if let Some(literal) = array_binding {
+            super::expr_values::array_elements(self, literal.children())
         } else {
             (self.eval_optional(value_node), None)
         };
         if let Some(ty) = local.field("type") {
             let static_value = resolve::value_from_type(self.context, &ty.spaced(), self.function);
-            if let Some((_, items)) = tracked.as_mut()
+            if let Some(items) = tracked.as_mut()
                 && let Some(static_element) = static_value.contained_values.first()
             {
                 for item in items.iter_mut() {
@@ -145,10 +161,19 @@ impl<'a> Analyzer<'a> {
             value.merge(&static_value);
         }
         if let Some(pattern) = pattern {
-            self.bind_pattern(pattern, &value);
-        }
-        if let Some((name, elements)) = tracked {
-            self.local_arrays.insert(name, elements);
+            if pattern.kind() == "identifier" {
+                let name = pattern.text();
+                bindings.push(LocalBinding {
+                    name: name.to_owned(),
+                    previous: self.env.insert(name.to_owned(), value),
+                    array: self.local_arrays.remove(name),
+                });
+                if let Some(elements) = tracked {
+                    self.local_arrays.insert(name.to_owned(), elements);
+                }
+            } else {
+                self.bind_pattern(pattern, &value);
+            }
         }
         self.eval_optional(local.field("alternative"));
     }

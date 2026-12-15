@@ -198,7 +198,9 @@ pub(crate) struct PendingImport {
 pub(crate) struct ImportScope {
     pub(crate) bindings: BTreeMap<String, Vec<String>>,
     pub(crate) glob_modules: BTreeSet<String>,
+    pub(crate) has_unindexed_glob: bool,
     pub(crate) builtin_aliases: BTreeSet<String>,
+    pub(crate) imported_types: BTreeSet<String>,
     pub(crate) external_aliases: BTreeSet<String>,
 }
 

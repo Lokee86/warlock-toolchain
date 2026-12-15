@@ -33,13 +33,17 @@ pub(crate) fn evaluate(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Valu
         }
         "reference_expression" => analyzer.eval_optional(expression.field("value")),
         "type_cast_expression" => {
-            analyzer.eval_optional(expression.field("value"));
-            expression
-                .field("type")
-                .map(|ty| {
-                    resolve::value_from_type(analyzer.context, &ty.spaced(), analyzer.function)
-                })
-                .unwrap_or_default()
+            let value = analyzer.eval_optional(expression.field("value"));
+            let Some(ty) = expression.field("type") else {
+                return ValueSet::default();
+            };
+            let mut cast =
+                resolve::value_from_type(analyzer.context, &ty.spaced(), analyzer.function);
+            if ty.kind() == "function_type" && !value.callables.is_empty() {
+                cast.callables = value.callables;
+                cast.dynamic_callable = value.dynamic_callable;
+            }
+            cast
         }
         "struct_expression" => expr_values::structure(analyzer, expression),
         "field_expression" => expr_values::field(analyzer, expression),

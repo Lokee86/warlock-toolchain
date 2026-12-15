@@ -150,7 +150,21 @@ pub(crate) fn array_elements<'a>(
     };
     let mut element: Option<ValueSet> = None;
     let mut tracked = Some(Vec::new());
-    for value in values.filter(|value| value.kind() != "attribute_item") {
+    let mut excluded = false;
+    for value in values {
+        if value.kind() == "attribute_item" {
+            let attribute = value.normalized();
+            if attribute == "#[cfg(any())]" {
+                excluded = true;
+            } else if attribute != "#[cfg(all())]" && attribute.starts_with("#[cfg") {
+                // Without the build configuration, later positions are ambiguous.
+                tracked = None;
+            }
+            continue;
+        }
+        if std::mem::take(&mut excluded) {
+            continue;
+        }
         let item = analyzer.eval_expr(value);
         result.contained_types.extend(item.types.iter().cloned());
         result

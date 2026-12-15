@@ -203,14 +203,19 @@ pub(crate) struct ImportBinding {
     pub(crate) values: BTreeSet<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OpaqueImport {
+    BuiltinType,
+    Builtin,
+    External,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ImportScope {
     pub(crate) bindings: BTreeMap<String, Vec<ImportBinding>>,
     pub(crate) glob_modules: BTreeSet<(String, String)>,
     pub(crate) has_unindexed_glob: bool,
-    pub(crate) builtin_aliases: BTreeSet<String>,
-    pub(crate) imported_types: BTreeSet<String>,
-    pub(crate) external_aliases: BTreeSet<String>,
+    pub(crate) opaque: BTreeMap<String, BTreeSet<(OpaqueImport, String)>>,
 }
 
 #[derive(Clone)]

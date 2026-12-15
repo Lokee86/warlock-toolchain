@@ -355,33 +355,6 @@ fn assert_edge(records: &[FactRecord], source: &str, target: &str, relation: &st
 }
 
 #[test]
-fn rust_resolves_renamed_imports_from_implicit_workspace_members() {
-    let repo = TempRepository::new("verbatim-members");
-    repo.write(
-        "Cargo.toml",
-        "[workspace]\nmembers = [\"app\"]\nresolver = \"2\"\n",
-    );
-    repo.write(
-        "app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nrenamed-model = { package = \"model\", path = \"../model\" }\n",
-    );
-    repo.write("app/src/lib.rs", "pub use renamed_model::Member;");
-    repo.write(
-        "model/Cargo.toml",
-        "[package]\nname = \"model\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nname = \"model_api\"\n",
-    );
-    repo.write("model/src/lib.rs", "pub struct Member;");
-
-    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
-    assert_edge(
-        &analysis.records,
-        "app/src/lib.rs",
-        "model::model_api::Member",
-        "imports",
-    );
-}
-
-#[test]
 fn rust_array_literals_merge_elements_and_tuples_preserve_destructuring() {
     let repo = TempRepository::new("array-tuple-values");
     repo.write(
@@ -1170,6 +1143,22 @@ pub mod chained {
     pub use crate::competing::*;
 }
 pub fn call_chained(x: crate::chained::Item) { x.ping(); crate::chained::Item(x); }
+pub mod private_value {
+    pub use crate::typed_alias::Item;
+    use std::mem::drop as Item;
+    pub fn inner() { Item(1); }
+}
+pub mod public_type {
+    use crate::private_value::Item;
+    use crate::competing::*;
+    pub fn run(x: Item) { x.ping(); Item(1); }
+}
+pub mod split_alias {
+    pub use std::process::Command as Item;
+    pub use external::execute as Item;
+    pub use crate::competing::*;
+}
+pub fn call_split() { crate::split_alias::Item(1); }
 pub mod type_first {
     use crate::typed_alias::Item;
     use crate::builtin_alias::Item;
@@ -1271,6 +1260,19 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
         "calls",
     );
     assert_no_call_edge(records, "ns::ns::call_chained", "ns::ns::competing::Item");
+    assert_no_call_edge(records, "ns::ns::call_split", "ns::ns::competing::Item");
+    assert_edge(
+        records,
+        "ns::ns::public_type::run",
+        "ns::ns::competing::Item",
+        "calls",
+    );
+    assert_edge(
+        records,
+        "ns::ns::public_type::run",
+        "ns::ns::typed_alias::Item::ping",
+        "calls",
+    );
     for user in ["type_first", "type_last"] {
         assert_edge(
             records,
@@ -1404,5 +1406,32 @@ fn rust_duplicate_crate_names_keep_first_dependency_scope() {
         "app::app::drive",
         "helper::helper::run",
         "calls",
+    );
+}
+
+#[test]
+fn rust_resolves_renamed_imports_from_implicit_workspace_members() {
+    let repo = TempRepository::new("verbatim-members");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nrenamed-model = { package = \"model\", path = \"../model\" }\n",
+    );
+    repo.write("app/src/lib.rs", "pub use renamed_model::Member;");
+    repo.write(
+        "model/Cargo.toml",
+        "[package]\nname = \"model\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nname = \"model_api\"\n",
+    );
+    repo.write("model/src/lib.rs", "pub struct Member;");
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "app/src/lib.rs",
+        "model::model_api::Member",
+        "imports",
     );
 }

@@ -1,5 +1,5 @@
 use super::ast::{Ast, ParsedSource};
-use crate::adapters::rust::model::{Context, FunctionInfo, ValueSet};
+use crate::adapters::rust::model::{Context, FunctionInfo, OpaqueImport, ValueSet};
 use crate::adapters::rust::resolve::{
     clean_path, resolve_qns, resolve_trait_ids, resolve_type_ids,
 };
@@ -323,7 +323,12 @@ pub(crate) fn is_builtin_path(context: &Context, raw: &str, function: &FunctionI
     context
         .imports
         .get(&function.module_qn)
-        .is_some_and(|scope| scope.builtin_aliases.contains(root))
+        .and_then(|scope| scope.opaque.get(root))
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|(kind, _)| *kind != OpaqueImport::External)
+        })
 }
 
 pub(crate) fn is_external_path(context: &Context, raw: &str, function: &FunctionInfo) -> bool {
@@ -341,5 +346,10 @@ pub(crate) fn is_external_path(context: &Context, raw: &str, function: &Function
     context
         .imports
         .get(&function.module_qn)
-        .is_some_and(|scope| scope.external_aliases.contains(root))
+        .and_then(|scope| scope.opaque.get(root))
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|(kind, _)| *kind == OpaqueImport::External)
+        })
 }

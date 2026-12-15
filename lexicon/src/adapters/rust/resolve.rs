@@ -1,4 +1,4 @@
-use crate::adapters::rust::model::{Context, FunctionInfo};
+use crate::adapters::rust::model::{Context, FunctionInfo, OpaqueImport};
 pub(crate) use crate::adapters::rust::type_resolution::{
     is_builtin_path, is_external_path, value_from_type,
 };
@@ -146,9 +146,13 @@ fn resolve_in_scope(
         }
     }
     if let Some(scope) = context.imports.get(module_qn)
-        && (scope.builtin_aliases.contains(first) || scope.external_aliases.contains(first))
+        && let Some(imports) = scope.opaque.get(first)
     {
-        if suffix.is_none() && scope.imported_types.contains(first) {
+        if suffix.is_none()
+            && imports
+                .iter()
+                .all(|(kind, _)| *kind == OpaqueImport::BuiltinType)
+        {
             return existing(
                 context,
                 module_qn,
@@ -434,7 +438,7 @@ fn binding_targets<'a>(
         })
 }
 
-fn visible_from(prefix: &str, importing: &str) -> bool {
+pub(crate) fn visible_from(prefix: &str, importing: &str) -> bool {
     prefix.is_empty()
         || importing == prefix
         || importing
@@ -537,9 +541,12 @@ fn expand_module_reexport(
         }
         // An explicit unindexed re-export might supply the requested value.
         // Do not turn a competing glob into a definite local call.
-        if (scope.external_aliases.contains(first) || scope.builtin_aliases.contains(first))
-            && (suffix.is_some() || !scope.imported_types.contains(first))
-        {
+        if scope.opaque.get(first).is_some_and(|entries| {
+            entries.iter().any(|(kind, visibility)| {
+                visible_from(visibility, &importer)
+                    && (suffix.is_some() || *kind != OpaqueImport::BuiltinType)
+            })
+        }) {
             continue;
         }
         // A binding must be visible to the caller and every intervening glob.

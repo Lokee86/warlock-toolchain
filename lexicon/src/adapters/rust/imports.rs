@@ -1,7 +1,7 @@
 use super::ast::{Ast, NodeRef};
 use super::declarations::{item_expression, item_span};
 use crate::adapters::rust::dependencies::dependency_attributes;
-use crate::adapters::rust::model::{Context, ImportBinding, PendingImport};
+use crate::adapters::rust::model::{Context, ImportBinding, OpaqueImport, PendingImport};
 use crate::adapters::rust::paths::{span_start, span_value};
 use crate::adapters::rust::resolve;
 
@@ -109,14 +109,18 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
         // A tuple variant, a constructor and a type may all be capitalized.
         // Only allow a globbed value alongside a known type-only import.
-        if builtin && binding.path.trim_start_matches("::") == "std::process::Command" {
-            scope.imported_types.insert(alias.clone());
-        }
-        return if builtin {
-            scope.builtin_aliases.insert(alias)
+        let kind = if external {
+            OpaqueImport::External
+        } else if binding.path.trim_start_matches("::") == "std::process::Command" {
+            OpaqueImport::BuiltinType
         } else {
-            scope.external_aliases.insert(alias)
+            OpaqueImport::Builtin
         };
+        return scope
+            .opaque
+            .entry(alias)
+            .or_default()
+            .insert((kind, item.visibility.clone()));
     }
     let targets = resolve::resolve_any_qns(context, &binding.path, &item.module_qn, &item.crate_qn);
     // A single use may forward both an indexed type and an opaque value.
@@ -126,25 +130,19 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
     {
         let parent_modules =
             resolve::resolve_any_qns(context, parent_path, &item.module_qn, &item.crate_qn);
-        let mut reexported_builtin = false;
-        let mut reexported_external = false;
-        let mut imported_type = false;
-        for parent in &parent_modules {
-            if let Some(scope) = context.imports.get(parent) {
-                reexported_builtin |= scope.builtin_aliases.contains(item_name);
-                reexported_external |= scope.external_aliases.contains(item_name);
-                imported_type |= scope.imported_types.contains(item_name);
-            }
-        }
-        if reexported_builtin || reexported_external {
+        let forwarded: Vec<_> = parent_modules
+            .iter()
+            .filter_map(|parent| context.imports.get(parent)?.opaque.get(item_name))
+            .flatten()
+            .filter(|(_, visibility)| resolve::visible_from(visibility, &item.module_qn))
+            .map(|(kind, _)| (*kind, item.visibility.clone()))
+            .collect();
+        if !forwarded.is_empty() {
             let alias = binding.alias.clone().unwrap_or_else(|| item_name.into());
             if alias == "_" {
                 return false;
             }
             let scope = context.imports.entry(item.module_qn.clone()).or_default();
-            if imported_type {
-                changed |= scope.imported_types.insert(alias.clone());
-            }
             // Only this use path was provisional. An independent import may
             // supply the same alias in another namespace.
             if targets.is_empty()
@@ -154,11 +152,10 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                 entries.retain(|entry| entry.path != binding.path);
                 changed |= entries.len() != before;
             }
-            changed |= if reexported_builtin {
-                scope.builtin_aliases.insert(alias)
-            } else {
-                scope.external_aliases.insert(alias)
-            };
+            let imports = scope.opaque.entry(alias).or_default();
+            for entry in forwarded {
+                changed |= imports.insert(entry);
+            }
             if targets.is_empty() {
                 return changed;
             }

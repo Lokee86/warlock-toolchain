@@ -119,6 +119,7 @@ pub(crate) fn macro_call(analyzer: &mut Analyzer<'_>, expression: Ast<'_>) -> Va
     if analyzer.record_calls {
         let resolution = call_resolution::macro_call(analyzer.context, analyzer.function, &name);
         record(analyzer, expression, resolution);
+        scan_macro_token_tree(analyzer, expression, &name);
     }
     ValueSet {
         builtin: matches!(
@@ -179,4 +180,95 @@ pub(crate) fn tuple<'a>(
         result.dynamic_callable |= item.dynamic_callable;
     }
     result
+}
+
+/// Scans a Rust `macro_invocation`'s `token_tree` for path/function calls whose
+/// tokens resolve to in-scope functions (e.g. `assert_eq!(helper(), 1)`,
+/// `vec![mod_a::build()]`, `format!("{}", compute())`), recursing into nested
+/// token trees while skipping non-evaluating macros like `stringify!`.
+pub(crate) fn scan_macro_token_tree(
+    analyzer: &mut Analyzer<'_>,
+    invocation: Ast<'_>,
+    macro_name: &str,
+) {
+    let short_name = macro_name.rsplit("::").next().unwrap_or(macro_name);
+    if matches!(
+        short_name,
+        "stringify"
+            | "concat"
+            | "include_str"
+            | "include_bytes"
+            | "env"
+            | "option_env"
+            | "file"
+            | "line"
+            | "column"
+            | "module_path"
+            | "cfg"
+            | "cfg_attr"
+            | "compile_error"
+    ) {
+        return;
+    }
+    for child in invocation.children() {
+        if child.kind() == "token_tree" {
+            walk_macro_tokens(analyzer, child);
+        }
+    }
+}
+
+fn walk_macro_tokens(analyzer: &mut Analyzer<'_>, tree: Ast<'_>) {
+    let tokens: Vec<Ast<'_>> = tree.tokens().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let token = tokens[i];
+        if token.kind() == "token_tree" {
+            walk_macro_tokens(analyzer, token);
+            i += 1;
+            continue;
+        }
+        let prev_is_dot = i > 0 && tokens[i - 1].kind() == ".";
+        if !prev_is_dot
+            && matches!(
+                token.kind(),
+                "identifier" | "crate" | "super" | "self"
+            )
+        {
+            let mut path = token.text().to_owned();
+            let mut end = i + 1;
+            while end + 1 < tokens.len()
+                && tokens[end].kind() == "::"
+                && tokens[end + 1].kind() == "identifier"
+            {
+                path.push_str("::");
+                path.push_str(tokens[end + 1].text());
+                end += 2;
+            }
+            if end < tokens.len()
+                && tokens[end].kind() == "token_tree"
+                && tokens[end].text().starts_with('(')
+            {
+                let value = call_resolution::function_item(
+                    analyzer.context,
+                    analyzer.function,
+                    &path,
+                );
+                if !value.callables.is_empty() {
+                    let possible = value.callables.len() > 1;
+                    let resolution = super::call_model::CallResolution {
+                        possible,
+                        targets: value.callables,
+                        ..super::call_model::CallResolution::default()
+                    };
+                    record(analyzer, token, resolution);
+                }
+                walk_macro_tokens(analyzer, tokens[end]);
+                i = end + 1;
+                continue;
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
 }

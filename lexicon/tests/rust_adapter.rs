@@ -380,3 +380,61 @@ fn rust_resolves_renamed_imports_from_implicit_workspace_members() {
         "imports",
     );
 }
+
+#[test]
+fn rust_resolves_function_calls_inside_macro_token_trees_and_skips_stringify() {
+    let repo = TempRepository::new("macro-body-calls");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub mod sub {
+    pub fn build() -> i32 { 42 }
+}
+
+fn helper() -> i32 { 1 }
+fn nested(x: i32) -> i32 { x + 1 }
+fn ignored() -> i32 { 0 }
+
+pub fn caller() -> Vec<i32> {
+    assert_eq!(nested(helper()), 2);
+    let _s = stringify!(ignored());
+    vec![sub::build()]
+}
+"#,
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::helper",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::nested",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::sub::build",
+        "calls",
+    );
+
+    let caller = node(&analysis.records, "demo::demo::caller");
+    let ignored = node(&analysis.records, "demo::demo::ignored");
+    assert!(
+        !analysis.records.iter().any(|record| matches!(
+            record,
+            FactRecord::Edge(edge)
+                if edge.source == caller.id && edge.target == ignored.id && edge.relation == "calls"
+        )),
+        "stringify! must not produce a call edge to demo::ignored"
+    );
+}

@@ -11,9 +11,10 @@ pub(crate) fn statement_macro(
     if analyzer.record_calls
         && let Some(path) = invocation.field("macro")
     {
-        let resolution =
-            call_resolution::macro_call(analyzer.context, analyzer.function, &path.normalized());
+        let name = path.normalized();
+        let resolution = call_resolution::macro_call(analyzer.context, analyzer.function, &name);
         expr_calls::record(analyzer, statement, resolution);
+        expr_values::scan_macro_token_tree(analyzer, invocation, &name);
     }
 }
 

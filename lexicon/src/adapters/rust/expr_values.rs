@@ -149,12 +149,10 @@ const MAX_LOCAL_ARRAY_ELEMENTS: usize = 32;
 // Source analysis has no selected Cargo feature set. Only the empty
 // predicates have a known result independent of the target configuration.
 pub(super) fn cfg_enabled(attribute: Ast<'_>) -> Option<bool> {
-    match attribute
-        .text()
-        .split_whitespace()
-        .collect::<String>()
-        .as_str()
-    {
+    if !within_macro_depth(attribute, 0) {
+        return None;
+    }
+    match attribute.normalized().as_str() {
         "#[cfg(any())]" => Some(false),
         "#[cfg(all())]" => Some(true),
         text if text.starts_with("#[cfg") => None,
@@ -314,10 +312,9 @@ pub(crate) fn scan_macro_token_tree(
 // Nested token trees receive their own check when parsed as arguments.
 pub(super) fn within_macro_depth(node: Ast<'_>, depth: usize) -> bool {
     depth < 64
-        && (node.kind() == "token_tree"
-            || node
-                .children()
-                .all(|child| within_macro_depth(child, depth + 1)))
+        && node
+            .children()
+            .all(|child| within_macro_depth(child, depth + 1))
 }
 
 pub(super) fn incomplete_macro(analyzer: &mut Analyzer<'_>, region: Ast<'_>) {

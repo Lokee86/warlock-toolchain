@@ -7,11 +7,13 @@ use std::collections::BTreeMap;
 struct LocalBinding {
     name: String,
     previous: Option<ValueSet>,
+    previous_index: Option<usize>,
     array: Option<Vec<ValueSet>>,
 }
 
 pub(crate) struct Analyzer<'a> {
     bindings: Vec<LocalBinding>,
+    binding_indices: BTreeMap<String, usize>,
     pub(crate) context: &'a Context,
     pub(crate) function: &'a FunctionInfo,
     pub(crate) env: BTreeMap<String, ValueSet>,
@@ -75,6 +77,7 @@ impl<'a> Analyzer<'a> {
         }
         Self {
             bindings: Vec::new(),
+            binding_indices: BTreeMap::new(),
             context,
             function,
             env,
@@ -113,18 +116,33 @@ impl<'a> Analyzer<'a> {
             match statement.kind() {
                 "let_declaration" => {
                     let start = self.scope_mark();
+                    // A disabled let may reveal a module function or an import,
+                    // neither of which is necessarily present in the value map.
+                    let fallback = if conditional
+                        && !self.macro_imports.is_empty()
+                        && let Some(name) = statement
+                            .field("pattern")
+                            .filter(|p| p.kind() == "identifier")
+                    {
+                        Some(super::macro_scope::MacroScope::default().value(self, name))
+                    } else {
+                        None
+                    };
                     self.eval_local(statement);
                     // A conditional shadow leaves the prior binding live on
                     // other builds. Neither array layout is authoritative.
                     if conditional {
                         for binding in &self.bindings[start..] {
+                            let value = self.env.entry(binding.name.clone()).or_default();
                             if let Some(previous) = &binding.previous {
-                                self.env
-                                    .entry(binding.name.clone())
-                                    .or_default()
-                                    .merge(previous);
-                                self.local_arrays.remove(&binding.name);
+                                value.merge(previous);
+                            } else {
+                                if let Some(unshadowed) = &fallback {
+                                    value.merge(unshadowed);
+                                }
+                                value.dynamic_callable = true;
                             }
+                            self.local_arrays.remove(&binding.name);
                         }
                     }
                 }
@@ -151,25 +169,18 @@ impl<'a> Analyzer<'a> {
     }
 
     pub(super) fn macro_binding(&self, name: &str) -> Option<&ValueSet> {
-        let plain = self.env.get(name);
-        let raw = self.env.get(&format!("r#{name}"));
-        if plain.is_some()
-            && raw.is_some()
-            && let Some(latest) = self
-                .bindings
-                .iter()
-                .rev()
-                .find(|binding| binding.name.trim_start_matches("r#") == name)
-        {
-            return self.env.get(&latest.name);
+        if let Some(index) = self.binding_indices.get(name) {
+            return self.env.get(&self.bindings[*index].name);
         }
-        plain.or(raw)
+        self.env
+            .get(name)
+            .or_else(|| self.env.get(&format!("r#{name}")))
     }
 
     pub(super) fn declared_since(&self, mark: usize, name: &str) -> bool {
-        self.bindings[mark..]
-            .iter()
-            .any(|binding| binding.name.trim_start_matches("r#") == name)
+        self.binding_indices
+            .get(name)
+            .is_some_and(|index| *index >= mark)
     }
 
     pub(crate) fn scope_mark(&self) -> usize {
@@ -180,9 +191,18 @@ impl<'a> Analyzer<'a> {
         for LocalBinding {
             name,
             previous,
+            previous_index,
             array,
         } in self.bindings.drain(mark..).rev()
         {
+            if !self.macro_imports.is_empty() {
+                let key = name.trim_start_matches("r#");
+                if let Some(index) = previous_index {
+                    self.binding_indices.insert(key.into(), index);
+                } else {
+                    self.binding_indices.remove(key);
+                }
+            }
             self.local_arrays.remove(&name);
             if let Some(array) = array {
                 self.local_arrays.insert(name.clone(), array);
@@ -196,7 +216,14 @@ impl<'a> Analyzer<'a> {
     }
 
     fn declare(&mut self, name: String, value: ValueSet) {
+        let previous_index = if !self.macro_imports.is_empty() {
+            self.binding_indices
+                .insert(name.trim_start_matches("r#").into(), self.bindings.len())
+        } else {
+            None
+        };
         self.bindings.push(LocalBinding {
+            previous_index,
             previous: self.env.insert(name.clone(), value),
             array: self.local_arrays.remove(&name),
             name,
@@ -235,6 +262,16 @@ impl<'a> Analyzer<'a> {
             }
             _ => (self.eval_optional(value_node), None),
         };
+        if !self.macro_imports.is_empty()
+            && let Some(source) = value_node.and_then(super::expr_eval::unwrap_shared_ref)
+            && self.macro_imports.iter().any(|scope| scope.affects(source))
+        {
+            // A stored callback uses the same lexical imports as a direct
+            // call in a later macro. Preserve the initializer's type facts.
+            let resolved = super::macro_scope::MacroScope::default().value(self, source);
+            value.callables = resolved.callables;
+            value.dynamic_callable = resolved.dynamic_callable;
+        }
         if let Some(ty) = local.field("type") {
             let static_value = resolve::value_from_type(self.context, &ty.spaced(), self.function);
             if let Some(items) = tracked.as_mut()

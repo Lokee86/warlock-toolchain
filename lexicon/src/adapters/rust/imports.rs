@@ -273,10 +273,7 @@ pub(super) fn local_aliases(item: Ast<'_>) -> (Vec<(String, String)>, bool) {
             let name = entry
                 .alias
                 .unwrap_or_else(|| entry.path.rsplit("::").next().unwrap_or_default().into());
-            (
-                name.trim_start_matches("r#").to_owned(),
-                entry.path.replace("r#", ""),
-            )
+            (name.trim_start_matches("r#").to_owned(), entry.path)
         })
         .collect();
     (aliases, wildcard)

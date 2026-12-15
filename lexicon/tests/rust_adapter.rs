@@ -1676,6 +1676,31 @@ fn feature_alias() {
     #[cfg(feature = "alt")] use crate::m as actual;
     assert!(actual::choose() || crate::selected() == 2);
 }
+fn r#type() -> i32 { 2 }
+fn direct_raw() { assert!(r#type() == 2); }
+fn imported_raw() { assert!({use crate::r#type as f; f() == 2}); }
+fn direct_alias() { assert!({use crate::selected as f; use f as g; g() == 2}); }
+fn forward_alias() { assert!({use f as g; use crate::selected as f; g() == 2}); }
+fn saved() {
+    use crate::selected as ignored;
+    let f = ignored;
+    assert!(f() == 2);
+}
+fn saved_module() {
+    use crate::actual as m;
+    let f = m::choose;
+    assert!(f());
+}
+fn optional_binding() {
+    #[cfg(feature="alt")] let selected = ignored;
+    assert!(selected() == if cfg!(feature="alt") {0} else {2});
+}
+fn commented_gate() { #[cfg(any(/*none*/))] assert!(ignored() == 1); }
+fn raw_stack() {
+    let f = ignored;
+    {let r#f = selected; assert!(f() == 2);}
+    assert!(f() == 0);
+}
 fn named_struct() {
     assert!({ struct helper { x: bool } helper() == 1 });
 }
@@ -1742,6 +1767,45 @@ pub fn caller() -> Vec<i32> {
     repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     let skipped = node(&analysis.records, "demo::demo::ignored");
+    for name in ["direct_raw", "imported_raw"] {
+        assert_edge(
+            &analysis.records,
+            &format!("demo::demo::{name}"),
+            "demo::demo::r#type",
+            "calls",
+        );
+    }
+    for name in ["direct_alias", "forward_alias", "saved"] {
+        let owner = format!("demo::demo::{name}");
+        assert_edge(&analysis.records, &owner, "demo::demo::selected", "calls");
+        assert_no_call_edge(&analysis.records, &owner, "demo::demo::ignored");
+    }
+    for target in ["selected", "ignored"] {
+        let target = format!("demo::demo::{target}");
+        assert_edge(
+            &analysis.records,
+            "demo::demo::optional_binding",
+            &target,
+            "possible-calls",
+        );
+        assert_edge(&analysis.records, "demo::demo::raw_stack", &target, "calls");
+    }
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::commented_gate",
+        "demo::demo::ignored",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::saved_module",
+        "demo::demo::actual::choose",
+        "calls",
+    );
+    assert_no_call_edge(
+        &analysis.records,
+        "demo::demo::saved_module",
+        "demo::demo::m::choose",
+    );
     let ordinary = node(&analysis.records, "demo::demo::m::choose");
     let has_call = |caller: &str, target: &str| {
         let owner = node(&analysis.records, &format!("demo::demo::{caller}"));

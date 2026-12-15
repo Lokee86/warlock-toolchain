@@ -53,6 +53,20 @@ impl<'a> MacroScope<'a> {
             .chain(analyzer.macro_imports.iter().rev())
     }
 
+    pub(super) fn affects(&self, source: Ast<'_>) -> bool {
+        let source = source.field("function").unwrap_or(source);
+        match source.kind() {
+            "identifier" => self
+                .values
+                .contains_key(source.text().trim_start_matches("r#")),
+            "scoped_identifier" => source.text().split_once("::").is_some_and(|(first, _)| {
+                self.prefixes
+                    .contains_key(first.trim().trim_start_matches("r#"))
+            }),
+            _ => false,
+        }
+    }
+
     fn path(&self, analyzer: &Analyzer<'_>, path: &str) -> Option<String> {
         if path.starts_with("::") {
             // Absolute imports start at the extern prelude in modern Rust.
@@ -64,7 +78,7 @@ impl<'a> MacroScope<'a> {
         }
         for scope in self.scopes(analyzer) {
             if !rest.is_empty()
-                && let Some(prefix) = scope.prefixes.get(first)
+                && let Some(prefix) = scope.prefixes.get(first.trim_start_matches("r#"))
             {
                 return (!prefix.is_empty()).then(|| format!("{prefix}::{rest}"));
             }
@@ -116,7 +130,7 @@ impl<'a> MacroScope<'a> {
         let value = match found {
             Some(value) => value,
             None => {
-                let Some(text) = self.path(analyzer, &path.normalized().replace("r#", "")) else {
+                let Some(text) = self.path(analyzer, &path.normalized()) else {
                     return ValueSet::default();
                 };
                 let remaining = analyzer.macro_targets_left.unwrap_or_default();
@@ -207,6 +221,10 @@ impl<'a> MacroScope<'a> {
             }
         }
         analyzer.macro_targets_left = remaining;
+        let bare: BTreeMap<_, _> = names
+            .iter()
+            .map(|(name, path)| (name.as_str(), path.as_str()))
+            .collect();
         let aliases: BTreeMap<_, _> = names
             .iter()
             .filter(|(_, path)| {
@@ -219,7 +237,7 @@ impl<'a> MacroScope<'a> {
         // one earlier must not rewrite a later prefix a second time.
         let paths: Vec<_> = names
             .iter()
-            .map(|(name, path)| self.import_path(analyzer, name, path, &aliases))
+            .map(|(name, path)| self.import_path(analyzer, name, path, &aliases, &bare))
             .collect();
         for ((name, _), path) in names.iter().zip(paths) {
             if name == "_" {
@@ -255,20 +273,28 @@ impl<'a> MacroScope<'a> {
         name: &str,
         path: &str,
         aliases: &BTreeMap<&str, &str>,
+        bare: &BTreeMap<&str, &str>,
     ) -> Option<String> {
         let mut path = path.to_owned();
         let mut defining = name;
         for _ in 0..64 {
-            if let Some((first, rest)) = path.split_once("::")
-                && first != defining
-                && let Some((alias, prefix)) = aliases.get_key_value(first)
-            {
-                // In use m::sub as m, the first m refers to the outer module.
-                defining = alias;
-                path = format!("{prefix}::{rest}");
-                continue;
+            let (first, rest) = path.split_once("::").unwrap_or((&path, ""));
+            let first = first.trim_start_matches("r#");
+            // A bare use can rename another function alias. A qualified
+            // path must start in the type namespace.
+            let sources = if rest.is_empty() { bare } else { aliases };
+            if first == defining {
+                return self.path(analyzer, &path);
             }
-            return self.path(analyzer, &path);
+            let Some((alias, prefix)) = sources.get_key_value(first) else {
+                return self.path(analyzer, &path);
+            };
+            defining = alias;
+            path = if rest.is_empty() {
+                (*prefix).to_owned()
+            } else {
+                format!("{prefix}::{rest}")
+            };
         }
         None
     }
@@ -277,7 +303,7 @@ impl<'a> MacroScope<'a> {
 // Bound the short-name fallback before it allocates candidate strings.
 // Qualified paths do not use this index.
 fn lookup_cost(context: &super::model::Context, path: &str, remaining: usize) -> usize {
-    let Some(groups) = context.short_names.get(path.trim_start_matches("r#")) else {
+    let Some(groups) = context.short_names.get(path) else {
         return 1;
     };
     let mut total = 0;

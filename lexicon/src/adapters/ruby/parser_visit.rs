@@ -5,8 +5,16 @@ fn visit(
     file: &str,
     scope: Vec<String>,
     out: &mut Vec<FactRecord>,
+    lines: &mut SemanticLines,
 ) {
     let kind = node.kind();
+    if kind == "do_block" && node.start_position().row < node.end_position().row {
+        lines.blocks.insert(node.start_position().row);
+    } else if kind == "heredoc_body" {
+        lines
+            .heredoc
+            .extend(node.start_position().row + 1..=node.end_position().row);
+    }
     let text = node.utf8_text(bytes).unwrap_or("");
     let mut next = scope.clone();
     if matches!(kind, "module" | "class") {
@@ -137,6 +145,6 @@ fn visit(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        visit(child, bytes, path, file, next.clone(), out);
+        visit(child, bytes, path, file, next.clone(), out, lines);
     }
 }

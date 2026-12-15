@@ -3,6 +3,7 @@ fn emit_semantics(
     root: &Path,
     path: &Path,
     source: &str,
+    lines: &SemanticLines,
     records: &mut Vec<FactRecord>,
     inheritance: &BTreeMap<String, String>,
     mixins: &BTreeMap<String, Vec<String>>,
@@ -15,7 +16,7 @@ fn emit_semantics(
 
     for (line_index, raw) in source.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
+        if line.is_empty() || line.starts_with('#') || lines.heredoc.contains(&line_index) {
             continue;
         }
 
@@ -153,7 +154,7 @@ fn emit_semantics(
                 );
             }
 
-            if opens_block(active_line) {
+            if lines.blocks.contains(&line_index) {
                 let block_q = format!("{method_q}#block@{}", line_index + 1);
                 let block_id = ensure_node(
                     records,

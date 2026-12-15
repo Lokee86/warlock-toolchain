@@ -1,7 +1,9 @@
+#[allow(clippy::too_many_arguments)]
 fn discover_semantics(
     root: &Path,
     path: &Path,
     source: &str,
+    lines: &SemanticLines,
     records: &mut Vec<FactRecord>,
     mixins: &mut BTreeMap<String, Vec<String>>,
     return_types: &mut BTreeMap<String, String>,
@@ -13,7 +15,7 @@ fn discover_semantics(
 
     for (line_index, raw) in source.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
+        if line.is_empty() || line.starts_with('#') || lines.heredoc.contains(&line_index) {
             continue;
         }
 
@@ -108,7 +110,7 @@ fn discover_semantics(
             if let Some(ty) = constructor_type(active_line) {
                 return_types.entry(method_q.clone()).or_insert(ty);
             }
-            if opens_block(active_line) {
+            if lines.blocks.contains(&line_index) {
                 frames.push(Frame::Block { id: String::new() });
             }
         } else if let Some((lhs, _, _)) = assignment(active_line) {
@@ -142,6 +144,5 @@ fn discover_semantics(
                 }
             }
         }
-        let _ = line_index;
     }
 }

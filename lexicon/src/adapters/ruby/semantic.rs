@@ -1,11 +1,12 @@
 #![allow(clippy::collapsible_if)]
 
+use super::parser::SemanticLines;
 use crate::{EdgeRecord, FactRecord, NodeRecord, UnresolvedRecord, node_id};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone)]
@@ -22,11 +23,11 @@ enum Frame {
     Other,
 }
 
-pub fn enrich(root: &Path, records: &mut Vec<FactRecord>) {
-    let mut files = Vec::new();
-    collect(root, root, &mut files);
-    files.sort();
-
+pub(super) fn enrich(
+    root: &Path,
+    records: &mut Vec<FactRecord>,
+    files: &[(PathBuf, SemanticLines)],
+) {
     let mut inheritance = BTreeMap::<String, String>::new();
     for record in records.iter() {
         if let FactRecord::Edge(edge) = record {
@@ -45,7 +46,7 @@ pub fn enrich(root: &Path, records: &mut Vec<FactRecord>) {
     let mut return_types = BTreeMap::<String, String>::new();
     let mut param_types = BTreeMap::<String, BTreeMap<String, BTreeSet<String>>>::new();
 
-    for path in &files {
+    for (path, lines) in files {
         let Ok(source) = fs::read_to_string(path) else {
             continue;
         };
@@ -53,6 +54,7 @@ pub fn enrich(root: &Path, records: &mut Vec<FactRecord>) {
             root,
             path,
             &source,
+            lines,
             records,
             &mut mixins,
             &mut return_types,
@@ -60,14 +62,15 @@ pub fn enrich(root: &Path, records: &mut Vec<FactRecord>) {
         );
     }
 
-    for path in files {
-        let Ok(source) = fs::read_to_string(&path) else {
+    for (path, lines) in files {
+        let Ok(source) = fs::read_to_string(path) else {
             continue;
         };
         emit_semantics(
             root,
-            &path,
+            path,
             &source,
+            lines,
             records,
             &inheritance,
             &mixins,

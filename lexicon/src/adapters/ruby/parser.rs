@@ -38,6 +38,12 @@ const EXCLUDED: &[&str] = &[
     "coverage",
 ];
 
+#[derive(Default)]
+pub(super) struct SemanticLines {
+    pub(super) blocks: BTreeSet<usize>,
+    pub(super) heredoc: BTreeSet<usize>,
+}
+
 pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
     let root = root
         .canonicalize()
@@ -104,11 +110,13 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
             span: None,
         }));
     }
+    let mut parsed = Vec::with_capacity(files.len());
     for path in files {
-        parse_file(&root, &repo, &path, &mut out)?;
+        let lines = parse_file(&root, &repo, &path, &mut out)?;
+        parsed.push((path, lines));
     }
     super::dependencies::add(&root, &mut out);
-    super::semantic::enrich(&root, &mut out);
+    super::semantic::enrich(&root, &mut out, &parsed);
     let changed =
         (request.mode == AdapterMode::Incremental).then(|| normalized(&request.changed_files));
     let removed =
@@ -155,7 +163,7 @@ fn parse_file(
     repo: &str,
     path: &Path,
     out: &mut Vec<FactRecord>,
-) -> Result<(), AdapterError> {
+) -> Result<SemanticLines, AdapterError> {
     let bytes = fs::read(path).map_err(AdapterError::from)?;
     let source = String::from_utf8_lossy(&bytes);
     let rel = path
@@ -204,6 +212,7 @@ fn parse_file(
     let tree = parser
         .parse(source.as_bytes(), None)
         .ok_or_else(|| AdapterError::new("Ruby parser returned no tree"))?;
+    let mut lines = SemanticLines::default();
     visit(
         tree.root_node(),
         source.as_bytes(),
@@ -211,8 +220,9 @@ fn parse_file(
         &fid,
         vec![repo.to_owned()],
         out,
+        &mut lines,
     );
-    Ok(())
+    Ok(lines)
 }
 
 include!("parser_visit.rs");

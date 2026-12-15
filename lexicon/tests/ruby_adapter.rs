@@ -705,6 +705,31 @@ end
 }
 
 #[test]
+fn ruby_block_headers_preserve_explicit_calls_in_the_enclosing_method() {
+    for header in [
+        "items.each /#/ do |x|",
+        "items.each ?# do |x|",
+        "items.each %w[# a] do |x|",
+        r#"items.each do |x = "fallback"|"#,
+        "items.each do;",
+    ] {
+        let source = format!(
+            "class Host\n  def Helper; end\n  def run\n    {header}\n      inside\n    end\n    Helper()\n    after_block\n  end\n  def after_block; end\nend\n"
+        );
+        let records = analyze(&[("headers.rb", &source)]);
+        let nodes = nodes(&records);
+        assert_call(&records, &nodes, "Host#run", "Host#after_block");
+        assert_call(&records, &nodes, "Host#run", "Host#Helper");
+        let block = id_for(&nodes, "Host#run#block@4");
+        assert!(
+            records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+            if u.source == block && u.expression == "inside")),
+            "{header}"
+        );
+    }
+}
+
+#[test]
 fn bare_do_blocks_and_heredocs_preserve_namespace_and_valid_sources() {
     let records = analyze(&[(
         "parity_and_heredoc.rb",
@@ -733,6 +758,7 @@ end
 "##,
     )]);
     let nodes = nodes(&records);
+    assert!(!nodes.values().any(|n| n.qualified_name.contains("phantom")));
     assert!(
         !nodes.values().any(|n| n.qualified_name == "Nested#work"),
         "bare do...end must not pop Outer namespace in discovery pass"

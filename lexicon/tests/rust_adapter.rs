@@ -418,6 +418,8 @@ pub fn caller() -> Vec<i32> {
     assert!(match Some(selected) { Some(ignored) => ignored() == 2, None => false });
     assert!(if let Some(ignored) = Some(selected) { ignored() == 2 } else { false });
     assert!({ for ignored in [selected] { ignored(); } true });
+    assert!({ const ignored: fn() -> i32 = selected; ignored() == 2 });
+    assert!({ static ignored: fn() -> i32 = selected; ignored() == 2 });
     vec![sub::build()]
 }
 "#,
@@ -430,18 +432,38 @@ pub fn caller() -> Vec<i32> {
         "m!(".repeat(42),
         ")".repeat(42)
     ));
+    code.push_str(
+        "fn renamed() { assert!({ use crate::{selected as ignored}; ignored() == 2 }); }",
+    );
+    code.push_str(&format!(
+        "fn many() {{ {} assert!(ignored() == 0); selected(); }}",
+        "assert!(true);".repeat(256)
+    ));
+    code.push_str(&format!(
+        "fn deep() {{ assert!({{ let {}ignored{} = selected; ignored() == 2 }}); selected(); }}",
+        "(".repeat(70),
+        ",)".repeat(70)
+    ));
     repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
-    assert_edge(
-        &analysis.records,
-        "demo::demo::bounded",
-        "demo::demo::selected",
-        "calls",
-    );
-    let bounded = node(&analysis.records, "demo::demo::bounded");
     let skipped = node(&analysis.records, "demo::demo::ignored");
-    assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
-        if edge.source == bounded.id && edge.target == skipped.id && edge.relation.ends_with("calls"))));
+    for name in ["bounded", "many", "deep", "renamed"] {
+        let caller = format!("demo::demo::{name}");
+        assert_edge(&analysis.records, &caller, "demo::demo::selected", "calls");
+        let owner = node(&analysis.records, &caller);
+        assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
+            if edge.source == owner.id && edge.target == skipped.id && edge.relation.ends_with("calls"))));
+        if name != "renamed" {
+            assert!(
+                analysis
+                    .records
+                    .iter()
+                    .any(|r| matches!(r, FactRecord::Unresolved(u)
+                if u.source == owner.id && u.reason == "incomplete-analysis" && u.span.is_some())),
+                "{caller}"
+            );
+        }
+    }
     assert_edge(
         &analysis.records,
         "demo::demo::caller",

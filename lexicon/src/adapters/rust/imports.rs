@@ -173,6 +173,25 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
     changed
 }
 
+/// Block-local aliases are not installed in the surrounding module.
+/// A wildcard cannot be enumerated safely by the macro argument pass.
+pub(super) fn local_aliases(item: Ast<'_>) -> Option<Vec<(String, String)>> {
+    let mut entries = Vec::new();
+    flatten(item.field("argument")?, "", &mut entries);
+    entries
+        .into_iter()
+        .map(|entry| {
+            if entry.glob {
+                return None;
+            }
+            let name = entry
+                .alias
+                .unwrap_or_else(|| entry.path.rsplit("::").next().unwrap_or_default().into());
+            Some((name, entry.path))
+        })
+        .collect()
+}
+
 fn flatten(tree: Ast<'_>, prefix: &str, output: &mut Vec<Binding>) {
     match tree.kind() {
         "scoped_use_list" => {

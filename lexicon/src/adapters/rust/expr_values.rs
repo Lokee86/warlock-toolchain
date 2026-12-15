@@ -219,15 +219,41 @@ pub(crate) fn scan_macro_token_tree(
     };
     let bytes = tokens.range().len();
     if bytes > analyzer.macro_bytes_left || analyzer.macro_parses_left == 0 {
+        incomplete_macro(analyzer, tokens);
         return;
     }
     analyzer.macro_bytes_left -= bytes;
     analyzer.macro_parses_left -= 1;
     // Parse the delimited arguments in place, preserving their source spans.
     // Only call expressions count. Tokens in item declarations are not calls.
-    if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens) {
+    if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens)
+        && within_macro_depth(parsed.root(), depth)
+    {
         walk_macro_expression(analyzer, parsed.root(), depth);
+    } else {
+        incomplete_macro(analyzer, tokens);
     }
+}
+
+// Check the syntax before passing patterns or use lists to recursive helpers.
+// Nested token trees receive their own check when parsed as arguments.
+fn within_macro_depth(node: Ast<'_>, depth: usize) -> bool {
+    depth < 64
+        && (node.kind() == "token_tree"
+            || node
+                .children()
+                .all(|child| within_macro_depth(child, depth + 1)))
+}
+
+fn incomplete_macro(analyzer: &mut Analyzer<'_>, region: Ast<'_>) {
+    analyzer.result.calls.push(super::call_model::CallEvent {
+        expression: "macro arguments".into(),
+        span: super::paths::span_value(region.span(), &analyzer.function.source_path),
+        resolution: super::call_model::CallResolution {
+            reason: Some("incomplete-analysis"),
+            ..Default::default()
+        },
+    });
 }
 
 // Bind into an empty map so a new local replaces an outer callable of
@@ -240,9 +266,6 @@ fn bind_macro_pattern(analyzer: &mut Analyzer<'_>, pattern: Ast<'_>, value: &Val
 }
 
 fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>, depth: usize) {
-    if depth >= 64 {
-        return;
-    }
     let depth = depth + 1;
     match node.kind() {
         "macro_invocation" => {
@@ -309,12 +332,32 @@ fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>, depth: usiz
         "block" => {
             // Block-local definitions shadow names only inside this macro argument.
             let saved = analyzer.env.clone();
-            for item in node
-                .children()
-                .filter(|item| item.kind() == "function_item")
-            {
-                if let Some(name) = item.field("name") {
-                    analyzer.env.insert(name.text().into(), ValueSet::default());
+            for item in node.children() {
+                match item.kind() {
+                    "function_item" | "const_item" | "static_item" | "struct_item" => {
+                        if let Some(name) = item.field("name") {
+                            analyzer.env.insert(name.text().into(), ValueSet::default());
+                        }
+                    }
+                    "use_declaration" => {
+                        let Some(aliases) = super::imports::local_aliases(item) else {
+                            incomplete_macro(analyzer, node);
+                            analyzer.env = saved;
+                            return;
+                        };
+                        for (name, path) in aliases {
+                            if name == "_" {
+                                continue;
+                            }
+                            let value = call_resolution::function_item(
+                                analyzer.context,
+                                analyzer.function,
+                                &path,
+                            );
+                            analyzer.env.insert(name, value);
+                        }
+                    }
+                    _ => {}
                 }
             }
             for statement in node.children() {

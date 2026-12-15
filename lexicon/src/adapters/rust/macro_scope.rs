@@ -53,17 +53,48 @@ impl<'a> MacroScope<'a> {
             .chain(analyzer.macro_imports.iter().rev())
     }
 
-    pub(super) fn affects(&self, source: Ast<'_>) -> bool {
+    // Resolve the path itself, before an ordinary call infers its return.
+    // This lookup must not consume or depend on the macro walker's budget.
+    pub(super) fn imported_callable(analyzer: &Analyzer<'_>, source: Ast<'_>) -> Option<ValueSet> {
+        if analyzer.macro_imports.is_empty() {
+            return None;
+        }
         let source = source.field("function").unwrap_or(source);
         match source.kind() {
-            "identifier" => self
-                .values
-                .contains_key(source.text().trim_start_matches("r#")),
-            "scoped_identifier" => source.text().split_once("::").is_some_and(|(first, _)| {
-                self.prefixes
-                    .contains_key(first.trim().trim_start_matches("r#"))
-            }),
-            _ => false,
+            "identifier" => {
+                let name = source.text().trim_start_matches("r#");
+                for scope in analyzer.macro_imports.iter().rev() {
+                    if analyzer.declared_since(scope.mark, name) {
+                        return None;
+                    }
+                    if let Some(value) = scope.values.get(name) {
+                        // Leave opaque and non-callable items to ordinary type inference.
+                        return (!value.callables.is_empty()).then(|| value.clone());
+                    }
+                    if scope.incomplete {
+                        break;
+                    }
+                }
+                None
+            }
+            "scoped_identifier" => {
+                let path = source.normalized();
+                let (first, rest) = path.split_once("::")?;
+                let key = first.trim_start_matches("r#");
+                let prefix = analyzer
+                    .macro_imports
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.prefixes.get(key))?;
+                if prefix.is_empty() {
+                    return None;
+                }
+                let target = indexed_path(analyzer, format!("{prefix}::{rest}"));
+                let value =
+                    call_resolution::function_item(analyzer.context, analyzer.function, &target);
+                (!value.callables.is_empty()).then_some(value)
+            }
+            _ => None,
         }
     }
 

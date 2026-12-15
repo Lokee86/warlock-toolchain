@@ -124,7 +124,7 @@ impl<'a> Analyzer<'a> {
                             .field("pattern")
                             .filter(|p| p.kind() == "identifier")
                     {
-                        Some(super::macro_scope::MacroScope::default().value(self, name))
+                        Some(super::expr_calls::path_value(self, name))
                     } else {
                         None
                     };
@@ -269,19 +269,6 @@ impl<'a> Analyzer<'a> {
             }
             _ => (self.eval_optional(value_node), None),
         };
-        if !self.macro_imports.is_empty()
-            && let Some(source) = value_node.and_then(super::expr_eval::unwrap_shared_ref)
-            // A call initializer already holds its return value. Only a
-            // function path can be rebound here, never the call's callee.
-            && matches!(source.kind(), "identifier" | "scoped_identifier" | "generic_function")
-            && self.macro_imports.iter().any(|scope| scope.affects(source))
-        {
-            // A stored callback uses the same lexical imports as a direct
-            // call in a later macro. Preserve the initializer's type facts.
-            let resolved = super::macro_scope::MacroScope::default().value(self, source);
-            value.callables = resolved.callables;
-            value.dynamic_callable = resolved.dynamic_callable;
-        }
         if let Some(ty) = local.field("type") {
             let static_value = resolve::value_from_type(self.context, &ty.spaced(), self.function);
             if let Some(items) = tracked.as_mut()

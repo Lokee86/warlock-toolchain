@@ -1724,6 +1724,26 @@ fn conditional_import() {
         assert!(f() == if cfg!(feature="alt") {0} else {2});
     }
 }
+mod inner_factory { pub fn factory() -> fn() -> i32 { crate::selected } }
+mod outer_factory {
+    fn factory() -> fn() -> i32 { crate::ignored }
+    pub fn imported() {
+        use crate::inner_factory::factory;
+        let cb = factory();
+        assert!(cb() == 2);
+    }
+}
+fn renamed_factory() {
+    use crate::inner_factory::factory as make;
+    let cb = make();
+    assert!(cb() == 2);
+}
+fn qualified_factory() {
+    use crate::inner_factory as m;
+    let cb = m::factory();
+    assert!(cb() == 2);
+}
+fn ordinary_after() {}
 fn named_struct() {
     assert!({ struct helper { x: bool } helper() == 1 });
 }
@@ -1784,12 +1804,43 @@ pub fn caller() -> Vec<i32> {
         ",)".repeat(70)
     ));
     code.push_str(&format!(
-        "fn fanout() {{ assert!({{ {} ignored() == 0 }}); stringify!(ignored()); assert!(ignored() == 0); }}",
+        "fn fanout() {{ use crate::ordinary_after; assert!({{ {} ignored() == 0 }}); stringify!(ignored()); assert!(ignored() == 0); let cb = ordinary_after; cb(); }}",
         "selected();".repeat(4096)
     ));
     repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     let skipped = node(&analysis.records, "demo::demo::ignored");
+    assert_edge(
+        &analysis.records,
+        "demo::demo::fanout",
+        "demo::demo::ordinary_after",
+        "calls",
+    );
+    for name in [
+        "outer_factory::imported",
+        "qualified_factory",
+        "renamed_factory",
+    ] {
+        let owner = format!("demo::demo::{name}");
+        assert_edge(
+            &analysis.records,
+            &owner,
+            "demo::demo::inner_factory::factory",
+            "calls",
+        );
+        assert_edge(
+            &analysis.records,
+            &owner,
+            "demo::demo::selected",
+            "possible-calls",
+        );
+        assert_no_call_edge(
+            &analysis.records,
+            &owner,
+            "demo::demo::outer_factory::factory",
+        );
+        assert_no_call_edge(&analysis.records, &owner, "demo::demo::ignored");
+    }
     let factory = node(&analysis.records, "demo::demo::factory");
     let owner = node(&analysis.records, "demo::demo::from_result");
     assert_eq!(

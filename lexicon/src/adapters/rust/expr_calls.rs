@@ -9,6 +9,9 @@ use crate::adapters::rust::paths::{span_start, span_value};
 use crate::adapters::rust::resolve;
 
 pub(crate) fn path_value(analyzer: &Analyzer<'_>, value: Ast<'_>) -> ValueSet {
+    if let Some(imported) = super::macro_scope::MacroScope::imported_callable(analyzer, value) {
+        return imported;
+    }
     if matches!(value.kind(), "identifier" | "self")
         && let Some(found) = analyzer.env.get(value.text())
     {

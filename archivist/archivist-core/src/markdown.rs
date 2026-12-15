@@ -105,13 +105,13 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 &mut current_body,
             );
             let base_slug = github_slug(heading_text);
-            let count = slug_counts.entry(base_slug.clone()).or_insert(0);
-            let slug = if *count == 0 {
-                base_slug
-            } else {
-                format!("{base_slug}-{count}")
-            };
-            *count += 1;
+            let mut slug = base_slug.clone();
+            while slug_counts.contains_key(&slug) {
+                let next = slug_counts.get_mut(&base_slug).unwrap();
+                *next += 1;
+                slug = format!("{base_slug}-{next}");
+            }
+            slug_counts.insert(slug.clone(), 0);
 
             while heading_stack
                 .last()
@@ -298,7 +298,13 @@ fn parse_atx_heading(line: &str) -> Option<(usize, &str)> {
     if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
     }
-    let text = rest.trim().trim_end_matches('#').trim_end();
+    let text = rest.trim_end();
+    let body = text.trim_end_matches('#');
+    let text = if body.ends_with([' ', '\t']) {
+        body.trim()
+    } else {
+        text.trim()
+    };
     Some((level, text))
 }
 

@@ -2,6 +2,8 @@
 
 Issues, design proposals, documentation improvements, and pull requests are welcome.
 
+CodeRabbit reviews non-draft pull requests to `main` and follow-up commits. Its [review guidance](.coderabbit.yaml) covers tool dependencies and adapter regressions. Feedback is advisory. Maintainers decide what needs fixing before merge.
+
 ## License
 
 This repository is licensed under the [Apache License, Version 2.0](LICENSE.md). By submitting a pull request or other contribution for inclusion, you agree that your contribution is licensed under the Apache License 2.0 (Section 5 — inbound = outbound), with no separate CLA required.

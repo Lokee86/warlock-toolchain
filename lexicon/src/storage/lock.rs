@@ -11,6 +11,8 @@ pub struct StoreLock {
 
 impl StoreLock {
     pub(crate) fn acquire(root: &Path) -> Result<Self, StorageError> {
+        // Refuse a redirected publication pointer before staging any transaction.
+        crate::config::reject_symlink_path(&root.join("CURRENT"))?;
         let lock_path = crate::config::verify_no_symlink_components(root, Path::new("LOCK"))?;
         fs::create_dir_all(root)?;
         let file = OpenOptions::new()

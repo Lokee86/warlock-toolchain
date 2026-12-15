@@ -49,7 +49,20 @@ pub(crate) fn reject_symlink_path(path: &Path) -> io::Result<()> {
         }
         let meta = match fs::symlink_metadata(&current) {
             Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // A later ".." could re-enter an existing subtree after mkdir.
+                // Its redirected components cannot be inspected through this gap.
+                if parts.any(|part| part == Component::ParentDir) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "parent traversal after missing directory: {}",
+                            current.display()
+                        ),
+                    ));
+                }
+                break;
+            }
             Err(error) => return Err(error),
         };
         #[cfg(windows)]
@@ -215,6 +228,12 @@ mod tests {
                 .success()
         );
         assert!(crate::cli_sync::snapshot_directory(&state, &format!("sha256:{digest}")).is_err());
+        let gap = state
+            .join("missing/../snapshots")
+            .join(&digest)
+            .join("arcana");
+        assert!(crate::repository_state::prepare(&gap, &state).is_err());
+        assert!(!state.join("missing").exists());
         for path in [link.join(""), link.join("."), link.join("nested/arcana")] {
             assert!(crate::repository_state::prepare(&path, &state).is_err());
             assert!(SyncLock::acquire(&path).is_err());

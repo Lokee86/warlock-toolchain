@@ -87,7 +87,20 @@ pub(crate) fn reject_symlink_path(path: &Path) -> io::Result<()> {
         }
         let meta = match fs::symlink_metadata(&current) {
             Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // A later ".." could re-enter an existing subtree after mkdir.
+                // Its redirected components cannot be inspected through this gap.
+                if parts.any(|part| part == Component::ParentDir) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "parent traversal after missing directory: {}",
+                            current.display()
+                        ),
+                    ));
+                }
+                break;
+            }
             Err(error) => return Err(error),
         };
         #[cfg(windows)]
@@ -220,6 +233,9 @@ mod tests {
                     .is_err()
             );
             assert!(crate::Store::new(&state).lock().is_err());
+            let gap = base.join("missing/../.warlock/nested/lexicon");
+            assert!(crate::Store::new(&gap).lock().is_err());
+            assert!(!base.join("missing").exists());
             assert!(crate::repository::prepare_state_directory(&base, &state).is_err());
             assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
             #[cfg(unix)]

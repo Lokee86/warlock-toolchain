@@ -6,6 +6,7 @@ use atomicwrites::{AllowOverwrite, AtomicFile};
 use crate::LexiconError;
 
 pub(super) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), LexiconError> {
+    crate::config::reject_symlink_path(path)?;
     let parent = path
         .parent()
         .ok_or_else(|| LexiconError::new("consumer path has no parent"))?;

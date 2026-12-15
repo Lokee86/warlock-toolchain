@@ -43,6 +43,53 @@ fn existing_sync_does_not_read_current_lexicon_objects() {
     assert_eq!(crate::repository_store::materialization_count(), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn registration_refuses_links_before_publication_and_rebuild_skips_linked_history() {
+    let directory = TestDirectory::new();
+    let lexicon = directory.path.join(".lexicon");
+    let state = directory.path.join(".arcana");
+    prepare_lexicon(&lexicon);
+    let object = write_object(
+        &lexicon,
+        vec![repository_node("repository", "example/repository")],
+    );
+    let id = write_shared_snapshot(&lexicon, "new", &object);
+    fs::write(lexicon.join("CURRENT"), format!("{id}\n")).unwrap();
+    let mut command = SyncCommand {
+        lexicon: lexicon.clone(),
+        state: state.clone(),
+        register: true,
+    };
+    let old = directory.path.join("previous.json");
+    fs::write(&old, b"old").unwrap();
+    fs::create_dir_all(lexicon.join("consumers")).unwrap();
+    std::os::unix::fs::symlink(&old, lexicon.join("consumers/arcana.json")).unwrap();
+    assert!(
+        run_sync(&command)
+            .unwrap_err()
+            .to_string()
+            .contains("symlink")
+    );
+    assert!(!state.join("CURRENT").exists());
+    assert_eq!(fs::read(&old).unwrap(), b"old");
+
+    command.register = false;
+    fs::create_dir_all(state.join("snapshots")).unwrap();
+    let digest = "a".repeat(64);
+    fs::write(state.join("CURRENT"), format!("sha256:{digest}\n")).unwrap();
+    std::os::unix::fs::symlink(&directory.path, state.join("snapshots").join(digest)).unwrap();
+    let summary = run_sync(&command).unwrap();
+    assert!(
+        summary.contains("reason=no-usable-previous-generation"),
+        "{summary}"
+    );
+    assert_eq!(
+        fs::read_to_string(state.join("CURRENT")).unwrap().trim(),
+        id
+    );
+}
+
 #[test]
 fn existing_sync_rebuilds_a_mismatched_unresolved_count() {
     let directory = TestDirectory::new();

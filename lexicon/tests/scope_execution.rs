@@ -77,6 +77,48 @@ fn scope_expands_go_packages_and_rust_crates() {
 }
 
 #[test]
+fn rust_scoped_missing_implicit_bin_retries_against_the_full_tree() {
+    use lexicon::{AdapterHost, FactRecord, Lexicon};
+
+    let repo = TestDirectory::new("rust-bin-retry");
+    let adapters = TestDirectory::new("rust-bin-adapters");
+    write(
+        &repo.path,
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    write(&repo.path, "src/lib.rs", "pub fn app() {}");
+    write(
+        &repo.path,
+        "helper/Cargo.toml",
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n[workspace]\n",
+    );
+    write(&repo.path, "helper/src/bin/tool.rs", "fn main() {}");
+    let (lex, _) = Lexicon::initialize_with_host_and_languages(
+        &repo.path,
+        AdapterHost::new(&adapters.path),
+        &["rust".to_owned()],
+    )
+    .unwrap();
+    write(&repo.path, "src/lib.rs", "pub fn app() { let _ = 42; }");
+    lex.scan().unwrap();
+    let (_, manifest) = lex.store().current().unwrap();
+    let entry = manifest.language("rust").unwrap();
+    let shared = lex.store().load_object(&entry.shared_object_id).unwrap();
+    assert!(!shared.records.iter().any(|record| matches!(record,
+        FactRecord::Unresolved(item) if item.reason == "compiler-analysis-failed" && item.expression == "helper/Cargo.toml"
+    )));
+    assert!(
+        entry
+            .files
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|f| f.path == "helper/src/bin/tool.rs")
+    );
+}
+
+#[test]
 fn execution_plan_matches_go_partitioning_vectors() {
     let source = TestDirectory::new("execution-source");
     for index in 0..160 {

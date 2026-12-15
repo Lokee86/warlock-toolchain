@@ -16,6 +16,11 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
     let policy = IgnorePolicy::load(repo)?;
     let phase = crate::perf::start();
     let (metadata, unloadable_manifests) = discovery::load_metadata(repo, &policy)?;
+    // A scoped mirror can omit implicit targets (e.g. src/bin/tool.rs).
+    // Ask the scan engine to retry on the full tree before recording failures.
+    if request.mode == AdapterMode::Incremental && !unloadable_manifests.is_empty() {
+        anyhow::bail!("scoped Cargo metadata incomplete, full analysis required");
+    }
     if let Some(phase) = phase {
         crate::perf::emit(
             "rust.metadata",

@@ -22,7 +22,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Arcana application and graph lifecycle | `arcana/src/` | [Arcana documentation](../../arcana/docs/README.md) |
 | Lexicon â†’ Arcana ingestion | `arcana/src/lexicon/`, `arcana/src/repository/` | [Lexicon contract](../../arcana/docs/LEXICON_CONTRACT.md) |
 | Repository state selection, adapter trust and legacy migration | `lexicon/src/config/`, `arcana/src/cli.rs`, `pitlord/pitlord-arcana/src/snapshot.rs`, `warlock-operations/src/workspace.rs` | [State layout and migration](../reference/state-and-migration.md) |
-| Archivist core boundaries and cross-platform tests | `archivist/archivist-core/`, `scripts/workflow.py` | [Architecture verification](architecture-verification.md) |
+| Archivist core boundaries, schema validation, frontmatter and cache tests | `archivist/archivist-core/`, `archivist/archivist-policy/`, `scripts/workflow.py` | [Architecture verification](architecture-verification.md) |
 | Shared L+A build/install/release and production agent skill | `scripts/workflow.py`, `scripts/install.py`, `.github/workflows/release.yml`, `skills/lexicon-arcana/SKILL.md` | [Release workflow](release-workflow.md), [Installation](../reference/installation.md) |
 | Warlock stdio MCP lifecycle, approval, and results | `warlock-mcp/src/main.rs`, `warlock-mcp/tests/stdio.rs` | [Warlock MCP reference](../reference/warlock-mcp.md) |
 | Linked Warlock operations, setup diagnostics and host tool schemas | `warlock-operations/src/`, `arcana/src/operator.rs`, `pitlord/pitlord-cli/src/lib.rs` | [Warlock manual](../../warlock-operations/MANUAL.md) |
@@ -76,6 +76,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json`, `tools/pitlord/imports.json`, `scripts/check_architecture.py` | [Pinned CI and local verification](architecture-verification.md#workflow-integration) and `scripts/test_architecture.py` |
 | Pull request tests | `.github/workflows/ci.yml`, `scripts/workflow.py` | [Linux, Windows, and macOS checks](release-workflow.md#pull-request-checks) |
 | Pitlord Rust workspace crates | `pitlord/` (`pitlord-core`, `pitlord-arcana`, `pitlord-policy`, `pitlord-scan`, `pitlord-docguard`, `pitlord-calibrate`, `pitlord-report`, `pitlord-cli`) | `cargo test -p pitlord-* --all-targets --locked` |
+| Archivist Rust workspace crates | `archivist/` (`archivist-core`, `archivist-policy`) | `cargo test -p archivist-core -p archivist-policy --all-targets --locked` |
 | Checkout and release installation, runtime adapter destinations and the installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, `skills/lexicon-arcana/SKILL.md` | `scripts/test_workflow.py` and Pitlord policy |
 | Lexicon | `lexicon/` | Lexicon package and adapter tests, including [parallel Ruby fixture checks](../../lexicon/docs/DEVELOPMENT.md#focused-rust-verification) |
 | Arcana | `arcana/` | Arcana Cargo tests and protocol capability check |

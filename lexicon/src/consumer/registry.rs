@@ -75,11 +75,14 @@ pub fn add_consumer_definition(
 pub fn remove_consumer_definition(state_root: &Path, name: &str) -> Result<(), LexiconError> {
     let name = validate_consumer_name(name)?;
     let mut failures = Vec::new();
-    for path in [
+    let paths = [
         state_root.join("consumers").join(&name),
         state_root.join("consumer-state").join(&name),
-    ] {
-        crate::config::reject_symlink_path(&path)?;
+    ];
+    for path in &paths {
+        super::atomic::validate_target(path)?;
+    }
+    for path in paths {
         if let Err(error) = fs::remove_file(&path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -97,6 +100,7 @@ pub fn validate_consumer_name(name: &str) -> Result<String, LexiconError> {
     let path = Path::new(name);
     let plain = !name.is_empty()
         && path.components().count() == 1
+        && !(cfg!(windows) && name.contains(':'))
         && !name.contains('/')
         && !name.contains('\\')
         && path.extension().and_then(|value| value.to_str()) == Some("json")

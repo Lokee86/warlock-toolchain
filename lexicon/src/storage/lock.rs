@@ -13,6 +13,15 @@ impl StoreLock {
     pub(crate) fn acquire(root: &Path) -> Result<Self, StorageError> {
         // Refuse a redirected publication pointer before staging any transaction.
         crate::config::reject_symlink_path(&root.join("CURRENT"))?;
+        let snapshots = root.join("snapshots");
+        crate::config::reject_symlink_path(&snapshots)?;
+        if snapshots.try_exists()? && !snapshots.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected snapshots directory",
+            )
+            .into());
+        }
         let lock_path = crate::config::verify_no_symlink_components(root, Path::new("LOCK"))?;
         fs::create_dir_all(root)?;
         let file = OpenOptions::new()

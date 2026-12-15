@@ -73,18 +73,22 @@ pub(crate) fn verify_no_symlink_components(base: &Path, target: &Path) -> io::Re
 /// Walk the original components, including the selected root, before writes.
 /// This assumes that other processes do not replace directories mid-operation.
 pub(crate) fn reject_symlink_path(path: &Path) -> io::Result<()> {
+    // Check syntax even below the first missing directory.
+    #[cfg(windows)]
+    if path.components().any(|part| {
+        matches!(part, Component::Normal(name)
+        if name.to_string_lossy().contains(':'))
+    }) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid state path component",
+        ));
+    }
     let mut current = PathBuf::new();
     let mut parts = path.components().peekable();
     while let Some(part) = parts.next() {
         current.push(part.as_os_str());
         let Component::Normal(_) = part else { continue };
-        #[cfg(windows)]
-        if part.as_os_str().to_string_lossy().contains(':') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid state path component",
-            ));
-        }
         let meta = match fs::symlink_metadata(&current) {
             Ok(meta) => meta,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -196,6 +200,8 @@ mod tests {
             verify_no_symlink_components(&base, &base.parent().unwrap().join("other")).is_err()
         );
 
+        #[cfg(windows)]
+        assert!(reject_symlink_path(&base.join("missing/file.json:stream.json")).is_err());
         let escape = verify_no_symlink_components(&base, Path::new("../outside"));
         assert!(escape.is_err());
 

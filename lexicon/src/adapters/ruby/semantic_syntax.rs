@@ -126,9 +126,11 @@ fn call_expressions(line: &str) -> Vec<String> {
     }
 
     for raw in trimmed.split(';') {
+        let owned: String;
         let mut expr = raw.trim();
         if let Some((_, rhs, _)) = assignment(expr) {
-            expr = Box::leak(rhs.into_boxed_str());
+            owned = rhs;
+            expr = owned.as_str();
         }
         if let Some(rest) = expr.strip_prefix("return ") {
             expr = rest;
@@ -159,8 +161,13 @@ fn call_expressions(line: &str) -> Vec<String> {
                     out.push(clean.into());
                 }
             } else if token.ends_with(')') {
-                let name = token.split('(').next().unwrap_or("");
-                if !name.is_empty() && !is_non_call_keyword(name) {
+                let name = token.split('(').next().unwrap_or("").trim_end_matches(')');
+                if name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_lowercase() || c == '_')
+                    && !is_non_call_keyword(name)
+                {
                     out.push(name.into());
                 }
             } else if token
@@ -176,8 +183,255 @@ fn call_expressions(line: &str) -> Vec<String> {
     out
 }
 
+fn strip_inline_comment(line: &str) -> &str {
+    enum State {
+        Code,
+        SingleQuote,
+        DoubleQuote,
+        Regex,
+        Percent(char, usize),
+    }
+
+    let bytes = line.as_bytes();
+    let mut state = State::Code;
+    let mut interp_stack: Vec<usize> = Vec::new();
+    let mut prev_non_ws: Option<u8> = None;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        match state {
+            State::Code => match b {
+                b'#' => return &line[..i],
+                b'\'' => {
+                    if prev_non_ws != Some(b'$') {
+                        state = State::SingleQuote;
+                    }
+                    prev_non_ws = Some(b);
+                    i += 1;
+                }
+                b'"' => {
+                    if prev_non_ws != Some(b'$') {
+                        state = State::DoubleQuote;
+                    }
+                    prev_non_ws = Some(b);
+                    i += 1;
+                }
+                b'?' if prev_non_ws.is_none_or(|p| !(p.is_ascii_alphanumeric() || p == b'_')) => {
+                    // Ruby character literal such as `?#` or `?'` or `?\n`.
+                    if i + 1 < bytes.len() && !bytes[i + 1].is_ascii_whitespace() {
+                        i += if bytes[i + 1] == b'\\' && i + 2 < bytes.len() {
+                            3
+                        } else {
+                            2
+                        };
+                        prev_non_ws = Some(b'0');
+                        continue;
+                    }
+                    prev_non_ws = Some(b);
+                    i += 1;
+                }
+                b'/' if prev_non_ws.is_none_or(|p| {
+                    matches!(
+                        p,
+                        b'(' | b'['
+                            | b'{'
+                            | b','
+                            | b'='
+                            | b'~'
+                            | b'!'
+                            | b'&'
+                            | b'|'
+                            | b';'
+                            | b':'
+                            | b'?'
+                    )
+                }) =>
+                {
+                    state = State::Regex;
+                    prev_non_ws = Some(b);
+                    i += 1;
+                }
+                b'%' if prev_non_ws.is_none_or(|p| !(p.is_ascii_alphanumeric() || p == b'_')) => {
+                    let mut j = i + 1;
+                    if j < bytes.len()
+                        && matches!(
+                            bytes[j],
+                            b'w' | b'W' | b'i' | b'I' | b'q' | b'Q' | b'r' | b'x' | b's'
+                        )
+                    {
+                        j += 1;
+                    }
+                    if j < bytes.len()
+                        && !bytes[j].is_ascii_alphanumeric()
+                        && !bytes[j].is_ascii_whitespace()
+                    {
+                        let open = bytes[j] as char;
+                        let close = match open {
+                            '(' => ')',
+                            '[' => ']',
+                            '{' => '}',
+                            '<' => '>',
+                            other => other,
+                        };
+                        state = State::Percent(close, 1);
+                        prev_non_ws = Some(b);
+                        i = j + 1;
+                        continue;
+                    }
+                    prev_non_ws = Some(b);
+                    i += 1;
+                }
+                b'{' if !interp_stack.is_empty() => {
+                    if let Some(depth) = interp_stack.last_mut() {
+                        *depth += 1;
+                    }
+                    prev_non_ws = Some(b);
+                    i += 1;
+                }
+                b'}' if !interp_stack.is_empty() => {
+                    if let Some(depth) = interp_stack.last_mut() {
+                        *depth -= 1;
+                        if *depth == 0 {
+                            interp_stack.pop();
+                            state = State::DoubleQuote;
+                        }
+                    }
+                    prev_non_ws = Some(b);
+                    i += 1;
+                }
+                _ => {
+                    if !b.is_ascii_whitespace() {
+                        prev_non_ws = Some(b);
+                    }
+                    i += 1;
+                }
+            },
+            State::SingleQuote => {
+                if b == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                } else {
+                    if b == b'\'' {
+                        state = State::Code;
+                        prev_non_ws = Some(b);
+                    }
+                    i += 1;
+                }
+            }
+            State::DoubleQuote => {
+                if b == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                } else if b == b'#' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                    interp_stack.push(1);
+                    state = State::Code;
+                    prev_non_ws = Some(b'{');
+                    i += 2;
+                } else {
+                    if b == b'"' {
+                        state = State::Code;
+                        prev_non_ws = Some(b);
+                    }
+                    i += 1;
+                }
+            }
+            State::Regex => {
+                if b == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                } else {
+                    if b == b'/' {
+                        state = State::Code;
+                        prev_non_ws = Some(b);
+                    }
+                    i += 1;
+                }
+            }
+            State::Percent(close, depth) => {
+                if b == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                } else {
+                    let ch = b as char;
+                    let open = match close {
+                        ')' => Some('('),
+                        ']' => Some('['),
+                        '}' => Some('{'),
+                        '>' => Some('<'),
+                        _ => None,
+                    };
+                    if open == Some(ch) {
+                        state = State::Percent(close, depth + 1);
+                    } else if ch == close {
+                        if depth <= 1 {
+                            state = State::Code;
+                            prev_non_ws = Some(b);
+                        } else {
+                            state = State::Percent(close, depth - 1);
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    line
+}
+
+fn strip_end_keyword(line: &str) -> Option<&str> {
+    let code = strip_inline_comment(line).trim();
+    let rest = code.strip_prefix("end")?;
+    match rest.chars().next() {
+        None => Some(""),
+        Some(ch) if !(ch.is_alphanumeric() || matches!(ch, '_' | '?' | '!' | ':')) => Some(rest),
+        Some(_) => None,
+    }
+}
+
+fn pop_leading_ends<'a>(line: &'a str, frames: &mut Vec<Frame>) -> &'a str {
+    let mut current = line;
+    while let Some(rest) = strip_end_keyword(current) {
+        if rest.is_empty() {
+            frames.pop();
+            return "";
+        }
+        if matches!(frames.last(), Some(Frame::Block { .. })) {
+            frames.pop();
+            let tail = rest.trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';')
+            });
+            if tail.is_empty() {
+                return "";
+            }
+            current = tail;
+        } else {
+            break;
+        }
+    }
+    current
+}
+
 fn opens_block(line: &str) -> bool {
-    line.contains(" do") || line.ends_with("do")
+    let code = strip_inline_comment(line).trim_end();
+    let before_params = if let Some(inner) = code.strip_suffix('|') {
+        if let Some(open) = inner.rfind('|') {
+            let params = &inner[open + 1..];
+            if !params.contains(['"', '\'']) {
+                inner[..open].trim_end()
+            } else {
+                code
+            }
+        } else {
+            code
+        }
+    } else {
+        code
+    };
+    let Some(prefix) = before_params.strip_suffix("do") else {
+        return false;
+    };
+    prefix.is_empty()
+        || prefix
+            .chars()
+            .next_back()
+            .is_some_and(|ch| !(ch.is_alphanumeric() || matches!(ch, '_' | ':' | '.' | '@' | '$')))
 }
 
 fn simple_call(line: &str) -> Option<(String, Vec<String>)> {

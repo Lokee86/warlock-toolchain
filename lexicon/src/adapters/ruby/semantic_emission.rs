@@ -71,19 +71,30 @@ fn emit_semantics(
             continue;
         }
 
+        let active_line = pop_leading_ends(line, &mut frames);
+        if active_line.is_empty() {
+            continue;
+        }
+
         let current = current_source(&frames);
         if let Some((source_id, method_q, owner)) = current.clone() {
-            if line == "yield" || line.contains("yield") {
-                add_unresolved(records, &source_id, "calls", line, "dynamic-target");
+            if active_line == "yield" || active_line.contains("yield") {
+                add_unresolved(records, &source_id, "calls", active_line, "dynamic-target");
             }
-            if line.contains("send(") {
-                add_unresolved(records, &source_id, "defines", line, "dynamic-target");
+            if active_line.contains("send(") {
+                add_unresolved(
+                    records,
+                    &source_id,
+                    "defines",
+                    active_line,
+                    "dynamic-target",
+                );
             }
-            if line.contains("@clock.call") {
-                add_unresolved(records, &source_id, "calls", line, "dynamic-target");
+            if active_line.contains("@clock.call") {
+                add_unresolved(records, &source_id, "calls", active_line, "dynamic-target");
             }
 
-            if let Some((lhs, rhs, compound)) = assignment(line) {
+            if let Some((lhs, rhs, compound)) = assignment(active_line) {
                 let kind = if lhs.chars().next().is_some_and(|c| c.is_uppercase()) {
                     "constant"
                 } else {
@@ -111,12 +122,12 @@ fn emit_semantics(
                     locals.insert(format!("$type:{lhs}"), ty);
                 }
             } else {
-                for token in identifiers(line) {
+                for token in identifiers(active_line) {
                     emit_read(records, &source_id, &owner, &rel, &locals, &token);
                 }
             }
 
-            if line == "super" || line.starts_with("super(") {
+            if active_line == "super" || active_line.starts_with("super(") {
                 if let Some(parent) = inheritance.get(&owner) {
                     if let Some(name) = method_q.split(['#', '.']).next_back() {
                         let q = format!("{parent}#{name}");
@@ -127,7 +138,7 @@ fn emit_semantics(
                 }
             }
 
-            for expression in call_expressions(line) {
+            for expression in call_expressions(active_line) {
                 resolve_call(
                     records,
                     &source_id,
@@ -142,7 +153,7 @@ fn emit_semantics(
                 );
             }
 
-            if opens_block(line) {
+            if opens_block(active_line) {
                 let block_q = format!("{method_q}#block@{}", line_index + 1);
                 let block_id = ensure_node(
                     records,
@@ -153,13 +164,7 @@ fn emit_semantics(
                     Some(json!({"block":true})),
                 );
                 frames.push(Frame::Block { id: block_id });
-                continue;
             }
-        }
-
-        if line == "end" {
-            frames.pop();
         }
     }
 }
-

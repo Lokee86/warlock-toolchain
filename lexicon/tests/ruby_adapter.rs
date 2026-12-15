@@ -609,28 +609,140 @@ end
 }
 
 #[test]
-fn blocks_closed_inside_expressions_do_not_emit_dangling_unresolved_sources() {
-    // `end)` closes the block but is not a bare `end`, so the line-based
-    // semantic pass derives `A::B#run` whilst the method node is `B#run`.
+fn blocks_closed_inside_expressions_preserve_frame_tracking_and_calls() {
     let records = analyze(&[(
         "closers.rb",
-        r#"class A
+        r##"class A
+  class B
+    def run; end
+    def helper; end
+  end
+
   def one
     assert([1].any? do |x|
       x
     end)
+    assert([1].any? do |x; scratch|
+      scratch = x
+    end ) # comment after spaced closer
+    ([1].map do |x|
+      x
+    end ).each do |y|
+      y
+    end.first
+    lines.grep(/#/).each do |line|
+      line
+    end; items.select { |x| x == "#{fmt("#")}" }.each do |x|
+      x
+    end; %w[# a].each do |w|
+      w
+    end
+    %w[don't can't].each do |w| # trailing comment after percent literal
+      [1].each do |inner|
+        inner
+      end; end
+    # Strings and hash keys containing `do` or `end:` must not drift frames.
+    msg = "repository does not exist"
+    meta = {
+      end: 1
+    }
+    msg
+    meta
   end
 end
 
 class B
   def run
+    helper
     missing_call
   end
+
+  def helper; end
 end
-"#,
+"##,
     )]);
     let nodes = nodes(&records);
-    id_for(&nodes, "B#run");
+    let b_run = id_for(&nodes, "B#run");
+    let ab_run = id_for(&nodes, "A::B#run");
+    assert_call(&records, &nodes, "B#run", "B#helper");
+    assert!(
+        records.iter().any(|r| matches!(
+            r,
+            FactRecord::Unresolved(u)
+                if u.source == b_run
+                    && u.relation == "calls"
+                    && u.expression == "missing_call"
+                    && u.reason == "missing-target"
+        )),
+        "expected B#run to own missing-target for missing_call\n{records:#?}"
+    );
+    assert!(
+        call_targets(&records, &nodes, &ab_run, "calls").is_empty(),
+        "nested A::B#run must not receive calls from top-level B#run"
+    );
+    assert!(
+        !records.iter().any(|r| matches!(
+            r,
+            FactRecord::Unresolved(u) if u.source == ab_run
+        )),
+        "nested A::B#run must not receive unresolved calls from top-level B#run"
+    );
+    assert!(
+        !records.iter().any(|r| matches!(
+            r,
+            FactRecord::Unresolved(u) if u.expression == "end)"
+        )),
+        "block closer `end)` must not be emitted as an unresolved call"
+    );
+    for record in &records {
+        let source = match record {
+            FactRecord::Edge(e) => &e.source,
+            FactRecord::Unresolved(u) => &u.source,
+            FactRecord::Node(_) => continue,
+        };
+        assert!(nodes.contains_key(source), "dangling source in {record:?}");
+    }
+}
+
+#[test]
+fn bare_do_blocks_and_heredocs_preserve_namespace_and_valid_sources() {
+    let records = analyze(&[(
+        "parity_and_heredoc.rb",
+        r##"class Outer
+  def before_nested
+    [1].each do |item|
+      item
+    end # comment after bare end
+    doc = <<~RUBY
+      class Fake
+        def phantom
+          missing_inside_heredoc
+        end
+    RUBY
+    doc
+  end
+
+  class Nested
+    def work
+      nested_helper
+    end
+
+    def nested_helper; end
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert!(
+        !nodes.values().any(|n| n.qualified_name == "Nested#work"),
+        "bare do...end must not pop Outer namespace in discovery pass"
+    );
+    assert_call(
+        &records,
+        &nodes,
+        "Outer::Nested#work",
+        "Outer::Nested#nested_helper",
+    );
     for record in &records {
         let source = match record {
             FactRecord::Edge(e) => &e.source,

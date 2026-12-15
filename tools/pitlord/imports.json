@@ -61,5 +61,18 @@
   ],
   "archivist-search": [
     "archivist-core"
+  ],
+  "archivist-watch": [
+    "archivist-core",
+    "archivist-links",
+    "archivist-search"
+  ],
+  "archivist-cli": [
+    "archivist-codemap",
+    "archivist-core",
+    "archivist-links",
+    "archivist-policy",
+    "archivist-search",
+    "archivist-watch"
   ]
 }

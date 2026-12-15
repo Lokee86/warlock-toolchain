@@ -36,7 +36,7 @@ Leave `LEXICON_PERF` unset when parsing stderr. Profiling adds timing lines even
 
 Pitlord uses the last `--format` value unless the environment override or a separate `--json` flag selects JSON. Lookup accepts explicit boolean forms such as `--json=true`. Values consumed by options such as `--repo` and `--policy` do not select the diagnostic format.
 
-Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. Pitlord exit 1 uses the command's normal report without a diagnostic envelope. `check` returns 1 for blocking findings or unmet expectations, including missing diagnostics requested by `--homunculus-manifest`. `scan` returns 1 for guard findings and `docs` for documentation findings. `diff` returns 1 only for introduced findings and 0 for resolved findings alone. `calibrate --fail-on-mismatch` and `verify-mutation` return 1 on a mismatch.
+Output flags still follow each command’s argument rules. Use the environment variable for commands that do not accept JSON flags. Pitlord exit 1 uses the command's normal report without a diagnostic envelope. `check` returns 1 if any diagnostic remains after baseline filtering, even a warning. It also returns 1 if an expectation from `--homunculus-manifest` is unmet. `scan` returns 1 for guard findings and `docs` for documentation findings. `diff` returns 1 only for introduced findings and 0 for resolved findings alone. `calibrate --fail-on-mismatch` and `verify-mutation` return 1 on a mismatch.
 
 ### Schema
 

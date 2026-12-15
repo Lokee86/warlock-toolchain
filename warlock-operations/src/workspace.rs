@@ -267,11 +267,12 @@ impl Workspace {
 
     fn status(&self) -> Result<Value> {
         let state = self.state()?;
+        let lexicon = self.lexicon_root();
         let (config, setup) =
-            if state["lexicon"].is_null() && !::lexicon::config_path(&self.root).try_exists()? {
+            if state["lexicon"].is_null() && !lexicon.join("config.json").try_exists()? {
                 (None, "Run warlock_lexicon_init to index the checkout.")
             } else {
-                let status = ::lexicon::status(&self.root)
+                let status = ::lexicon::api::status_at(&self.root, &lexicon)
                     .map_err(|error| Error::new("command_failed", error))?;
                 let setup = if state["graph_matches_lexicon"] == true {
                     "The published snapshots are aligned."

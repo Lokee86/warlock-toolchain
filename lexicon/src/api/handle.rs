@@ -28,7 +28,17 @@ impl Lexicon {
 
     fn open_configured(repository: &Path, host: Option<AdapterHost>) -> Result<Self, LexiconError> {
         let repository = absolute(repository)?;
-        let state_root = state_root(&repository);
+        Self::open_at(&repository, &state_root(&repository), host)
+    }
+
+    /// Uses the caller's selected state directory without repeating layout discovery.
+    pub fn open_at(
+        repository: &Path,
+        state: &Path,
+        host: Option<AdapterHost>,
+    ) -> Result<Self, LexiconError> {
+        let repository = absolute(repository)?;
+        let state_root = absolute(state)?;
         let config = crate::config::load_at(&state_root).map_err(LexiconError::new)?;
         let host = host.unwrap_or_else(|| AdapterHost::new(&config.adapter_root));
         let adapter_root = host.root().to_path_buf();
@@ -89,7 +99,23 @@ impl Lexicon {
         enabled_languages: Option<&[String]>,
     ) -> Result<(Self, ScanReport), LexiconError> {
         let repository = absolute(repository)?;
-        let state_root = state_root(&repository);
+        Self::initialize_at(
+            &repository,
+            &state_root(&repository),
+            host,
+            enabled_languages,
+        )
+    }
+
+    /// Uses the caller's selected state directory without repeating layout discovery.
+    pub fn initialize_at(
+        repository: &Path,
+        state: &Path,
+        host: AdapterHost,
+        enabled_languages: Option<&[String]>,
+    ) -> Result<(Self, ScanReport), LexiconError> {
+        let repository = absolute(repository)?;
+        let state_root = absolute(state)?;
         let store = Store::new(&state_root);
         let _guard = store.lock()?;
 

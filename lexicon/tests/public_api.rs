@@ -46,6 +46,32 @@ fn initialize_open_and_scan_use_public_library_handle() {
 }
 
 #[test]
+fn explicit_store_stays_selected_when_preferred_directory_appears() {
+    let fixture = Fixture::new("public-api-bound-store");
+    let repo = &fixture.repository;
+    std::fs::create_dir(repo.join(".lexicon")).unwrap();
+    let selected = lexicon::state_root(repo);
+    let preferred = repo.join(".warlock/lexicon");
+    std::fs::create_dir_all(&preferred).unwrap();
+    assert_eq!(lexicon::state_root(repo), preferred);
+
+    let host = || fixture.host(Arc::new(FixtureAdapter::new(false)));
+    let (handle, report) = Lexicon::initialize_at(repo, &selected, host(), None).unwrap();
+    assert_eq!(
+        handle.status().unwrap().current_snapshot_id,
+        Some(report.snapshot_id)
+    );
+    let languages = vec!["python".to_owned()];
+    lexicon::config::update_enabled_languages_at(repo, &selected, &languages).unwrap();
+    let opened = Lexicon::open_at(repo, &selected, Some(host())).unwrap();
+    assert_eq!(opened.status().unwrap().enabled_languages, languages);
+    write(repo, "a.py", "value = 2\n");
+    let next = opened.scan().unwrap();
+    assert_eq!(opened.store().current().unwrap().0, next.snapshot_id);
+    assert!(preferred.read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn reinitialize_forces_full_analysis_and_preserves_configured_languages() {
     let fixture = Fixture::new("public-api-reinitialize");
     write(&fixture.repository, "main.go", "package main\n");

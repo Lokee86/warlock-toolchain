@@ -72,10 +72,17 @@ pub fn update_enabled_languages(
     repository: &Path,
     enabled_languages: &[String],
 ) -> Result<Config, String> {
-    let state = state_root(repository);
-    let mut value = load_at(&state)?;
+    update_enabled_languages_at(repository, &state_root(repository), enabled_languages)
+}
+
+pub fn update_enabled_languages_at(
+    repository: &Path,
+    state: &Path,
+    enabled_languages: &[String],
+) -> Result<Config, String> {
+    let mut value = load_at(state)?;
     value.enabled_languages = normalize_enabled_languages(enabled_languages)?;
-    write_config(repository, &state, &value)?;
+    write_config(repository, state, &value)?;
     Ok(value)
 }
 
@@ -83,7 +90,7 @@ pub fn load_config(repository: &Path) -> Result<Config, String> {
     load_at(&state_root(repository))
 }
 
-pub(crate) fn load_at(state: &Path) -> Result<Config, String> {
+pub fn load_at(state: &Path) -> Result<Config, String> {
     let path = state.join("config.json");
     let data = fs::read(&path).map_err(|error| format!("read Lexicon configuration: {error}"))?;
     let mut value: Config = serde_json::from_slice(&data)

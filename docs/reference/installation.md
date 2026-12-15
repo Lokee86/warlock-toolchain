@@ -27,7 +27,7 @@ The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it lo
 
 Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`.
 
-Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters`. Use the resolved absolute path printed by the installer with `lexicon init --repo /path/to/repository --adapters /path/to/adapters` or set `LEXICON_ADAPTERS` before initialization. Scans and watchers use the saved path.
+Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters`. For CLI-managed repositories, use the resolved absolute path printed by the installer with `lexicon init --repo /path/to/repository --adapters /path/to/adapters` or set `LEXICON_ADAPTERS` before initialization. Scans and watchers use the saved path.
 
 The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
@@ -35,11 +35,23 @@ For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arca
 
 ### Upgrade an existing installation
 
-Stop watchers, record the current executable and adapter paths, and back up both state directories, including Lexicon's `config.json`. Stage the new release in a **fresh binary directory** with its own adapters. Use `--bin-dir /path/to/new/bin --skip-skills` for the trial. If using `--adapters-dir`, also choose a fresh adapter directory. Keep the old executables and matching helpers together for rollback.
+Stop watchers, record the current executable and adapter paths, and back up both state directories, including Lexicon's `config.json`. Keep the previous release for rollback.
+
+#### CLI-managed repositories
+
+Stage the new release in a **fresh binary directory** with its own adapters. Use `--bin-dir /path/to/new/bin --skip-skills` for the trial. If using `--adapters-dir`, also choose a fresh adapter directory.
 
 In a separate test shell, unset `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`. Put the staged binary directory first on `PATH` and verify the executable versions. Run `lexicon init --repo /path/to/trial --adapters /path/to/new/bin/adapters` on a disposable checkout using the actual adapter path printed by the installer. Check the saved `adapter_root` and verify synchronization there. Close the trial shell.
 
-After a successful trial, confirm the production state overrides, switch to the staged commands and repeat initialization with the selected adapter path for each target repository. Refresh registration using the [appropriate CLI or gateway procedure](state-and-migration.md). Verify a scan updates both stores before restarting watchers. Install the matching skill if needed. A failed initialization can already have saved new settings. To roll back, stop writers, restore the earlier binaries, adapters, configuration and stores together, then verify registration and scanning with the original paths.
+Return to the production shell, confirm the original state overrides and switch to the staged commands. In each target checkout, run `lexicon init --repo . --adapters /path/to/new/bin/adapters` with the actual adapter path. Review the saved consumers and run `arcana sync --register` with the matching CLI. Change a source file and run `lexicon scan --repo .`. Verify that both stores advance before restarting watchers. Install the matching skill if needed.
+
+#### Gateway-managed repositories
+
+Select the newly approved [combined bundle](warlock-mcp.md) in the operator profile. Reopen the gateway using the matching executable and extracted bundle. Run `warlock_lexicon_init` to save the bundle's adapter path, then `warlock_arcana_sync` with `{"register_consumer": true}`. Change a source file and run `warlock_lexicon_scan` through the gateway. Verify both `CURRENT` files advance to the same identity before restarting watchers. Keep scans and registration inside the gateway so its consumer approval rules apply.
+
+#### Rollback
+
+A failed initialization can already have saved new settings. To roll back, stop writers, restore the earlier binaries, adapters, configuration and stores together, then verify registration and scanning with the original paths.
 
 ## Combined bundle
 
@@ -73,7 +85,9 @@ arcana --version
 
 A successful installation reports the requested Lexicon and Arcana versions, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
-For a CLI-managed checkout, verify repository analysis with the intended adapters. For gateway-managed checkouts, use the [gateway registration procedure](state-and-migration.md). If you installed a separate tree, include `--adapters /path/to/adapters` on the following `lexicon init` command or set `LEXICON_ADAPTERS` to that absolute path first. Omitting both can select a different tree and save it in the repository configuration. Check the saved `adapter_root` before running `arcana sync`.
+For gateway-managed checkouts, use the [approved bundle procedure](#gateway-managed-repositories) above.
+
+The following commands apply to CLI-managed checkouts. If you installed a separate tree, include `--adapters /path/to/adapters` on the following `lexicon init` command or set `LEXICON_ADAPTERS` to that absolute path first. Omitting both can select a different tree and save it in the repository configuration. Check the saved `adapter_root` before running `arcana sync`.
 
 ```bash
 cd /path/to/repository
@@ -83,7 +97,7 @@ arcana sync --register
 
 By default, state is stored under the hidden `.warlock/` directory (`<repo>/.warlock/lexicon` and `<repo>/.warlock/arcana`), with automatic fallback to existing legacy `.lexicon/` and `.arcana/` directories. See [state layout and migration](state-and-migration.md) for overrides and moving existing stores.
 
-Later repository changes use the normal Lexicon lifecycle:
+For later changes in CLI-managed repositories, run the normal Lexicon scan.
 
 ```bash
 lexicon scan

@@ -87,18 +87,24 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
     let report = match name {
         "warlock_lexicon_init" => {
             let adapters = workspace.adapters()?;
-            let result = if !args.contains_key("languages") {
-                Lexicon::initialize(&workspace.root, adapters)
-            } else {
-                Lexicon::initialize_with_languages(&workspace.root, adapters, &languages)
-            };
-            result.map(|(_, report)| report)
+            Lexicon::initialize_at(
+                &workspace.root,
+                &workspace.lexicon_root(),
+                AdapterHost::new(adapters),
+                args.contains_key("languages")
+                    .then_some(languages.as_slice()),
+            )
+            .map(|(_, report)| report)
         }
         _ => {
             let mut lexicon = open(workspace)?;
             if name == "warlock_lexicon_set_languages" {
-                ::lexicon::update_enabled_languages(&workspace.root, &languages)
-                    .map_err(failure)?;
+                ::lexicon::config::update_enabled_languages_at(
+                    &workspace.root,
+                    &workspace.lexicon_root(),
+                    &languages,
+                )
+                .map_err(failure)?;
                 lexicon = open(workspace)?;
             }
             if name == "warlock_lexicon_rebuild" {
@@ -140,7 +146,8 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
 
 fn open(workspace: &Workspace) -> Result<Lexicon> {
     let adapters = workspace.adapters()?;
-    let config = ::lexicon::load_config(&workspace.root).map_err(|_| {
+    let state = workspace.lexicon_root();
+    let config = ::lexicon::config::load_at(&state).map_err(|_| {
         Error::new(
             "needs_index",
             "Initialize Lexicon for this checkout using the configured Warlock bundle.",
@@ -152,7 +159,7 @@ fn open(workspace: &Workspace) -> Result<Lexicon> {
             "Reinitialize Lexicon using the profile's Warlock bundle.",
         ));
     }
-    Lexicon::open_with_host(&workspace.root, AdapterHost::new(adapters))
+    Lexicon::open_at(&workspace.root, &state, Some(AdapterHost::new(adapters)))
         .map(Lexicon::without_registered_consumers)
         .map_err(failure)
 }

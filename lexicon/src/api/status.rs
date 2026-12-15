@@ -16,7 +16,12 @@ pub struct StatusReport {
 
 pub fn status(repository: impl AsRef<Path>) -> Result<StatusReport, LexiconError> {
     let repository = absolute(repository.as_ref())?;
-    let state_root = state_root(&repository);
+    status_at(&repository, &state_root(&repository))
+}
+
+pub fn status_at(repository: &Path, state: &Path) -> Result<StatusReport, LexiconError> {
+    let repository = absolute(repository)?;
+    let state_root = absolute(state)?;
     let config = crate::config::load_at(&state_root).map_err(LexiconError::new)?;
     let store = Store::new(&state_root);
     let (current_snapshot_id, mut detected_languages) = match store.current() {
@@ -46,7 +51,7 @@ pub fn status(repository: impl AsRef<Path>) -> Result<StatusReport, LexiconError
 
 impl Lexicon {
     pub fn status(&self) -> Result<StatusReport, LexiconError> {
-        status(self.repository())
+        status_at(self.repository(), self.state_root())
     }
 }
 

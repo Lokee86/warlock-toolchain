@@ -398,10 +398,21 @@ pub mod sub {
 fn helper() -> i32 { 1 }
 fn nested(x: i32) -> i32 { x + 1 }
 fn ignored() -> i32 { 0 }
+fn selected() -> i32 { 2 }
+fn generic<T>() -> i32 { 3 }
+
+fn locally_bound() {
+    let helper = selected;
+    assert_eq!(helper(), 2);
+}
 
 pub fn caller() -> Vec<i32> {
     assert_eq!(nested(helper()), 2);
     let _s = stringify!(ignored());
+    assert_eq!(stringify!(ignored()), "ignored()");
+    assert_eq!(format!("{}", generic::<Vec<u8>>()), "3");
+    assert!({ fn ignored() {} true });
+    assert!({ let ignored = selected; ignored() == 2 });
     vec![sub::build()]
 }
 "#,
@@ -427,6 +438,28 @@ pub fn caller() -> Vec<i32> {
         "calls",
     );
 
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::generic",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::locally_bound",
+        "demo::demo::selected",
+        "calls",
+    );
+    assert_edge(
+        &analysis.records,
+        "demo::demo::caller",
+        "demo::demo::selected",
+        "calls",
+    );
+    let local = node(&analysis.records, "demo::demo::locally_bound");
+    let helper = node(&analysis.records, "demo::demo::helper");
+    assert!(!analysis.records.iter().any(|r| matches!(r, FactRecord::Edge(edge)
+        if edge.source == local.id && edge.target == helper.id && edge.relation.ends_with("calls"))));
     let caller = node(&analysis.records, "demo::demo::caller");
     let ignored = node(&analysis.records, "demo::demo::ignored");
     assert!(

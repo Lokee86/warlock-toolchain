@@ -36,6 +36,12 @@ Trait declarations are contracts and are never emitted as runtime call targets. 
 
 Semantic propagation uses a bounded fixed-point pass over the parsed function set. Passes reuse parsed function bodies rather than cloning complete ASTs, and `ValueSet` propagation detects in-place growth without cloning the prior value. Name and re-export resolution likewise walks only relevant qualified-name prefixes. These are scalability invariants: changing them can multiply whole-repository Rust analysis cost without changing emitted semantics.
 
+## Calls in macro arguments
+
+The Rust adapter reparses a macro's delimited argument list at its original source location. In expression-shaped input such as `assert_eq!(helper::<u8>(), 1)` or `vec![sub::build()]` it records resolved path calls, including calls inside nested arguments. A known local function binding takes precedence over a same-named module function. A function declaration alone contributes no call.
+
+The adapter skips token-only macros such as `stringify!` and `cfg!` at any nesting level. It cannot infer how an arbitrary macro expands. Calls in custom macro syntax can be missed or counted even when expansion discards them. This pass only records resolved identifier and path calls, and does not model method dispatch or general data flow inside macros.
+
 ## Conservative boundaries
 
 The adapter performs static analysis only. It does not expand procedural macros, execute build scripts, infer runtime plugin registration, or guess targets created through unsafe pointer manipulation, reflection-like registries, or unconstrained dynamic dispatch.

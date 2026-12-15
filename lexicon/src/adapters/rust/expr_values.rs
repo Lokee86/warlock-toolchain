@@ -210,65 +210,79 @@ pub(crate) fn scan_macro_token_tree(
     ) {
         return;
     }
-    for child in invocation.children() {
-        if child.kind() == "token_tree" {
-            walk_macro_tokens(analyzer, child);
-        }
+    let Some(tokens) = invocation
+        .children()
+        .find(|child| child.kind() == "token_tree")
+    else {
+        return;
+    };
+    // Parse the delimited arguments in place, preserving their source spans.
+    // Only call expressions count. Tokens in item declarations are not calls.
+    if let Ok(parsed) = analyzer.function.body.parse_tokens(tokens) {
+        walk_macro_expression(analyzer, parsed.root());
     }
 }
 
-fn walk_macro_tokens(analyzer: &mut Analyzer<'_>, tree: Ast<'_>) {
-    let tokens: Vec<Ast<'_>> = tree.tokens().collect();
-    let mut i = 0usize;
-    while i < tokens.len() {
-        let token = tokens[i];
-        if token.kind() == "token_tree" {
-            walk_macro_tokens(analyzer, token);
-            i += 1;
-            continue;
-        }
-        let prev_is_dot = i > 0 && tokens[i - 1].kind() == ".";
-        if !prev_is_dot
-            && matches!(
-                token.kind(),
-                "identifier" | "crate" | "super" | "self"
-            )
-        {
-            let mut path = token.text().to_owned();
-            let mut end = i + 1;
-            while end + 1 < tokens.len()
-                && tokens[end].kind() == "::"
-                && tokens[end + 1].kind() == "identifier"
-            {
-                path.push_str("::");
-                path.push_str(tokens[end + 1].text());
-                end += 2;
+fn walk_macro_expression(analyzer: &mut Analyzer<'_>, node: Ast<'_>) {
+    match node.kind() {
+        "macro_invocation" => {
+            if let Some(path) = node.field("macro") {
+                scan_macro_token_tree(analyzer, node, &path.normalized());
             }
-            if end < tokens.len()
-                && tokens[end].kind() == "token_tree"
-                && tokens[end].text().starts_with('(')
+            return;
+        }
+        "token_tree" | "macro_definition" | "attribute_item" => return,
+        kind if kind.ends_with("_item") || kind.ends_with("_pattern") => return,
+        "block" => {
+            // Block-local definitions shadow names only inside this macro argument.
+            let saved = analyzer.env.clone();
+            for item in node
+                .children()
+                .filter(|item| item.kind() == "function_item")
             {
-                let value = call_resolution::function_item(
-                    analyzer.context,
-                    analyzer.function,
-                    &path,
-                );
-                if !value.callables.is_empty() {
-                    let possible = value.callables.len() > 1;
-                    let resolution = super::call_model::CallResolution {
-                        possible,
-                        targets: value.callables,
-                        ..super::call_model::CallResolution::default()
-                    };
-                    record(analyzer, token, resolution);
+                if let Some(name) = item.field("name") {
+                    analyzer.env.insert(name.text().into(), ValueSet::default());
                 }
-                walk_macro_tokens(analyzer, tokens[end]);
-                i = end + 1;
-                continue;
             }
-            i = end;
-            continue;
+            for statement in node.children() {
+                walk_macro_expression(analyzer, statement);
+                if statement.kind() == "let_declaration"
+                    && let Some(name) = statement
+                        .field("pattern")
+                        .filter(|p| p.kind() == "identifier")
+                {
+                    let value = statement
+                        .field("value")
+                        .filter(|value| {
+                            matches!(
+                                value.kind(),
+                                "identifier" | "scoped_identifier" | "generic_function"
+                            )
+                        })
+                        .map(|value| super::expr_calls::path_value(analyzer, value))
+                        .unwrap_or_default();
+                    analyzer.env.insert(name.text().into(), value);
+                }
+            }
+            analyzer.env = saved;
+            return;
         }
-        i += 1;
+        "call_expression" => {
+            if let Some(function) = node.field("function") {
+                let path = function.field("function").unwrap_or(function);
+                if matches!(path.kind(), "identifier" | "scoped_identifier") {
+                    let value = super::expr_calls::path_value(analyzer, path);
+                    if !value.callables.is_empty() {
+                        let resolution =
+                            super::call_support::from_callable_values(analyzer.context, &value);
+                        record(analyzer, node, resolution);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in node.children() {
+        walk_macro_expression(analyzer, child);
     }
 }

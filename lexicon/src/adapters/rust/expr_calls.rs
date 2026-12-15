@@ -13,7 +13,7 @@ pub(crate) fn path_value(analyzer: &Analyzer<'_>, value: Ast<'_>) -> ValueSet {
         return imported;
     }
     if matches!(value.kind(), "identifier" | "self")
-        && let Some(found) = analyzer.env.get(value.text())
+        && let Some(found) = analyzer.local_binding(value.text())
     {
         let mut found = found.clone();
         if found.callables.is_empty()

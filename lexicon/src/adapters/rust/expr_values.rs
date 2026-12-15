@@ -294,9 +294,6 @@ pub(crate) fn scan_macro_token_tree(
         incomplete_macro(analyzer, tokens);
         return;
     }
-    if depth == 0 && analyzer.macro_imports.iter().any(MacroScope::incomplete) {
-        incomplete_macro(analyzer, tokens);
-    }
     analyzer.macro_bytes_left -= bytes;
     analyzer.macro_parses_left -= 1;
     // Parse the delimited arguments in place, preserving their source spans.
@@ -318,8 +315,12 @@ pub(super) fn within_macro_depth(node: Ast<'_>, depth: usize) -> bool {
 }
 
 pub(super) fn incomplete_macro(analyzer: &mut Analyzer<'_>, region: Ast<'_>) {
+    incomplete_region(analyzer, region, "macro arguments");
+}
+
+pub(super) fn incomplete_region(analyzer: &mut Analyzer<'_>, region: Ast<'_>, expression: &str) {
     analyzer.result.calls.push(super::call_model::CallEvent {
-        expression: "macro arguments".into(),
+        expression: expression.into(),
         span: super::paths::span_value(region.span(), &analyzer.function.source_path),
         resolution: super::call_model::CallResolution {
             reason: Some("incomplete-analysis"),

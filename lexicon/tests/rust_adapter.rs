@@ -1696,6 +1696,19 @@ fn optional_binding() {
     assert!(selected() == if cfg!(feature="alt") {0} else {2});
 }
 fn commented_gate() { #[cfg(any(/*none*/))] assert!(ignored() == 1); }
+fn copied_raw() {
+    let ignored = ignored;
+    let r#ignored = selected;
+    let f = ignored;
+    assert!(f() == 2);
+}
+fn copied_plain() {
+    let r#ignored = ignored;
+    let ignored = selected;
+    let f = r#ignored;
+    assert!(f() == 2);
+}
+fn ordinary_glob() { use crate::types::*; ignored(); crate::selected(); }
 fn raw_stack() {
     let f = ignored;
     {let r#f = selected; assert!(f() == 2);}
@@ -1824,9 +1837,28 @@ pub fn caller() -> Vec<i32> {
         "fn fanout() {{ use crate::ordinary_after; assert!({{ {} ignored() == 0 }}); stringify!(ignored()); assert!(ignored() == 0); let cb = ordinary_after; cb(); {{ use crate::inner_factory::factory as late; late(); assert!(true); }} }}",
         "selected();".repeat(4096)
     ));
+    code.push_str(&format!(
+        "fn ordinary_depth() {{ use crate::{}ignored{}; crate::selected(); }}",
+        "{".repeat(70),
+        "}".repeat(70)
+    ));
+    code.push_str("fn ordinary_chain() { use crate::ignored as a0;");
+    for i in 0..65 {
+        code.push_str(&format!("use a{i} as a{};", i + 1));
+    }
+    code.push_str("crate::selected(); }");
+    code.push_str(&format!(
+        "fn ordinary_limit() {{ {} crate::selected(); }}",
+        "use crate::ignored as _;".repeat(4097)
+    ));
     repo.write("src/lib.rs", &code);
     let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
     let skipped = node(&analysis.records, "demo::demo::ignored");
+    for name in ["copied_raw", "copied_plain"] {
+        let owner = format!("demo::demo::{name}");
+        assert_edge(&analysis.records, &owner, "demo::demo::selected", "calls");
+        assert_no_call_edge(&analysis.records, &owner, "demo::demo::ignored");
+    }
     assert_edge(
         &analysis.records,
         "demo::demo::fanout",
@@ -2073,6 +2105,10 @@ pub fn caller() -> Vec<i32> {
         "blocked",
         "fanout",
         "conditional_prefix",
+        "ordinary_glob",
+        "ordinary_depth",
+        "ordinary_chain",
+        "ordinary_limit",
     ] {
         let caller = format!("demo::demo::{name}");
         assert_edge(&analysis.records, &caller, "demo::demo::selected", "calls");

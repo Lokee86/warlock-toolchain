@@ -166,7 +166,7 @@ impl<'a> MacroScope<'a> {
             if found.is_none() {
                 // A let shadows an item from its own or an enclosing block.
                 // An inner item shadows a let from a previous block.
-                found = analyzer.macro_binding(name);
+                found = analyzer.local_binding(name);
                 for scope in analyzer.macro_imports.iter().rev() {
                     let binding = scope.values.get(name);
                     if binding.is_none() && !scope.blocks(name) {

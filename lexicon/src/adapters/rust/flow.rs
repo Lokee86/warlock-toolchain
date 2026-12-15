@@ -105,11 +105,15 @@ impl<'a> Analyzer<'a> {
         if self.macro_imports.is_empty()
             && !block.text().contains("use")
             && !block.text().contains('!')
+            && !block.text().contains("r#")
         {
             return self.eval_block_body(block);
         }
         let mut scope = super::macro_scope::MacroScope::default();
         scope.items(self, block, 0);
+        if self.record_calls && scope.incomplete() {
+            super::expr_values::incomplete_region(self, block, "block scope");
+        }
         self.macro_imports.push(scope);
         let value = self.eval_block_body(block);
         self.macro_imports.pop();
@@ -182,7 +186,13 @@ impl<'a> Analyzer<'a> {
         last
     }
 
-    pub(super) fn macro_binding(&self, name: &str) -> Option<&ValueSet> {
+    pub(super) fn local_binding(&self, name: &str) -> Option<&ValueSet> {
+        if self.macro_imports.is_empty() {
+            return self.env.get(name);
+        }
+        // Both spellings refer to the innermost binding, even when an
+        // initializer copies it before the macro is visited.
+        let name = name.trim_start_matches("r#");
         if let Some(index) = self.binding_indices.get(name) {
             return self.env.get(&self.bindings[*index].name);
         }

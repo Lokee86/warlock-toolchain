@@ -51,8 +51,17 @@ dependencies = [
  "globset",
  "regex",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "toml",
+]
+
+[[package]]
+name = "archivist-links"
+version = "0.4.0"
+dependencies = [
+ "archivist-core",
+ "serde",
 ]
 
 [[package]]
@@ -60,7 +69,6 @@ name = "archivist-policy"
 version = "0.4.0"
 dependencies = [
  "archivist-core",
- "atomicwrites",
  "globset",
  "jiff",
  "serde",

@@ -181,6 +181,31 @@ fn call_expressions(line: &str) -> Vec<String> {
     out
 }
 
+// A header can open both a namespace or method and nested blocks on the
+// same row. A Struct/Data body already uses its first block as the namespace.
+fn push_blocks(
+    lines: &SemanticLines,
+    row: usize,
+    frames: &mut Vec<Frame>,
+    struct_body: bool,
+    mut output: Option<(&mut Vec<FactRecord>, &str)>,
+) {
+    for (index, end_row) in lines.block_ends(row).skip(usize::from(struct_body)).enumerate() {
+        let id = if let Some((records, rel)) = output.as_mut()
+            && let Some((_, method, _)) = current_source(frames)
+        {
+            let mut name = format!("{method}#block@{}", row + 1);
+            if index > 0 {
+                name.push_str(&format!(":{}", index + 1));
+            }
+            ensure_node(records, "function", "block", &name, rel, Some(json!({"block":true})))
+        } else {
+            String::new()
+        };
+        frames.push(Frame::Block { id, end_row });
+    }
+}
+
 // A closer after an expression (e.g. "x; end)") need not start the
 // line. Do not let that block own any later row.
 fn expire_blocks(frames: &mut Vec<Frame>, row: usize) {

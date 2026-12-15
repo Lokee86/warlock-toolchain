@@ -44,7 +44,7 @@ pub(super) struct SemanticLines {
     pub(super) blocks: BTreeMap<usize, Vec<usize>>,
     multiline_content: Vec<std::ops::Range<usize>>,
     control_ends: BTreeSet<usize>,
-    heredoc_separators: Vec<usize>,
+    interpolation_separators: Vec<usize>,
 }
 
 impl SemanticLines {
@@ -68,7 +68,7 @@ impl SemanticLines {
                 .collect::<String>();
             source.replace_range(range.clone(), &masked);
         }
-        for &start in &self.heredoc_separators {
+        for &start in &self.interpolation_separators {
             source.replace_range(start..start + 1, ";");
         }
         Ok(source)

@@ -40,6 +40,16 @@ fn visit(
         {
             lines.control_ends.insert(start);
         }
+    } else if kind == "interpolation"
+        && node.parent().is_some_and(|parent| parent.kind() != "heredoc_body")
+        && multiline_literal_part(node)
+        && text.starts_with("#{") && text.ends_with('}')
+    {
+        // Keep executable code visible when the masked literal leaves "#"
+        // as the first non-whitespace character on an interpolation row.
+        lines.multiline_content.push(node.start_byte()..node.start_byte() + 2);
+        lines.multiline_content.push(node.end_byte() - 1..node.end_byte());
+        lines.interpolation_separators.push(node.start_byte());
     } else if kind == "heredoc_body" {
         // Keep interpolations in the original source so control and literal
         // masks inside them apply too. Separate adjacent expressions on a row.
@@ -51,7 +61,7 @@ fn visit(
                 && code.starts_with("#{") && code.ends_with('}')
             {
                 lines.multiline_content.push(start..child.start_byte() + 2);
-                lines.heredoc_separators.push(child.start_byte());
+                lines.interpolation_separators.push(child.start_byte());
                 start = child.end_byte() - 1;
             }
         }

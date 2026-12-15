@@ -873,6 +873,48 @@ end
 }
 
 #[test]
+fn blocks_on_headers_and_multiline_interpolation_preserve_call_sources() {
+    let records = analyze(&[(
+        "headers.rb",
+        r##"class Host; items.each do
+    item
+  end # iteration
+  def run; items.each do
+    inside
+  end # iteration
+    text = "
+text #{ helper() }
+"
+    after_call()
+  end
+  def helper; end
+  def after_call; end
+end
+Result = Struct.new(:value) do; items.each do
+    item
+  end # iteration
+  def run
+    helper()
+  end
+  def helper; end
+end
+class Tail
+  def finish; end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    assert_call(&records, &nodes, "Host#run", "Host#after_call");
+    assert_call(&records, &nodes, "Result#run", "Result#helper");
+    let block = id_for(&nodes, "Host#run#block@4");
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == block && u.expression == "inside")));
+    assert!(nodes.values().any(|n| n.qualified_name == "Tail#finish"));
+    assert!(!nodes.values().any(|n| n.qualified_name == "run"));
+}
+
+#[test]
 fn comments_and_interpolated_control_flow_keep_the_method_frame() {
     let records = analyze(&[(
         "comment.rb",

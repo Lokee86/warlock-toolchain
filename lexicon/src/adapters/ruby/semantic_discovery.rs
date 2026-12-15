@@ -32,13 +32,17 @@ fn discover_semantics(
                     Some(json!({"generated":"Struct"})),
                 );
             }
-            frames.push(Frame::Namespace(name));
+            if lines.block_ends(line_index).next().is_some() {
+                frames.push(Frame::Namespace(name));
+                push_blocks(lines, line_index, &mut frames, true, None);
+            }
             continue;
         }
 
         if let Some(name) = namespace_open(line, &frames) {
             if !line.contains("; end") {
                 frames.push(Frame::Namespace(name));
+                push_blocks(lines, line_index, &mut frames, false, None);
             }
             continue;
         }
@@ -94,6 +98,8 @@ fn discover_semantics(
             });
             if line.contains("; end") {
                 frames.pop();
+            } else {
+                push_blocks(lines, line_index, &mut frames, false, None);
             }
             continue;
         }
@@ -123,9 +129,7 @@ fn discover_semantics(
             }
         }
 
-        for end_row in lines.block_ends(line_index) {
-            frames.push(Frame::Block { id: String::new(), end_row });
-        }
+        push_blocks(lines, line_index, &mut frames, false, None);
         if current_method.is_none() {
             if let Some((callee, args)) = simple_call(active_line) {
                 if let Some(method_q) = find_top_level_method(records, &callee) {

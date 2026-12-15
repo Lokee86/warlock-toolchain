@@ -22,12 +22,16 @@ fn emit_semantics(
         }
 
         if let Some((name, _)) = struct_assignment(line) {
-            frames.push(Frame::Namespace(name));
+            if lines.block_ends(line_index).next().is_some() {
+                frames.push(Frame::Namespace(name));
+                push_blocks(lines, line_index, &mut frames, true, Some((records, &rel)));
+            }
             continue;
         }
         if let Some(name) = namespace_open(line, &frames) {
             if !line.contains("; end") {
                 frames.push(Frame::Namespace(name));
+                push_blocks(lines, line_index, &mut frames, false, Some((records, &rel)));
             }
             continue;
         }
@@ -69,6 +73,8 @@ fn emit_semantics(
             });
             if line.contains("; end") {
                 frames.pop();
+            } else {
+                push_blocks(lines, line_index, &mut frames, false, Some((records, &rel)));
             }
             continue;
         }
@@ -154,27 +160,7 @@ fn emit_semantics(
                     &locals,
                 );
             }
-
         }
-        for (index, end_row) in lines.block_ends(line_index).enumerate() {
-            let id = if let Some((_, method_q, _)) = &current {
-                let mut block_q = format!("{method_q}#block@{}", line_index + 1);
-                if index > 0 {
-                    block_q.push_str(&format!(":{}", index + 1));
-                }
-                ensure_node(
-                    records,
-                    "function",
-                    "block",
-                    &block_q,
-                    &rel,
-                    Some(json!({"block":true})),
-                )
-            } else {
-                // Class-level blocks still consume their own closer.
-                String::new()
-            };
-            frames.push(Frame::Block { id, end_row });
-        }
+        push_blocks(lines, line_index, &mut frames, false, Some((records, &rel)));
     }
 }

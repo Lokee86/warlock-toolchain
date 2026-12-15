@@ -37,6 +37,7 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         "show" => commands_lookup::show(tail, stdout),
         "refs" => commands_lookup::refs(tail, stdout),
         "calls" => commands_lookup::calls(tail, stdout),
+        "grep" => commands_lookup::grep(tail, stdout),
         "version" => version(stdout),
         "help" | "-h" | "--help" => {
             usage(stdout);
@@ -70,7 +71,7 @@ fn version(output: &mut dyn Write) -> Result<(), String> {
 fn usage(output: &mut dyn Write) {
     let _ = writeln!(
         output,
-        "Usage: lexicon <init|scan|demon|rebuild|export|gc|languages|consumer|status|doctor|find|show|refs|calls|version> [options]"
+        "Usage: lexicon <init|scan|demon|rebuild|export|gc|languages|consumer|status|doctor|find|show|refs|calls|grep|version> [options]"
     );
 }
 

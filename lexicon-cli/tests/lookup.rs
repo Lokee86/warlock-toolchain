@@ -313,6 +313,77 @@ fn find_supports_filters_json_and_live_pre_query_refresh() {
     );
 }
 
+#[test]
+fn lexicon_grep_groups_by_enclosing_symbol_ranks_by_in_degree_and_tracks_truncation() {
+    let dir = TestDir::new();
+    let repo = dir.path().join("repo");
+    let adapters = dir.path().join("adapters");
+    fs::create_dir_all(repo.join("pkg")).unwrap();
+    fs::create_dir_all(&adapters).unwrap();
+
+    fs::write(
+        repo.join("pkg").join("core.py"),
+        "MARKER = 'top'\n\ndef hot():\n    return 'MATCH_TOKEN'\n\ndef cold():\n    return 'MATCH_TOKEN'\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("pkg").join("a.py"),
+        "from pkg.core import hot\n\ndef caller_one():\n    return hot()\n\ndef caller_two():\n    return hot()\n",
+    )
+    .unwrap();
+
+    let languages = vec!["python".to_owned()];
+    lexicon::Lexicon::initialize_with_host_and_languages(
+        &repo,
+        lexicon::AdapterHost::new(&adapters),
+        &languages,
+    )
+    .unwrap();
+
+    let repo_str = repo.to_str().unwrap();
+    let (code, stdout, stderr) = invoke([
+        "grep",
+        "MATCH_TOKEN",
+        "--repo",
+        repo_str,
+        "--in",
+        "pkg",
+        "--fixed",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(parsed["total_hits"], 2);
+    assert_eq!(parsed["truncated"]["hits"], 0);
+    let groups = parsed["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    // `hot` has incoming calls from caller_one + caller_two, so it ranks ahead of `cold`.
+    assert!(
+        groups[0]["symbol"]["qualified_name"]
+            .as_str()
+            .unwrap()
+            .ends_with("hot"),
+        "expected `hot` ranked first, got: {groups:?}"
+    );
+    assert!(groups[0]["in_degree"].as_u64().unwrap() > groups[1]["in_degree"].as_u64().unwrap());
+
+    // Limit=1 must report 1 collected hit and 1 truncated hit (never silent).
+    let (code, stdout, stderr) = invoke([
+        "grep",
+        "match_token",
+        "--repo",
+        repo_str,
+        "-i",
+        "--limit",
+        "1",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let limited: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(limited["total_hits"], 1);
+    assert_eq!(limited["truncated"]["hits"], 1);
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {

@@ -167,16 +167,32 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
             .alias
             .clone()
             .unwrap_or_else(|| binding.path.split("::").last().unwrap_or_default().into());
+        // An alias can carry a type without carrying the identically named
+        // private function. Preserve the namespaces across named re-exports.
+        let mut values = resolve::resolve_value_qns(
+            context,
+            &binding.path,
+            &item.module_qn,
+            &item.crate_qn,
+            None,
+        );
+        values.retain(|qn| {
+            targets.contains(qn)
+                && resolve::has_value(context, qn)
+                && resolve::glob_function_visible(context, qn, &item.module_qn)
+        });
         let scope = context.imports.entry(item.module_qn.clone()).or_default();
-        let values = scope.bindings.entry(alias).or_default();
-        for target in &targets {
-            if !values.contains(target) {
-                values.push(target.clone());
-                changed = true;
+        for (bindings, names) in [
+            (&mut scope.bindings, &targets),
+            (&mut scope.value_bindings, &values),
+        ] {
+            if !names.is_empty() {
+                let slot = bindings.entry(alias.clone()).or_default();
+                for name in names {
+                    changed |= slot.insert(name.clone());
+                }
             }
         }
-        values.sort();
-        values.dedup();
     }
     if emit {
         if targets.is_empty() {

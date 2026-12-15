@@ -196,12 +196,23 @@ pub(crate) struct PendingImport {
 
 #[derive(Clone, Default)]
 pub(crate) struct ImportScope {
-    pub(crate) bindings: BTreeMap<String, Vec<String>>,
+    pub(crate) bindings: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) value_bindings: BTreeMap<String, BTreeSet<String>>,
     pub(crate) glob_modules: BTreeSet<String>,
     pub(crate) has_unindexed_glob: bool,
     pub(crate) builtin_aliases: BTreeSet<String>,
     pub(crate) imported_types: BTreeSet<String>,
     pub(crate) external_aliases: BTreeSet<String>,
+}
+
+impl ImportScope {
+    pub(crate) fn bindings_for(&self, values_only: bool) -> &BTreeMap<String, BTreeSet<String>> {
+        if values_only {
+            &self.value_bindings
+        } else {
+            &self.bindings
+        }
+    }
 }
 
 #[derive(Clone)]

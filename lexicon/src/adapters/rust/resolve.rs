@@ -37,7 +37,18 @@ pub(crate) fn resolve_qns(
         &function.module_qn,
         &function.crate_qn,
         function.self_type.as_deref(),
+        false,
     )
+}
+
+pub(crate) fn resolve_value_qns(
+    context: &Context,
+    raw: &str,
+    module_qn: &str,
+    crate_qn: &str,
+    self_type: Option<&str>,
+) -> BTreeSet<String> {
+    resolve_in_scope(context, raw, module_qn, crate_qn, self_type, true)
 }
 
 fn resolve_in_scope(
@@ -46,6 +57,7 @@ fn resolve_in_scope(
     module_qn: &str,
     crate_qn: &str,
     self_type: Option<&str>,
+    values_only: bool,
 ) -> BTreeSet<String> {
     let path = clean_path(raw);
     if path.is_empty() {
@@ -54,23 +66,23 @@ fn resolve_in_scope(
     if path == "Self" {
         return self_type
             .filter(|value| *value != "Self")
-            .map(|value| resolve_in_scope(context, value, module_qn, crate_qn, None))
+            .map(|value| resolve_in_scope(context, value, module_qn, crate_qn, None, false))
             .unwrap_or_default();
     }
     if let Some(rest) = path.strip_prefix("Self::") {
         let mut result = BTreeSet::new();
         if let Some(self_type) = self_type.filter(|value| *value != "Self") {
-            for qn in resolve_in_scope(context, self_type, module_qn, crate_qn, None) {
-                result.extend(existing(context, [format!("{qn}::{rest}")]));
+            for qn in resolve_in_scope(context, self_type, module_qn, crate_qn, None, false) {
+                result.extend(existing(context, values_only, [format!("{qn}::{rest}")]));
             }
         }
         return result;
     }
     if let Some(rest) = path.strip_prefix("crate::") {
-        return existing(context, [format!("{}::{rest}", crate_qn)]);
+        return existing(context, values_only, [format!("{}::{rest}", crate_qn)]);
     }
     if let Some(rest) = path.strip_prefix("self::") {
-        return existing(context, [format!("{}::{rest}", module_qn)]);
+        return existing(context, values_only, [format!("{}::{rest}", module_qn)]);
     }
     if path.starts_with("super::") {
         let mut base = module_qn;
@@ -82,17 +94,20 @@ fn resolve_in_scope(
                 .unwrap_or(crate_qn);
             rest = next;
         }
-        return existing(context, [format!("{base}::{rest}")]);
+        return existing(context, values_only, [format!("{base}::{rest}")]);
     }
     let (first, suffix) = path
         .split_once("::")
         .map(|(a, b)| (a, Some(b)))
         .unwrap_or((&path, None));
     if let Some(scope) = context.imports.get(module_qn)
-        && let Some(targets) = scope.bindings.get(first)
+        && let Some(targets) = scope
+            .bindings_for(values_only && suffix.is_none())
+            .get(first)
     {
         let imported = existing(
             context,
+            values_only,
             targets.iter().map(|target| {
                 suffix
                     .map(|rest| format!("{target}::{rest}"))
@@ -110,7 +125,7 @@ fn resolve_in_scope(
                 .modules
                 .contains_key(&format!("{module_qn}::{first}")))
     {
-        let reexported = existing(context, [direct_local]);
+        let reexported = existing(context, values_only, [direct_local]);
         if !reexported.is_empty() {
             return reexported;
         }
@@ -121,6 +136,7 @@ fn resolve_in_scope(
         if suffix.is_none() && scope.imported_types.contains(first) {
             return existing(
                 context,
+                values_only,
                 scope
                     .glob_modules
                     .iter()
@@ -145,7 +161,7 @@ fn resolve_in_scope(
             break;
         };
         base = parent;
-        let ancestor = existing(context, [format!("{base}::{path}")]);
+        let ancestor = existing(context, values_only, [format!("{base}::{path}")]);
         if !ancestor.is_empty() {
             return ancestor;
         }
@@ -153,6 +169,7 @@ fn resolve_in_scope(
     if let Some(scope) = context.imports.get(module_qn) {
         let globbed = existing(
             context,
+            values_only,
             scope
                 .glob_modules
                 .iter()
@@ -162,9 +179,9 @@ fn resolve_in_scope(
             return globbed
                 .into_iter()
                 .filter(|qn| {
-                    has_type(context, qn)
-                        || context.macros.contains_key(qn)
-                        || glob_function_visible(context, qn, module_qn)
+                    glob_function_visible(context, qn, module_qn)
+                        || (!values_only
+                            && (has_type(context, qn) || context.macros.contains_key(qn)))
                 })
                 .collect();
         }
@@ -175,6 +192,7 @@ fn resolve_in_scope(
     {
         return existing(
             context,
+            values_only,
             libraries.iter().map(|library| {
                 suffix
                     .map(|rest| format!("{library}::{rest}"))
@@ -183,7 +201,14 @@ fn resolve_in_scope(
         );
     }
     if suffix.is_none() {
-        if unindexed_glob || is_prelude_builtin(&path) {
+        if unindexed_glob
+            || is_prelude_builtin(&path)
+            || (values_only
+                && context
+                    .imports
+                    .get(module_qn)
+                    .is_some_and(|scope| scope.bindings.contains_key(first)))
+        {
             return BTreeSet::new();
         }
         let Some(by_crate) = context.short_names.get(&path) else {
@@ -332,27 +357,24 @@ pub(crate) fn index_symbols(context: &mut Context) {
     context.visible_crates = visible_crates;
 }
 
-fn existing(context: &Context, candidates: impl IntoIterator<Item = String>) -> BTreeSet<String> {
+fn existing(
+    context: &Context,
+    values_only: bool,
+    candidates: impl IntoIterator<Item = String>,
+) -> BTreeSet<String> {
     let mut result = BTreeSet::new();
     for candidate in candidates {
         if has_qn(context, &candidate) {
             result.insert(candidate.clone());
         }
-        result.extend(expand_module_reexport(context, &candidate));
+        result.extend(expand_module_reexport(context, &candidate, values_only));
     }
     result
 }
 
-// Type or macro lookup may retain a name whose free function was private.
-// Do not turn the retained binding into a callable in the value namespace.
-pub(crate) fn callable_visible(context: &Context, qn: &str, module: &str) -> bool {
-    !(has_type(context, qn) || context.macros.contains_key(qn))
-        || glob_function_visible(context, qn, module)
-}
-
 // Check the declaration at each glob hop. A private function in another
 // module is indexed for its own callers but cannot enter a sibling's scope.
-fn glob_function_visible(context: &Context, qn: &str, importing: &str) -> bool {
+pub(crate) fn glob_function_visible(context: &Context, qn: &str, importing: &str) -> bool {
     let Some(function) = context
         .symbols
         .get(qn)
@@ -403,7 +425,11 @@ fn glob_function_visible(context: &Context, qn: &str, importing: &str) -> bool {
     within(&format!("{base}::{}", parts.collect::<Vec<_>>().join("::")))
 }
 
-fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String> {
+fn expand_module_reexport(
+    context: &Context,
+    candidate: &str,
+    values_only: bool,
+) -> BTreeSet<String> {
     let mut result = BTreeSet::new();
     let mut pending = vec![candidate.to_owned()];
     let mut visited = BTreeSet::new();
@@ -428,7 +454,10 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
             .split_once("::")
             .map(|(a, b)| (a, Some(b)))
             .unwrap_or((rest, None));
-        if let Some(targets) = scope.bindings.get(first) {
+        if let Some(targets) = scope
+            .bindings_for(values_only && suffix.is_none())
+            .get(first)
+        {
             let mut found = false;
             for target in targets {
                 let qn = suffix
@@ -457,8 +486,10 @@ fn expand_module_reexport(context: &Context, candidate: &str) -> BTreeSet<String
             let visible = (has_value(context, &qn)
                 && !has_value(context, candidate)
                 && glob_function_visible(context, &qn, current))
-                || (has_type(context, &qn) && !has_type(context, candidate))
-                || (context.macros.contains_key(&qn) && !context.macros.contains_key(candidate));
+                || (!values_only
+                    && ((has_type(context, &qn) && !has_type(context, candidate))
+                        || (context.macros.contains_key(&qn)
+                            && !context.macros.contains_key(candidate))));
             if visible {
                 result.insert(qn);
             } else if !has_qn(context, &qn) {
@@ -475,7 +506,7 @@ pub(crate) fn resolve_any_qns(
     module_qn: &str,
     crate_qn: &str,
 ) -> BTreeSet<String> {
-    resolve_in_scope(context, path, module_qn, crate_qn, None)
+    resolve_in_scope(context, path, module_qn, crate_qn, None, false)
 }
 
 pub(crate) fn clean_path(raw: &str) -> String {
@@ -499,7 +530,7 @@ fn has_type(context: &Context, qn: &str) -> bool {
         || context.type_aliases.contains_key(qn)
 }
 
-fn has_value(context: &Context, qn: &str) -> bool {
+pub(crate) fn has_value(context: &Context, qn: &str) -> bool {
     context.constructors.contains_key(qn)
         || context.value_types.contains_key(qn)
         || context

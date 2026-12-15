@@ -1038,9 +1038,13 @@ pub fn from_glob(x: crate::only_glob::Item) { x.ping(); }
 pub mod mixed {
     pub struct Token { pub n: u8 }
     fn Token() {}
+    pub fn run() { crate::combined::Token(); }
+    pub fn through_alias() { crate::named::Make(); }
+    pub fn direct() { Token(); }
     impl Token { pub fn ping(&self) {} }
 }
 pub mod factory { pub fn Token() {} }
+pub mod named { pub use crate::combined::Token as Make; }
 pub mod combined { pub use crate::mixed::*; pub use crate::factory::*; }
 pub fn use_mixed(x: crate::combined::Token) { x.ping(); crate::combined::Token(); }
 pub mod imported {
@@ -1140,6 +1144,24 @@ pub fn inline() { [#[cfg(all())] first as fn(), second][1](); }
         "calls",
     );
     assert_no_call_edge(records, "ns::ns::choose", "ns::ns::hidden::select");
+    for caller in ["ns::ns::mixed::run", "ns::ns::mixed::through_alias"] {
+        assert_edge(records, caller, "ns::ns::factory::Token", "calls");
+    }
+    let direct = node(records, "ns::ns::mixed::direct");
+    let private = records
+        .iter()
+        .find_map(|record| match record {
+            FactRecord::Node(n)
+                if n.kind == "function" && n.qualified_name == "ns::ns::mixed::Token" =>
+            {
+                Some(n)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.source == direct.id && e.target == private.id && e.relation == "calls")));
+    assert_no_call_edge(records, "ns::ns::mixed::direct", "ns::ns::factory::Token");
     for caller in ["ns::ns::use_mixed", "ns::ns::imported::run"] {
         assert_edge(records, caller, "ns::ns::mixed::Token::ping", "calls");
         assert_edge(records, caller, "ns::ns::factory::Token", "calls");

@@ -103,11 +103,16 @@ pub(crate) fn callable_targets(
     function: &FunctionInfo,
     text: &str,
 ) -> BTreeSet<String> {
-    let qns = resolve::resolve_qns(context, text, function);
+    let qns = resolve::resolve_value_qns(
+        context,
+        text,
+        &function.module_qn,
+        &function.crate_qn,
+        function.self_type.as_deref(),
+    );
     let mut targets = BTreeSet::new();
     for qn in qns {
         if let Some(id) = context.symbols.get(&qn)
-            && resolve::callable_visible(context, &qn, &function.module_qn)
             && (context.functions.contains_key(id)
                 || context.constructor_types.contains_key(id)
                 || node_callable(context, id))

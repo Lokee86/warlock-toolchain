@@ -15,12 +15,20 @@ use super::{
 pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis> {
     let policy = IgnorePolicy::load(repo)?;
     let phase = crate::perf::start();
-    let metadata = discovery::load_metadata(repo, &policy)?;
+    let (metadata, unloadable_manifests) = discovery::load_metadata(repo, &policy)?;
+    // A scoped mirror can omit implicit targets (e.g. src/bin/tool.rs).
+    // Ask the scan engine to retry on the full tree before recording failures.
+    if request.mode == AdapterMode::Incremental && !unloadable_manifests.is_empty() {
+        anyhow::bail!("scoped Cargo metadata incomplete, full analysis required");
+    }
     if let Some(phase) = phase {
         crate::perf::emit(
             "rust.metadata",
             phase.elapsed(),
-            &[("projects", metadata.len() as u64)],
+            &[
+                ("projects", metadata.len() as u64),
+                ("unloadable_manifests", unloadable_manifests.len() as u64),
+            ],
         );
     }
     let repository = discovery::repository_identity(repo, &metadata);
@@ -81,7 +89,8 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
 
     let phase = crate::perf::start();
     discovery::add_repository_and_files(&mut context);
-    discovery::add_crates(&mut context, &metadata);
+    discovery::add_unloadable_manifests(&mut context, &unloadable_manifests);
+    let package_roots = discovery::add_crates(&mut context, &metadata);
     if !incremental {
         dependencies::add_dependencies(&mut context, &metadata);
     }
@@ -89,7 +98,7 @@ pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis>
         crate::perf::emit("rust.discovery", phase.elapsed(), &[]);
     }
     let phase = crate::perf::start();
-    extractor::extract(&mut context);
+    extractor::extract(&mut context, &unloadable_manifests, &package_roots);
     let effective_changed = incremental.then(|| {
         close_changed_files(
             &context.facts,

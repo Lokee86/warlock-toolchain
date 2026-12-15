@@ -76,7 +76,19 @@ impl fmt::Display for RepositorySnapshotError {
     }
 }
 
-impl std::error::Error for RepositorySnapshotError {}
+impl std::error::Error for RepositorySnapshotError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::Graph(e) => Some(e),
+            Self::Catalogue(e) => Some(e),
+            Self::Facts(e) => Some(e),
+            Self::Compile(e) => Some(e),
+            Self::RepositoryStore(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 macro_rules! conversion {
     ($variant:ident, $source:ty) => {

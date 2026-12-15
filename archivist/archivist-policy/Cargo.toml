@@ -9,7 +9,6 @@ publish = false
 
 [dependencies]
 archivist-core = { path = "../archivist-core" }
-atomicwrites = "0.4"
 globset = "0.4"
 jiff = { version = "1", default-features = false, features = ["std"] }
 yaml_serde = "0.10"

@@ -39,6 +39,9 @@ pub struct MarkdownLink {
     pub line: usize,
     pub is_image: bool,
     pub kind: LinkKind,
+    /// Byte offset in the original document. Reference uses have no destination here.
+    #[serde(skip)]
+    pub destination_offset: Option<usize>,
 }
 
 /// Heading-bounded document section used by both link/policy analysis and
@@ -84,6 +87,8 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
 
     for (idx, &raw_line) in lines.iter().enumerate().skip(body_start_idx) {
         let line_no = idx + 1;
+        // Each raw line is a slice of text. Masking code spans preserves byte width.
+        let line_start = raw_line.as_ptr() as usize - text.as_ptr() as usize;
         if let Some((ch, min_len)) = fence_marker {
             current_body.push(raw_line.to_owned());
             if is_closing_fence(raw_line, ch, min_len) {
@@ -149,6 +154,9 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line: line_no,
                 is_image: false,
                 kind: LinkKind::ReferenceDef,
+                destination_offset: Some(
+                    line_start + cap.get(2).unwrap().start() + usize::from(cap[2].starts_with('<')),
+                ),
             });
             current_body.push(raw_line.to_owned());
             continue;
@@ -167,6 +175,9 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line: line_no,
                 is_image,
                 kind: LinkKind::Inline,
+                destination_offset: Some(
+                    line_start + cap.get(3).unwrap().start() + usize::from(cap[3].starts_with('<')),
+                ),
             });
         }
         for cap in REF_USE_RE.captures_iter(&masked) {
@@ -188,6 +199,9 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line: line_no,
                 is_image: false,
                 kind: LinkKind::Html,
+                destination_offset: Some(
+                    line_start + cap.get(1).unwrap().start() + usize::from(cap[1].starts_with('<')),
+                ),
             });
         }
         current_body.push(raw_line.to_owned());
@@ -203,10 +217,11 @@ pub fn parse_markdown(text: &str, fallback_title: &str) -> ParsedDocument {
                 line,
                 is_image,
                 kind: LinkKind::Reference,
+                destination_offset: None,
             });
         }
     }
-    links.sort_by_key(|link| link.line);
+    links.sort_by_key(|link| (link.line, link.destination_offset));
 
     flush_chunk(
         &mut chunks,

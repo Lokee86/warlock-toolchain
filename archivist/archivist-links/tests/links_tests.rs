@@ -1,16 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
 
-use archivist_core::{
-    ArchivistError, Config, IgnoreMatcher, apply_updates, scan_docs_tree,
-};
+use archivist_core::{ArchivistError, Config, IgnoreMatcher, apply_updates, scan_docs_tree};
 use archivist_links::{ReviewLedger, plan_indexes, plan_link_repairs, plan_move, validate_links};
 
 fn temp_repo(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "archivist-links-{label}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("archivist-links-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("docs/guides")).unwrap();
     dir
@@ -42,7 +37,7 @@ fn indexes_links_repairs_moves_and_guarded_undo_work_end_to_end() {
     assert!(root.join("docs/guides/INDEX.md").is_file());
 
     let state = root.join(".warlock/archivist");
-    let mut ledger = ReviewLedger::load(&state);
+    let mut ledger = ReviewLedger::load(&state).unwrap();
     ledger.record("generate indexes", &idx_plan.updates, &receipts, 10);
     ledger.save(&state).unwrap();
 
@@ -76,7 +71,7 @@ fn indexes_links_repairs_moves_and_guarded_undo_work_end_to_end() {
 
     // 5. Guarded undo refuses if file was modified externally, succeeds when unmodified.
     fs::write(root.join("docs/INDEX.md"), "# Tampered\n").unwrap();
-    let mut ledger = ReviewLedger::load(&state);
+    let mut ledger = ReviewLedger::load(&state).unwrap();
     assert!(matches!(
         ledger.undo_last(&root),
         Err(ArchivistError::Conflict(_))
@@ -136,4 +131,53 @@ fn preserves_index_prose_and_descriptions_rewrites_ref_html_links_and_queues_amb
     assert_eq!(queue.items[0].candidates.len(), 2);
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn move_checks_both_paths_and_only_rewrites_parsed_destinations() {
+    let root = temp_repo("safe-move");
+    let from = root.join("docs/source.md");
+    let to = root.join("docs/guides/new.md");
+    let outside = root.join("outside.md");
+    fs::write(&outside, "private").unwrap();
+    fs::write(&from, "[self](source.md#heading)").unwrap();
+    let doc = root.join("docs/notes.md");
+    let example = "\x60[code](source.md)\x60\n\x60\x60\x60\n[code](source.md)\n\x60\x60\x60\n";
+    fs::write(
+        &doc,
+        format!("É [x](source.md \"title\") [y](source.md) {example}"),
+    )
+    .unwrap();
+    let cfg = Config::default();
+    let tree = scan_docs_tree(&root, &cfg, &IgnoreMatcher::load(&root, &[]).unwrap()).unwrap();
+    assert!(plan_move(&tree, &outside, &to).is_err());
+    assert!(plan_move(&tree, &from, &root.join("elsewhere.md")).is_err());
+    assert!(plan_move(&tree, &from, &doc).is_err());
+    let plan = plan_move(&tree, &from, &to).unwrap();
+    apply_updates(&root, &plan.updates).unwrap();
+    assert_eq!(fs::read_to_string(to).unwrap(), "[self](new.md#heading)");
+    assert_eq!(
+        fs::read_to_string(doc).unwrap(),
+        format!("É [x](guides/new.md \"title\") [y](guides/new.md) {example}")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn index_and_undo_respect_ownership() {
+    let root = temp_repo("ownership");
+    let index = root.join("docs/INDEX.md");
+    fs::write(&index, "# Custom\nKeep this page.\n").unwrap();
+    let cfg = Config::default();
+    let tree = scan_docs_tree(&root, &cfg, &IgnoreMatcher::load(&root, &[]).unwrap()).unwrap();
+    let plan = plan_indexes(&tree, &cfg).unwrap();
+    assert!(!plan.updates.iter().any(|u| u.path == index));
+    let receipts = apply_updates(&root, &plan.updates).unwrap();
+    let mut ledger = ReviewLedger::default();
+    ledger.record("add index", &plan.updates, &receipts, 10);
+    assert!(ledger.undo_last(&root.join("docs/other")).is_err());
+    assert!(root.join("docs/guides/INDEX.md").is_file());
+    assert!(ledger.undo_last(&root).unwrap().is_some());
+    assert!(!root.join("docs/guides/INDEX.md").exists());
+    fs::remove_dir_all(root).unwrap();
 }

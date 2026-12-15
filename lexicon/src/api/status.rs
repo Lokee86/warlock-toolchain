@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::{LexiconError, StorageError, Store, load_config, state_root};
+use crate::{LexiconError, StorageError, Store, state_root};
 
 use super::Lexicon;
 
@@ -16,8 +16,8 @@ pub struct StatusReport {
 
 pub fn status(repository: impl AsRef<Path>) -> Result<StatusReport, LexiconError> {
     let repository = absolute(repository.as_ref())?;
-    let config = load_config(&repository).map_err(LexiconError::new)?;
     let state_root = state_root(&repository);
+    let config = crate::config::load_at(&state_root).map_err(LexiconError::new)?;
     let store = Store::new(&state_root);
     let (current_snapshot_id, mut detected_languages) = match store.current() {
         Ok((id, manifest)) => {

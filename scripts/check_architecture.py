@@ -194,8 +194,7 @@ def main():
     def index(repo):
         subprocess.run([binaries / "lexicon", "init", "--repo", repo, "--languages", "rust",
                         "--adapters", ROOT / "lexicon/adapters"], check=True)
-        subprocess.run([binaries / "arcana", "sync", "--lexicon", repo / ".lexicon",
-                        "--state", repo / ".arcana"], check=True)
+        subprocess.run([binaries / "arcana", "sync"], cwd=repo, check=True)
 
     def scan(repo, fmt):
         return subprocess.check_output([pitlord, "scan", "--repo", repo, "--analyzers",

@@ -23,6 +23,8 @@ pub struct Configuration {
 
 pub struct Workspace {
     pub(crate) root: PathBuf,
+    lexicon_dir: PathBuf,
+    arcana_dir: PathBuf,
     pub(crate) data: PathBuf,
     pub(crate) configuration: Configuration,
     pub(crate) lock: Mutex<()>,
@@ -176,6 +178,8 @@ impl Workspace {
         let root_handle = Handle::from_path(&root)?;
         let profile_handle = Handle::from_path(&profile_root)?;
         let workspace = Arc::new(Self {
+            lexicon_dir: local_state(&root, "lexicon")?,
+            arcana_dir: local_state(&root, "arcana")?,
             root,
             data,
             configuration,
@@ -305,8 +309,21 @@ impl Workspace {
         )
     }
 
+    pub(crate) fn lexicon_root(&self) -> PathBuf {
+        self.root.join(&self.lexicon_dir)
+    }
+
+    pub(crate) fn arcana_root(&self) -> PathBuf {
+        self.root.join(&self.arcana_dir)
+    }
+
     pub(crate) fn current(&self, component: &str) -> Result<Option<String>> {
-        let path = confined(&self.root, Path::new(&format!(".{component}/CURRENT")))?;
+        let directory = match component {
+            "lexicon" => &self.lexicon_dir,
+            "arcana" => &self.arcana_dir,
+            _ => return Err(Error::new("invalid_path", "Unknown state directory.")),
+        };
+        let path = confined(&self.root, &directory.join("CURRENT"))?;
         match small_file(&path) {
             Ok(data) => {
                 let id = std::str::from_utf8(&data).unwrap_or("").trim();
@@ -331,7 +348,10 @@ impl Workspace {
         let digest = snapshot_digest(&id)?;
         let snapshot = confined(
             &self.root,
-            &Path::new(".lexicon/snapshots").join(format!("{digest}.json")),
+            &self
+                .lexicon_dir
+                .join("snapshots")
+                .join(format!("{digest}.json")),
         )?;
         if !snapshot.is_file() {
             return Err(Error::new(
@@ -373,7 +393,9 @@ impl Workspace {
             let digest = snapshot_digest(&id)?;
             confined(
                 &self.root,
-                &Path::new(".arcana/snapshots")
+                &self
+                    .arcana_dir
+                    .join("snapshots")
                     .join(digest)
                     .join("repository.manifest"),
             )?
@@ -491,30 +513,32 @@ impl Workspace {
             .file_name()
             .expect("validated Warlock data directory");
         confined(&self.profile_root, &Path::new(data_name).join("artifacts"))?;
-        if ::lexicon::state_root(&self.root) != self.root.join(".lexicon") {
+        if local_state(&self.root, "lexicon")? != self.lexicon_dir
+            || local_state(&self.root, "arcana")? != self.arcana_dir
+        {
             return Err(Error::new(
                 "unsafe_state",
-                "The gateway must use checkout-local Lexicon state.",
+                "State layout changed. Reopen the checkout.",
             ));
         }
-        for path in [
-            ".gitignore",
-            ".lexicon/config.json",
-            ".lexicon/CURRENT",
-            ".lexicon/LOCK",
-            ".lexicon/snapshots",
-            ".lexicon/objects",
-            ".lexicon/topology",
-            ".lexicon/consumers",
-            ".lexicon/consumer-state",
-            ".lexicon/repo",
-            ".arcana/CURRENT",
-            ".arcana/LOCK",
-            ".arcana/snapshots",
-            ".arcana/vectors",
-            ".arcana/vector-cache",
+        confined(&self.root, Path::new(".gitignore"))?;
+        for name in [
+            "config.json",
+            "CURRENT",
+            "LOCK",
+            "snapshots",
+            "objects",
+            "topology",
+            "consumers",
+            "consumer-state",
+            "repo",
+            "source-state-v1",
+            "interstack-proofs",
         ] {
-            confined(&self.root, Path::new(path))?;
+            confined(&self.root, &self.lexicon_dir.join(name))?;
+        }
+        for name in ["CURRENT", "LOCK", "snapshots", "vectors", "vector-cache"] {
+            confined(&self.root, &self.arcana_dir.join(name))?;
         }
         Ok(())
     }
@@ -562,6 +586,32 @@ pub(crate) fn relative(value: &str) -> Result<&Path> {
 }
 
 /// Checks each existing prefix so intermediate symlinks and reparse points are rejected.
+// The gateway authorizes only the two conventional, checkout-local layouts.
+fn local_state(root: &Path, tool: &str) -> Result<PathBuf> {
+    let preferred = Path::new(".warlock").join(tool);
+    let legacy = PathBuf::from(format!(".{tool}"));
+    let selected = if tool == "lexicon" {
+        ::lexicon::state_root(root)
+    } else if let Some(path) = std::env::var_os("ARCANA_STATE_DIR").filter(|path| !path.is_empty())
+    {
+        std::env::current_dir()?.join(path)
+    } else if !root.join(&preferred).exists() && root.join(&legacy).exists() {
+        root.join(&legacy)
+    } else {
+        root.join(&preferred)
+    };
+    for relative in [preferred, legacy] {
+        if selected == root.join(&relative) {
+            confined(root, &relative)?;
+            return Ok(relative);
+        }
+    }
+    Err(Error::new(
+        "unsafe_state",
+        "The gateway must use checkout-local Lexicon and Arcana state.",
+    ))
+}
+
 pub(crate) fn confined(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut candidate = root.to_owned();
     for component in relative.components() {

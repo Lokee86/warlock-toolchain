@@ -16,8 +16,9 @@ Current source is implementation authority. Lexicon and Arcana are discovery and
 If Lexicon has not been initialized and structured analysis is useful, initialize once and register Arcana:
 
 ```text
-lexicon init --repo <repo>
-arcana sync --lexicon <repo> --state <repo>/.arcana --register
+cd <repo>
+lexicon init
+arcana sync --register
 ```
 
 For an already-initialized repository, `lexicon find`, `show`, `refs`, and `calls` automatically run a fast pre-query incremental refresh against the working tree (and trigger registered Arcana sync when files changed). Pass `--no-refresh` to query the existing snapshot without checking the working tree. Explicit `lexicon scan --repo <repo>` and `arcana sync` remain valid.
@@ -65,17 +66,22 @@ Prefer Lexicon for questions such as:
 
 Arcana's machine boundary is `arcana.query.v1`. The protocol opens one immutable repository-snapshot directory.
 
-Resolve the current managed snapshot from `<repo>/.arcana/CURRENT`. It contains a full `sha256:<digest>` Lexicon snapshot ID; the Arcana snapshot directory is:
+Use the configured Arcana state root, then `<repo>/.warlock/arcana`, falling back to `<repo>/.arcana` when the new directory is absent. Read `CURRENT` and remove the `sha256:` prefix to obtain the snapshot directory name.
 
 ```text
-<repo>/.arcana/snapshots/<digest>
+<state>/snapshots/<digest>
 ```
 
 For example, in PowerShell:
 
 ```powershell
-$id = (Get-Content '<repo>/.arcana/CURRENT' -Raw).Trim()
-$snapshot = Join-Path '<repo>/.arcana/snapshots' $id.Substring(7)
+$state = $env:ARCANA_STATE_DIR
+if (!$state) {
+    $state = '<repo>/.warlock/arcana'
+    if (!(Test-Path -LiteralPath $state)) { $state = '<repo>/.arcana' }
+}
+$id = (Get-Content -LiteralPath (Join-Path $state 'CURRENT') -Raw).Trim()
+$snapshot = Join-Path (Join-Path $state 'snapshots') $id.Substring(7)
 '{"id":1,"op":"search_nodes","query":"background compaction","limit":12}' |
   arcana protocol --snapshot $snapshot
 ```
@@ -83,8 +89,10 @@ $snapshot = Join-Path '<repo>/.arcana/snapshots' $id.Substring(7)
 In a POSIX shell:
 
 ```sh
-id="$(cat '<repo>/.arcana/CURRENT')"
-snapshot="<repo>/.arcana/snapshots/${id#sha256:}"
+state="${ARCANA_STATE_DIR:-<repo>/.warlock/arcana}"
+if [ -z "$ARCANA_STATE_DIR" ] && [ ! -d "$state" ]; then state='<repo>/.arcana'; fi
+id="$(cat "$state/CURRENT")"
+snapshot="$state/snapshots/${id#sha256:}"
 printf '%s\n' '{"id":1,"op":"search_nodes","query":"background compaction","limit":12}' |
   arcana protocol --snapshot "$snapshot"
 ```

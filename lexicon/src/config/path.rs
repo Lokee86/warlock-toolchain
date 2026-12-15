@@ -33,39 +33,6 @@ pub(crate) fn state_root_from(repository: &Path, configured: Option<&OsStr>) -> 
     }
 }
 
-/// Ensures `path` exists and, when its ancestry includes a `.warlock` directory
-/// that did not previously exist, marks `.warlock` hidden on Windows (macOS and
-/// Linux hide dot-prefixed directories natively).
-pub fn create_state_dir_all(path: &Path) -> std::io::Result<()> {
-    let warlock_dir = path
-        .ancestors()
-        .find(|ancestor| ancestor.file_name() == Some(OsStr::new(".warlock")))
-        .map(Path::to_path_buf);
-    let warlock_existed = warlock_dir.as_ref().is_some_and(|dir| dir.exists());
-    std::fs::create_dir_all(path)?;
-    if let Some(dir) = warlock_dir
-        && !warlock_existed
-    {
-        hide_directory_on_windows(&dir);
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn hide_directory_on_windows(dir: &Path) {
-    use std::process::{Command, Stdio};
-    let _ = Command::new("attrib")
-        .arg("+h")
-        .arg(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(not(windows))]
-fn hide_directory_on_windows(_dir: &Path) {}
-
 pub(crate) fn clean_path(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for component in path.components() {

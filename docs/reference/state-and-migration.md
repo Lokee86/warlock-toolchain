@@ -1,64 +1,41 @@
-# State Layout and Migration Policy
+# State layout and migration
 
 Parent index: [Reference](INDEX.md)
 
-## Purpose
+## Choosing state directories
 
-Define the default repository state layout under `.warlock/`, per-tool override mechanisms, OS hidden-directory behavior, and compatibility/migration guarantees across `lexicon`, `arcana`, and `pitlord`.
+Run these commands from the target checkout. Use `lexicon init` only for a new index or an intentional rebuild.
 
-## Default repository state layout
-
-All Warlock toolchain state defaults under a single hidden `.warlock/` directory at the repository root:
-
-```text
-<repo>/
-  .warlock/
-    lexicon/        # Lexicon immutable snapshots, CAS objects, topology index, source-state-v1, interstack proofs
-    arcana/         # Arcana compiled graph snapshots, overlays, and optional vector state
+```bash
+cd /path/to/repository
+lexicon init
+arcana sync --register
+lexicon doctor
 ```
 
-### Hidden directory behavior
+Each tool first honors its explicit path, then a nonempty environment override. Otherwise a new checkout uses the following directories. Each tool falls back independently to its legacy directory when the corresponding new directory is absent. If both exist, the new one wins. An empty or damaged new directory can therefore hide a working legacy store.
 
-- **macOS and Linux:** `.warlock/` is dot-prefixed and hidden natively.
-- **Windows:** when `lexicon` or `arcana` creates `.warlock/` for the first time, it marks `.warlock` with the Windows hidden attribute (`attrib +h`).
+| Operation | Explicit selection | Environment | New default | Legacy |
+| --- | --- | --- | --- | --- |
+| Lexicon index | `--repo` selects the checkout | `LEXICON_STATE_DIR` | `.warlock/lexicon` | `.lexicon` |
+| Arcana sync input | `--lexicon` | `LEXICON_STATE_DIR` | `.warlock/lexicon` | `.lexicon` |
+| Arcana graph and vectors | `--state` | `ARCANA_STATE_DIR` | `.warlock/arcana` | `.arcana` |
+| Pitlord graph input | `--snapshot` selects a specific snapshot | `ARCANA_STATE_DIR` | `.warlock/arcana` | `.arcana` |
 
-### Per-tool overrides (single-CLI installations)
+Lexicon resolves a relative state override against its repository. Arcana resolves relative paths from the working directory. Pitlord resolves a relative `ARCANA_STATE_DIR` from the working directory and finds default state under the selected repository. Use absolute paths for jobs that run elsewhere. A graph state root contains `CURRENT`. A Pitlord `--snapshot` path points to one graph directory such as `.warlock/arcana/snapshots/<digest>` containing `repository.manifest`.
 
-Users installing or running a single tool independently can override its state directory:
+The Warlock gateway accepts only the two checkout-local layouts. Reopen the workspace after changing layouts. Stop watchers and writers before changing any path. Keep generated state out of version control. Lexicon and Arcana prepare ignore entries and mark hidden state on Windows in Git checkouts. Dot-prefixed directories are normally hidden on macOS and Linux. For custom state, prefer a path outside the source tree or under `.warlock`.
 
-| Tool | Override | Default (new repo) | Legacy fallback (existing repo) |
-| --- | --- | --- | --- |
-| `lexicon` | `LEXICON_STATE_DIR` | `<repo>/.warlock/lexicon` | `<repo>/.lexicon` |
-| `arcana` | `--state <dir>` or `ARCANA_STATE_DIR` | `<repo>/.warlock/arcana` | `<repo>/.arcana` |
-| `arcana` (Lexicon input) | `--lexicon <dir>` or `LEXICON_STATE_DIR` | `<repo>/.warlock/lexicon` | `<repo>/.lexicon` |
-| `pitlord` | `--snapshot <dir>` or `ARCANA_STATE_DIR` | `<repo>/.warlock/arcana` | `<repo>/.arcana` |
+## Adapters
 
-Resolution order when no explicit flag or environment override is set:
-1. `<repo>/.warlock/<tool>` if it exists;
-2. Legacy `<repo>/.<tool>` if it already exists;
-3. Otherwise `<repo>/.warlock/<tool>` (created on first write).
+For a new index, `lexicon init --adapters /absolute/path` takes precedence over `LEXICON_ADAPTERS`. A missing or unrecognized explicit path is an error. Without either selection, Lexicon checks the installed executable's adjacent `adapters` directory and the bundle's sibling directory. A copy found only in the working tree does not authorize an external program. Built-in languages can initialize without a payload. Go, C# and TypeScript require their runtime helpers. See [installation](installation.md).
 
-## Adapter discovery order (`lexicon`)
+Scans use the saved adapter path. Use a trusted directory and record the previous configuration before changing it. Initialization can save configuration before the first scan completes.
 
-When locating external language adapters (`go-semantic`, Roslyn `csharp`, `typescript`), `lexicon` checks in order:
-1. `--adapters <dir>` (if explicitly passed, missing dir fails closed)
-2. `LEXICON_ADAPTERS` environment variable
-3. Adjacent to the executable: `<exe_dir>/adapters`, `<exe_dir>/../adapters`, `<exe_dir>/../../lexicon/adapters`
-4. Repository / working directory: `adapters/`, `lexicon/adapters/`
-5. Platform user data directory: `%LOCALAPPDATA%\warlock\adapters` (Windows) or `$XDG_DATA_HOME/warlock/adapters` / `~/.local/share/warlock/adapters` (macOS/Linux)
+## Moving an existing repository
 
-Built-in Rust adapters (Python, Rust, Java, Kotlin, GDScript, Ruby, C/C++) operate without requiring an external adapter directory.
+Keeping the existing directories requires no migration. For a deliberate move, stop writers and back up both complete stores, including Lexicon's `config.json`, enabled languages, consumer definitions, consumer state and pinned snapshots. Retain Arcana's vector data and the embedding settings used to build it. Record custom paths, adapter locations and tool versions.
 
-## Migration and compatibility rules
+Copy each complete store into its corresponding absent destination while writers are stopped. Avoid combining two stores. Clear stale overrides or set them to the copied roots. Reopen the checkout and run `lexicon status`, `lexicon doctor` and `arcana sync --register` from the repository root. Registration refreshes absolute paths. Review custom consumer commands and arguments individually. Confirm both `CURRENT` files match and verify a subsequent scan updates Arcana. Rebuild missing vectors with `arcana vectorize` using the original embedding settings.
 
-1. **Backward readability:**
-   - Lexicon reads legacy JSON, binary v1, and binary v2 CAS fact objects transparently; new publications write binary v2.
-   - Legacy `.lexicon/` and `.arcana/` repositories remain readable and scannable in place until manually moved or rebuilt under `.warlock/`.
-   - Legacy topology indexes and older `interstack-proofs/` versions fail closed to a one-time verified refresh without corrupting `CURRENT`.
-2. **Forward compatibility (fail closed):**
-   - An older binary encountering an unknown newer schema version in `.warlock/lexicon/` or `.warlock/arcana/` must fail closed (`state_error`, exit code `3`) without modifying `CURRENT` or existing objects.
-3. **Retired state:**
-   - `.grimoire/` is strictly historical/migration-only; no active tool reads, writes, or invents state there.
-   - Pre-`source-state-v1` `.lexicon/repo/` Git mirrors are no longer used by `lexicon scan`; safe to delete once a `source-state-v1` scan completes.
-4. **Clean re-initialization:**
-   - All generated state under `.warlock/` is disposable and reproducible from source via `lexicon init` / `lexicon rebuild` and `arcana sync`.
+A fresh rebuild can reproduce current facts and graphs. It cannot restore snapshot history, pinned consumers, custom settings or previously computed vectors. Preserve backups until verification succeeds. To roll back, stop writers, select the original roots explicitly, restore the original registration paths and rerun the checks. If a schema is unsupported, keep the stores intact and use compatible binaries. Older CLI releases can return different exit codes.

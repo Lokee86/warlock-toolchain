@@ -2,6 +2,8 @@
 
 Parent index: [Lexicon Documentation](README.md)
 
+New checkouts use `.warlock/lexicon` and `.warlock/arcana`. Existing `.lexicon` and `.arcana` directories remain supported. See [state layout and migration](../../docs/reference/state-and-migration.md).
+
 ## Purpose
 
 This document defines Lexicon's executable behavior, command surface, runtime model, private state, publication transactions, consumers, recovery, garbage collection, export, and watch operation.
@@ -20,7 +22,7 @@ Lexicon is primarily a one-shot Rust CLI (`lexicon-cli`) backed by the `lexicon`
 
 `lexicon demon` is an optional watch mode. It remains active only to translate filesystem events and periodic reconciliation into the same locked scan transaction used by `lexicon scan`. Snapshot consumers do not depend on the watch process and can read any published snapshot after Lexicon exits.
 
-When `--repo` is omitted, initialized commands walk upward from the current directory until they find `.lexicon/config.json`. `lexicon init` uses an already initialized ancestor when present; otherwise it initializes the current directory. An explicit `--repo` always selects that directory directly.
+When `--repo` is omitted, initialized commands walk upward from the current directory until they find `.warlock/lexicon/config.json`. `lexicon init` uses an already initialized ancestor when present; otherwise it initializes the current directory. An explicit `--repo` always selects that directory directly.
 
 ## Concurrency
 
@@ -32,7 +34,7 @@ Concurrency must not change output. Identical source, adapter versions, schema, 
 
 ## Post-publication consumers
 
-Lexicon can invoke deterministic one-shot consumers after a successful scan has published or confirmed the current immutable snapshot. Consumer definitions live under `.lexicon/consumers/*.json`:
+Lexicon can invoke deterministic one-shot consumers after a successful scan has published or confirmed the current immutable snapshot. Consumer definitions live under `.warlock/lexicon/consumers/*.json`:
 
 ```json
 {
@@ -76,28 +78,28 @@ lexicon refs SELECTOR [--repo PATH] [--snapshot ID] [--limit N] [--json] [--no-r
 lexicon calls SELECTOR [--repo PATH] [--snapshot ID] [--limit N] [--json] [--no-refresh]
 ```
 
-`lexicon init` scans the relevant working tree, records `.lexicon/source-state-v1`, performs complete analysis for the selected detected languages (reusing pre-hashed content IDs during object materialization), and publishes an immutable analysis snapshot without duplicating source files into `.lexicon/repo`. Omitting `--languages` or using `all` enables every supported language.
+`lexicon init` scans the relevant working tree, records `.warlock/lexicon/source-state-v1`, performs complete analysis for the selected detected languages (reusing pre-hashed content IDs during object materialization), and publishes an immutable analysis snapshot without duplicating source files into `.lexicon/repo`. Omitting `--languages` or using `all` enables every supported language.
 
-`lexicon scan` diffs the current relevant working tree directly against `.lexicon/source-state-v1` (skipping racy-stat-verified clean files and hashing changed candidates in parallel). When no file content changed but file stamps changed or entries graduated past the racy-stat window, no-op scans refresh `.lexicon/source-state-v1` without republishing the snapshot.
+`lexicon scan` diffs the current relevant working tree directly against `.warlock/lexicon/source-state-v1` (skipping racy-stat-verified clean files and hashing changed candidates in parallel). When no file content changed but file stamps changed or entries graduated past the racy-stat window, no-op scans refresh `.warlock/lexicon/source-state-v1` without republishing the snapshot.
 
 Targeted scans (`scan_paths`) validate every requested path, including during recovery from missing, corrupt or mismatched source state. If the fresh inventory differs from the published snapshot and no trusted baseline exists, Lexicon analyzes all enabled languages present in the tree. A child notification triggers rediscovery when a tracked file becomes a directory. Deleting a directory prunes only its descendants. Lexicon uses ordered path ranges for pruning, checks each parent directory for literal backslashes once per batch on Unix and builds a Windows case lookup only when a path has no exact match.
 
-For ordinary source-file modifications, Lexicon expands changed paths through the previous snapshot's reverse dependency graph, runs scoped incremental analysis over that impacted file set, writes replacement per-file objects, reuses every unaffected manifest entry, updates `.lexicon/source-state-v1`, and publishes a new immutable snapshot. Structural changes and adapter fingerprint changes use complete-language analysis.
+For ordinary source-file modifications, Lexicon expands changed paths through the previous snapshot's reverse dependency graph, runs scoped incremental analysis over that impacted file set, writes replacement per-file objects, reuses every unaffected manifest entry, updates `.warlock/lexicon/source-state-v1`, and publishes a new immutable snapshot. Structural changes and adapter fingerprint changes use complete-language analysis.
 
 `lexicon demon` watches the repository recursively and invokes the same scan transaction (targeting changed paths when possible) after a debounce. A periodic complete reconciliation repairs missed filesystem events.
 
 `lexicon rebuild` forces complete analysis of all enabled detected languages or an explicit enabled subset. `lexicon languages set` updates the configured selection, removes disabled language entries from the snapshot, scans immediately, and publishes the result.
 
-`lexicon status` reports the repository, current snapshot, detected and enabled languages, and consumers. `lexicon doctor` verifies configuration, `.lexicon/source-state-v1` (or legacy `.lexicon/repo` when present), immutable objects, adapter paths, runtime requirements, and consumer commands.
+`lexicon status` reports the repository, current snapshot, detected and enabled languages, and consumers. `lexicon doctor` verifies configuration, `.warlock/lexicon/source-state-v1` (or legacy `.lexicon/repo` when present), immutable objects, adapter paths, runtime requirements, and consumer commands.
 
 `lexicon export` reconstructs verified standalone JSONL libraries. `lexicon gc` deletes only unreachable snapshots and objects while preserving retention and consumer pins. Consumer commands manage and invoke deterministic post-publication hooks.
 
-`lexicon find` performs bounded deterministic matching over node names, qualified names, paths, and kinds using a snapshot-bound flat lookup index (`.lexicon/lookup-index/<snapshot>.bin`), ranking primary declarations first and filtering local variables/parameters by default unless `--all` or an explicit `--kind` is passed. `lexicon show` resolves an exact node ID, qualified name, name, or path and rejects ambiguous selectors. `lexicon refs` reports direct incoming/outgoing relationships plus unresolved outgoing evidence; `lexicon calls` restricts that one-hop view to `calls`, `possible-calls`, and `calls-endpoint` without merging their semantics. When targeting `CURRENT` on an initialized repository, all four lookup commands automatically perform a pre-query incremental refresh (notifying registered consumers only when a new snapshot is published) unless `--no-refresh` is passed. Multi-hop traversal, reachability, and impact analysis remain Arcana-owned.
+`lexicon find` performs bounded deterministic matching over node names, qualified names, paths, and kinds using a snapshot-bound flat lookup index (`.warlock/lexicon/lookup-index/<snapshot>.bin`), ranking primary declarations first and filtering local variables/parameters by default unless `--all` or an explicit `--kind` is passed. `lexicon show` resolves an exact node ID, qualified name, name, or path and rejects ambiguous selectors. `lexicon refs` reports direct incoming/outgoing relationships plus unresolved outgoing evidence; `lexicon calls` restricts that one-hop view to `calls`, `possible-calls`, and `calls-endpoint` without merging their semantics. When targeting `CURRENT` on an initialized repository, all four lookup commands automatically perform a pre-query incremental refresh (notifying registered consumers only when a new snapshot is published) unless `--no-refresh` is passed. Multi-hop traversal, reachability, and impact analysis remain Arcana-owned.
 
 ## Private state layout
 
 ```text
-.lexicon/
+.warlock/lexicon/
     config.json
     CURRENT
     LOCK
@@ -123,7 +125,7 @@ Each snapshot manifest records the internal state commit, adapter and schema ver
 
 ## Object garbage collection
 
-Objectstore garbage collection retains the snapshot named by `CURRENT` and the configured number of newest snapshot manifests. It also retains every snapshot named by a `snapshot_id` field in `.lexicon/consumer-state/*.json`; those pins protect consumer work that still refers to an older immutable snapshot. A pinned snapshot that is missing, or a pin file that is malformed or lacks a valid `snapshot_id`, is a hard error and aborts collection.
+Objectstore garbage collection retains the snapshot named by `CURRENT` and the configured number of newest snapshot manifests. It also retains every snapshot named by a `snapshot_id` field in `.warlock/lexicon/consumer-state/*.json`; those pins protect consumer work that still refers to an older immutable snapshot. A pinned snapshot that is missing, or a pin file that is malformed or lacks a valid `snapshot_id`, is a hard error and aborts collection.
 
 The planner follows every preserved manifest's file and shared-object references. Execution deletes only unreferenced snapshot manifests and fact objects. Planning and deletion are deterministic, and execution rejects a plan if `CURRENT` changed after planning. `Store.GarbageCollect(options, dryRun)` performs the bounded plan-and-execute transaction; `dryRun` returns the same deletion lists without removing any files. The explicit planning and execution methods remain available when callers need to inspect a plan before applying it.
 

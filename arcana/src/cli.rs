@@ -294,37 +294,19 @@ fn parse_semantic_query(arguments: Vec<String>) -> Result<SemanticQueryCommand, 
 }
 
 fn default_lexicon_state_dir() -> PathBuf {
-    if let Some(configured) = std::env::var_os("LEXICON_STATE_DIR")
-        && !configured.is_empty()
-    {
-        return PathBuf::from(configured);
-    }
-    let warlock = PathBuf::from(".warlock").join("lexicon");
-    if warlock.exists() {
-        return warlock;
-    }
-    let legacy = PathBuf::from(".lexicon");
-    if legacy.exists() {
-        return legacy;
-    }
-    warlock
+    std::env::var_os("LEXICON_STATE_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::lexicon::default_storage_root(std::path::Path::new(""), "lexicon")
+        })
 }
 
 fn default_arcana_state_dir() -> PathBuf {
-    if let Some(configured) = std::env::var_os("ARCANA_STATE_DIR")
-        && !configured.is_empty()
-    {
-        return PathBuf::from(configured);
-    }
-    let warlock = PathBuf::from(".warlock").join("arcana");
-    if warlock.exists() {
-        return warlock;
-    }
-    let legacy = PathBuf::from(".arcana");
-    if legacy.exists() {
-        return legacy;
-    }
-    warlock
+    std::env::var_os("ARCANA_STATE_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::lexicon::default_storage_root(std::path::Path::new(""), "arcana"))
 }
 
 fn parse_options<F>(arguments: Vec<String>, mut parse: F) -> Result<(), CliParseError>

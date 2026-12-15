@@ -35,21 +35,23 @@ pub(super) fn verify_content(
     Ok(())
 }
 
-pub(super) fn storage_root(root: &Path) -> PathBuf {
-    if root.file_name().is_some_and(|name| name == ".lexicon")
+pub(crate) fn storage_root(root: &Path) -> PathBuf {
+    if root.ends_with(".lexicon")
+        || root.ends_with(".warlock/lexicon")
         || (root.join("CURRENT").is_file() && root.join("snapshots").is_dir())
     {
-        root.to_owned()
+        return root.to_owned();
+    }
+    default_storage_root(root, "lexicon")
+}
+
+pub(crate) fn default_storage_root(root: &Path, tool: &str) -> PathBuf {
+    let preferred = root.join(".warlock").join(tool);
+    let legacy = root.join(format!(".{tool}"));
+    if !preferred.exists() && legacy.exists() {
+        legacy
     } else {
-        let warlock = root.join(".warlock").join("lexicon");
-        if warlock.exists() {
-            return warlock;
-        }
-        let legacy = root.join(".lexicon");
-        if legacy.exists() {
-            return legacy;
-        }
-        warlock
+        preferred
     }
 }
 

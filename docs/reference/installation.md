@@ -16,13 +16,9 @@ Building Lexicon and Arcana from source requires Rust 1.90 or newer (plus any la
 
 ## Recommended installation
 
-Build all executables from the workspace root:
+For a full checkout installation, run `python scripts/workflow.py build` to build the packaged Go, C# and TypeScript runtimes alongside the executables. The workflow replaces the disposable `build/` directory. Install the combined output with `python scripts/install.py --source build --bin-dir /path/on/your/PATH`.
 
-```bash
-cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli
-```
-
-Place `target/release/lexicon`, `target/release/arcana`, and `target/release/pitlord` on `PATH` or invoke them by explicit path. Built-in Rust adapters work without an external adapter directory; external adapters (`go-semantic`, Roslyn `csharp`, `typescript`) are discovered automatically from adjacent install paths, the workspace `lexicon/adapters` directory, `%LOCALAPPDATA%\warlock\adapters` / `~/.local/share/warlock/adapters`, `--adapters`, or `LEXICON_ADAPTERS`. See [State Layout and Migration Policy](state-and-migration.md).
+For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli` produces executables in `target/release/`. Select a trusted runtime tree at initialization before analyzing languages with external helpers.
 
 ## Combined bundle
 
@@ -57,16 +53,17 @@ A successful installation reports the requested Lexicon and Arcana versions, exp
 Then verify the deterministic repository-analysis path against a repository:
 
 ```bash
-lexicon init --repo /path/to/repository
+cd /path/to/repository
+lexicon init
 arcana sync --register
 ```
 
-By default, state is stored under the hidden `.warlock/` directory (`<repo>/.warlock/lexicon` and `<repo>/.warlock/arcana`), with automatic fallback to existing legacy `.lexicon/` and `.arcana/` directories. Single-tool users can override locations with `LEXICON_STATE_DIR`, `ARCANA_STATE_DIR`, or `--state`.
+By default, state is stored under the hidden `.warlock/` directory (`<repo>/.warlock/lexicon` and `<repo>/.warlock/arcana`), with automatic fallback to existing legacy `.lexicon/` and `.arcana/` directories. See [state layout and migration](state-and-migration.md) for overrides and moving existing stores.
 
 Later repository changes use the normal Lexicon lifecycle:
 
 ```bash
-lexicon scan --repo /path/to/repository
+lexicon scan
 ```
 
 Arcana can also be synchronized explicitly when needed.
@@ -97,7 +94,7 @@ The retired Grimoire MCP/skill surface is not installed. Agents and higher-level
 - Lexicon semantic facts/snapshots when language-semantic ownership is useful;
 - Arcana protocol queries for bounded graph questions.
 
-The production skill is `skills/lexicon-arcana/SKILL.md`. It discovers normal repository-owned `.lexicon/` and `.arcana/` state through the public component commands, uses Lexicon for semantic facts and Arcana for bounded graph questions, and keeps direct source inspection authoritative. The separate skill under `evaluation/skills/` remains a frozen benchmark condition and may use benchmark-only environment variables; it is not installed.
+The production skill is `skills/lexicon-arcana/SKILL.md`. It discovers repository-owned Lexicon and Arcana state through the public component commands, uses Lexicon for semantic facts and Arcana for bounded graph questions, and keeps direct source inspection authoritative. The separate skill under `evaluation/skills/` remains a frozen benchmark condition and may use benchmark-only environment variables; it is not installed.
 
 ## Optional Arcana semantic vectors
 

@@ -38,15 +38,9 @@ pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf,
 }
 
 fn default_arcana_state_root(repo_root: &Path) -> PathBuf {
-    if let Some(configured) = std::env::var_os("ARCANA_STATE_DIR")
-        && !configured.is_empty()
-    {
-        let path = PathBuf::from(configured);
-        return if path.is_absolute() {
-            path
-        } else {
-            repo_root.join(path)
-        };
+    if let Some(configured) = std::env::var_os("ARCANA_STATE_DIR").filter(|s| !s.is_empty()) {
+        // Arcana resolves a relative --state or environment path from the working directory.
+        return PathBuf::from(configured);
     }
     let warlock = repo_root.join(".warlock").join("arcana");
     if warlock.exists() {
@@ -78,10 +72,8 @@ mod tests {
 
     #[test]
     fn resolves_current_sha256_snapshot() {
-        let dir = std::env::temp_dir().join(format!(
-            "pitlord-snapshot-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("pitlord-snapshot-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let snap = dir.join(".arcana").join("snapshots").join("abcd1234");
         std::fs::create_dir_all(&snap).unwrap();

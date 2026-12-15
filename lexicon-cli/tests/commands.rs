@@ -187,6 +187,43 @@ fn language(name: &str) -> LanguageEntry {
     }
 }
 
+#[test]
+fn custom_local_state_is_excluded_from_repeat_rust_scans() {
+    let repo = TestDir::new("custom-state");
+    fs::create_dir_all(repo.path().join("src")).unwrap();
+    fs::write(
+        repo.path().join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let entry = repo.path().join("src/lib.rs");
+    fs::write(&entry, "pub fn first() {}").unwrap();
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"))
+            .current_dir(repo.path())
+            .env_remove("LEXICON_ADAPTERS")
+            .env("LEXICON_STATE_DIR", ".local-index")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&["init", "--languages", "rust"]);
+    let current = repo.path().join(".local-index/CURRENT");
+    let first = fs::read(&current).unwrap();
+    fs::write(entry, "pub fn after_change() {}").unwrap();
+    run(&["scan"]);
+    let after = fs::read(&current).unwrap();
+    assert_ne!(first, after);
+    run(&["scan"]);
+    assert_eq!(after, fs::read(current).unwrap());
+    run(&["doctor"]);
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {

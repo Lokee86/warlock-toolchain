@@ -122,7 +122,13 @@ fn parses_vector_commands() {
     let Command::SemanticQuery(command) = command else {
         panic!("wrong command")
     };
-    assert_eq!(command.state, PathBuf::from(".warlock").join("arcana"));
+    let expected = std::env::var_os("ARCANA_STATE_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::lexicon::default_storage_root(std::path::Path::new(""), "arcana")
+        });
+    assert_eq!(command.state, expected);
     assert_eq!(command.query, "profile persistence");
     assert_eq!(command.limit, 4);
     assert!(command.json);

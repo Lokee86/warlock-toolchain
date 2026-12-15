@@ -257,9 +257,9 @@ fn expected(
             args: vec![
                 "sync".to_owned(),
                 "--lexicon".into(),
-                path_arg(&workspace.root.join(".lexicon"))?,
+                path_arg(&workspace.lexicon_root())?,
                 "--state".into(),
-                path_arg(&workspace.root.join(".arcana"))?,
+                path_arg(&workspace.arcana_root())?,
             ],
             timeout_nanos: 0,
         });
@@ -307,7 +307,7 @@ fn installed(
 }
 
 pub(crate) fn review(workspace: &Workspace, name: &str, args: &Fields) -> Result<Option<Value>> {
-    let state = workspace.root.join(".lexicon");
+    let state = workspace.lexicon_root();
     match name {
         "warlock_lexicon_consumer_add" | "warlock_lexicon_consumer_run" => {
             let consumer = args.word("name").unwrap();
@@ -341,7 +341,7 @@ pub(crate) fn review(workspace: &Workspace, name: &str, args: &Fields) -> Result
 }
 
 pub(crate) fn consumer(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
-    let state = workspace.root.join(".lexicon");
+    let state = workspace.lexicon_root();
     let presets = presets(workspace)?;
     if name.ends_with("_list") {
         let mut consumers = Vec::new();
@@ -395,7 +395,7 @@ pub(crate) fn consumer(workspace: &Workspace, name: &str, args: &Fields) -> Resu
 
 fn run_registered(workspace: &Workspace, snapshot: &str, warnings: &mut Vec<String>) {
     let result = (|| {
-        let state = workspace.root.join(".lexicon");
+        let state = workspace.lexicon_root();
         let presets = presets(workspace)?;
         for path in list_consumer_paths(&state).map_err(failure)? {
             let name = stem(&path)?;
@@ -558,7 +558,7 @@ pub(crate) fn watch(workspace: &Arc<Workspace>, name: &str, args: &Fields) -> Re
 }
 
 fn store(workspace: &Workspace) -> Store {
-    Store::new(workspace.root.join(".lexicon"))
+    Store::new(workspace.lexicon_root())
 }
 
 pub(crate) const MAX_CAPTURE: usize = 32 * 1024 * 1024;

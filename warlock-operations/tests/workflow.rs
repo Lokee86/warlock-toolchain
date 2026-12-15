@@ -29,6 +29,20 @@ fn full_catalog_validates_and_exposes_five_skill_topics() {
 }
 
 #[test]
+fn gateway_rejects_state_cutover_until_reopened() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    let profile = fixture.path().join("profile");
+    fs::create_dir_all(repo.join(".lexicon")).unwrap();
+    fs::create_dir_all(&profile).unwrap();
+    let ws = Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+    fs::create_dir_all(repo.join(".warlock/lexicon")).unwrap();
+    let error = ws.prepare("warlock_status", &json!({})).err().unwrap();
+    assert_eq!(error.code, "unsafe_state");
+    Workspace::open(&repo, &profile, Configuration::default()).unwrap();
+}
+
+#[test]
 fn status_reports_damaged_lexicon_state() {
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path().join("repo");
@@ -104,6 +118,7 @@ fn native_index_graph_refactor_and_policy_workflow() {
     assert!(init().approval().is_some());
     assert_eq!(init().execute(false).unwrap_err().code, "approval_required");
     assert!(!repo.join(".lexicon").exists());
+    assert!(!repo.join(".warlock/lexicon").exists());
 
     let setup = init().execute(true).unwrap();
     assert_eq!(setup["state"]["graph_matches_lexicon"], true, "{setup}");

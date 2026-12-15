@@ -105,3 +105,25 @@ fn adapter_root_search_order_matches_go_bundle_rules() {
     .unwrap();
     assert_eq!(found, sibling);
 }
+
+#[test]
+fn explicit_adapters_fail_closed_and_checkout_markers_do_not_authorize_helpers() {
+    let root = TestDirectory::new("adapter-trust");
+    let checkout = root.path.join("repo");
+    let bin = root.path.join("installed/bin");
+    let exe = bin.join("lexicon");
+    fs::create_dir_all(checkout.join("adapters/csharp")).unwrap();
+    fs::create_dir_all(checkout.join("lexicon/adapters/python")).unwrap();
+    let find = |explicit: Option<&std::path::Path>, env: Option<&std::path::Path>| {
+        find_adapter_root_from(&checkout, explicit, env, Some(&exe), Some(&checkout))
+    };
+    assert_eq!(find(None, None).unwrap(), bin.join("adapters"));
+    fs::create_dir_all(bin.join("adapters/python")).unwrap();
+    let missing = root.path.join("missing");
+    assert!(find(Some(&missing), Some(&bin.join("adapters"))).is_err());
+    assert!(find(None, Some(&missing)).is_err());
+    assert_eq!(
+        find(Some(&checkout.join("adapters")), None).unwrap(),
+        checkout.join("adapters")
+    );
+}

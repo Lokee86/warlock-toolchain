@@ -134,6 +134,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
 
                 await call("warlock_lexicon_init", {"languages": ["rust"]}, error="approval_required")
                 self.assertFalse((repo / ".lexicon").exists())
+                self.assertFalse((repo / ".warlock" / "lexicon").exists())
                 allow = True
                 setup = await call("warlock_lexicon_init", {"languages": ["rust"]})
                 self.assertTrue(setup["state"]["graph_matches_lexicon"], setup)
@@ -294,6 +295,7 @@ try:
         declined = json.loads(registry.dispatch(init, args))
     assert "approval_required" in json.dumps(declined), declined
     assert not (repo / ".lexicon").exists()
+    assert not (repo / ".warlock" / "lexicon").exists()
 
     def approve(questions):
         return {"outcome": "submitted", "answers": {questions[0]["qid"]: questions[0]["choices"][0]}}

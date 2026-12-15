@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -29,8 +28,7 @@ pub fn run_sync_with_executable(
             "Registering Arcana requires an absolute Arcana executable".to_owned(),
         ));
     }
-    let lexicon_root = storage_root(&command.lexicon, ".lexicon");
-    ensure_hidden_warlock_dir(&command.state)?;
+    let lexicon_root = crate::lexicon::storage_root(&command.lexicon);
     repository_state::prepare(&command.state, &lexicon_root)?;
     let _lock = SyncLock::acquire(&command.state)?;
     let current = LexiconSnapshotMetadata::current(&lexicon_root)?;
@@ -80,7 +78,11 @@ pub fn run_sync_with_executable(
     ))
 }
 
-fn register_consumer(lexicon_root: &Path, state: &Path, executable: &Path) -> Result<(), SyncError> {
+fn register_consumer(
+    lexicon_root: &Path,
+    state: &Path,
+    executable: &Path,
+) -> Result<(), SyncError> {
     let consumer_root = lexicon_root.join("consumers");
     fs::create_dir_all(&consumer_root)?;
     let lexicon = absolute(lexicon_root)?;
@@ -129,18 +131,6 @@ pub(crate) fn snapshot_directory(state: &Path, id: &str) -> Result<PathBuf, Sync
         })
         .ok_or_else(|| SyncError::InvalidState(format!("invalid Lexicon snapshot ID {id}")))?;
     Ok(state.join("snapshots").join(digest))
-}
-
-pub(crate) fn storage_root(path: &Path, directory: &str) -> PathBuf {
-    if path
-        .file_name()
-        .is_some_and(|name| name == OsStr::new(directory))
-        || (path.join("CURRENT").is_file() && path.join("snapshots").is_dir())
-    {
-        path.to_owned()
-    } else {
-        path.join(directory)
-    }
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, SyncError> {
@@ -224,31 +214,4 @@ impl From<crate::repository::RepositoryCompileError> for SyncError {
     fn from(error: crate::repository::RepositoryCompileError) -> Self {
         Self::Command(error.into())
     }
-}
-
-fn ensure_hidden_warlock_dir(state_dir: &Path) -> io::Result<()> {
-    let warlock_dir = state_dir
-        .ancestors()
-        .find(|ancestor| ancestor.file_name() == Some(std::ffi::OsStr::new(".warlock")))
-        .map(Path::to_path_buf);
-    let warlock_existed = warlock_dir.as_ref().is_some_and(|dir| dir.exists());
-    fs::create_dir_all(state_dir)?;
-    if let Some(dir) = warlock_dir
-        && !warlock_existed
-    {
-        #[cfg(windows)]
-        {
-            use std::process::{Command, Stdio};
-            let _ = Command::new("attrib")
-                .arg("+h")
-                .arg(&dir)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-        #[cfg(not(windows))]
-        let _ = dir;
-    }
-    Ok(())
 }

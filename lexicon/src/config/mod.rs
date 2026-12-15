@@ -7,5 +7,6 @@ pub use model::{
     ANALYSIS_CONFIG_ID, CONFIG_VERSION, Config, load_config, normalize_enabled_languages,
     save_config, save_config_with_languages, update_enabled_languages,
 };
+pub(crate) use model::{load_at, save_at};
 pub(crate) use path::clean_path;
-pub use path::{config_path, create_state_dir_all, state_root};
+pub use path::{config_path, state_root};

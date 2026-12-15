@@ -2,6 +2,8 @@
 
 Parent index: [Reference](INDEX.md)
 
+New checkouts use `.warlock/lexicon` and `.warlock/arcana`. Existing `.lexicon` and `.arcana` directories remain supported. See [state layout and migration](state-and-migration.md).
+
 ## Purpose
 
 Define Arcana's current direct command surface, managed graph state, Lexicon synchronization, deterministic query protocol, optional semantic vectors, and implementation ownership.
@@ -24,7 +26,7 @@ The main command families are:
 
 | Command | Purpose |
 | --- | --- |
-| `sync` | Synchronize managed `.arcana/` state from the current Lexicon snapshot. |
+| `sync` | Synchronize managed `.warlock/arcana/` state from the current Lexicon snapshot. |
 | `sync --register` | Synchronize and register Arcana as a Lexicon post-publication consumer. |
 | `protocol --snapshot <path>` | Serve overlay-aware `arcana.query.v1` JSONL requests against one verified snapshot. |
 | `query` | Inspect an explicitly supplied packed graph/catalogue directly; this does not apply overlays. |
@@ -48,8 +50,8 @@ Synchronize and register Arcana:
 
 ```text
 arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
+  --lexicon /path/to/repository/.warlock/lexicon \
+  --state /path/to/repository/.warlock/arcana \
   --register
 ```
 
@@ -63,10 +65,10 @@ When registered, Arcana can be synchronized automatically after successful Lexic
 
 ## Managed state
 
-Arcana publishes generated state under `.arcana/`:
+Arcana publishes generated state under `.warlock/arcana/`:
 
 ```text
-.arcana/
+.warlock/arcana/
   CURRENT
   LOCK
   snapshots/
@@ -82,14 +84,14 @@ Arcana publishes generated state under `.arcana/`:
   vectors/                        # optional
 ```
 
-`.arcana/` is generated state and should normally be ignored by the source repository. `CURRENT` contains the full Lexicon snapshot identity; the matching directory under `snapshots/` uses its digest.
+`.warlock/arcana/` is generated state and should normally be ignored by the source repository. `CURRENT` contains the full Lexicon snapshot identity; the matching directory under `snapshots/` uses its digest.
 
 ## Query protocol
 
 The stable machine boundary is `arcana.query.v1`. Start a session with:
 
 ```text
-arcana protocol --snapshot /path/to/repository/.arcana/snapshots/<digest>
+arcana protocol --snapshot /path/to/repository/.warlock/arcana/snapshots/<digest>
 ```
 
 Then send one JSON object per line. Begin with capabilities:
@@ -128,8 +130,8 @@ See [Lexicon ingestion contract](../../arcana/docs/LEXICON_CONTRACT.md).
 Arcana can build an optional graph-entry-point index through a compatible external OpenAI-style embedding endpoint:
 
 ```text
-arcana vectorize --state /path/to/repository/.arcana
-arcana semantic-query --state /path/to/repository/.arcana --query "profile persistence"
+arcana vectorize --state /path/to/repository/.warlock/arcana
+arcana semantic-query --state /path/to/repository/.warlock/arcana --query "profile persistence"
 ```
 
 Semantic matches are entry points. Exact relationships, paths, reachability, and impact remain deterministic graph operations.
@@ -138,7 +140,7 @@ Semantic matches are entry points. Exact relationships, paths, reachability, and
 
 If no graph snapshot exists, verify Lexicon with `lexicon status` and `lexicon doctor`, then run explicit `arcana sync`.
 
-If a snapshot is rejected, rebuild/synchronize from verified Lexicon state rather than editing `.arcana/` files manually.
+If a snapshot is rejected, rebuild/synchronize from verified Lexicon state rather than editing `.warlock/arcana/` files manually.
 
 If automatic synchronization does not occur, inspect the Lexicon consumer registration and rerun `arcana sync --register`.
 

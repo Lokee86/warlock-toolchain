@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::cli::SyncCommand;
-use super::cli_sync::{run_sync, storage_root};
+use super::cli_sync::run_sync;
+use crate::lexicon::storage_root;
 
 #[test]
 fn explicit_lexicon_state_root_does_not_require_dot_directory_name() {
@@ -20,7 +21,22 @@ fn explicit_lexicon_state_root_does_not_require_dot_directory_name() {
     fs::create_dir_all(managed.join("snapshots")).unwrap();
     fs::write(managed.join("CURRENT"), "sha256:test\n").unwrap();
 
-    assert_eq!(storage_root(&managed, ".lexicon"), managed);
+    assert_eq!(storage_root(&managed), managed);
+}
+
+#[test]
+fn repository_and_named_snapshot_roots_agree_without_current() {
+    let directory = TestDirectory::new();
+    let root = &directory.path;
+    let new = root.join(".warlock/lexicon");
+    let legacy = root.join(".lexicon");
+    assert_eq!(storage_root(root), new);
+    fs::create_dir_all(&legacy).unwrap();
+    assert_eq!(storage_root(root), legacy);
+    fs::create_dir_all(new.join("snapshots")).unwrap();
+    assert_eq!(storage_root(root), new);
+    assert_eq!(storage_root(&new), new);
+    assert_eq!(storage_root(&legacy), legacy);
 }
 
 #[test]

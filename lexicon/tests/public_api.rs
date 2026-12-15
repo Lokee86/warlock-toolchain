@@ -21,7 +21,7 @@ fn initialize_open_and_scan_use_public_library_handle() {
     assert_eq!(lexicon.repository(), fixture.repository.as_path());
     assert_eq!(
         lexicon.state_root(),
-        fixture.repository.join(".lexicon").as_path()
+        fixture.repository.join(".warlock/lexicon").as_path()
     );
     assert_eq!(lexicon.adapter_root(), fixture.adapter_root.as_path());
 

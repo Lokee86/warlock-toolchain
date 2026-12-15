@@ -34,6 +34,7 @@ const IGNORED_DIRECTORIES: &[&str] = &[
 pub struct IgnorePolicy {
     root: PathBuf,
     matcher: Option<Gitignore>,
+    custom_state: Option<PathBuf>,
 }
 
 impl IgnorePolicy {
@@ -53,7 +54,21 @@ impl IgnorePolicy {
         } else {
             None
         };
-        Ok(Self { root, matcher })
+        // Exclude a checkout-local override from both full and targeted walks.
+        // In particular, a Rust scope may contain its own copy of Cargo.toml.
+        let custom_state = std::env::var_os("LEXICON_STATE_DIR")
+            .filter(|path| !path.is_empty())
+            .and_then(|_| {
+                let state = crate::state_root(&root).canonicalize().ok()?;
+                let canonical_root = root.canonicalize().ok()?;
+                let relative = state.strip_prefix(&canonical_root).ok()?;
+                (!relative.as_os_str().is_empty()).then(|| root.join(relative))
+            });
+        Ok(Self {
+            root,
+            matcher,
+            custom_state,
+        })
     }
 
     pub(crate) fn is_ignore_file(relative: &Path) -> bool {
@@ -73,7 +88,12 @@ impl IgnorePolicy {
         if relative.as_os_str().is_empty() {
             return false;
         }
-        if contains_ignored_directory(relative) {
+        if self
+            .custom_state
+            .as_ref()
+            .is_some_and(|state| path.starts_with(state))
+            || contains_ignored_directory(relative)
+        {
             return true;
         }
         let Some(matcher) = self.matcher.as_ref() else {
@@ -95,7 +115,7 @@ impl IgnorePolicy {
     /// Fast check for a direct child during a top-down traversal where every
     /// ancestor directory has already been checked and pruned if ignored.
     pub(crate) fn ignored_direct_child(&self, path: &Path, name: &str, is_dir: bool) -> bool {
-        if is_dir && ignored_directory(name) {
+        if is_dir && (ignored_directory(name) || self.custom_state.as_deref() == Some(path)) {
             return true;
         }
         let Some(matcher) = self.matcher.as_ref() else {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def run(binary: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [str(binary), *arguments],
+        env=dict(os.environ, LEXICON_STATE_DIR=".lexicon"),
         check=False,
         capture_output=True,
         text=True,

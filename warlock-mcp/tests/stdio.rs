@@ -178,6 +178,7 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
         let id = wire.begin_tool("warlock_lexicon_init", initialize.clone());
         operation(wire.result(id), Some("approval_required"));
         assert!(!checkout.join(".lexicon").exists());
+        assert!(!checkout.join(".warlock/lexicon").exists());
         assert!(!data.exists());
     }
 
@@ -193,6 +194,7 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
     wire.answer(&prompt, false);
     operation(wire.result(id), Some("approval_required"));
     assert!(!checkout.join(".lexicon").exists());
+    assert!(!checkout.join(".warlock/lexicon").exists());
 
     let id = wire.begin_tool("warlock_lexicon_init", initialize.clone());
     let prompt = wire.confirmation();
@@ -203,6 +205,7 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
     wire.answer(&prompt, true);
     wire.request("ping", json!({}));
     assert!(!checkout.join(".lexicon").exists());
+    assert!(!checkout.join(".warlock/lexicon").exists());
 
     let id = wire.begin_tool("warlock_lexicon_init", initialize);
     let prompt = wire.confirmation();

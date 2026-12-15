@@ -355,8 +355,11 @@ def verify_lexicon_snapshot_sync(build_root: Path) -> None:
     arcana = build_root / "bin" / executable_name("arcana")
     with tempfile.TemporaryDirectory(prefix="lexicon-arcana-sync-") as temporary:
         repo = Path(temporary)
-        lexicon_state = repo / ".lexicon"
-        arcana_state = repo / ".arcana"
+        lexicon_state = repo / ".warlock" / "lexicon"
+        arcana_state = repo / ".warlock" / "arcana"
+        environment = os.environ.copy()
+        for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR"):
+            environment.pop(key, None)
         write_utf8(
             repo / "Cargo.toml",
             '[package]\nname = "snapshot_smoke"\nversion = "0.1.0"\nedition = "2024"\n',
@@ -365,6 +368,7 @@ def verify_lexicon_snapshot_sync(build_root: Path) -> None:
         subprocess.run(
             [lexicon, "init", "--repo", repo, "--adapters", build_root / "adapters", "--languages", "rust"],
             cwd=repo,
+            env=environment,
             check=True,
             timeout=60,
         )
@@ -378,8 +382,9 @@ def verify_lexicon_snapshot_sync(build_root: Path) -> None:
             raise RuntimeError("Lexicon did not publish a Rust dependency index for the sync fixture")
 
         subprocess.run(
-            [arcana, "sync", "--lexicon", lexicon_state, "--state", arcana_state],
+            [arcana, "sync"],
             cwd=repo,
+            env=environment,
             check=True,
             timeout=60,
         )

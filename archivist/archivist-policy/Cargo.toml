@@ -1,0 +1,19 @@
+[package]
+name = "archivist-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Frontmatter schema validation, repo-local documentation policy engine, and incremental validation cache for Archivist"
+publish = false
+
+[dependencies]
+archivist-core = { path = "../archivist-core" }
+globset = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
+
+[lints]
+workspace = true

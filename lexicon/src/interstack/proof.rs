@@ -337,7 +337,12 @@ pub(crate) fn try_incremental_refresh(
 
     for key in &reextract_keys {
         let (entry, file) = current_files[key];
-        let source = load_single_source(source_root, &file.path, &allowed_languages)?;
+        let source = load_single_source(
+            source_root,
+            &file.path,
+            &file.content_id,
+            &allowed_languages,
+        )?;
         if let Some(source_file) = &source {
             let (nodes, _) = &loaded_nodes[key];
             let library = Library {
@@ -417,7 +422,12 @@ pub(crate) fn try_incremental_refresh(
             loaded_nodes.insert(key.clone(), (nodes, sigs));
         }
         if !loaded_sources.contains_key(key) {
-            let source = load_single_source(source_root, &file.path, &allowed_languages)?;
+            let source = load_single_source(
+                source_root,
+                &file.path,
+                &file.content_id,
+                &allowed_languages,
+            )?;
             loaded_sources.insert(key.clone(), source);
         }
         let new_contrib = if let Some(source_file) = loaded_sources[key].as_ref() {

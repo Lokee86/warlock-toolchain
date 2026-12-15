@@ -31,7 +31,7 @@ Raw evidence: `lexicon/evaluation/performance/incremental-phase5-hermes-cli-inte
 | `remove_file` | 3.329 s | 588.9 MiB | 742.9 ms | 0 | 545 |
 | `rename_file` | 3.630 s | 588.1 MiB | 740.7 ms | 0 | 545 |
 
-The earlier `edit_once` took **12.531 s** (6.008 s in interstack). This run took **0.307 s** (40.8× faster).
+The earlier debug build measured **12.531 s** for `edit_once` (6.008 s in interstack). This release build measured **0.307 s**. The build profiles differ, so these results cannot isolate the effect of the implementation changes.
 
 ## Full 7,114-file pinned Hermes checkout
 

@@ -4,11 +4,15 @@ use std::path::{Path, PathBuf};
 
 pub fn prepare(state: &Path, lexicon_root: &Path) -> io::Result<()> {
     let state = absolute(state)?;
+    crate::cli_sync_state::reject_symlink_path(&state.join("CURRENT"))?;
     fs::create_dir_all(&state)?;
     mark_hidden(&state)?;
 
+    // Resolve ../state before selecting an ignore file or marking a top-level
+    // directory hidden. A lexical parent may be in a different checkout.
+    let state = fs::canonicalize(state)?;
     let repository = find_repository_root(&state).or_else(|| {
-        absolute(lexicon_root)
+        fs::canonicalize(lexicon_root)
             .ok()
             .and_then(|path| find_repository_root(&path))
     });
@@ -46,6 +50,7 @@ fn ensure_ignored(repository: &Path, relative: &Path) -> io::Result<()> {
     }
     let entry = format!("/{value}/");
     let path = repository.join(".gitignore");
+    crate::cli_sync_state::reject_symlink_path(&path)?;
     let data = match fs::read(&path) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -135,6 +140,23 @@ mod tests {
         let ignore = fs::read_to_string(root.join(".gitignore")).unwrap();
         assert_eq!(ignore.matches("/.warlock/").count(), 1);
         assert!(ignore.contains("\r\n/.warlock/\r\n"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parent_relative_external_state_does_not_edit_checkout_ignores() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("arcana-external-{}-{nonce}", std::process::id()));
+        let repo = root.join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir(repo.join(".lexicon")).unwrap();
+        prepare(&repo.join("../state"), &repo.join(".lexicon")).unwrap();
+        assert!(root.join("state").is_dir());
+        assert!(!repo.join(".gitignore").exists());
         fs::remove_dir_all(root).unwrap();
     }
 

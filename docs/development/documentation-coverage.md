@@ -53,6 +53,7 @@ Current coverage contains two independently usable analysis products plus shared
 
 | Flow | Canonical current owner |
 | --- | --- |
+| State path validation and write refusal | [Lexicon application](../../lexicon/docs/APPLICATION.md#transaction-and-recovery), [Arcana application](../../arcana/docs/APPLICATION.md#sync) |
 | Lexicon analysis, immutable publication, recovery, and incremental scan | [Lexicon architecture](../../lexicon/docs/ARCHITECTURE.md), [Lexicon Rust migration](../../lexicon/docs/RUST_MIGRATION.md) |
 | Arcana verified ingestion, graph publication, overlays, and compaction | [Arcana architecture](../../arcana/docs/ARCHITECTURE.md), [Repository snapshots](../../arcana/docs/repository-snapshots.md) |
 | Combined build, protocol verification, packaging, and installation on Windows and Linux x86-64 and macOS Apple Silicon and Intel | [Release workflow](release-workflow.md) |

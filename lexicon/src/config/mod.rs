@@ -8,4 +8,5 @@ pub use model::{
     save_config, save_config_with_languages, update_enabled_languages,
 };
 pub(crate) use path::clean_path;
-pub use path::{config_path, reject_symlink_path, state_root, verify_no_symlink_components};
+pub use path::{config_path, state_root};
+pub(crate) use path::{reject_symlink_path, verify_no_symlink_components};

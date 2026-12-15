@@ -155,6 +155,8 @@ destination file.
 
 ## Transaction and recovery
 
+Lexicon checks the selected store, configuration, lock, managed ignore file and storage write destinations for symlinks, Windows reparse points and non-directory parents before writing. Use ordinary directories, including for explicit external state. Keep the original data intact and inspect the reported component before retrying. Never remove an unfamiliar link target as part of recovery. State paths must remain stable during the operation. The checks cannot prevent another process from replacing a directory between inspection and use.
+
 Only one process may update a repository at a time. Manual scans and demon updates acquire the same advisory lock; a competing writer receives an explicit busy error.
 
 Before advancing the private state commit, Lexicon writes a durable `PENDING` record containing the complete candidate manifest and whether the source commit must advance. If a process stops before the commit, the next scan discards that candidate and recomputes it. If the commit succeeded but publication did not, the next scan attaches the committed state ID to the pending manifest and atomically publishes it without rerunning adapters. Publications that do not require a source commit, such as adapter-only rebuilds, are also recoverable from `PENDING`.

@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -6,93 +5,86 @@ use std::path::{Component, Path, PathBuf};
 use atomicwrites::replace_atomic;
 use fs2::FileExt;
 
-pub fn reject_symlink_path(path: &Path) -> io::Result<()> {
-    for candidate in [
-        Some(path),
-        path.parent()
-            .filter(|parent| parent.file_name() == Some(OsStr::new(".warlock"))),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        match fs::symlink_metadata(candidate) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("refusing to write through symlink: {}", candidate.display()),
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
-}
-
-pub fn verify_no_symlink_components(trusted_base: &Path, target: &Path) -> io::Result<PathBuf> {
-    let candidate = if target.is_absolute() {
-        target.to_path_buf()
+/// Resolve a child of a user-selected base. Parent components in the base
+/// allow explicit locations like ../state, never in an untrusted child.
+pub(crate) fn verify_no_symlink_components(base: &Path, target: &Path) -> io::Result<PathBuf> {
+    let relative = if target.is_absolute() {
+        target.strip_prefix(base).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "state path outside trusted base",
+            )
+        })?
     } else {
-        trusted_base.join(target)
+        target
     };
-    let rel = candidate.strip_prefix(trusted_base).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "refusing path outside trusted base {}: {}",
-                trusted_base.display(),
-                target.display()
-            ),
-        )
-    })?;
-    if rel
+    if relative
         .components()
-        .any(|component| matches!(component, Component::ParentDir))
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!(
-                "refusing path escaping trusted base {}: {}",
-                trusted_base.display(),
-                target.display()
-            ),
+            "invalid child of state directory",
         ));
     }
+    let path = base.join(relative);
+    reject_symlink_path(&path)?;
+    Ok(path)
+}
 
-    let mut cur = trusted_base.to_path_buf();
-    let parts: Vec<&OsStr> = rel
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part),
-            _ => None,
-        })
-        .collect();
-    for (index, part) in parts.iter().enumerate() {
-        cur.push(part);
-        match fs::symlink_metadata(&cur) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("refusing to write through symlink: {}", cur.display()),
-                    ));
-                }
-                if index + 1 < parts.len() && !meta.is_dir() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!(
-                            "refusing non-directory intermediate path: {}",
-                            cur.display()
-                        ),
-                    ));
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+/// Walk the original components, including the selected root, before writes.
+/// This assumes that other processes do not replace directories mid-operation.
+pub(crate) fn reject_symlink_path(path: &Path) -> io::Result<()> {
+    let mut current = PathBuf::new();
+    let mut parts = path.components().peekable();
+    while let Some(part) = parts.next() {
+        current.push(part.as_os_str());
+        let Component::Normal(_) = part else { continue };
+        #[cfg(windows)]
+        if part.as_os_str().to_string_lossy().contains(':') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid state path component",
+            ));
+        }
+        let meta = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
+        };
+        #[cfg(windows)]
+        let redirected = {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        };
+        #[cfg(not(windows))]
+        let redirected = meta.file_type().is_symlink();
+        if redirected {
+            // macOS exposes its system temporary directories through these aliases.
+            #[cfg(target_os = "macos")]
+            if parts.peek().is_some()
+                && (current == Path::new("/var") || current == Path::new("/tmp"))
+                && fs::canonicalize(&current)? == Path::new("/private").join(part.as_os_str())
+            {
+                continue;
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "refusing to write through symlink or reparse point: {}",
+                    current.display()
+                ),
+            ));
+        }
+        if parts.peek().is_some() && !meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("non-directory in state path: {}", current.display()),
+            ));
         }
     }
-    Ok(candidate)
+    Ok(())
 }
 
 pub struct SyncLock {
@@ -101,7 +93,6 @@ pub struct SyncLock {
 
 impl SyncLock {
     pub fn acquire(state: &Path) -> io::Result<Self> {
-        reject_symlink_path(state)?;
         let lock_path = verify_no_symlink_components(state, Path::new("LOCK"))?;
         let file = OpenOptions::new()
             .read(true)
@@ -124,15 +115,12 @@ impl Drop for SyncLock {
 
 pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     reject_symlink_path(path)?;
-    if let Some(parent) = path.parent() {
-        reject_symlink_path(parent)?;
-    }
     let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -182,6 +170,57 @@ mod tests {
             super::verify_no_symlink_components(&directory.path, Path::new("not-a-dir/LOCK"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn keeps_unowned_temporary_files_on_collision() {
+        let directory = TestDirectory::new();
+        let path = directory.path.join("CURRENT");
+        let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+        fs::write(&temp, b"other writer").unwrap();
+        assert!(replace_file(&path, b"new").is_err());
+        assert_eq!(fs::read(temp).unwrap(), b"other writer");
+    }
+
+    #[test]
+    fn validates_the_actual_snapshot_under_relative_state() {
+        let state = Path::new("../state");
+        let digest = "a".repeat(64);
+        let output =
+            crate::cli_sync::snapshot_directory(state, &format!("sha256:{digest}")).unwrap();
+        assert_eq!(output, state.join("snapshots").join(digest));
+    }
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn refuses_redirected_state_and_snapshot_before_writes() {
+        let directory = TestDirectory::new();
+        let outside = directory.path.join("outside");
+        let state = directory.path.join("state");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(state.join("snapshots")).unwrap();
+        let digest = "b".repeat(64);
+        let link = state.join("snapshots").join(&digest);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&outside)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(crate::cli_sync::snapshot_directory(&state, &format!("sha256:{digest}")).is_err());
+        for path in [link.join(""), link.join("."), link.join("nested/arcana")] {
+            assert!(crate::repository_state::prepare(&path, &state).is_err());
+            assert!(SyncLock::acquire(&path).is_err());
+        }
+        assert!(replace_file(&link.join("CURRENT"), b"new").is_err());
+        assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
     }
 
     struct TestDirectory {

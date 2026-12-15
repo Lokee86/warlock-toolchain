@@ -109,6 +109,8 @@ See [repository-snapshots.md](repository-snapshots.md) for ownership, cumulative
 
 ## `sync`
 
+The state argument selects the storage root, including an explicit location such as `--state ../state`. Sync checks the actual lock, snapshot directory, `CURRENT`, managed ignore file and registration destination for symlinks, Windows reparse points and non-directory parents before writing. Use ordinary directories and inspect any rejected path before retrying. These checks assume stable paths during sync. The writer lock coordinates participating writers and cannot prevent concurrent filesystem changes.
+
 ```text
 arcana sync \
   [--lexicon <DIRECTORY>] \

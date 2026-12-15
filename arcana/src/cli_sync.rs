@@ -12,7 +12,9 @@ use crate::cli_commands::CliCommandError;
 use crate::cli_sync_build::{
     SnapshotWrite, SyncPlan, build_snapshot, plan_snapshot, read_compatibility_warnings,
 };
-use crate::cli_sync_state::{SyncLock, replace_file};
+use crate::cli_sync_state::{
+    SyncLock, reject_symlink_path, replace_file, verify_no_symlink_components,
+};
 use crate::repository_state;
 
 pub fn run_sync(command: &SyncCommand) -> Result<String, SyncError> {
@@ -30,12 +32,15 @@ pub fn run_sync_with_executable(
         ));
     }
     let lexicon_root = storage_root(&command.lexicon, ".lexicon");
+    reject_symlink_path(&command.state)?;
     repository_state::prepare(&command.state, &lexicon_root)?;
     let _lock = SyncLock::acquire(&command.state)?;
     let current = LexiconSnapshotMetadata::current(&lexicon_root)?;
-    fs::create_dir_all(command.state.join("snapshots"))?;
+    let snapshots_dir = verify_no_symlink_components(&command.state, Path::new("snapshots"))?;
+    fs::create_dir_all(snapshots_dir)?;
 
     let output = snapshot_directory(&command.state, current.id())?;
+    verify_no_symlink_components(&command.state, &output)?;
     let previous_id = read_current(&command.state)?;
     let plan = plan_snapshot(
         &lexicon_root,

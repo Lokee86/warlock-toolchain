@@ -37,7 +37,9 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), StorageError>
 }
 
 fn write_temporary(destination: &Path, data: &[u8]) -> Result<PathBuf, StorageError> {
+    crate::config::reject_symlink_path(destination)?;
     let directory = destination.parent().unwrap_or_else(|| Path::new("."));
+    crate::config::reject_symlink_path(directory)?;
     fs::create_dir_all(directory)?;
 
     for _ in 0..128 {

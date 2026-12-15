@@ -11,13 +11,15 @@ pub struct StoreLock {
 
 impl StoreLock {
     pub(crate) fn acquire(root: &Path) -> Result<Self, StorageError> {
+        crate::config::reject_symlink_path(root)?;
         fs::create_dir_all(root)?;
+        let lock_path = crate::config::verify_no_symlink_components(root, Path::new("LOCK"))?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(root.join("LOCK"))?;
+            .open(lock_path)?;
         match FileExt::try_lock_exclusive(&file) {
             Ok(()) => Ok(Self { file }),
             Err(error) if is_busy(&error) => Err(StorageError::Busy),

@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::time::Instant;
 
-use crate::repository::{compile_compact_repository_graph, repository_artifact_file_checksum};
+use crate::repository::{
+    compile_compact_repository_graph_with_warnings, repository_artifact_file_checksum,
+};
 use crate::repository_store::{
     CompactRepositoryBuild, RepositoryStoreWrite, write_repository_store_compact,
 };
@@ -16,13 +18,13 @@ pub(crate) fn write_compiled_compact_owned(
     repository: CompactRepositoryBuild,
     adapter_name: &str,
     adapter_version: &str,
-) -> Result<String, CliCommandError> {
+) -> Result<(String, Vec<String>), CliCommandError> {
     let unresolved_count = repository.unresolved_count();
     let (store_checksum, store_write) = write_store(output, &repository)?;
     let repository_id = repository.repository_identity(store_checksum);
 
     let graph_started = Instant::now();
-    let graph = compile_compact_repository_graph(&repository)?;
+    let (graph, warnings) = compile_compact_repository_graph_with_warnings(&repository)?;
     if std::env::var_os("ARCANA_SYNC_PROFILE").is_some() {
         eprintln!(
             "arcana sync profile: phase=compact-graph-compile elapsed_ms={:.3} nodes={} edges={} unresolved={}",
@@ -43,12 +45,13 @@ pub(crate) fn write_compiled_compact_owned(
         adapter_version,
         store_write,
     )?;
-    import_summary(
+    let summary = import_summary(
         output,
         graph.dataset.node_count,
         graph.dataset.edges.len(),
         unresolved_count,
-    )
+    )?;
+    Ok((summary, warnings))
 }
 
 fn write_store(

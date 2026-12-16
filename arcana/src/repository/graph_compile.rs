@@ -1,9 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::repository_store::CompactRepositoryBuild;
+use crate::repository_store::{CompactEdgeRecord, CompactRepositoryBuild, CompactUnresolvedRecord};
 use crate::synthetic::{Edge, EdgeKind, GraphDataset, NodeId};
 
-use super::{NodeFact, NodeKey, RepositoryCompileError, RepositoryFacts, relation_to_edge_kind};
+use super::{
+    NodeFact, NodeKey, RepositoryCompileError, RepositoryFacts, edge_kind_to_relation,
+    relation_to_edge_kind,
+};
 
 /// Dense graph state compiled without cloning catalogue metadata or unresolved
 /// reference payloads. Dense node ID is the index into `node_keys`.
@@ -58,6 +61,125 @@ pub fn compile_compact_repository_graph(
     }
 
     finish(node_keys, edges)
+}
+
+/// Compiles a compact repository build while skipping edges or unresolved
+/// references whose endpoints are missing from the node table, returning
+/// human-readable warnings naming the file and relation for each skipped record.
+#[doc(hidden)]
+pub fn compile_compact_repository_graph_with_warnings(
+    build: &CompactRepositoryBuild,
+) -> Result<(CompiledRepositoryGraph, Vec<String>), RepositoryCompileError> {
+    let node_keys = build.nodes.iter().map(|node| node.key).collect::<Vec<_>>();
+    let mut warnings = Vec::new();
+    let mut seen_warnings = BTreeSet::new();
+    let mut graph_edges = Vec::with_capacity(build.edges.len());
+
+    for edge in &build.edges {
+        match (build.node_id(edge.source), build.node_id(edge.target)) {
+            (Some(source), Some(target)) => {
+                graph_edges.push(Edge {
+                    source,
+                    target,
+                    kind: EdgeKind(edge.relation_code),
+                });
+            }
+            (source, target) => {
+                let warning = format_skipped_edge_warning(build, edge, source, target);
+                if seen_warnings.insert(warning.clone()) {
+                    warnings.push(warning);
+                }
+            }
+        }
+    }
+    canonicalize_graph_edges(&mut graph_edges);
+
+    for reference in &build.unresolved {
+        if build.node_id(reference.source).is_none() {
+            let warning = format_skipped_unresolved_warning(build, reference);
+            if seen_warnings.insert(warning.clone()) {
+                warnings.push(warning);
+            }
+        }
+    }
+
+    let compiled = finish(node_keys, graph_edges)?;
+    Ok((compiled, warnings))
+}
+
+fn format_skipped_edge_warning(
+    build: &CompactRepositoryBuild,
+    edge: &CompactEdgeRecord,
+    source: Option<NodeId>,
+    target: Option<NodeId>,
+) -> String {
+    let missing = match (source, target) {
+        (None, None) => "source and target endpoints",
+        (None, Some(_)) => "source endpoint",
+        (Some(_), None) => "target endpoint",
+        (Some(_), Some(_)) => "endpoint",
+    };
+    let relation = edge_kind_to_relation(EdgeKind(edge.relation_code))
+        .map(|kind| kind.as_str())
+        .unwrap_or("unknown");
+    let location = edge_location(build, edge, source, target);
+    format!(
+        "skipped edge with missing {missing}: file={location} relation={relation} source={:?} target={:?}",
+        edge.source, edge.target
+    )
+}
+
+fn edge_location(
+    build: &CompactRepositoryBuild,
+    edge: &CompactEdgeRecord,
+    source: Option<NodeId>,
+    target: Option<NodeId>,
+) -> String {
+    if let Some(span) = edge.span
+        && let Ok(path) = build.strings.get(span.path)
+        && !path.is_empty()
+    {
+        if span.start_line > 0 {
+            return format!("{path}:{}", span.start_line);
+        }
+        return path.to_owned();
+    }
+    for id in [source, target].into_iter().flatten() {
+        if let Some(node) = build.nodes.get(id.0 as usize)
+            && let Ok(path) = build.strings.get(node.path)
+            && !path.is_empty()
+        {
+            return path.to_owned();
+        }
+    }
+    "<unknown>".to_owned()
+}
+
+fn format_skipped_unresolved_warning(
+    build: &CompactRepositoryBuild,
+    reference: &CompactUnresolvedRecord,
+) -> String {
+    let relation = edge_kind_to_relation(EdgeKind(reference.relation_code))
+        .map(|kind| kind.as_str())
+        .unwrap_or("unknown");
+    let location = reference
+        .span
+        .and_then(|span| {
+            let path = build.strings.get(span.path).ok()?;
+            if path.is_empty() {
+                return None;
+            }
+            if span.start_line > 0 {
+                Some(format!("{path}:{}", span.start_line))
+            } else {
+                Some(path.to_owned())
+            }
+        })
+        .unwrap_or_else(|| "<unknown>".to_owned());
+    format!(
+        "skipped unresolved reference with missing source endpoint: file={location} relation={relation} source={:?}",
+        reference.source
+    )
 }
 
 fn dense_node_ids(

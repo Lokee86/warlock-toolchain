@@ -38,6 +38,13 @@ const EXCLUDED: &[&str] = &[
     "coverage",
 ];
 
+struct PendingSuperclass {
+    source: String,
+    scope: Vec<String>,
+    base: String,
+    span: SourceSpan,
+}
+
 #[derive(Default)]
 pub(super) struct SemanticLines {
     digest: String,
@@ -150,13 +157,22 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
         }));
     }
     let mut parsed = Vec::with_capacity(files.len());
+    let mut pending_superclasses = Vec::new();
     for path in files {
         let bytes = fs::read(&path).map_err(AdapterError::from)?;
-        let lines = parse_file(&root, &repo, &path, &bytes, &mut out)?;
+        let lines = parse_file(
+            &root,
+            &repo,
+            &path,
+            &bytes,
+            &mut out,
+            &mut pending_superclasses,
+        )?;
         if std::str::from_utf8(&bytes).is_ok() {
             parsed.push((path, lines));
         }
     }
+    resolve_superclasses(pending_superclasses, &mut out);
     super::dependencies::add(&root, &mut out);
     super::semantic::enrich(&root, &mut out, &parsed)?;
     let changed =
@@ -177,6 +193,74 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
         },
         out,
     ))
+}
+
+fn resolve_superclasses(pending: Vec<PendingSuperclass>, out: &mut Vec<FactRecord>) {
+    if pending.is_empty() {
+        return;
+    }
+    let declared_types: BTreeSet<String> = out
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.kind == "type" => Some(node.id.clone()),
+            _ => None,
+        })
+        .collect();
+
+    for item in pending {
+        let matched = resolve_superclass_target(&item.scope, &item.base, &declared_types);
+        if let Some(target) = matched {
+            out.push(FactRecord::Edge(EdgeRecord {
+                attributes: None,
+                owner: None,
+                relation: "extends".into(),
+                source: item.source,
+                target,
+                span: Some(item.span),
+            }));
+        } else {
+            let trimmed = item.base.trim_start_matches("::");
+            let (candidate_namespace, candidate_name) = match trimmed.rsplit_once("::") {
+                Some((ns, name)) => (Some(ns.to_owned()), name.to_owned()),
+                None => (None, trimmed.to_owned()),
+            };
+            out.push(FactRecord::Unresolved(UnresolvedRecord {
+                attributes: None,
+                candidate_name: (!candidate_name.is_empty()).then_some(candidate_name),
+                candidate_namespace,
+                expression: item.base,
+                owner: None,
+                reason: "missing-target".into(),
+                relation: "extends".into(),
+                source: item.source,
+                span: Some(item.span),
+            }));
+        }
+    }
+}
+
+fn resolve_superclass_target(
+    scope: &[String],
+    base: &str,
+    declared_types: &BTreeSet<String>,
+) -> Option<String> {
+    if let Some(absolute) = base.strip_prefix("::") {
+        let candidate = node_id("ruby", "type", absolute);
+        return declared_types.contains(&candidate).then_some(candidate);
+    }
+    let namespaces = scope.get(1..).unwrap_or(&[]);
+    for depth in (0..=namespaces.len()).rev() {
+        let qualified = if depth == 0 {
+            base.to_owned()
+        } else {
+            format!("{}::{}", namespaces[..depth].join("::"), base)
+        };
+        let candidate = node_id("ruby", "type", &qualified);
+        if declared_types.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), AdapterError> {
@@ -210,6 +294,7 @@ fn parse_file(
     path: &Path,
     bytes: &[u8],
     out: &mut Vec<FactRecord>,
+    pending_superclasses: &mut Vec<PendingSuperclass>,
 ) -> Result<SemanticLines, AdapterError> {
     let source = String::from_utf8_lossy(bytes);
     let rel = path
@@ -271,6 +356,7 @@ fn parse_file(
         vec![repo.to_owned()],
         out,
         &mut lines,
+        pending_superclasses,
     );
     Ok(lines)
 }

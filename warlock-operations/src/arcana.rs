@@ -18,6 +18,7 @@ pub(crate) fn sync(workspace: &Workspace, register: bool) -> Result<Value> {
             lexicon: workspace.lexicon_root(),
             state: workspace.arcana_root(),
             register,
+            fail_on_warnings: false,
         },
         executable.as_deref(),
     )

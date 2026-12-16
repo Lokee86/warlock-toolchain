@@ -61,6 +61,11 @@ pub fn run_sync_with_executable(
     for warning in &result.compatibility_warnings {
         eprintln!("arcana sync WARNING: {warning}");
     }
+    if command.fail_on_warnings && !result.compatibility_warnings.is_empty() {
+        return Err(SyncError::WarningsAsErrors(
+            result.compatibility_warnings.len(),
+        ));
+    }
     publish_current(&command.state, current.id())?;
     if let Some(executable) = executable.filter(|_| command.register) {
         register_consumer(&lexicon_root, &command.state, executable)?;
@@ -155,6 +160,7 @@ pub enum SyncError {
     Incremental(IncrementalError),
     Command(CliCommandError),
     InvalidState(String),
+    WarningsAsErrors(usize),
 }
 
 impl fmt::Display for SyncError {
@@ -167,6 +173,10 @@ impl fmt::Display for SyncError {
             Self::Incremental(error) => error.fmt(formatter),
             Self::Command(error) => error.fmt(formatter),
             Self::InvalidState(message) => formatter.write_str(message),
+            Self::WarningsAsErrors(count) => write!(
+                formatter,
+                "arcana sync failed due to {count} warning(s) with --fail-on-warnings"
+            ),
         }
     }
 }

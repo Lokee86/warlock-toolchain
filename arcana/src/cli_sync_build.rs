@@ -7,8 +7,9 @@ use crate::lexicon::{
     CompactLexiconSnapshot, LexiconSnapshotMetadata, load_compact, load_compact_delta,
 };
 use crate::repository::{
-    IncrementalError, RepositoryQuerySnapshot, RepositorySnapshotError, RepositoryUpdateBase,
-    plan_compact_delta_edge_changes_from_store, repository_artifact_file_checksum,
+    IncrementalError, RepositoryCompileError, RepositoryQuerySnapshot, RepositorySnapshotError,
+    RepositoryUpdateBase, plan_compact_delta_edge_changes_from_store,
+    repository_artifact_file_checksum,
 };
 use crate::repository_store::rewrite_repository_store;
 
@@ -37,6 +38,7 @@ pub(super) enum RebuildReason {
     UnsupportedPreviousManifestVersion(u64),
     PreviousGenerationInvalid,
     ChangedNodeSet,
+    DanglingEdgeEndpoint,
 }
 
 impl RebuildReason {
@@ -58,6 +60,7 @@ impl RebuildReason {
             }
             Self::PreviousGenerationInvalid => "previous-generation-invalid".to_owned(),
             Self::ChangedNodeSet => "changed-node-set".to_owned(),
+            Self::DanglingEdgeEndpoint => "dangling-edge-endpoint".to_owned(),
         }
     }
 }
@@ -258,7 +261,19 @@ fn write_incremental_snapshot(
         }
     };
 
-    let delta = load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store)?;
+    let delta =
+        match load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store) {
+            Ok(delta) => delta,
+            Err(crate::lexicon::LexiconSnapshotError::Malformed("unknown relationship node")) => {
+                return rebuild_snapshot(
+                    lexicon_root,
+                    output,
+                    current,
+                    RebuildReason::DanglingEdgeEndpoint,
+                );
+            }
+            Err(error) => return Err(error.into()),
+        };
     let changes = match plan_compact_delta_edge_changes_from_store(
         &mut base_store,
         &delta.repository,
@@ -267,6 +282,17 @@ fn write_incremental_snapshot(
         Ok(changes) => changes,
         Err(IncrementalError::NodeSetChanged { .. }) => {
             return rebuild_snapshot(lexicon_root, output, current, RebuildReason::ChangedNodeSet);
+        }
+        Err(IncrementalError::Compile(
+            RepositoryCompileError::MissingEdgeEndpoint { .. }
+            | RepositoryCompileError::MissingUnresolvedSource { .. },
+        )) => {
+            return rebuild_snapshot(
+                lexicon_root,
+                output,
+                current,
+                RebuildReason::DanglingEdgeEndpoint,
+            );
         }
         Err(IncrementalError::Store(error)) if !has_unexpected_io(&error) => {
             return rebuild_snapshot(
@@ -317,8 +343,10 @@ fn rebuild_loaded_snapshot(
     reason: RebuildReason,
 ) -> Result<SnapshotWrite, SyncError> {
     let current_id = current.metadata.id().to_owned();
-    let compatibility_warnings = current.compatibility_warnings;
-    write_compiled_compact_owned(output, current.repository, "lexicon", &current_id)?;
+    let mut compatibility_warnings = current.compatibility_warnings;
+    let (_summary, compile_warnings) =
+        write_compiled_compact_owned(output, current.repository, "lexicon", &current_id)?;
+    compatibility_warnings.extend(compile_warnings);
     Ok(SnapshotWrite {
         mode: "rebuild",
         reason: Some(reason.label()),

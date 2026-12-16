@@ -56,6 +56,7 @@ fn managed_sync_uses_compact_overlay_path_for_stable_file_nodes() {
         lexicon: lexicon.clone(),
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
 
@@ -83,6 +84,7 @@ fn managed_sync_uses_compact_overlay_path_for_stable_file_nodes() {
         lexicon,
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(summary.contains("mode=overlay"), "{summary}");
@@ -136,6 +138,7 @@ fn sync_planning_rejects_legacy_base_before_reading_current_objects() {
         lexicon: lexicon.clone(),
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
 
@@ -182,4 +185,104 @@ fn sync_planning_rejects_legacy_base_before_reading_current_objects() {
         plan,
         SyncPlan::Rebuild(RebuildReason::UnsupportedPreviousManifestVersion(1))
     ));
+}
+
+#[test]
+fn sync_skips_dangling_edge_with_file_and_relation_warning_and_supports_fail_on_warnings() {
+    let directory = TestDirectory::new();
+    let lexicon = directory.path.join(".lexicon");
+    let state = directory.path.join(".arcana");
+    fs::create_dir_all(lexicon.join("objects")).unwrap();
+    fs::create_dir_all(lexicon.join("snapshots")).unwrap();
+
+    let repository = sha_id("dangling-repository");
+    let source = sha_id("dangling-source");
+    let valid_target = sha_id("dangling-valid-target");
+    let missing_target = sha_id("dangling-missing-target");
+    let shared = write_object(
+        &lexicon,
+        None,
+        None,
+        vec![
+            node(&repository, "repository", ".lexicon-repository", "repo"),
+            node(&valid_target, "function", "lib/base.rb", "base"),
+        ],
+    );
+
+    let file_content = sha_id("dangling-file-content");
+    let file_object = write_object(
+        &lexicon,
+        Some("src/a.go"),
+        Some(&file_content),
+        vec![
+            node(&source, "type", "src/a.go", "User"),
+            edge(&source, &valid_target),
+            serde_json::json!({
+                "record": "edge",
+                "relation": "extends",
+                "source": source,
+                "target": missing_target,
+                "span": {
+                    "path": "src/a.go",
+                    "start_line": 4,
+                    "start_column": 1,
+                    "end_line": 4,
+                    "end_column": 25
+                }
+            }),
+        ],
+    );
+    let snapshot_id = write_snapshot(
+        &lexicon,
+        "dangling-commit",
+        &shared,
+        &file_content,
+        &file_object,
+    );
+    fs::write(lexicon.join("CURRENT"), format!("{snapshot_id}\n")).unwrap();
+
+    // With --fail-on-warnings, sync fails and does not publish CURRENT.
+    let strict_state = directory.path.join(".arcana-strict");
+    let err = run_sync(&SyncCommand {
+        lexicon: lexicon.clone(),
+        state: strict_state.clone(),
+        register: false,
+        fail_on_warnings: true,
+    })
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("--fail-on-warnings"),
+        "unexpected error: {err}"
+    );
+    assert!(!strict_state.join("CURRENT").exists());
+
+    // Without --fail-on-warnings, sync succeeds, skips the bad edge, and records a warning naming file + relation.
+    let summary = run_sync(&SyncCommand {
+        lexicon,
+        state: state.clone(),
+        register: false,
+        fail_on_warnings: false,
+    })
+    .unwrap();
+    assert!(
+        summary.contains("compatibility_warnings=1"),
+        "unexpected summary: {summary}"
+    );
+
+    let output = state
+        .join("snapshots")
+        .join(snapshot_id.strip_prefix("sha256:").unwrap());
+    let warnings = fs::read_to_string(output.join("compatibility.warnings")).unwrap();
+    assert!(
+        warnings.contains("src/a.go:4") && warnings.contains("relation=extends"),
+        "warning must name file and relation: {warnings}"
+    );
+
+    // Valid edges were still compiled into the graph; only the dangling edge was skipped.
+    let snapshot =
+        crate::repository::RepositoryQuerySnapshot::open(output.join("repository.manifest"))
+            .unwrap();
+    let user_ids = snapshot.node_ids_by_name("User").unwrap();
+    assert_eq!(user_ids.len(), 1);
+    assert_eq!(snapshot.graph().edge_count(), 1);
 }

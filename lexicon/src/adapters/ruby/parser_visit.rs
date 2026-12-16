@@ -27,6 +27,7 @@ fn visit(
     scope: Vec<String>,
     out: &mut Vec<FactRecord>,
     lines: &mut SemanticLines,
+    pending_superclasses: &mut Vec<PendingSuperclass>,
 ) {
     let kind = node.kind();
     let text = node.utf8_text(bytes).unwrap_or("");
@@ -140,14 +141,14 @@ fn visit(
                 if let Some(base) = node.child_by_field_name("superclass") {
                     if let Ok(base) = base.utf8_text(bytes) {
                         let base = base.trim().trim_start_matches('<').trim();
-                        out.push(FactRecord::Edge(EdgeRecord {
-                            attributes: None,
-                            owner: None,
-                            relation: "extends".into(),
-                            source: id.clone(),
-                            target: node_id("ruby", "type", base),
-                            span: Some(node_span(base_node(base, node), path)),
-                        }));
+                        if !base.is_empty() {
+                            pending_superclasses.push(PendingSuperclass {
+                                source: id.clone(),
+                                scope: scope.clone(),
+                                base: base.to_owned(),
+                                span: node_span(base_node(base, node), path),
+                            });
+                        }
                     }
                 }
             }
@@ -227,6 +228,15 @@ fn visit(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        visit(child, bytes, path, file, next.clone(), out, lines);
+        visit(
+            child,
+            bytes,
+            path,
+            file,
+            next.clone(),
+            out,
+            lines,
+            pending_superclasses,
+        );
     }
 }

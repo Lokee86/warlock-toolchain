@@ -1117,3 +1117,70 @@ end
         assert!(nodes.contains_key(source), "dangling source in {record:?}");
     }
 }
+
+#[test]
+fn external_superclasses_emit_unresolved_without_dangling_extends_edges() {
+    let records = analyze(&[
+        (
+            "lib/base.rb",
+            "module App\n  class Base\n  end\nend\nclass RootBase\nend\n",
+        ),
+        (
+            "lib/models.rb",
+            concat!(
+                "module App\n",
+                "  class Child < Base\n",
+                "  end\n",
+                "  class RootChild < ::RootBase\n",
+                "  end\n",
+                "  class ExternalError < StandardError\n",
+                "  end\n",
+                "  class ActiveModel < ActiveRecord::Base\n",
+                "  end\n",
+                "end\n",
+            ),
+        ),
+    ]);
+    let nodes = nodes(&records);
+
+    // Every emitted edge must have both endpoints present in nodes (no dangling edges).
+    for record in &records {
+        if let FactRecord::Edge(edge) = record {
+            assert!(
+                nodes.contains_key(&edge.source),
+                "dangling edge source in {edge:?}"
+            );
+            assert!(
+                nodes.contains_key(&edge.target),
+                "dangling edge target in {edge:?}"
+            );
+        }
+    }
+
+    let child = id_for(&nodes, "App::Child");
+    let base = id_for(&nodes, "App::Base");
+    let root_child = id_for(&nodes, "App::RootChild");
+    let root_base = id_for(&nodes, "RootBase");
+    let ext_err = id_for(&nodes, "App::ExternalError");
+    let active_model = id_for(&nodes, "App::ActiveModel");
+
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.relation == "extends" && e.source == child && e.target == base)));
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.relation == "extends" && e.source == root_child && e.target == root_base)));
+
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.relation == "extends"
+            && u.source == ext_err
+            && u.expression == "StandardError"
+            && u.reason == "missing-target"
+            && u.candidate_name.as_deref() == Some("StandardError")
+            && u.candidate_namespace.is_none())));
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.relation == "extends"
+            && u.source == active_model
+            && u.expression == "ActiveRecord::Base"
+            && u.reason == "missing-target"
+            && u.candidate_name.as_deref() == Some("Base")
+            && u.candidate_namespace.as_deref() == Some("ActiveRecord"))));
+}

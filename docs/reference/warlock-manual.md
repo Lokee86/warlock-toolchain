@@ -142,11 +142,12 @@ A `max_cyclomatic_complexity` rule supports:
 - `ignore_functions` to exempt specific functions by symbol name, qualified name, `path#symbol`, or `*` wildcard.
 - `ratchet_file` points to a repository-relative JSON file of reviewed ceilings, for example `{"version":1,"entries":{"src/lib.rs#parse":18}}`. A new over-limit function fails the rule. With `ratchet_tighten` enabled, a successful local check can lower existing ceilings and remove entries that reach the configured maximum. Review and commit the resulting diff. Keep automatic updates disabled in read-only hosts.
 
-### Baselines and snapshot diffs
+### Baselines, universal ratcheting, and snapshot diffs
 
 - `pitlord validate`: validates policy syntax and invariants.
 - `pitlord analyze`: inspects area statistics, external edges, and area cycles.
-- `pitlord baseline`: generates a fingerprinted baseline for gradual adoption.
+- `pitlord baseline`: generates a fingerprinted baseline for gradual policy adoption. Pass `--ratchet` to `pitlord check --baseline <file> --ratchet` to automatically prune resolved fingerprints whenever zero new violations occur, turning any policy baseline into a one-way ratchet.
+- `pitlord scan --ratchet <file> [--ratchet-seed] [--ratchet-tighten]`: applies a universal ratchet across **all** `pitlord scan` detectors (metric-bearing detectors such as `dependency-knots`, `dependency-depth`, `impact-blast-radius`, `hub-bottleneck`, `dependency-pressure`, and `cyclomatic-complexity` fail on metric growth and tighten when metrics shrink; discrete detectors such as `boundary-bypass`, `swallowed-error`, `unobserved-outcome`, and `clippy` fail on new findings and prune resolved ones).
 - `pitlord diff`: compares policy findings between two snapshots to report introduced, resolved, and persistent violations.
 
 ---

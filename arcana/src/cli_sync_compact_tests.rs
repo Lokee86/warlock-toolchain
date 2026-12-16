@@ -257,12 +257,15 @@ fn sync_skips_dangling_edge_with_file_and_relation_warning_and_supports_fail_on_
     assert!(!strict_state.join("CURRENT").exists());
 
     // Without --fail-on-warnings, sync succeeds, skips the bad edge, and records a warning naming file + relation.
-    let summary = run_sync(&SyncCommand {
-        lexicon,
-        state: state.clone(),
-        register: false,
-        fail_on_warnings: false,
-    })
+    let (summary, returned_warnings) = super::cli_sync::run_sync_with_warnings(
+        &SyncCommand {
+            lexicon,
+            state: state.clone(),
+            register: false,
+            fail_on_warnings: false,
+        },
+        None,
+    )
     .unwrap();
     assert!(
         summary.contains("compatibility_warnings=1"),
@@ -273,6 +276,7 @@ fn sync_skips_dangling_edge_with_file_and_relation_warning_and_supports_fail_on_
         .join("snapshots")
         .join(snapshot_id.strip_prefix("sha256:").unwrap());
     let warnings = fs::read_to_string(output.join("compatibility.warnings")).unwrap();
+    assert_eq!(returned_warnings, [warnings.trim()]);
     assert!(
         warnings.contains("src/a.go:4") && warnings.contains("relation=extends"),
         "warning must name file and relation: {warnings}"
@@ -285,4 +289,58 @@ fn sync_skips_dangling_edge_with_file_and_relation_warning_and_supports_fail_on_
     let user_ids = snapshot.node_ids_by_name("User").unwrap();
     assert_eq!(user_ids.len(), 1);
     assert_eq!(snapshot.graph().edge_count(), 1);
+}
+
+#[test]
+fn strict_sync_rechecks_unchanged_warnings_before_advancing_current() {
+    let temp = TestDirectory::new();
+    let lexicon = temp.path.join(".lexicon");
+    let state = temp.path.join(".arcana");
+    fs::create_dir_all(lexicon.join("snapshots")).unwrap();
+    let repository = sha_id("repository");
+    let shared = write_object(
+        &lexicon,
+        None,
+        None,
+        vec![
+            node(&repository, "repository", ".lexicon-repository", "repo"),
+            edge(&repository, &sha_id("missing")),
+        ],
+    );
+    let publish = |label| {
+        let content = sha_id(label);
+        let file = write_object(
+            &lexicon,
+            Some("src/a.go"),
+            Some(&content),
+            vec![node(&sha_id("file"), "function", "src/a.go", "source")],
+        );
+        let id = write_snapshot(&lexicon, label, &shared, &content, &file);
+        fs::write(lexicon.join("CURRENT"), format!("{id}\n")).unwrap();
+        id
+    };
+    let mut command = SyncCommand {
+        lexicon: lexicon.clone(),
+        state: state.clone(),
+        register: false,
+        fail_on_warnings: false,
+    };
+    let first = publish("first");
+    assert!(
+        run_sync(&command)
+            .unwrap()
+            .contains("compatibility_warnings=1")
+    );
+    publish("second");
+    command.fail_on_warnings = true;
+    for _ in 0..2 {
+        assert!(matches!(
+            run_sync(&command),
+            Err(super::cli_sync::SyncError::WarningsAsErrors(1))
+        ));
+        assert_eq!(
+            fs::read_to_string(state.join("CURRENT")).unwrap().trim(),
+            first
+        );
+    }
 }

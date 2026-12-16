@@ -177,6 +177,14 @@ fn native_index_graph_refactor_and_policy_workflow() {
     let setup = init().execute(true).unwrap();
     assert_eq!(setup["state"]["graph_matches_lexicon"], true, "{setup}");
     let before = &setup["state"]["arcana"];
+    let warnings_file = repo
+        .join(".warlock/arcana/snapshots")
+        .join(before.as_str().unwrap().strip_prefix("sha256:").unwrap())
+        .join("compatibility.warnings");
+    fs::write(&warnings_file, "skipped edge in src/lib.rs\n").unwrap();
+    let synced = call(&ws, "warlock_arcana_sync", json!({}));
+    assert_eq!(synced["warnings"], json!(["skipped edge in src/lib.rs"]));
+    fs::remove_file(warnings_file).unwrap();
     let facts = call(
         &ws,
         "warlock_lexicon_find",

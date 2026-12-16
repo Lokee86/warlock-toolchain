@@ -23,6 +23,14 @@ pub fn run_sync_with_executable(
     command: &SyncCommand,
     executable: Option<&Path>,
 ) -> Result<String, SyncError> {
+    run_sync_with_warnings(command, executable).map(|(summary, _)| summary)
+}
+
+/// Return the warnings from this exact generation to in-process consumers.
+pub fn run_sync_with_warnings(
+    command: &SyncCommand,
+    executable: Option<&Path>,
+) -> Result<(String, Vec<String>), SyncError> {
     if command.register && !executable.is_some_and(Path::is_absolute) {
         return Err(SyncError::InvalidState(
             "Registering Arcana requires an absolute Arcana executable".to_owned(),
@@ -75,14 +83,15 @@ pub fn run_sync_with_executable(
         .as_deref()
         .map(|reason| format!(" reason={reason}"))
         .unwrap_or_default();
-    Ok(format!(
+    let summary = format!(
         "synced Lexicon snapshot {} mode={}{} registered={} compatibility_warnings={}\n",
         current.id(),
         result.mode,
         reason,
         command.register,
         result.compatibility_warnings.len()
-    ))
+    );
+    Ok((summary, result.compatibility_warnings))
 }
 
 fn register_consumer(

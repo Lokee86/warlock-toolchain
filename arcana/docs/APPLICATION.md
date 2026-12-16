@@ -115,14 +115,16 @@ The state argument selects the storage root, including an explicit location such
 arcana sync \
   [--lexicon <DIRECTORY>] \
   [--state <DIRECTORY>] \
-  [--register]
+  [--register] \
+  [--fail-on-warnings]
 ```
 
 Defaults:
 
 - Lexicon reads `.warlock/lexicon` by default and falls back to an existing `.lexicon` if the new directory is absent.
 - Arcana writes `.warlock/arcana` by default and independently falls back to an existing `.arcana` if the new directory is absent.
-- Registration: disabled
+- Registration is disabled.
+- Sync publishes graphs with compatibility warnings by default. If an edge endpoint or unresolved reference source is missing, sync skips that record and reports the file, line when available, and relation. Use `--fail-on-warnings` to stop publication on any compatibility warning.
 
 Explicit `--lexicon` and `--state` paths take priority over `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`, which take priority over defaults. Resolve relative paths from the working directory. Arcana treats a path ending in `.warlock/lexicon` or `.lexicon`, or containing both `CURRENT` and a `snapshots` directory, as a Lexicon store. For a repository root with one Lexicon layout, it pins that store during argument parsing. If both exist, the sync CLI requires `--lexicon` or `LEXICON_STATE_DIR` pointing at the specific trusted input store before publication or registration. Arcana uses the selected graph directory directly. See [state layout and migration](../../docs/reference/state-and-migration.md).
 
@@ -146,9 +148,11 @@ For one invocation, Arcana:
 4. Reuses a complete target or removes an incomplete target at that exact digest.
 5. Builds a new generation under `<state>/snapshots/.<digest>.tmp-<pid>` when needed.
 6. Writes `lexicon.snapshot` and optional `compatibility.warnings`, then renames the temporary directory to the immutable target path.
-7. Atomically replaces `<state>/CURRENT` with the full `sha256:<digest>` Lexicon snapshot ID.
+7. With `--fail-on-warnings`, rejects a new or reused generation with warnings before changing `CURRENT` or registration. The generation directory and warning file remain available for inspection. Otherwise, atomically replaces `<state>/CURRENT` with the full `sha256:<digest>` Lexicon snapshot ID.
 8. If requested, writes the Lexicon consumer registration.
 9. Releases the lock when the command returns.
+
+The strict flag applies to the current invocation. A registered consumer runs with the default warning policy. Run an explicit strict sync for a CI gate. A subsequent generation rebuilds from a base with warnings so that unchanged omissions remain visible and repaired edges can return.
 
 Component writers refuse in-place replacement, and repository readers revalidate manifests and component checksums. The managed `CURRENT` pointer is not changed before the target directory is assembled. Graph/repository build failures remove the temporary directory on the guarded build path.
 

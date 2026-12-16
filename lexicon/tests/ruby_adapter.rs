@@ -1184,3 +1184,40 @@ fn external_superclasses_emit_unresolved_without_dangling_extends_edges() {
             && u.candidate_name.as_deref() == Some("Base")
             && u.candidate_namespace.as_deref() == Some("ActiveRecord"))));
 }
+
+#[test]
+fn absolute_superclasses_refresh_when_another_file_changes() {
+    let root = repository(&[
+        ("a.rb", "class Child < ::Base; end\n"),
+        ("z.rb", "# no base yet\n"),
+    ]);
+    let unresolved = |records: &[FactRecord]| {
+        records.iter().any(|r|
+        matches!(r, FactRecord::Unresolved(u) if u.relation == "extends" && u.expression == "::Base"))
+    };
+    assert!(unresolved(&analyze_root(&root.path)));
+    let incremental = || {
+        AdapterHost::new("adapters")
+            .analyze(&AdapterRequest {
+                language: "ruby".into(),
+                repository: root.path.clone(),
+                mode: lexicon::AdapterMode::Incremental,
+                changed_files: vec!["z.rb".into()],
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    write(&root.path, "z.rb", "class ::Base; end\n");
+    let full = analyze_root(&root.path);
+    let types = nodes(&full);
+    let child = id_for(&types, "Child");
+    let base = id_for(&types, "Base");
+    let extends = |records: &[FactRecord]| {
+        records.iter().any(|r|
+        matches!(r, FactRecord::Edge(e) if e.relation == "extends" && e.source == child && e.target == base))
+    };
+    assert!(extends(&full));
+    assert!(extends(&incremental().records));
+    write(&root.path, "z.rb", "# removed base\n");
+    assert!(unresolved(&incremental().records));
+}

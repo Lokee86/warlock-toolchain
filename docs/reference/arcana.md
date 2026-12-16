@@ -64,7 +64,7 @@ When registered, Arcana can be synchronized automatically after successful Lexic
 
 When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph and file-backed store with the query reader. Valid generations return `mode=existing` without loading all repository facts or rereading Lexicon objects. A manifest count mismatch triggers a rebuild from Lexicon. Keep the source snapshot available for repairs.
 
-Edges or unresolved references whose endpoints are missing from the node set are skipped during `arcana sync` instead of discarding the entire snapshot; each skipped record is deduplicated into `compatibility.warnings` (and printed to stderr) with its source file and relation. Pass `--fail-on-warnings` in CI to reject snapshots with warnings before updating `CURRENT`.
+By default, `arcana sync` skips edges with missing endpoints and unresolved references with missing sources. It reports the relation and available location on stderr and in `compatibility.warnings`. Warlock returns the same messages in `warnings` and records them during watches. In CI, `--fail-on-warnings` leaves `CURRENT` and registration unchanged when warnings occur. The generation directory remains available for inspection. The flag applies only to that invocation.
 
 ## Managed state
 

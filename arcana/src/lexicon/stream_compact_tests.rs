@@ -28,12 +28,12 @@ fn identity_resolution_uses_canonical_staging() {
     );
 
     let unknown = LexiconIdentity::from_digest([8; 32]);
-    assert!(matches!(
-        pass.resolve(NodeReference::Identity(unknown)),
-        Err(super::LexiconSnapshotError::Malformed(
-            "unknown relationship node"
-        ))
-    ));
+    assert!(pass.resolve(NodeReference::Identity(unknown)).is_none());
+    assert!(
+        pass.resolve(NodeReference::Key(unknown.node_key()))
+            .is_none()
+    );
+    assert_eq!(pass.resolve(NodeReference::Key(key)), Some(key));
 }
 
 #[test]

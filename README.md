@@ -64,8 +64,8 @@ See the [installation guide](docs/reference/installation.md) for external adapte
 # Extract semantic facts directly from your working tree (no repo mirroring)
 lexicon init --repo /path/to/repo
 
-# Compile the binary call/dependency graph into .warlock/arcana/ and auto-sync after future scans
-arcana sync --repo /path/to/repo --register
+# Run from the repository root to build the graph and register future syncs
+(cd /path/to/repo && arcana sync --register)
 ```
 
 ### 3. Ask real questions immediately

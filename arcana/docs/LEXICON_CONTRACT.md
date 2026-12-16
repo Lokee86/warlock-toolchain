@@ -42,6 +42,8 @@ Arcana does not reject an otherwise valid Lexicon snapshot solely because a newe
 - unknown node kinds are conservatively represented as `symbol` so their identities and recognized relationships remain available;
 - edge and unresolved-reference records with unknown relation labels are skipped because Arcana cannot safely invent graph semantics for them.
 
+During managed sync, a missing edge endpoint or unresolved reference source also causes that record to be skipped. Arcana checks both compact keys and full identities before writing repository records. If a delta cannot resolve an endpoint or the base has warnings, sync rebuilds from the full snapshot to recheck affected records. The optional `--fail-on-warnings` gate leaves `CURRENT` and registration untouched on any warning. The completed generation remains on disk.
+
 Every degradation is deduplicated and reported as an `arcana sync WARNING`. The warnings are also written to the immutable Arcana snapshot as `compatibility.warnings` so higher-level consumers can surface them. The retired Grimoire status path historically promoted these warnings. Empty or structurally malformed required fields remain hard errors.
 
 ## Snapshot synchronization

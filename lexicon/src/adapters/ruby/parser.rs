@@ -172,11 +172,20 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
             parsed.push((path, lines));
         }
     }
+    // A declaration edit can rebind an unchanged subclass, including a formerly
+    // unresolved base. Keep those owners when the host filters incremental facts.
+    let changed = (request.mode == AdapterMode::Incremental).then(|| {
+        let mut paths = request.changed_files.clone();
+        paths.extend(
+            pending_superclasses
+                .iter()
+                .map(|item| item.span.path.clone()),
+        );
+        normalized(&paths)
+    });
     resolve_superclasses(pending_superclasses, &mut out);
     super::dependencies::add(&root, &mut out);
     super::semantic::enrich(&root, &mut out, &parsed)?;
-    let changed =
-        (request.mode == AdapterMode::Incremental).then(|| normalized(&request.changed_files));
     let removed =
         (request.mode == AdapterMode::Incremental).then(|| normalized(&request.removed_files));
     Ok(Analysis::new(

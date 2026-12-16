@@ -344,7 +344,10 @@ where
             .map_or((argument.as_str(), None), |(option, value)| {
                 (option, Some(value))
             });
-        if matches!(option, "--reverse" | "--register" | "--json") {
+        if matches!(
+            option,
+            "--reverse" | "--register" | "--fail-on-warnings" | "--json"
+        ) {
             parse(option, inline.map(str::to_owned))?;
             continue;
         }

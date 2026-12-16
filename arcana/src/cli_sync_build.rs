@@ -39,6 +39,7 @@ pub(super) enum RebuildReason {
     PreviousGenerationInvalid,
     ChangedNodeSet,
     DanglingEdgeEndpoint,
+    PreviousCompatibilityWarnings,
 }
 
 impl RebuildReason {
@@ -61,6 +62,7 @@ impl RebuildReason {
             Self::PreviousGenerationInvalid => "previous-generation-invalid".to_owned(),
             Self::ChangedNodeSet => "changed-node-set".to_owned(),
             Self::DanglingEdgeEndpoint => "dangling-edge-endpoint".to_owned(),
+            Self::PreviousCompatibilityWarnings => "previous-compatibility-warnings".to_owned(),
         }
     }
 }
@@ -118,6 +120,14 @@ pub(super) fn plan_snapshot(
     let previous_manifest = previous_directory.join("repository.manifest");
     if !previous_manifest.try_exists()? {
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
+    }
+
+    // Deltas inspect only changed objects. Re-evaluate earlier omissions even
+    // when the file owning a skipped edge did not change.
+    if !read_compatibility_warnings(&previous_directory)?.is_empty() {
+        return Ok(SyncPlan::Rebuild(
+            RebuildReason::PreviousCompatibilityWarnings,
+        ));
     }
 
     let previous_lexicon = match LexiconSnapshotMetadata::load(lexicon_root, previous_id) {
@@ -343,10 +353,8 @@ fn rebuild_loaded_snapshot(
     reason: RebuildReason,
 ) -> Result<SnapshotWrite, SyncError> {
     let current_id = current.metadata.id().to_owned();
-    let mut compatibility_warnings = current.compatibility_warnings;
-    let (_summary, compile_warnings) =
-        write_compiled_compact_owned(output, current.repository, "lexicon", &current_id)?;
-    compatibility_warnings.extend(compile_warnings);
+    let compatibility_warnings = current.compatibility_warnings;
+    write_compiled_compact_owned(output, current.repository, "lexicon", &current_id)?;
     Ok(SnapshotWrite {
         mode: "rebuild",
         reason: Some(reason.label()),

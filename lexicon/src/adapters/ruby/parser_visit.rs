@@ -105,8 +105,14 @@ fn visit(
             .child_by_field_name("name")
             .and_then(|n| n.utf8_text(bytes).ok())
         {
-            let q = if scope.len() > 1 {
-                format!("{}::{}", scope[1..].join("::"), name)
+            let name = if let Some(absolute) = name.strip_prefix("::") {
+                next.truncate(1);
+                absolute
+            } else {
+                name
+            };
+            let q = if next.len() > 1 {
+                format!("{}::{}", next[1..].join("::"), name)
             } else {
                 name.to_owned()
             };

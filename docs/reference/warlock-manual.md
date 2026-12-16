@@ -41,7 +41,7 @@ Ordinary source reads, search, IDEs, and Git remain first-class evidence surface
 
 ### Installing the toolchain
 
-[Installation](installation.md) covers the v0.5.0 bundle, including the 67-tool server and `scribe`. To build those two commands from source, run `cargo build --release --locked -p archivist-cli -p warlock-mcp`. Both executables are in `target/release/`. The separately pinned v0.4.0 Hermes integration uses 58 tools and five skills.
+[Installation](installation.md) covers the v0.5.2 bundle, including the 67-tool server and `scribe`. To build those two commands from source, run `cargo build --release --locked -p archivist-cli -p warlock-mcp`. Both executables are in `target/release/`. The separately pinned v0.4.0 Hermes integration uses 58 tools and five skills.
 
 ### Consolidated `.warlock/` state directory
 

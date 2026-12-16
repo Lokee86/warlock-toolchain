@@ -122,7 +122,7 @@ Warlock Toolchain is designed to **augment** direct source reading and `ripgrep`
 
 The release bundle ships [`skills/lexicon-arcana/SKILL.md`](skills/lexicon-arcana/SKILL.md), ready to drop into coding-agent skill directories.
 
-Warlock v0.5.0 includes six built-in skill guides. [Configure Warlock MCP](docs/reference/warlock-mcp.md)
+Warlock v0.5.2 includes six built-in skill guides. [Configure Warlock MCP](docs/reference/warlock-mcp.md)
 
 The [Hermes plugin](integrations/hermes/README.md) remains pinned to the v0.4.0 server with 58 tools and five skills.
 

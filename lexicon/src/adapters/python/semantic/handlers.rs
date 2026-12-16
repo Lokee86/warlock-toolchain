@@ -147,6 +147,13 @@ fn collect_statement(
         ast::Stmt::Raise(value) => {
             record(file, value, "propagate", actions);
         }
+        ast::Stmt::Assert(value) => {
+            record(file, value, "propagate", actions);
+            collect_expression(file, &value.test, actions);
+            if let Some(msg) = value.msg.as_deref() {
+                collect_expression(file, msg, actions);
+            }
+        }
         ast::Stmt::Return(value) => {
             record(file, value, "recover", actions);
             if let Some(expression) = value.value.as_deref() {

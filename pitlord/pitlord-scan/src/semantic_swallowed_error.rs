@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use crate::analyzer::{Analyzer, AnalyzerContext, AnalyzerMetadata};
 use crate::prepared::normalized_unit_path;
 use crate::semantic_capability::SemanticCapability;
+use crate::source_role::{SourceRole, classify_source_role};
 
 pub const ANALYZER_SWALLOWED_ERROR: &str = "swallowed-error";
 
@@ -41,7 +42,11 @@ impl Analyzer for SwallowedErrorAnalyzer {
             if node.kind != "protocol" || !node.name.starts_with("error-handler:") {
                 continue;
             }
-            if !supported_paths.contains(&normalized_unit_path(&node.path)) {
+            let unit_path = normalized_unit_path(&node.path);
+            if classify_source_role(&unit_path) != SourceRole::Production {
+                continue;
+            }
+            if !supported_paths.contains(&unit_path) {
                 continue;
             }
             if handler_has_disposition(ctx.graph, node.node_id) {
@@ -530,5 +535,57 @@ mod tests {
         assert!(meta.requires_graph);
         assert!(!meta.requires_prepared_graph);
         assert_eq!(meta.capabilities, SWALLOWED_ERROR_CAPABILITIES);
+    }
+
+    #[test]
+    fn excludes_non_production_test_files() {
+        let graph = Graph {
+            sources: vec![
+                Node {
+                    node_id: 1,
+                    kind: "protocol".to_owned(),
+                    path: "tests/test_app.py".to_owned(),
+                    name: "semantic-capabilities:python:control-flow,error-handling,calls,source-spans"
+                        .to_owned(),
+                    ..Default::default()
+                },
+                Node {
+                    node_id: 2,
+                    kind: "protocol".to_owned(),
+                    path: "tests/test_app.py".to_owned(),
+                    name: "error-handler:python".to_owned(),
+                    identity: "@semantic/error-handler/python/tests/test_app.py:4:4".to_owned(),
+                    ..Default::default()
+                },
+                Node {
+                    node_id: 3,
+                    kind: "protocol".to_owned(),
+                    path: "src/app.py".to_owned(),
+                    name: "semantic-capabilities:python:control-flow,error-handling,calls,source-spans"
+                        .to_owned(),
+                    ..Default::default()
+                },
+                Node {
+                    node_id: 4,
+                    kind: "protocol".to_owned(),
+                    path: "src/app.py".to_owned(),
+                    name: "error-handler:python".to_owned(),
+                    identity: "@semantic/error-handler/python/src/app.py:4:4".to_owned(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let ctx = AnalyzerContext {
+            graph: &graph,
+            prepared: None,
+            repo_root: Path::new("."),
+            snapshot_path: Path::new("."),
+            path_prefix: ".",
+            timeout: None,
+        };
+        let findings = SwallowedErrorAnalyzer.analyze(&ctx).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].scope.path, "src/app.py");
     }
 }

@@ -887,3 +887,165 @@ fn write(root: &Path, relative: &str, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
 }
+
+#[test]
+fn python_semantic_tracks_discarded_create_task_assert_handlers_and_commented_pass() {
+    let root = TestDirectory::new("python-semantic-wave-b");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        concat!(
+            "import asyncio\n",
+            "from asyncio import create_task\n",
+            "\n",
+            "async def worker():\n",
+            "    return 1\n",
+            "\n",
+            "async def spawn_cases():\n",
+            "    asyncio.create_task(worker())\n",
+            "    create_task(worker())\n",
+            "    kept = asyncio.create_task(worker())\n",
+            "    return kept\n",
+            "\n",
+            "def handler_cases():\n",
+            "    try:\n",
+            "        raise AssertionError('boom')\n",
+            "    except AssertionError as exc:\n",
+            "        assert 'boom' in str(exc)\n",
+            "\n",
+            "    try:\n",
+            "        int('x')\n",
+            "    except ValueError:\n",
+            "        pass  # intentionally ignored\n",
+            "\n",
+            "    try:\n",
+            "        int('y')\n",
+            "    except ValueError:\n",
+            "        pass\n",
+        ),
+    );
+
+    let analysis = analyze(&repo);
+
+    // Collect outcome-operation nodes and which ones have a consume child.
+    let outcome_ops: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n) if n.kind == "protocol" && n.name == "outcome-operation:python:async" => {
+                Some(n)
+            }
+            _ => None,
+        })
+        .collect();
+    let consumed_ops: std::collections::HashSet<&str> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Edge(e) if e.relation == "contains" => Some(e.source.as_str()),
+            _ => None,
+        })
+        .collect();
+
+    // Line 8, col 5: bare `asyncio.create_task(worker())` -> unobserved.
+    let line8 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 8 && s.start_column == 5)
+        })
+        .expect("missing outcome-operation for bare asyncio.create_task on line 8");
+    assert!(
+        !consumed_ops.contains(line8.id.as_str()),
+        "bare asyncio.create_task must not be marked consumed"
+    );
+
+    // Line 9, col 5: bare `create_task(worker())` -> unobserved.
+    let line9 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 9 && s.start_column == 5)
+        })
+        .expect("missing outcome-operation for bare create_task on line 9");
+    assert!(
+        !consumed_ops.contains(line9.id.as_str()),
+        "bare create_task must not be marked consumed"
+    );
+
+    // Line 10, col 12: `kept = asyncio.create_task(worker())` -> consumed.
+    let line10 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 10 && s.start_column == 12)
+        })
+        .expect("missing outcome-operation for assigned asyncio.create_task on line 10");
+    assert!(
+        consumed_ops.contains(line10.id.as_str()),
+        "assigned asyncio.create_task must be marked consumed"
+    );
+
+    // Error handlers: line 16 (assert), line 21 (commented pass), line 26 (bare pass).
+    let handlers: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n) if n.kind == "protocol" && n.name == "error-handler:python" => Some(n),
+            _ => None,
+        })
+        .collect();
+    let node_names: std::collections::HashMap<&str, &str> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n) => Some((n.id.as_str(), n.name.as_str())),
+            _ => None,
+        })
+        .collect();
+    let child_names = |handler_id: &str| -> Vec<&str> {
+        analysis
+            .records
+            .iter()
+            .filter_map(|r| match r {
+                FactRecord::Edge(e) if e.relation == "contains" && e.source == handler_id => {
+                    node_names.get(e.target.as_str()).copied()
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let assert_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 16))
+        .expect("missing except AssertionError handler on line 16");
+    assert!(
+        child_names(&assert_handler.id).contains(&"error-action:propagate"),
+        "assert inside except handler must emit error-action:propagate"
+    );
+
+    let commented_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 21))
+        .expect("missing commented pass handler on line 21");
+    assert!(
+        child_names(&commented_handler.id).contains(&"error-flow:intentional-suppression"),
+        "commented pass must emit error-flow:intentional-suppression"
+    );
+
+    let bare_pass_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 26))
+        .expect("missing bare pass handler on line 26");
+    assert!(
+        !child_names(&bare_pass_handler.id)
+            .iter()
+            .any(|name| *name == "error-flow:intentional-suppression" || name.starts_with("error-action:")),
+        "bare pass without comment must remain flagged"
+    );
+}

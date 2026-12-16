@@ -31,7 +31,8 @@ pub fn run_scan(
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let path_prefix = parsed.get_or("path-prefix", ".");
-    let analyzers_spec = parsed.get_or("analyzers", "architecture");
+    let explicit_analyzers = parsed.opt_non_empty("analyzers");
+    let analyzers_spec = explicit_analyzers.unwrap_or("architecture").to_owned();
     let guard_analyzers = parsed
         .opt_non_empty("guard-analyzers")
         .map(split_comma_list)
@@ -87,7 +88,16 @@ pub fn run_scan(
     }
 
     match format.as_str() {
-        "text" => pitlord_report::write_scan_text(&mut *stdout, &result)?,
+        "text" => {
+            pitlord_report::write_scan_text(&mut *stdout, &result)?;
+            if explicit_analyzers.is_none() {
+                writeln!(
+                    stdout,
+                    "\nNote: semantic analyzers (swallowed-error, unobserved-outcome) are skipped by default; pass --analyzers all or --analyzers semantic to run them."
+                )
+                .map_err(|e| PitlordError::io(format!("write scan note: {e}")))?;
+            }
+        }
         "json" => pitlord_report::write_scan_json(&mut *stdout, &result)?,
         "sarif" => pitlord_report::write_scan_sarif(&mut *stdout, &result, version)?,
         _ => unreachable!(),

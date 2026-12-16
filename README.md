@@ -56,7 +56,7 @@ while preserving full answer quality and source grounding. *(Task-specific bench
 cargo build --release --locked --workspace
 ```
 
-See the [installation guide](docs/reference/installation.md) for external adapter runtimes (`go-semantic`, `csharp`, `typescript`).
+**External language toolchains:** native Rust adapters (Rust, Python, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript) require no external runtime. Repositories containing **Go** (including this repo), **C#**, or **TypeScript/JavaScript/Svelte** require `go`, the packaged Roslyn/.NET helper, or Node.js respectively. `lexicon init` publishes all detected languages atomically: if a required helper/toolchain is missing for any detected language (for example, no `go` on `PATH` when `.go` files are present), `lexicon init` fails the scan instead of publishing a partial snapshot for the other languages. Run `lexicon doctor` to verify runtime helpers, and see the [installation guide](docs/reference/installation.md) for setup details.
 
 ### 2. Index a repository once
 
@@ -80,7 +80,7 @@ lexicon grep "ScanRatchet" --repo /path/to/repo
 # See the real architectural communities & coupling knots in seconds
 pitlord inspect --repo /path/to/repo
 
-# Run structural + semantic architecture diagnostics (with optional one-way ratcheting)
+# Run structural + semantic architecture diagnostics (plain `pitlord scan` defaults to `architecture` only)
 pitlord scan --repo /path/to/repo --analyzers architecture,semantic
 
 # Check docs, search with BM25, and preview index/link reconciliation
@@ -106,7 +106,7 @@ scribe sync --repo /path/to/repo --dry-run
 
 ## What Pitlord Catches
 
-Out of the box, `pitlord scan` runs **13 parallel deterministic analyzers** over your Arcana graph — no config required:
+Pitlord ships **13 parallel deterministic analyzers** over your Arcana graph — no config required. Plain `pitlord scan` defaults to `--analyzers architecture` (11 structural and complexity analyzers); pass `--analyzers all` or `--analyzers architecture,semantic` to include semantic safety checks:
 
 - **Architecture, coupling & complexity:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses, and cyclomatic complexity.
 - **Semantic safety:** swallowed errors (`try`/`except` or error handlers that drop failures silently) and unobserved async/fallible outcomes.

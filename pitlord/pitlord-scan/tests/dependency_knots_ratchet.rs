@@ -8,7 +8,8 @@ use pitlord_core::{
     ScanRatchet, ScanRatchetEntry,
 };
 use pitlord_scan::{
-    Analyzer, DETECTOR_DEPENDENCY_KNOTS, DependencyKnotsAnalyzer, ScanEngine, ScanInput,
+    Analyzer, AnalyzerContext, AnalyzerMetadata, DETECTOR_DEPENDENCY_KNOTS, DependencyKnotsAnalyzer,
+    ScanEngine, ScanInput,
 };
 
 struct MemoryGraphLoader {
@@ -84,10 +85,17 @@ fn graph_from_imports(files: &[&str], edges: &[(&str, &str)]) -> Graph {
 }
 
 fn run_knot_scan(graph: Graph) -> (pitlord_core::ScanResult, BTreeSet<CyclicEdge>) {
+    run_with_analyzer(graph, Arc::new(DependencyKnotsAnalyzer))
+}
+
+fn run_with_analyzer(
+    graph: Graph,
+    analyzer: Arc<dyn Analyzer>,
+) -> (pitlord_core::ScanResult, BTreeSet<CyclicEdge>) {
     let loader = MemoryGraphLoader { graph };
     let engine = ScanEngine {
         loader: Some(&loader),
-        analyzers: Some(vec![Arc::new(DependencyKnotsAnalyzer) as Arc<dyn Analyzer>]),
+        analyzers: Some(vec![analyzer]),
     };
     let (res, edges) = engine
         .run_with_knot_edges(&ScanInput {
@@ -100,6 +108,33 @@ fn run_knot_scan(graph: Graph) -> (pitlord_core::ScanResult, BTreeSet<CyclicEdge
         })
         .unwrap();
     (res, edges.expect("dependency-knots analyzer returns cyclic edge set"))
+}
+
+#[test]
+fn padded_knot_analyzer_id_still_returns_cyclic_edges() {
+    struct Padded;
+    impl Analyzer for Padded {
+        fn metadata(&self) -> AnalyzerMetadata {
+            AnalyzerMetadata {
+                id: format!(" {DETECTOR_DEPENDENCY_KNOTS} "),
+                ..DependencyKnotsAnalyzer.metadata()
+            }
+        }
+
+        fn analyze(
+            &self,
+            ctx: &AnalyzerContext<'_>,
+        ) -> Result<Vec<pitlord_core::Finding>, PitlordError> {
+            DependencyKnotsAnalyzer.analyze(ctx)
+        }
+    }
+
+    let graph = graph_from_imports(
+        &["a/a.rs", "b/b.rs"],
+        &[("a/a.rs", "b/b.rs"), ("b/b.rs", "a/a.rs")],
+    );
+    let (_, edges) = run_with_analyzer(graph, Arc::new(Padded));
+    assert_eq!(edges.len(), 2);
 }
 
 #[test]
@@ -363,10 +398,17 @@ fn knot_edge_ratchet_handles_split_merge_offset_21st_knot_and_legacy_entries() {
         .unwrap_err();
     assert!(err.to_string().contains("legacy dependency-knots"));
 
-    // Re-seeding drops legacy knot entries while preserving unrelated `bypass-1` if still live.
+    // A knot-only migration cannot tell whether an unrelated finding was resolved.
     legacy
         .evaluate_and_ratchet_with_knots(&base_res.findings, Some(&base_cyclic), true)
         .unwrap();
     assert!(!legacy.entries.contains_key("legacy-knot-id"));
+    assert!(legacy.entries.contains_key("bypass-1"));
     assert_eq!(legacy.dependency_knot_edges, base_cyclic);
+
+    // Regular tightening still removes resolved entries after migration.
+    legacy
+        .evaluate_and_ratchet_with_knots(&base_res.findings, Some(&base_cyclic), false)
+        .unwrap();
+    assert!(!legacy.entries.contains_key("bypass-1"));
 }

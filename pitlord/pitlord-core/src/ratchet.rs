@@ -147,6 +147,7 @@ impl ScanRatchet {
         seed_missing: bool,
     ) -> Result<ScanRatchetOutcome, PitlordError> {
         let mut outcome = ScanRatchetOutcome::default();
+        let mut live_ids = BTreeSet::new();
 
         if let Some(candidate_edges) = knot_edges {
             let has_legacy_knot_entries = self
@@ -164,6 +165,8 @@ impl ScanRatchet {
                 self.entries
                     .retain(|_, entry| entry.detector != DETECTOR_DEPENDENCY_KNOTS);
                 outcome.removed += before.saturating_sub(self.entries.len());
+                // A knot-only migration has no evidence to prune other detectors.
+                live_ids.extend(self.entries.keys().cloned());
             }
 
             let knot_finding_count = findings
@@ -266,7 +269,6 @@ impl ScanRatchet {
         }
 
         // Evaluate all non-knot findings (or all findings when knot_edges is None).
-        let mut live_ids = BTreeSet::new();
         for finding in findings {
             if knot_edges.is_some() && finding.detector == DETECTOR_DEPENDENCY_KNOTS {
                 continue;

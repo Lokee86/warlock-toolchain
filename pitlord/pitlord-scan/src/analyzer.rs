@@ -328,7 +328,7 @@ impl<'a> ScanEngine<'a> {
         let findings = execute_analyzers(&analyzers, &ctx, input.jobs, perf_enabled)?;
         let knot_edges = if analyzers
             .iter()
-            .any(|a| a.metadata().id == DETECTOR_DEPENDENCY_KNOTS)
+            .any(|a| a.metadata().id.trim() == DETECTOR_DEPENDENCY_KNOTS)
         {
             prepared.as_ref().map(collect_dependency_knot_edges)
         } else {

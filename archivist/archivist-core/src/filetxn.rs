@@ -112,6 +112,7 @@ pub fn lock_documents(
 ) -> Result<crate::StateLock, ArchivistError> {
     let docs = verify_no_symlink_components(repo, Path::new(&config.docs_root))?;
     let lock = crate::StateLock::acquire(state)?;
+    crate::ensure_state_dir_ignored(repo, state)?;
     recover_pending_txn(&docs, state)?;
     Ok(lock)
 }

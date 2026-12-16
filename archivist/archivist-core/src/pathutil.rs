@@ -39,7 +39,7 @@ impl Drop for StateLock {
 /// Resolves the Archivist state directory for `repository`:
 /// 1. `ARCHIVIST_STATE_DIR` env override (if non-empty)
 /// 2. `<repo>/.warlock/archivist` if it exists
-/// 3. Legacy `<repo>/.demon-docs` if it already exists
+/// 3. Standalone `<repo>/.archivist` if it already exists
 /// 4. Default `<repo>/.warlock/archivist`
 pub fn state_root(repository: &Path) -> PathBuf {
     state_root_from(
@@ -63,31 +63,94 @@ pub(crate) fn state_root_from(repository: &Path, configured: Option<&OsStr>) -> 
             if warlock.exists() {
                 return warlock;
             }
-            let legacy = repository.join(".demon-docs");
-            if legacy.exists() {
-                return legacy;
+            let standalone = repository.join(".archivist");
+            if standalone.exists() {
+                return standalone;
             }
             warlock
         }
     }
 }
 
-/// Ensures `path` exists, refusing symlinks and marking `.warlock` hidden on
-/// Windows when first created (macOS/Linux hide dot-prefixed directories natively).
+/// Ensures `path` exists, refusing symlinks and marking `.warlock` or `.archivist`
+/// hidden on Windows when first created (macOS/Linux hide dot-prefixed dirs natively).
 pub fn create_state_dir_all(path: &Path) -> io::Result<()> {
     reject_symlink_path(path)?;
-    let warlock_dir = path
+    let hidden_dir = path
         .ancestors()
-        .find(|ancestor| ancestor.file_name() == Some(OsStr::new(".warlock")))
+        .find(|ancestor| {
+            matches!(
+                ancestor.file_name().and_then(|n| n.to_str()),
+                Some(".warlock" | ".archivist")
+            )
+        })
         .map(Path::to_path_buf);
-    let warlock_existed = warlock_dir.as_ref().is_some_and(|dir| dir.exists());
+    let hidden_existed = hidden_dir.as_ref().is_some_and(|dir| dir.exists());
     fs::create_dir_all(path)?;
-    if let Some(dir) = warlock_dir
-        && !warlock_existed
+    if let Some(dir) = hidden_dir
+        && !hidden_existed
     {
         hide_directory_on_windows(&dir);
     }
     Ok(())
+}
+
+/// Ensures an in-repository Archivist state directory is ignored in `<repo>/.gitignore`.
+/// Collapses nested dot-directories (e.g. `.warlock/archivist` -> `/.warlock/`),
+/// adds `/.archivist/` or `/<custom>/` for standalone overrides, preserves LF/CRLF,
+/// refuses symlinked `.gitignore`, and skips state directories outside `repository`.
+pub fn ensure_state_dir_ignored(repository: &Path, state_root: &Path) -> io::Result<()> {
+    let repo_abs = clean_path(&std::path::absolute(repository)?);
+    let state_abs = clean_path(&std::path::absolute(state_root)?);
+    let Ok(rel) = state_abs.strip_prefix(&repo_abs) else {
+        return Ok(());
+    };
+    let rel_str = rel.to_string_lossy().replace('\\', "/");
+    let mut value = rel_str.trim_matches('/').to_owned();
+    if value.is_empty() {
+        return Ok(());
+    }
+    if let Some((first, _)) = value.split_once('/')
+        && first.starts_with('.')
+    {
+        value = first.to_owned();
+    }
+    let entry = format!("/{value}/");
+    let gitignore_path = repo_abs.join(".gitignore");
+    reject_symlink_path(&gitignore_path)?;
+    let data = match fs::read(&gitignore_path) {
+        Ok(data) => data,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(err) => return Err(err),
+    };
+    let normalized = String::from_utf8_lossy(&data).replace("\r\n", "\n");
+    if normalized
+        .lines()
+        .any(|line| equivalent_gitignore_entry(line, &entry))
+    {
+        return Ok(());
+    }
+    let newline = if data.windows(2).any(|pair| pair == b"\r\n") {
+        b"\r\n".as_slice()
+    } else {
+        b"\n".as_slice()
+    };
+    let mut updated = data;
+    if !updated.is_empty() && !updated.ends_with(b"\n") {
+        updated.extend_from_slice(newline);
+    }
+    updated.extend_from_slice(entry.as_bytes());
+    updated.extend_from_slice(newline);
+    fs::write(gitignore_path, updated)
+}
+
+fn equivalent_gitignore_entry(line: &str, entry: &str) -> bool {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+        return false;
+    }
+    line.trim_start_matches('/').trim_end_matches('/')
+        == entry.trim().trim_start_matches('/').trim_end_matches('/')
 }
 
 #[cfg(windows)]

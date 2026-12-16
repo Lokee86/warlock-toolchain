@@ -23,7 +23,7 @@ pub use markdown::{
 };
 pub use model::{DocsTree, FileUpdate, FolderInfo, IndexEntry, ReconcileResult};
 pub use pathutil::{
-    StateLock, clean_path, create_state_dir_all, normalize_rel_path, reject_symlink_path,
-    state_root, verify_no_symlink_components,
+    StateLock, clean_path, create_state_dir_all, ensure_state_dir_ignored, normalize_rel_path,
+    reject_symlink_path, state_root, verify_no_symlink_components,
 };
 pub use scan::scan_docs_tree;

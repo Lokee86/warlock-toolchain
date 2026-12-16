@@ -179,21 +179,38 @@ fn state_root_defaults_to_warlock_falls_back_to_legacy_and_rejects_escapes() {
         repo.path().join(".warlock").join("archivist")
     );
 
-    // Creating .warlock/archivist succeeds.
+    // Creating .warlock/archivist succeeds and auto-ignores `/.warlock/` in .gitignore.
     let state = state_root(repo.path());
     create_state_dir_all(&state).unwrap();
     assert!(state.is_dir());
+    archivist_core::ensure_state_dir_ignored(repo.path(), &state).unwrap();
+    assert!(
+        fs::read_to_string(repo.path().join(".gitignore"))
+            .unwrap()
+            .contains("/.warlock/")
+    );
 
     // Parent-dir escape is refused.
     assert!(verify_no_symlink_components(repo.path(), Path::new("../outside.md")).is_err());
 
-    // Legacy fallback when .warlock/archivist does not exist.
-    let legacy_repo = TempRepo::new("legacy-state");
-    fs::create_dir_all(legacy_repo.path().join(".demon-docs")).unwrap();
-    assert_eq!(
-        state_root(legacy_repo.path()),
-        legacy_repo.path().join(".demon-docs")
+    // Standalone `.archivist` fallback when `.warlock/archivist` does not exist,
+    // and auto-ignores `/.archivist/` in .gitignore.
+    let standalone_repo = TempRepo::new("standalone-state");
+    fs::create_dir_all(standalone_repo.path().join(".archivist")).unwrap();
+    let standalone_state = state_root(standalone_repo.path());
+    assert_eq!(standalone_state, standalone_repo.path().join(".archivist"));
+    archivist_core::ensure_state_dir_ignored(standalone_repo.path(), &standalone_state).unwrap();
+    assert!(
+        fs::read_to_string(standalone_repo.path().join(".gitignore"))
+            .unwrap()
+            .contains("/.archivist/")
     );
+
+    // Common metadata/agent folders are ignored by default.
+    let matcher = IgnoreMatcher::load(repo.path(), &[]).unwrap();
+    for dir in [".git", ".warlock", ".archivist", ".obsidian", ".claude", ".cursor", ".codex", ".vscode"] {
+        assert!(matcher.is_ignored(dir, true), "expected {dir} to be ignored");
+    }
 }
 
 #[test]

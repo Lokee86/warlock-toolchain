@@ -8,14 +8,59 @@ use crate::diagnostics::ArchivistError;
 pub const IGNORE_FILE_NAME: &str = ".docignore";
 
 const DEFAULT_IGNORED_DIRS: &[&str] = &[
-    ".git",
+    // Warlock toolchain & legacy state directories
     ".warlock",
     ".lexicon",
     ".arcana",
-    ".grimoire",
+    ".pitlord",
+    ".archivist",
+    ".ddocs",
     ".demon-docs",
+    ".grimoire",
+    ".homunculus",
+    ".cantrip",
+    ".incubus",
+    ".ritual",
+    // VCS & worktrees
+    ".git",
+    ".hg",
+    ".svn",
+    ".worktrees",
+    ".workingtrees",
+    // Notes, editors & IDE metadata
+    ".obsidian",
+    ".vscode",
+    ".idea",
+    ".vs",
+    ".zed",
+    ".fleet",
+    // AI agent / coding assistant metadata
+    ".agents",
+    ".agent",
+    ".claude",
+    ".cursor",
+    ".codex",
+    ".gemini",
+    ".windsurf",
+    ".aider",
+    ".cline",
+    ".roo",
+    ".hermes",
+    ".mercury",
+    ".copilot",
+    ".kilocode",
+    ".continue",
+    ".opencode",
+    // Build & dependency caches
     "node_modules",
+    "vendor",
     "target",
+    "dist",
+    "build",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
 ];
 
 #[derive(Debug, Clone)]

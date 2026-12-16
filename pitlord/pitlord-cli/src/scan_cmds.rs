@@ -64,7 +64,7 @@ pub fn run_scan(
         loader: Some(&source),
         analyzers: Some(analyzers),
     };
-    let mut result = engine.run(&ScanInput {
+    let (mut result, knot_edges) = engine.run_with_knot_edges(&ScanInput {
         repo_root: repo_path.to_path_buf(),
         snapshot_path,
         path_prefix,
@@ -75,7 +75,8 @@ pub fn run_scan(
 
     if let Some(ratchet_path) = ratchet_file {
         let mut ratchet = ScanRatchet::load(&ratchet_path)?;
-        let outcome = ratchet.evaluate_and_ratchet(&result.findings, ratchet_seed);
+        let outcome =
+            ratchet.evaluate_and_ratchet_with_knots(&result.findings, knot_edges.as_ref(), ratchet_seed)?;
         if (ratchet_seed || (ratchet_tighten && outcome.regressions.is_empty()))
             && outcome.changed()
         {

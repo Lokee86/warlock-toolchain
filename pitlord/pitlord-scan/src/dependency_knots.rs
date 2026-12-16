@@ -1,5 +1,9 @@
+use std::collections::BTreeSet;
+
 use pitlord_core::path::posix_dir;
-use pitlord_core::{Disposition, Evidence, Finding, PitlordError, Scope, Severity, finding_id};
+use pitlord_core::{
+    CyclicEdge, Disposition, Evidence, Finding, PitlordError, Scope, Severity, finding_id,
+};
 use rustc_hash::FxHashMap;
 
 use crate::analyzer::{Analyzer, AnalyzerContext, AnalyzerMetadata};
@@ -42,6 +46,58 @@ struct DependencyKnot {
 }
 
 pub fn detect_dependency_knots(prepared: &PreparedScanGraph) -> Vec<Finding> {
+    let mut knots = collect_qualifying_knots(prepared);
+    knots.sort_by(|lhs, rhs| {
+        rhs.regions
+            .len()
+            .cmp(&lhs.regions.len())
+            .then_with(|| rhs.members.len().cmp(&lhs.members.len()))
+            .then_with(|| rhs.density.total_cmp(&lhs.density))
+            .then_with(|| lhs.members[0].cmp(&rhs.members[0]))
+    });
+    knots.truncate(MAXIMUM_DEPENDENCY_KNOT_FINDINGS);
+
+    knots
+        .into_iter()
+        .map(|k| k.into_finding(&prepared.files))
+        .collect()
+}
+
+/// Collects the complete set of directed file dependencies (`from -> to`) that
+/// participate in every qualifying dependency knot, BEFORE applying the top-20
+/// human-readable display cutoff.
+pub fn collect_dependency_knot_edges(prepared: &PreparedScanGraph) -> BTreeSet<CyclicEdge> {
+    let unit_count = prepared.file_count();
+    if unit_count < 2 {
+        return BTreeSet::new();
+    }
+    let knots = collect_qualifying_knots(prepared);
+    let mut member_mask = vec![false; unit_count];
+    let mut edges = BTreeSet::new();
+
+    for knot in knots {
+        for &fid in &knot.members {
+            member_mask[fid.0 as usize] = true;
+        }
+        for &fid in &knot.members {
+            let from = &prepared.files[fid.0 as usize];
+            for &target in &prepared.knot_graph.outgoing[fid.0 as usize] {
+                if member_mask[target.0 as usize] && target != fid {
+                    edges.insert(CyclicEdge::new(
+                        from.clone(),
+                        prepared.files[target.0 as usize].clone(),
+                    ));
+                }
+            }
+        }
+        for &fid in &knot.members {
+            member_mask[fid.0 as usize] = false;
+        }
+    }
+    edges
+}
+
+fn collect_qualifying_knots(prepared: &PreparedScanGraph) -> Vec<DependencyKnot> {
     let unit_count = prepared.file_count();
     if unit_count < 2 {
         return Vec::new();
@@ -80,21 +136,7 @@ pub fn detect_dependency_knots(prepared: &PreparedScanGraph) -> Vec<Finding> {
             density,
         });
     }
-
-    knots.sort_by(|lhs, rhs| {
-        rhs.regions
-            .len()
-            .cmp(&lhs.regions.len())
-            .then_with(|| rhs.members.len().cmp(&lhs.members.len()))
-            .then_with(|| rhs.density.total_cmp(&lhs.density))
-            .then_with(|| lhs.members[0].cmp(&rhs.members[0]))
-    });
-    knots.truncate(MAXIMUM_DEPENDENCY_KNOT_FINDINGS);
-
     knots
-        .into_iter()
-        .map(|k| k.into_finding(&prepared.files))
-        .collect()
 }
 
 fn dependency_component_regions(members: &[FileId], semantic: &RegionTable) -> Vec<String> {

@@ -13,7 +13,7 @@ pub use complexity::{
 };
 pub use error::PitlordError;
 pub use ratchet::{
-    SCAN_RATCHET_VERSION, ScanRatchet, ScanRatchetEntry, ScanRatchetOutcome,
+    CyclicEdge, SCAN_RATCHET_VERSION, ScanRatchet, ScanRatchetEntry, ScanRatchetOutcome,
     extract_finding_metric,
 };
 pub use graph::{

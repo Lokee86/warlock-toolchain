@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 
 use pitlord_core::path::posix_clean;
 use pitlord_core::{
-    Disposition, Finding, Graph, GraphSource, LoadOptions, PitlordError, SCAN_SCHEMA, ScanResult,
-    Scope, Summary, finalize_scan_result,
+    CyclicEdge, Disposition, Finding, Graph, GraphSource, LoadOptions, PitlordError, SCAN_SCHEMA,
+    ScanResult, Scope, Summary, finalize_scan_result,
 };
 
 use crate::dependency_depth::DependencyDepthAnalyzer;
-use crate::dependency_knots::DependencyKnotsAnalyzer;
+use crate::dependency_knots::{
+    DETECTOR_DEPENDENCY_KNOTS, DependencyKnotsAnalyzer, collect_dependency_knot_edges,
+};
 use crate::dependency_pressure::DependencyPressureAnalyzer;
 use crate::prepared::PreparedScanGraph;
 use crate::semantic_capability::{SemanticCapability, validate_analyzer_capabilities};
@@ -254,6 +256,15 @@ pub struct ScanEngine<'a> {
 
 impl<'a> ScanEngine<'a> {
     pub fn run(&self, input: &ScanInput) -> Result<ScanResult, PitlordError> {
+        Ok(self.run_with_knot_edges(input)?.0)
+    }
+
+    /// Runs the scan and, when `dependency-knots` is selected, also returns the
+    /// complete untruncated set of directed cyclic file dependencies for ratcheting.
+    pub fn run_with_knot_edges(
+        &self,
+        input: &ScanInput,
+    ) -> Result<(ScanResult, Option<BTreeSet<CyclicEdge>>), PitlordError> {
         let path_prefix = normalize_path_prefix(&input.path_prefix)?;
         let analyzers = match &self.analyzers {
             Some(explicit) => explicit.clone(),
@@ -315,6 +326,15 @@ impl<'a> ScanEngine<'a> {
         };
 
         let findings = execute_analyzers(&analyzers, &ctx, input.jobs, perf_enabled)?;
+        let knot_edges = if analyzers
+            .iter()
+            .any(|a| a.metadata().id == DETECTOR_DEPENDENCY_KNOTS)
+        {
+            prepared.as_ref().map(collect_dependency_knot_edges)
+        } else {
+            None
+        };
+
         let result = finalize_scan_result(ScanResult {
             schema: SCAN_SCHEMA.to_owned(),
             scope: Scope {
@@ -327,7 +347,7 @@ impl<'a> ScanEngine<'a> {
             summary: Summary::default(),
         });
 
-        Ok(apply_guard_analyzers(result, &guard_set))
+        Ok((apply_guard_analyzers(result, &guard_set), knot_edges))
     }
 }
 

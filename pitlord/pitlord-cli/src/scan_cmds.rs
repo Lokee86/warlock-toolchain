@@ -93,7 +93,7 @@ pub fn run_scan(
             if explicit_analyzers.is_none() {
                 writeln!(
                     stdout,
-                    "\nNote: semantic analyzers (swallowed-error, unobserved-outcome) are skipped by default; pass --analyzers all or --analyzers semantic to run them."
+                    "\nDefault scan skips swallowed-error and unobserved-outcome. Use --analyzers architecture,semantic to include them or --analyzers semantic to run them alone."
                 )
                 .map_err(|e| PitlordError::io(format!("write scan note: {e}")))?;
             }

@@ -143,7 +143,7 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 | Configuration and repository policy | `lexicon/src/config/`, `lexicon/src/repository/` | config/private-state/repository-policy tests |
 | Fact schema and version | `lexicon/src/facts/model.rs` (re-exported by the crate) | facts contract tests |
 | Python binding lookup and import resolution | `lexicon/src/adapters/python/resolve/bindings.rs`, `lexicon/src/adapters/python/resolve/imports.rs` | Python adapter tests |
-| Python semantic error handling and async outcomes | `lexicon/src/adapters/python/semantic/` (`outcomes.rs` tracks discarded `asyncio.create_task`/`ensure_future` calls; `handlers.rs` treats `assert` in `except` as `error-action:propagate`; `error_flow.rs` emits `error-flow:intentional-suppression` for commented `pass` handlers) | `lexicon/tests/python_adapter.rs` |
+| Python semantic error handling and async outcomes | `lexicon/src/adapters/python/semantic/` (`outcomes.rs` tracks discarded `asyncio.create_task`/`ensure_future` calls; `handlers.rs` treats `assert` in `except` as `error-action:propagate`; `error_flow.rs` emits `error-flow:intentional-suppression` for `pass` handlers with `# pitlord: ignore swallowed-error` or an explicit intent comment such as `# intentionally ignored`) | `lexicon/tests/python_adapter.rs` |
 | Immutable objects, snapshots, export, GC | `lexicon/src/storage/` | storage/publication/recovery/export/GC tests |
 | Consumers | `lexicon/src/consumer/`, `lexicon-cli/src/commands_consumer.rs` | consumer execution and CLI tests |
 | Semantic lookup | `lexicon/src/lookup/`, `lexicon-cli/src/commands_lookup.rs` | lookup tests |

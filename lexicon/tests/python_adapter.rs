@@ -933,7 +933,9 @@ fn python_semantic_tracks_discarded_create_task_assert_handlers_and_commented_pa
         .records
         .iter()
         .filter_map(|r| match r {
-            FactRecord::Node(n) if n.kind == "protocol" && n.name == "outcome-operation:python:async" => {
+            FactRecord::Node(n)
+                if n.kind == "protocol" && n.name == "outcome-operation:python:async" =>
+            {
                 Some(n)
             }
             _ => None,
@@ -995,7 +997,9 @@ fn python_semantic_tracks_discarded_create_task_assert_handlers_and_commented_pa
         .records
         .iter()
         .filter_map(|r| match r {
-            FactRecord::Node(n) if n.kind == "protocol" && n.name == "error-handler:python" => Some(n),
+            FactRecord::Node(n) if n.kind == "protocol" && n.name == "error-handler:python" => {
+                Some(n)
+            }
             _ => None,
         })
         .collect();
@@ -1045,7 +1049,82 @@ fn python_semantic_tracks_discarded_create_task_assert_handlers_and_commented_pa
     assert!(
         !child_names(&bare_pass_handler.id)
             .iter()
-            .any(|name| *name == "error-flow:intentional-suppression" || name.starts_with("error-action:")),
+            .any(|name| *name == "error-flow:intentional-suppression"
+                || name.starts_with("error-action:")),
         "bare pass without comment must remain flagged"
     );
+}
+
+#[test]
+fn python_task_outcomes_require_visible_asyncio_bindings() {
+    let root = TestDirectory::new("python-task-bindings");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r#"import asyncio as aio
+from asyncio import ensure_future as spawn
+from asyncio import get_running_loop as current
+def use(job):
+    aio.create_task(job)
+    spawn(job)
+    current().create_task(job)
+    aio.get_event_loop().create_task(job)
+    from asyncio import create_task as start
+    start(job)
+def other(asyncio, spawn, client, job):
+    asyncio.create_task(job)
+    spawn(job)
+    client.get_running_loop().create_task(job)
+    start(job)
+    aio = client
+    aio.ensure_future(job)
+"#,
+    );
+    let mut lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "outcome-operation:python:async" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 6, 7, 8, 10]);
+}
+
+#[test]
+fn python_pass_requires_an_intentional_suppression_comment() {
+    let root = TestDirectory::new("python-pass-comments");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r##"try: work()
+except errors["#"]: pass
+try: work()
+except ValueError: pass  # TODO log this
+try: work()
+except ValueError: pass  # noqa
+try: work()
+except ValueError: pass  # pitlord: ignore unobserved-outcome
+try: work()
+except ValueError:
+    # pitlord: ignore swallowed-error
+    pass
+"##,
+    );
+    let lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "error-flow:intentional-suppression" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, [10]);
 }

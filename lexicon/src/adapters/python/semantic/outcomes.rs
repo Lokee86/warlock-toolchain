@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use rustpython_parser::ast;
 
 use super::super::facts::Facts;
-use super::super::model::{CallInfo, ImportInfo};
+use super::super::model::CallInfo;
 use crate::SourceSpan;
 
 pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
@@ -27,7 +27,20 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
             .collect::<HashSet<_>>()
     };
 
-    let task_imports = collect_asyncio_imports(&facts.imports);
+    let mut imports = HashMap::new();
+    for import in &facts.imports {
+        if let Some(name) = &import.binding {
+            let key = (import.owner_id.clone(), name.clone());
+            if import.relative_level == 0 && import.target_module == "asyncio" {
+                imports.insert(key, import.target_name.clone());
+            } else {
+                imports.remove(&key);
+            }
+        }
+    }
+    if async_ids.is_empty() && imports.is_empty() {
+        return;
+    }
 
     for call in calls {
         if !call.outcome_eligible {
@@ -37,7 +50,7 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
             continue;
         };
         let is_async_call = proven_spans.contains(&span_key(&record_span))
-            || is_task_spawning_call(call, &task_imports);
+            || (!imports.is_empty() && is_task_spawning_call(call, &imports, facts));
         if !is_async_call {
             continue;
         }
@@ -76,86 +89,40 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
     }
 }
 
-#[derive(Default)]
-struct AsyncioImports {
-    /// Module-name -> local names bound to the `asyncio` module (`import asyncio [as ...]`).
-    module_aliases: HashMap<String, HashSet<String>>,
-    /// Module-name -> local names bound directly to `asyncio.create_task` or `asyncio.ensure_future`.
-    function_aliases: HashMap<String, HashSet<String>>,
-}
+type AsyncioImports = HashMap<(String, String), Option<String>>;
 
-fn collect_asyncio_imports(imports: &[ImportInfo]) -> AsyncioImports {
-    let mut result = AsyncioImports::default();
-    for import in imports {
-        if import.relative_level > 0 || import.target_module != "asyncio" {
-            continue;
+fn is_task_spawning_call(call: &CallInfo, imports: &AsyncioImports, facts: &Facts) -> bool {
+    let binding = |name: &str| {
+        let mut scope = call.scope_id.as_str();
+        loop {
+            let key = (scope.to_owned(), name.to_owned());
+            if facts.data_symbols.contains_key(&key) {
+                return None;
+            }
+            if let Some((target, _)) = facts.scope_bindings.get(&key) {
+                // A repository-local module is not evidence of a stdlib task.
+                return target.is_none().then(|| imports.get(&key)).flatten();
+            }
+            scope = facts.scope_parents.get(scope)?;
         }
-        match import.target_name.as_deref() {
-            None => {
-                let local = import
-                    .binding
-                    .as_deref()
-                    .unwrap_or("asyncio")
-                    .to_owned();
-                result
-                    .module_aliases
-                    .entry(import.module_name.clone())
-                    .or_default()
-                    .insert(local);
-            }
-            Some("create_task" | "ensure_future") => {
-                let local = import
-                    .binding
-                    .as_deref()
-                    .or(import.target_name.as_deref())
-                    .unwrap_or("create_task")
-                    .to_owned();
-                result
-                    .function_aliases
-                    .entry(import.module_name.clone())
-                    .or_default()
-                    .insert(local);
-            }
-            _ => {}
-        }
-    }
-    result
-}
-
-fn is_task_spawning_call(call: &CallInfo, imports: &AsyncioImports) -> bool {
-    match &call.callee {
-        ast::Expr::Name(name) => imports
-            .function_aliases
-            .get(&call.module_name)
-            .is_some_and(|names| names.contains(name.id.as_str())),
-        ast::Expr::Attribute(attr) => {
-            let method = attr.attr.as_str();
-            if !matches!(method, "create_task" | "ensure_future") {
-                return false;
-            }
-            match attr.value.as_ref() {
-                ast::Expr::Name(receiver) => {
-                    receiver.id.as_str() == "asyncio"
-                        || imports
-                            .module_aliases
-                            .get(&call.module_name)
-                            .is_some_and(|aliases| aliases.contains(receiver.id.as_str()))
-                }
-                ast::Expr::Call(inner) if method == "create_task" => {
-                    matches!(
-                        inner.func.as_ref(),
-                        ast::Expr::Attribute(loop_attr)
-                            if matches!(
-                                loop_attr.attr.as_str(),
-                                "get_running_loop" | "get_event_loop"
-                            )
-                    )
-                }
-                _ => false,
-            }
-        }
+    };
+    let matches_function = |func: &ast::Expr, names: &[&str]| match func {
+        ast::Expr::Name(name) => matches!(
+            binding(name.id.as_str()), Some(Some(imported)) if names.contains(&imported.as_str())
+        ),
+        ast::Expr::Attribute(attr) if names.contains(&attr.attr.as_str()) => matches!(
+            attr.value.as_ref(),
+            ast::Expr::Name(name) if matches!(binding(name.id.as_str()), Some(None))
+        ),
         _ => false,
+    };
+    if matches_function(&call.callee, &["create_task", "ensure_future"]) {
+        return true;
     }
+    matches!(&call.callee, ast::Expr::Attribute(attr)
+        if attr.attr.as_str() == "create_task"
+            && matches!(attr.value.as_ref(), ast::Expr::Call(inner)
+                if matches_function(&inner.func, &["get_running_loop", "get_event_loop"])))
 }
 
 fn span_key(span: &SourceSpan) -> (String, u64, u64, u64, u64) {

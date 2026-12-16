@@ -56,7 +56,7 @@ while preserving full answer quality and source grounding. *(Task-specific bench
 cargo build --release --locked --workspace
 ```
 
-**External language toolchains:** native Rust adapters (Rust, Python, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript) require no external runtime. Repositories containing **Go** (including this repo), **C#**, or **TypeScript/JavaScript/Svelte** require `go`, the packaged Roslyn/.NET helper, or Node.js respectively. `lexicon init` publishes all detected languages atomically: if a required helper/toolchain is missing for any detected language (for example, no `go` on `PATH` when `.go` files are present), `lexicon init` fails the scan instead of publishing a partial snapshot for the other languages. Run `lexicon doctor` to verify runtime helpers, and see the [installation guide](docs/reference/installation.md) for setup details.
+**Language toolchains.** Go projects (including this repository) need the Go helper and `go` on `PATH`. C# uses the self-contained Roslyn helper. TypeScript, JavaScript and Svelte use Node.js. The native Rust adapters need no additional runtime. If a required helper is missing, `lexicon init` fails before publishing a partial snapshot. Run `lexicon doctor` and see the [installation guide](docs/reference/installation.md).
 
 ### 2. Index a repository once
 
@@ -106,7 +106,7 @@ scribe sync --repo /path/to/repo --dry-run
 
 ## What Pitlord Catches
 
-Pitlord ships **13 parallel deterministic analyzers** over your Arcana graph — no config required. Plain `pitlord scan` defaults to `--analyzers architecture` (11 structural and complexity analyzers); pass `--analyzers all` or `--analyzers architecture,semantic` to include semantic safety checks:
+Plain `pitlord scan` runs 11 architecture and complexity analyzers. Use `--analyzers architecture,semantic` to run all 13 graph analyzers. `--analyzers all` also includes Clippy.
 
 - **Architecture, coupling & complexity:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses, and cyclomatic complexity.
 - **Semantic safety:** swallowed errors (`try`/`except` or error handlers that drop failures silently) and unobserved async/fallible outcomes.

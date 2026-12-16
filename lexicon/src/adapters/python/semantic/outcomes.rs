@@ -1,6 +1,4 @@
-use std::collections::{HashMap, HashSet};
-
-use rustpython_parser::ast;
+use std::collections::HashSet;
 
 use super::super::facts::Facts;
 use super::super::model::CallInfo;
@@ -27,21 +25,7 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
             .collect::<HashSet<_>>()
     };
 
-    let mut imports = HashMap::new();
-    for import in &facts.imports {
-        if let Some(name) = &import.binding {
-            let key = (import.owner_id.clone(), name.clone());
-            if import.relative_level == 0 && import.target_module == "asyncio" {
-                imports.insert(key, import.target_name.clone());
-            } else {
-                imports.remove(&key);
-            }
-        }
-    }
-    if async_ids.is_empty() && imports.is_empty() {
-        return;
-    }
-
+    let stdlib_asyncio = !facts.modules.contains_key("asyncio");
     for call in calls {
         if !call.outcome_eligible {
             continue;
@@ -49,8 +33,8 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
         let Some(record_span) = call.span.clone() else {
             continue;
         };
-        let is_async_call = proven_spans.contains(&span_key(&record_span))
-            || (!imports.is_empty() && is_task_spawning_call(call, &imports, facts));
+        let is_async_call =
+            proven_spans.contains(&span_key(&record_span)) || (stdlib_asyncio && call.spawns_task);
         if !is_async_call {
             continue;
         }
@@ -87,42 +71,6 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
         );
         facts.add_edge(&operation, &action, "contains", Some(record_span), None);
     }
-}
-
-type AsyncioImports = HashMap<(String, String), Option<String>>;
-
-fn is_task_spawning_call(call: &CallInfo, imports: &AsyncioImports, facts: &Facts) -> bool {
-    let binding = |name: &str| {
-        let mut scope = call.scope_id.as_str();
-        loop {
-            let key = (scope.to_owned(), name.to_owned());
-            if facts.data_symbols.contains_key(&key) {
-                return None;
-            }
-            if let Some((target, _)) = facts.scope_bindings.get(&key) {
-                // A repository-local module is not evidence of a stdlib task.
-                return target.is_none().then(|| imports.get(&key)).flatten();
-            }
-            scope = facts.scope_parents.get(scope)?;
-        }
-    };
-    let matches_function = |func: &ast::Expr, names: &[&str]| match func {
-        ast::Expr::Name(name) => matches!(
-            binding(name.id.as_str()), Some(Some(imported)) if names.contains(&imported.as_str())
-        ),
-        ast::Expr::Attribute(attr) if names.contains(&attr.attr.as_str()) => matches!(
-            attr.value.as_ref(),
-            ast::Expr::Name(name) if matches!(binding(name.id.as_str()), Some(None))
-        ),
-        _ => false,
-    };
-    if matches_function(&call.callee, &["create_task", "ensure_future"]) {
-        return true;
-    }
-    matches!(&call.callee, ast::Expr::Attribute(attr)
-        if attr.attr.as_str() == "create_task"
-            && matches!(attr.value.as_ref(), ast::Expr::Call(inner)
-                if matches_function(&inner.func, &["get_running_loop", "get_event_loop"])))
 }
 
 fn span_key(span: &SourceSpan) -> (String, u64, u64, u64, u64) {

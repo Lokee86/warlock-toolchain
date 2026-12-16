@@ -91,6 +91,7 @@ pub struct CallInfo {
     pub span: Option<SourceSpan>,
     pub bare_expression: bool,
     pub outcome_eligible: bool,
+    pub spawns_task: bool,
 }
 
 #[derive(Debug, Clone)]

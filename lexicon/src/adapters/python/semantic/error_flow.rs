@@ -142,10 +142,17 @@ fn has_explanatory_comment(file: &SourceFile, handler: &ast::ExceptHandlerExcept
                 return words.next() == Some("ignore")
                     && matches!(words.next(), None | Some("swallowed-error"));
             }
-            text.starts_with("intentionally ")
-                || text.starts_with("deliberately ")
-                || text.starts_with("safe to ignore")
-                || text.starts_with("expected ")
+            [
+                "intentionally ignored",
+                "deliberately ignored",
+                "safe to ignore",
+            ]
+            .iter()
+            .any(|phrase| {
+                text.strip_prefix(phrase).is_some_and(|rest| {
+                    rest.is_empty() || rest.starts_with([' ', '.', ',', ':', '-', '!'])
+                })
+            })
         })
 }
 

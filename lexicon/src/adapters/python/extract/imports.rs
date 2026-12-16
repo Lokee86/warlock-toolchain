@@ -1,10 +1,86 @@
+use std::collections::HashMap;
+
 use rustpython_parser::ast;
 
 use super::super::model::ImportInfo;
 use super::super::source::text;
 use super::Visitor;
 
+// Local name -> scope -> current value. None masks an enclosing binding.
+pub(super) type AsyncioBindings = HashMap<String, HashMap<String, Option<AsyncioBinding>>>;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum AsyncioBinding {
+    Module,
+    Spawn,
+    LoopFactory,
+    Loop,
+}
+
+fn asyncio_member(name: &str) -> Option<AsyncioBinding> {
+    match name {
+        "create_task" | "ensure_future" => Some(AsyncioBinding::Spawn),
+        "get_running_loop" | "get_event_loop" => Some(AsyncioBinding::LoopFactory),
+        _ => None,
+    }
+}
+
 impl Visitor<'_> {
+    // Record the binding while visiting the statement. A later import or
+    // declaration must not retroactively change an earlier call.
+    pub(super) fn bind_asyncio(&mut self, name: &str, binding: Option<AsyncioBinding>) {
+        if binding.is_some() || self.asyncio.contains_key(name) {
+            let owner = self.owner().to_owned();
+            self.asyncio
+                .entry(name.to_owned())
+                .or_default()
+                .insert(owner, binding);
+        }
+    }
+
+    fn asyncio_name(&self, name: &str) -> Option<AsyncioBinding> {
+        let bindings = self.asyncio.get(name)?;
+        for (depth, owner) in self.owner.iter().enumerate().rev() {
+            // A class body has its own namespace, but is not a closure for methods.
+            if depth > 0 && depth < self.lexical.len() && self.lexical[depth - 1].1 {
+                continue;
+            }
+            if let Some(value) = bindings.get(owner) {
+                return *value;
+            }
+            if self
+                .facts
+                .data_symbols
+                .contains_key(&(owner.clone(), name.to_owned()))
+            {
+                return None;
+            }
+        }
+        None
+    }
+
+    pub(super) fn asyncio_value(&self, expr: &ast::Expr) -> Option<AsyncioBinding> {
+        use AsyncioBinding::*;
+        if self.asyncio.is_empty() {
+            return None;
+        }
+        match expr {
+            ast::Expr::Name(name) => self.asyncio_name(name.id.as_str()),
+            ast::Expr::Attribute(attr) => {
+                let member = asyncio_member(attr.attr.as_str())?;
+                match self.asyncio_value(&attr.value)? {
+                    Module => Some(member),
+                    Loop if attr.attr.as_str() == "create_task" => Some(Spawn),
+                    _ => None,
+                }
+            }
+            ast::Expr::Call(call) if self.asyncio_value(&call.func) == Some(LoopFactory) => {
+                Some(Loop)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn visit_import(&mut self, value: &ast::StmtImport) {
         for alias in &value.names {
             let target_module = alias.name.to_string();
@@ -60,6 +136,17 @@ impl Visitor<'_> {
         relative_level: u32,
         star: bool,
     ) {
+        if let Some(local) = binding.as_deref() {
+            let value = if relative_level == 0 && target_module == "asyncio" {
+                match target_name.as_deref() {
+                    None => Some(AsyncioBinding::Module),
+                    Some(name) => asyncio_member(name),
+                }
+            } else {
+                None
+            };
+            self.bind_asyncio(local, value);
+        }
         self.import_index += 1;
         let record_span = self.node_span(statement);
         let mut expression = text(statement, &self.file.source).unwrap_or_default();

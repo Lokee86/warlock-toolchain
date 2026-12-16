@@ -1029,8 +1029,10 @@ fn python_semantic_tracks_discarded_create_task_assert_handlers_and_commented_pa
         .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 16))
         .expect("missing except AssertionError handler on line 16");
     assert!(
-        child_names(&assert_handler.id).contains(&"error-action:propagate"),
-        "assert inside except handler must emit error-action:propagate"
+        !child_names(&assert_handler.id)
+            .iter()
+            .any(|name| name.starts_with("error-action:")),
+        "an assertion alone does not dispose of the caught error"
     );
 
     let commented_handler = handlers
@@ -1114,6 +1116,10 @@ try: work()
 except ValueError:
     # pitlord: ignore swallowed-error
     pass
+try: work()
+except ValueError: pass  # expected to log this later
+try: work()
+except ValueError: pass  # intentionally left for later
 "##,
     );
     let lines: Vec<_> = analyze(&repo)
@@ -1127,4 +1133,58 @@ except ValueError:
         })
         .collect();
     assert_eq!(lines, [10]);
+}
+
+#[test]
+fn python_task_bindings_follow_reassignments_and_skip_class_names_in_methods() {
+    let root = TestDirectory::new("python-task-order");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r#"import client as aio
+aio.create_task(job)
+import asyncio as aio
+aio.create_task(job)
+import client as aio
+aio.create_task(job)
+aio = client
+import asyncio as aio
+aio.ensure_future(job)
+class Worker:
+    aio = client
+    from asyncio import create_task as local
+    local(job)
+    def spawn(self, job):
+        local(job)
+        aio.create_task(job)
+from asyncio import create_task as spawn
+spawn(job)
+def spawn(job): return job
+spawn(job)
+def nested(job):
+    def spawn(job): return job
+    spawn(job)
+import asyncio
+class asyncio: pass
+asyncio.create_task(job)
+def use_loop(job):
+    loop = aio.get_running_loop()
+    loop.create_task(job)
+    loop = client
+    loop.create_task(job)
+"#,
+    );
+    let mut lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "outcome-operation:python:async" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [4, 9, 13, 16, 18, 29]);
 }

@@ -119,7 +119,7 @@ Pitlord evaluates code health and architectural boundaries against an Arcana sna
 
 `pitlord scan` defaults to `architecture`. The default text report lists skipped semantic checks. Use `--analyzers architecture,semantic` to include them, `--analyzers semantic` to run them alone, or `--analyzers all` to include Clippy as well.
 
-`swallowed-error` checks production paths. For an intentional Python `pass` handler, write `# pitlord: ignore swallowed-error` or `# intentionally ignored`. `unobserved-outcome` checks discarded Python `asyncio.create_task` and `asyncio.ensure_future` results, including imported aliases and calls on `asyncio.get_running_loop()` or `asyncio.get_event_loop()`.
+`swallowed-error` checks production paths. An assertion alone can pass or be omitted under optimization, so it leaves the handler reportable. For an intentional Python `pass` handler, write `# pitlord: ignore swallowed-error` or `# intentionally ignored`. `unobserved-outcome` checks discarded Python `asyncio.create_task` and `asyncio.ensure_future` results, including visible aliases and `create_task` on directly obtained or locally assigned asyncio event loops.
 
 - **Architecture detectors:** `dependency-pressure`, `dependency-knots` (multi-file cycles), `dependency-depth`, `unstable-dependency-direction`, `boundary-bypass`, `symbol-intermediary-bypass`, `cross-file-intermediary-bypass`, `boundary-cohesion`, `hub-bottleneck`, `impact-blast-radius`, and `cyclomatic-complexity`.
 - **Semantic hygiene detectors:** `swallowed-error` and `unobserved-outcome`.

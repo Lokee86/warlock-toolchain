@@ -48,7 +48,7 @@ while preserving full answer quality and source grounding. *(Task-specific bench
 
 ### 1. Install
 
-**Pre-built binaries (Windows and Linux x86-64, macOS Apple Silicon and Intel):** download the latest bundle from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`lexicon`, `arcana`, `pitlord`, packaged language adapters, and the agent `SKILL.md` included).
+**Pre-built binaries (Windows and Linux x86-64, macOS Apple Silicon and Intel):** download the latest bundle from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and the agent `SKILL.md` included).
 
 **Or build from source** (single Rust Cargo workspace):
 
@@ -64,26 +64,29 @@ See the [installation guide](docs/reference/installation.md) for external adapte
 # Extract semantic facts directly from your working tree (no repo mirroring)
 lexicon init --repo /path/to/repo
 
-# Compile the binary call/dependency graph and auto-sync after future scans
-arcana sync \
-  --lexicon /path/to/repo/.lexicon \
-  --state /path/to/repo/.arcana \
-  --register
+# Compile the binary call/dependency graph into .warlock/arcana/ and auto-sync after future scans
+arcana sync --repo /path/to/repo --register
 ```
 
 ### 3. Ask real questions immediately
 
 ```bash
-# Instant symbol & one-hop call lookups (auto-refreshes changed files on read)
+# Instant symbol, caller, and symbol-grouped grep lookups (auto-refreshes changed files on read)
 lexicon find ScanEngine --repo /path/to/repo --kind type
 lexicon refs ScanEngine --repo /path/to/repo
 lexicon calls handle_request --repo /path/to/repo
+lexicon grep "ScanRatchet" --repo /path/to/repo
 
 # See the real architectural communities & coupling knots in seconds
 pitlord inspect --repo /path/to/repo
 
-# Run structural + semantic architecture diagnostics
+# Run structural + semantic architecture diagnostics (with optional one-way ratcheting)
 pitlord scan --repo /path/to/repo --analyzers architecture,semantic
+
+# Check docs, search with BM25, and preview index/link reconciliation
+scribe check --repo /path/to/repo
+scribe search "installation" --repo /path/to/repo
+scribe sync --repo /path/to/repo --dry-run
 ```
 
 ---
@@ -103,11 +106,11 @@ pitlord scan --repo /path/to/repo --analyzers architecture,semantic
 
 ## What Pitlord Catches
 
-Out of the box, `pitlord scan` runs **12 parallel deterministic analyzers** over your Arcana graph — no config required:
+Out of the box, `pitlord scan` runs **13 parallel deterministic analyzers** over your Arcana graph — no config required:
 
-- **Architecture & coupling:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses.
+- **Architecture, coupling & complexity:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses, and cyclomatic complexity.
 - **Semantic safety:** swallowed errors (`try`/`except` or error handlers that drop failures silently) and unobserved async/fallible outcomes.
-- **CI enforcement:** define explicit architectural rules with `pitlord check`, ratchet legacy debt with baselines, and run `pitlord docs` to catch documentation drift.
+- **CI enforcement & ratcheting:** define explicit architectural & complexity rules with `pitlord check` (plus one-way `--baseline ... --ratchet`), and ratchet legacy scan debt across all 13 detectors with `pitlord scan --ratchet` (including complete directed cyclic-edge set comparison for `dependency-knots`).
 
 ---
 
@@ -122,9 +125,9 @@ Warlock Toolchain is designed to **augment** direct source reading and `ripgrep`
 
 The release bundle ships [`skills/lexicon-arcana/SKILL.md`](skills/lexicon-arcana/SKILL.md), ready to drop into coding-agent skill directories.
 
-Warlock v0.5.2 includes six built-in skill guides. [Configure Warlock MCP](docs/reference/warlock-mcp.md)
+Warlock v0.5.3 includes **67 MCP tools** and **six built-in skill guides**. [Warlock Usage Manual](docs/reference/warlock-manual.md) · [Configure Warlock MCP](docs/reference/warlock-mcp.md)
 
-The [Hermes plugin](integrations/hermes/README.md) remains pinned to the v0.4.0 server with 58 tools and five skills.
+The [Hermes plugin](integrations/hermes/README.md) ships all six workflow skills (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, `archivist`).
 
 ---
 
@@ -133,25 +136,27 @@ The [Hermes plugin](integrations/hermes/README.md) remains pinned to the v0.4.0 
 ```text
 your working tree (Git or non-Git)
    │
-   ▼  lexicon init / scan       (racy-stat direct scan, zero repo duplication)
-.lexicon/                       content-addressed binary v2 facts + snapshots
+   ▼  lexicon init / scan            (racy-stat direct scan, zero repo duplication)
+.warlock/lexicon/                    content-addressed binary v2 facts + snapshots
    │
-   ▼  arcana sync               (incremental overlays or packed rebuild)
-.arcana/                        binary graph.arcana + repository.arcana
+   ▼  arcana sync                    (incremental overlays or packed rebuild)
+.warlock/arcana/                     binary graph.arcana + repository.arcana
    │
-   ├─► lexicon find / refs / calls   (instant one-hop lookups)
-   ├─► arcana query / protocol       (multi-hop graph, impact, paths, agent JSONL)
-   └─► pitlord inspect / scan / check (architecture diagnosis & CI policy gating)
+   ├─► lexicon find / refs / calls / grep   (instant semantic lookups)
+   ├─► arcana query / protocol              (multi-hop graph, impact, paths, agent JSONL)
+   ├─► pitlord inspect / scan / check       (architecture, CC, CI policy & ratchets)
+   ├─► scribe check / search / sync / mv    (docs, links, codemaps & BM25 in .warlock/archivist/)
+   └─► warlock-mcp                          (67 approval-gated MCP tools + 6 workflow skills)
 ```
 
-Each layer is **deterministic**, **immutable**, and **independently usable** — `lexicon` works standalone without `arcana`, and `arcana`'s graph core works independently of `lexicon`. Add `.lexicon/` and `.arcana/` to `.gitignore`; commit `.lexiconignore` when sharing repo-specific exclusions.
+Each layer is **deterministic**, **immutable**, and **independently usable** — `lexicon`, `arcana`, `pitlord`, and `scribe` all work standalone or together. Generated state defaults to hidden `.warlock/` (with standalone `.lexicon/`, `.arcana/`, `.archivist/` fallbacks), is added to `.gitignore` automatically on write, and all tools ignore common VCS, editor, and AI-agent metadata folders automatically. Commit `.lexiconignore` or `.docignore` when sharing repo-specific exclusions.
 
 ---
 
 ## Development
 
 ```bash
-# Build all workspace crates (lexicon, lexicon-cli, arcana, pitlord-*)
+# Build all workspace crates (lexicon, lexicon-cli, arcana, pitlord-*, archivist-*, warlock-*)
 cargo build --release --locked --workspace
 
 # Run the full Rust workspace test suite

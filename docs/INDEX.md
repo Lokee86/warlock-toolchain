@@ -7,11 +7,13 @@ This tree contains shared architecture, decisions, current release/verification 
 - [Architecture](architecture/INDEX.md) — active Lexicon → Arcana ownership, data flow, state, and consumer boundaries.
 - [Architecture decisions](decisions/INDEX.md) — accepted and superseded decisions, including [ADR 0006](decisions/0006-retire-grimoire-lead-with-lexicon-arcana.md).
 - [Reference](reference/INDEX.md) — current installation/Lexicon/Arcana reference plus clearly marked historical Grimoire pages.
-- [Warlock manual](../warlock-operations/MANUAL.md) — linked host tools, approvals, snapshots, and refactor review.
+- [Warlock Toolchain Usage Manual](reference/warlock-manual.md) — full end-to-end manual for Lexicon, Arcana, Pitlord, Archivist (`scribe`), and Warlock MCP.
+- [Warlock operator manual](../warlock-operations/MANUAL.md) — linked host tools, approvals, snapshots, and refactor review.
 - [Lexicon operator how-to](../lexicon/docs/HOWTO.md) — practical setup, semantic querying, refresh, Arcana registration, state ownership, and troubleshooting.
 - [Arcana operator how-to](../arcana/docs/HOWTO.md) — practical synchronization, graph querying, refresh, state ownership, and troubleshooting.
 - [Lexicon documentation](../lexicon/docs/README.md) — semantic analysis, adapters, snapshots, contracts, operations, and verification.
 - [Arcana documentation](../arcana/docs/README.md) — graph ingestion, packed storage, snapshots, protocol operations, vectors, and verification.
+- [Archivist documentation](../archivist/docs/README.md) — Markdown link/frontmatter governance, codemaps, BM25 search, and `scribe` CLI.
 
 ## Evidence and development
 

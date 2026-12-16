@@ -37,6 +37,64 @@ fn make_finding(id: &str, detector: &str, summary: &str, evidence: Vec<(&str, &s
 }
 
 #[test]
+fn scan_ceilings_measure_dependencies_without_ranks_or_path_numbers() {
+    let pressure = |degree| {
+        make_finding(
+            "pressure",
+            "dependency-pressure",
+            "File has excessive outgoing dependency pressure",
+            vec![
+                ("fan-out", &format!("{degree} outgoing file dependencies")),
+                (
+                    "rank",
+                    "97.8th percentile of active outgoing dependency surfaces",
+                ),
+            ],
+        )
+    };
+    let mut ratchet = ScanRatchet::default();
+    ratchet.evaluate_and_ratchet(&[pressure(20)], true);
+    assert_eq!(ratchet.entries["pressure"].metric, Some(20));
+    assert_eq!(
+        ratchet
+            .evaluate_and_ratchet(&[pressure(21)], false)
+            .regressions
+            .len(),
+        1
+    );
+
+    let hub = make_finding(
+        "hub",
+        "hub-bottleneck",
+        "File is a many-to-many behavioral coordination bottleneck",
+        vec![
+            ("incoming-percentile", "98th percentile"),
+            ("incoming-degree", "79 direct production-file dependents"),
+        ],
+    );
+    let depth = make_finding(
+        "depth",
+        "dependency-depth",
+        "4 dependency hops form a narrow corridor across 5 architectural regions",
+        vec![("dependency-chain", "src/v100/entry.rs")],
+    );
+    let mut impact = make_finding(
+        "impact",
+        "impact-blast-radius",
+        "File has unusually broad direct change exposure",
+        vec![("direct-fan-in", "12 direct production-file dependents")],
+    );
+    assert_eq!(extract_finding_metric(&hub), Some(79));
+    assert_eq!(extract_finding_metric(&depth), Some(4));
+    assert_eq!(extract_finding_metric(&impact), Some(12));
+    impact.evidence.push(Evidence {
+        kind: "transitive-dependents".to_owned(),
+        message: "31 transitive production-file dependents".to_owned(),
+    });
+    assert_eq!(extract_finding_metric(&impact), Some(31));
+}
+
+#[test]
 fn extracts_metrics_and_ratchets_all_pitlord_scan_detectors() {
     let knot3 = make_finding(
         "knot-1",

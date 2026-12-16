@@ -887,3 +887,304 @@ fn write(root: &Path, relative: &str, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
 }
+
+#[test]
+fn python_semantic_tracks_discarded_create_task_assert_handlers_and_commented_pass() {
+    let root = TestDirectory::new("python-semantic-wave-b");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        concat!(
+            "import asyncio\n",
+            "from asyncio import create_task\n",
+            "\n",
+            "async def worker():\n",
+            "    return 1\n",
+            "\n",
+            "async def spawn_cases():\n",
+            "    asyncio.create_task(worker())\n",
+            "    create_task(worker())\n",
+            "    kept = asyncio.create_task(worker())\n",
+            "    return kept\n",
+            "\n",
+            "def handler_cases():\n",
+            "    try:\n",
+            "        raise AssertionError('boom')\n",
+            "    except AssertionError as exc:\n",
+            "        assert 'boom' in str(exc)\n",
+            "\n",
+            "    try:\n",
+            "        int('x')\n",
+            "    except ValueError:\n",
+            "        pass  # intentionally ignored\n",
+            "\n",
+            "    try:\n",
+            "        int('y')\n",
+            "    except ValueError:\n",
+            "        pass\n",
+        ),
+    );
+
+    let analysis = analyze(&repo);
+
+    // Collect outcome-operation nodes and which ones have a consume child.
+    let outcome_ops: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n)
+                if n.kind == "protocol" && n.name == "outcome-operation:python:async" =>
+            {
+                Some(n)
+            }
+            _ => None,
+        })
+        .collect();
+    let consumed_ops: std::collections::HashSet<&str> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Edge(e) if e.relation == "contains" => Some(e.source.as_str()),
+            _ => None,
+        })
+        .collect();
+
+    // Line 8, col 5: bare `asyncio.create_task(worker())` -> unobserved.
+    let line8 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 8 && s.start_column == 5)
+        })
+        .expect("missing outcome-operation for bare asyncio.create_task on line 8");
+    assert!(
+        !consumed_ops.contains(line8.id.as_str()),
+        "bare asyncio.create_task must not be marked consumed"
+    );
+
+    // Line 9, col 5: bare `create_task(worker())` -> unobserved.
+    let line9 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 9 && s.start_column == 5)
+        })
+        .expect("missing outcome-operation for bare create_task on line 9");
+    assert!(
+        !consumed_ops.contains(line9.id.as_str()),
+        "bare create_task must not be marked consumed"
+    );
+
+    // Line 10, col 12: `kept = asyncio.create_task(worker())` -> consumed.
+    let line10 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 10 && s.start_column == 12)
+        })
+        .expect("missing outcome-operation for assigned asyncio.create_task on line 10");
+    assert!(
+        consumed_ops.contains(line10.id.as_str()),
+        "assigned asyncio.create_task must be marked consumed"
+    );
+
+    // Error handlers: line 16 (assert), line 21 (commented pass), line 26 (bare pass).
+    let handlers: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n) if n.kind == "protocol" && n.name == "error-handler:python" => {
+                Some(n)
+            }
+            _ => None,
+        })
+        .collect();
+    let node_names: std::collections::HashMap<&str, &str> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n) => Some((n.id.as_str(), n.name.as_str())),
+            _ => None,
+        })
+        .collect();
+    let child_names = |handler_id: &str| -> Vec<&str> {
+        analysis
+            .records
+            .iter()
+            .filter_map(|r| match r {
+                FactRecord::Edge(e) if e.relation == "contains" && e.source == handler_id => {
+                    node_names.get(e.target.as_str()).copied()
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let assert_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 16))
+        .expect("missing except AssertionError handler on line 16");
+    assert!(
+        !child_names(&assert_handler.id)
+            .iter()
+            .any(|name| name.starts_with("error-action:")),
+        "an assertion alone does not dispose of the caught error"
+    );
+
+    let commented_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 21))
+        .expect("missing commented pass handler on line 21");
+    assert!(
+        child_names(&commented_handler.id).contains(&"error-flow:intentional-suppression"),
+        "commented pass must emit error-flow:intentional-suppression"
+    );
+
+    let bare_pass_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 26))
+        .expect("missing bare pass handler on line 26");
+    assert!(
+        !child_names(&bare_pass_handler.id)
+            .iter()
+            .any(|name| *name == "error-flow:intentional-suppression"
+                || name.starts_with("error-action:")),
+        "bare pass without comment must remain flagged"
+    );
+}
+
+#[test]
+fn python_task_outcomes_require_visible_asyncio_bindings() {
+    let root = TestDirectory::new("python-task-bindings");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r#"import asyncio as aio
+from asyncio import ensure_future as spawn
+from asyncio import get_running_loop as current
+def use(job):
+    aio.create_task(job)
+    spawn(job)
+    current().create_task(job)
+    aio.get_event_loop().create_task(job)
+    from asyncio import create_task as start
+    start(job)
+def other(asyncio, spawn, client, job):
+    asyncio.create_task(job)
+    spawn(job)
+    client.get_running_loop().create_task(job)
+    start(job)
+    aio = client
+    aio.ensure_future(job)
+"#,
+    );
+    let mut lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "outcome-operation:python:async" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 6, 7, 8, 10]);
+}
+
+#[test]
+fn python_pass_requires_an_intentional_suppression_comment() {
+    let root = TestDirectory::new("python-pass-comments");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r##"try: work()
+except errors["#"]: pass
+try: work()
+except ValueError: pass  # TODO log this
+try: work()
+except ValueError: pass  # noqa
+try: work()
+except ValueError: pass  # pitlord: ignore unobserved-outcome
+try: work()
+except ValueError:
+    # pitlord: ignore swallowed-error
+    pass
+try: work()
+except ValueError: pass  # expected to log this later
+try: work()
+except ValueError: pass  # intentionally left for later
+"##,
+    );
+    let lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "error-flow:intentional-suppression" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, [10]);
+}
+
+#[test]
+fn python_task_bindings_follow_reassignments_and_skip_class_names_in_methods() {
+    let root = TestDirectory::new("python-task-order");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r#"import client as aio
+aio.create_task(job)
+import asyncio as aio
+aio.create_task(job)
+import client as aio
+aio.create_task(job)
+aio = client
+import asyncio as aio
+aio.ensure_future(job)
+class Worker:
+    aio = client
+    from asyncio import create_task as local
+    local(job)
+    def spawn(self, job):
+        local(job)
+        aio.create_task(job)
+from asyncio import create_task as spawn
+spawn(job)
+def spawn(job): return job
+spawn(job)
+def nested(job):
+    def spawn(job): return job
+    spawn(job)
+import asyncio
+class asyncio: pass
+asyncio.create_task(job)
+def use_loop(job):
+    loop = aio.get_running_loop()
+    loop.create_task(job)
+    loop = client
+    loop.create_task(job)
+"#,
+    );
+    let mut lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "outcome-operation:python:async" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [4, 9, 13, 16, 18, 29]);
+}

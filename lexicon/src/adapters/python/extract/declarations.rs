@@ -17,6 +17,7 @@ impl Visitor<'_> {
 
     pub(super) fn visit_class(&mut self, value: &ast::StmtClassDef) {
         let name = value.name.to_string();
+        self.bind_asyncio(&name, None);
         let qname = self.qualified(&name);
         let kind = if self.is_contract(value) {
             "interface"
@@ -118,6 +119,7 @@ impl Visitor<'_> {
         is_async: bool,
         record_span: Option<SourceSpan>,
     ) {
+        self.bind_asyncio(name, None);
         let qname = self.qualified(name);
         let kind = if self.lexical.last().is_some_and(|(_, is_class)| *is_class) {
             "method"

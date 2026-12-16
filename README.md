@@ -56,7 +56,7 @@ while preserving full answer quality and source grounding. *(Task-specific bench
 cargo build --release --locked --workspace
 ```
 
-See the [installation guide](docs/reference/installation.md) for external adapter runtimes (`go-semantic`, `csharp`, `typescript`).
+**Language toolchains.** Go projects (including this repository) need the Go helper and `go` on `PATH`. C# uses the self-contained Roslyn helper. TypeScript, JavaScript and Svelte use Node.js. The native Rust adapters need no additional runtime. If a required helper is missing, `lexicon init` fails before publishing a partial snapshot. Run `lexicon doctor` and see the [installation guide](docs/reference/installation.md).
 
 ### 2. Index a repository once
 
@@ -80,7 +80,7 @@ lexicon grep "ScanRatchet" --repo /path/to/repo
 # See the real architectural communities & coupling knots in seconds
 pitlord inspect --repo /path/to/repo
 
-# Run structural + semantic architecture diagnostics (with optional one-way ratcheting)
+# Run structural + semantic architecture diagnostics (plain `pitlord scan` defaults to `architecture` only)
 pitlord scan --repo /path/to/repo --analyzers architecture,semantic
 
 # Check docs, search with BM25, and preview index/link reconciliation
@@ -106,7 +106,7 @@ scribe sync --repo /path/to/repo --dry-run
 
 ## What Pitlord Catches
 
-Out of the box, `pitlord scan` runs **13 parallel deterministic analyzers** over your Arcana graph — no config required:
+Plain `pitlord scan` runs 11 architecture and complexity analyzers. Use `--analyzers architecture,semantic` to run all 13 graph analyzers. `--analyzers all` also includes Clippy.
 
 - **Architecture, coupling & complexity:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses, and cyclomatic complexity.
 - **Semantic safety:** swallowed errors (`try`/`except` or error handlers that drop failures silently) and unobserved async/fallible outcomes.

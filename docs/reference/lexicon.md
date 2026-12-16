@@ -143,6 +143,7 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 | Configuration and repository policy | `lexicon/src/config/`, `lexicon/src/repository/` | config/private-state/repository-policy tests |
 | Fact schema and version | `lexicon/src/facts/model.rs` (re-exported by the crate) | facts contract tests |
 | Python binding lookup and import resolution | `lexicon/src/adapters/python/resolve/bindings.rs`, `lexicon/src/adapters/python/resolve/imports.rs` | Python adapter tests |
+| Python semantic error handling and async outcomes | `lexicon/src/adapters/python/extract/imports.rs` tracks visible asyncio bindings and loop assignments. `lexicon/src/adapters/python/semantic/` records discarded tasks and explicit `pass` suppression. An assertion alone cannot establish propagation. | `lexicon/tests/python_adapter.rs` |
 | Immutable objects, snapshots, export, GC | `lexicon/src/storage/` | storage/publication/recovery/export/GC tests |
 | Consumers | `lexicon/src/consumer/`, `lexicon-cli/src/commands_consumer.rs` | consumer execution and CLI tests |
 | Semantic lookup | `lexicon/src/lookup/`, `lexicon-cli/src/commands_lookup.rs` | lookup tests |

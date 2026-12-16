@@ -3,6 +3,7 @@ use rustpython_parser::ast;
 use super::super::facts::Facts;
 use super::super::model::SourceFile;
 use super::super::source::{byte_location, generated, span};
+use super::handler_identity;
 
 pub fn emit_file(file: &SourceFile, facts: &mut Facts) {
     let Some(suite) = &file.suite else { return };
@@ -94,18 +95,18 @@ fn emit_empty_handler_flows(
         {
             continue;
         }
-        let Some((flow, evidence)) = classify(downstream) else {
-            continue;
-        };
-
-        let (line, column) = byte_location(handler, file);
-        let handler_identity = format!(
-            "@semantic/error-handler/python/{}:{line}:{column}",
-            file.relative
-        );
-        let (evidence_line, evidence_column) = byte_location(evidence, file);
+        let (handler_identity, line, column) = handler_identity(file, handler);
+        let (flow, evidence_line, evidence_column, record_span) =
+            if has_explanatory_comment(file, handler) {
+                ("intentional-suppression", line, column, span(handler, file))
+            } else if let Some((flow, evidence)) = classify(downstream) {
+                let (line, column) = byte_location(evidence, file);
+                (flow, line, column, span(evidence, file))
+            } else {
+                continue;
+            };
+        let handler_id = crate::node_id("python", "protocol", &handler_identity);
         let identity = format!("{handler_identity}/flow-{flow}:{evidence_line}:{evidence_column}");
-        let record_span = span(evidence, file);
         let id = facts.add_node(
             "protocol",
             &format!("error-flow:{flow}"),
@@ -116,9 +117,43 @@ fn emit_empty_handler_flows(
             None,
             None,
         );
-        let handler_id = crate::node_id("python", "protocol", &handler_identity);
         facts.add_edge(&handler_id, &id, "contains", record_span, None);
     }
+}
+
+fn has_explanatory_comment(file: &SourceFile, handler: &ast::ExceptHandlerExceptHandler) -> bool {
+    use rustpython_parser::ast::Ranged;
+    // Skip the exception expression, which can contain '#' in a string literal.
+    let start = handler
+        .type_
+        .as_ref()
+        .map_or(handler.range.start(), |ty| ty.end())
+        .to_usize();
+    let end = handler.range.end().to_usize();
+    let tail = &file.source[end..];
+    let snippet = &file.source[start..end + tail.find('\n').unwrap_or(tail.len())];
+    snippet
+        .lines()
+        .filter_map(|line| line.split_once('#'))
+        .any(|(_, comment)| {
+            let text = comment.trim().to_ascii_lowercase();
+            if let Some(directive) = text.strip_prefix("pitlord:") {
+                let mut words = directive.split_whitespace();
+                return words.next() == Some("ignore")
+                    && matches!(words.next(), None | Some("swallowed-error"));
+            }
+            [
+                "intentionally ignored",
+                "deliberately ignored",
+                "safe to ignore",
+            ]
+            .iter()
+            .any(|phrase| {
+                text.strip_prefix(phrase).is_some_and(|rest| {
+                    rest.is_empty() || rest.starts_with([' ', '.', ',', ':', '-', '!'])
+                })
+            })
+        })
 }
 
 fn classify(statements: &[ast::Stmt]) -> Option<(&'static str, &ast::Stmt)> {

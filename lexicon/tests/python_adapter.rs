@@ -49,6 +49,22 @@ fn python_declarations_imports_inheritance_and_nested_suffixes_resolve() {
 }
 
 #[test]
+fn python_large_integer_literals_preserve_call_edges() {
+    let root = TestDirectory::new("python-large-integers");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "numbers_large.py",
+        "def scale(n): return n * 0x100000000000000000000000000000000\n\ndef compute():\n    return scale(-340282366920938463463374607431768211457)\n",
+    );
+
+    let analysis = analyze(&repo);
+    let compute = node(&analysis.records, "numbers_large.compute");
+    let scale = node(&analysis.records, "numbers_large.scale");
+    assert!(edge(&analysis.records, &compute, &scale, "calls"));
+}
+
+#[test]
 fn python_assignment_flow_branch_union_and_mro_resolve_calls() {
     let root = TestDirectory::new("python-flow");
     let repo = root.path.join("fixture");

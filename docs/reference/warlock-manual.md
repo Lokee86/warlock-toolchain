@@ -41,7 +41,7 @@ Ordinary source reads, search, IDEs, and Git remain first-class evidence surface
 
 ### Installing the toolchain
 
-[Installation](installation.md) covers the v0.5.0 bundle, including the 67-tool server and `scribe`. To build those two commands from source, run `cargo build --release --locked -p archivist-cli -p warlock-mcp`. Both executables are in `target/release/`. The separately pinned v0.4.0 Hermes integration uses 58 tools and five skills.
+[Installation](installation.md) covers the v0.5.2 bundle, including the 67-tool server and `scribe`. To build those two commands from source, run `cargo build --release --locked -p archivist-cli -p warlock-mcp`. Both executables are in `target/release/`. The separately pinned v0.4.0 Hermes integration uses 58 tools and five skills.
 
 ### Consolidated `.warlock/` state directory
 
@@ -147,7 +147,9 @@ A `max_cyclomatic_complexity` rule supports:
 - `pitlord validate`: validates policy syntax and invariants.
 - `pitlord analyze`: inspects area statistics, external edges, and area cycles.
 - `pitlord baseline`: generates a fingerprinted baseline for gradual policy adoption. Pass `--ratchet` to `pitlord check --baseline <file> --ratchet` to automatically prune resolved fingerprints whenever zero new violations occur, turning any policy baseline into a one-way ratchet.
-- `pitlord scan --ratchet <file> [--ratchet-seed] [--ratchet-tighten]`: applies a universal ratchet across **all** `pitlord scan` detectors (metric-bearing detectors such as `dependency-knots`, `dependency-depth`, `impact-blast-radius`, `hub-bottleneck`, `dependency-pressure`, and `cyclomatic-complexity` fail on metric growth and tighten when metrics shrink; discrete detectors such as `boundary-bypass`, `swallowed-error`, `unobserved-outcome`, and `clippy` fail on new findings and prune resolved ones).
+- `pitlord scan --ratchet <file>` fails on new findings or increases above recorded ceilings. Seed a new file with `--ratchet-seed` on the trusted base revision. Run the same scan on the candidate without that flag. Use `--ratchet-tighten` to save improvements and prune resolved entries after a clean scan.
+  - `dependency-pressure` measures outgoing file dependencies. `hub-bottleneck` counts direct dependents. `dependency-depth` counts hops and `dependency-knots` counts files. `impact-blast-radius` uses transitive dependents when available and direct dependents otherwise. `cyclomatic-complexity` tracks the reported score.
+  - When upgrading from v0.5.1, compare a fresh scan of the same base against saved ceilings. The earlier build could record a percentile or a number from a path. Review any differences before replacing affected entries.
 - `pitlord diff`: compares policy findings between two snapshots to report introduced, resolved, and persistent violations.
 
 ---

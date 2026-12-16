@@ -173,6 +173,13 @@ impl ScanRatchet {
 /// `impact-blast-radius`, `hub-bottleneck`, `dependency-pressure`). Returns `None`
 /// for discrete presence-only detectors (`boundary-bypass`, `swallowed-error`, etc.).
 pub fn extract_finding_metric(finding: &Finding) -> Option<usize> {
+    let count = |kind: &str| {
+        finding
+            .evidence
+            .iter()
+            .find(|ev| ev.kind == kind)
+            .and_then(|ev| first_number(&ev.message))
+    };
     match finding.detector.as_str() {
         "cyclomatic-complexity" => {
             for ev in &finding.evidence {
@@ -182,23 +189,12 @@ pub fn extract_finding_metric(finding: &Finding) -> Option<usize> {
             }
             first_number(&finding.summary)
         }
-        "dependency-knots" => first_number(&finding.summary),
-        "impact-blast-radius" => {
-            for ev in &finding.evidence {
-                if ev.kind == "transitive-dependents"
-                    && let Some(val) = first_number(&ev.message)
-                {
-                    return Some(val);
-                }
-            }
-            first_number(&finding.summary)
-        }
-        "dependency-depth" | "hub-bottleneck" | "dependency-pressure" => finding
-            .evidence
-            .iter()
-            .filter_map(|ev| first_number(&ev.message))
-            .max()
+        "dependency-knots" | "dependency-depth" => first_number(&finding.summary),
+        "impact-blast-radius" => count("transitive-dependents")
+            .or_else(|| count("direct-fan-in"))
             .or_else(|| first_number(&finding.summary)),
+        "hub-bottleneck" => count("incoming-degree"),
+        "dependency-pressure" => count("fan-out"),
         _ => None,
     }
 }

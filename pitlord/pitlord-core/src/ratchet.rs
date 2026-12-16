@@ -5,9 +5,28 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::PitlordError;
-use crate::scan_model::{Disposition, Evidence, Finding, Severity};
+use crate::scan_model::{Disposition, Evidence, Finding, Scope, Severity, finding_id};
 
 pub const SCAN_RATCHET_VERSION: u32 = 1;
+const DETECTOR_DEPENDENCY_KNOTS: &str = "dependency-knots";
+
+/// A directed file dependency (`from -> to`) participating in a strongly
+/// connected dependency knot. Paths are repository-relative POSIX paths.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CyclicEdge {
+    pub from: String,
+    pub to: String,
+}
+
+impl CyclicEdge {
+    pub fn new(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +47,14 @@ pub struct ScanRatchet {
     pub version: u32,
     #[serde(default)]
     pub entries: BTreeMap<String, ScanRatchetEntry>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dependency_knots_tracked: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub dependency_knot_edges: BTreeSet<CyclicEdge>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -51,6 +78,8 @@ impl ScanRatchet {
             return Ok(Self {
                 version: SCAN_RATCHET_VERSION,
                 entries: BTreeMap::new(),
+                dependency_knots_tracked: false,
+                dependency_knot_edges: BTreeSet::new(),
             });
         }
         let raw = fs::read_to_string(path)
@@ -84,6 +113,8 @@ impl ScanRatchet {
         let doc = Self {
             version: SCAN_RATCHET_VERSION,
             entries: self.entries.clone(),
+            dependency_knots_tracked: self.dependency_knots_tracked,
+            dependency_knot_edges: self.dependency_knot_edges.clone(),
         };
         let encoded = serde_json::to_string_pretty(&doc)
             .map_err(|err| PitlordError::io(format!("encode scan ratchet: {err}")))?;
@@ -91,21 +122,157 @@ impl ScanRatchet {
             .map_err(|err| PitlordError::io(format!("write scan ratchet {}: {err}", path.display())))
     }
 
-    /// Evaluates `findings` against this ratchet and tightens in-memory ceilings:
-    /// - Unseen findings become regressions (or are seeded when `seed_missing` is true).
-    /// - Baselined metric-bearing findings regress if their measured metric exceeds the
-    ///   recorded ceiling; they auto-tighten when the metric decreases (never raised).
-    /// - Resolved findings (keys absent from `findings`) are pruned so fixed issues
-    ///   cannot return without failing the gate.
+    /// Evaluates `findings` against this ratchet without separate cyclic-edge sets.
+    /// Prefer [`Self::evaluate_and_ratchet_with_knots`] when `dependency-knots` is active.
     pub fn evaluate_and_ratchet(
         &mut self,
         findings: &[Finding],
         seed_missing: bool,
     ) -> ScanRatchetOutcome {
+        self.evaluate_and_ratchet_with_knots(findings, None, seed_missing)
+            .expect("non-knot evaluation cannot fail with legacy knot error")
+    }
+
+    /// Evaluates `findings` and optional complete `dependency-knots` cyclic edge set:
+    /// - For `dependency-knots` (when `knot_edges` is `Some`): compares the complete
+    ///   directed cyclic edge set (`candidate - base` = regressions; `base - candidate` =
+    ///   tightening) independently of the detector's top-20 display limit.
+    /// - Rejects legacy v0.5.2 component-ID knot entries on non-seed checks with an
+    ///   explicit re-seed error while preserving unrelated detector entries.
+    /// - For all other detectors: compares finding IDs and numeric ceilings.
+    pub fn evaluate_and_ratchet_with_knots(
+        &mut self,
+        findings: &[Finding],
+        knot_edges: Option<&BTreeSet<CyclicEdge>>,
+        seed_missing: bool,
+    ) -> Result<ScanRatchetOutcome, PitlordError> {
         let mut outcome = ScanRatchetOutcome::default();
         let mut live_ids = BTreeSet::new();
 
+        if let Some(candidate_edges) = knot_edges {
+            let has_legacy_knot_entries = self
+                .entries
+                .values()
+                .any(|entry| entry.detector == DETECTOR_DEPENDENCY_KNOTS);
+            if has_legacy_knot_entries && !seed_missing {
+                return Err(PitlordError::policy(
+                    "scan ratchet contains legacy dependency-knots entries without cyclic edges; \
+                     re-seed the ratchet from the trusted base with --ratchet-seed (unrelated detector entries will be preserved)",
+                ));
+            }
+            if seed_missing && has_legacy_knot_entries {
+                let before = self.entries.len();
+                self.entries
+                    .retain(|_, entry| entry.detector != DETECTOR_DEPENDENCY_KNOTS);
+                outcome.removed += before.saturating_sub(self.entries.len());
+                // A knot-only migration has no evidence to prune other detectors.
+                live_ids.extend(self.entries.keys().cloned());
+            }
+
+            let knot_finding_count = findings
+                .iter()
+                .filter(|f| f.detector == DETECTOR_DEPENDENCY_KNOTS)
+                .count();
+
+            if seed_missing {
+                let additions = candidate_edges
+                    .difference(&self.dependency_knot_edges)
+                    .count();
+                let removals = self
+                    .dependency_knot_edges
+                    .difference(candidate_edges)
+                    .count();
+                let newly_tracked = !self.dependency_knots_tracked;
+                self.dependency_knots_tracked = true;
+                self.dependency_knot_edges = candidate_edges.clone();
+                outcome.added += additions + usize::from(newly_tracked && additions == 0);
+                outcome.removed += removals;
+                outcome.suppressed += knot_finding_count;
+            } else {
+                let additions: Vec<&CyclicEdge> = candidate_edges
+                    .difference(&self.dependency_knot_edges)
+                    .collect();
+                let removals_count = self
+                    .dependency_knot_edges
+                    .difference(candidate_edges)
+                    .count();
+
+                if !additions.is_empty() {
+                    let base_nodes: BTreeSet<&str> = self
+                        .dependency_knot_edges
+                        .iter()
+                        .flat_map(|e| [e.from.as_str(), e.to.as_str()])
+                        .collect();
+                    let total_added = additions.len();
+                    for edge in additions {
+                        let both_in_base = base_nodes.contains(edge.from.as_str())
+                            && base_nodes.contains(edge.to.as_str());
+                        let kind_note = if both_in_base {
+                            "newly cyclic dependency between files already in base knots"
+                        } else {
+                            "new cyclic file dependency"
+                        };
+                        let key = format!("{}\x00{}", edge.from, edge.to);
+                        outcome.regressions.push(Finding {
+                            id: finding_id(DETECTOR_DEPENDENCY_KNOTS, &key),
+                            rule_id: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
+                            analyzer: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
+                            detector: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
+                            language: String::new(),
+                            category: "architecture".to_owned(),
+                            disposition: Disposition::Guard,
+                            severity: Severity::High,
+                            scope: Scope {
+                                kind: "dependency-edge".to_owned(),
+                                id: String::new(),
+                                path: edge.from.clone(),
+                                name: format!("{} -> {}", edge.from, edge.to),
+                            },
+                            location: None,
+                            summary: format!(
+                                "new cyclic file dependency: {} -> {}",
+                                edge.from, edge.to
+                            ),
+                            rationale: "Every directed dependency inside a strongly connected component allows changes to circulate through the cycle; the ratchet rejects any addition to the cyclic edge set.".to_owned(),
+                            evidence: vec![
+                                Evidence {
+                                    kind: "cyclic-edge-added".to_owned(),
+                                    message: format!("{kind_note}: {} -> {}", edge.from, edge.to),
+                                },
+                                Evidence {
+                                    kind: "cyclic-edge-regression-count".to_owned(),
+                                    message: format!(
+                                        "{total_added} added cyclic file dependencies (base={}, candidate={})",
+                                        self.dependency_knot_edges.len(),
+                                        candidate_edges.len()
+                                    ),
+                                },
+                            ],
+                            required_outcome: format!(
+                                "Remove or break the cyclic dependency {} -> {} so no new cyclic edges enter the dependency graph.",
+                                edge.from, edge.to
+                            ),
+                            recommended_action: "Break the return path or route the dependency through an acyclic boundary.".to_owned(),
+                            suggested_fix: None,
+                        });
+                    }
+                } else {
+                    outcome.suppressed += knot_finding_count;
+                    if removals_count > 0 || !self.dependency_knots_tracked {
+                        self.dependency_knots_tracked = true;
+                        self.dependency_knot_edges = candidate_edges.clone();
+                        outcome.tightened += removals_count;
+                        outcome.removed += removals_count;
+                    }
+                }
+            }
+        }
+
+        // Evaluate all non-knot findings (or all findings when knot_edges is None).
         for finding in findings {
+            if knot_edges.is_some() && finding.detector == DETECTOR_DEPENDENCY_KNOTS {
+                continue;
+            }
             live_ids.insert(finding.id.clone());
             let measured = extract_finding_metric(finding);
 
@@ -164,7 +331,7 @@ impl ScanRatchet {
             outcome.removed += 1;
         }
 
-        outcome
+        Ok(outcome)
     }
 }
 

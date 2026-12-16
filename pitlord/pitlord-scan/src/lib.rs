@@ -43,7 +43,8 @@ pub use dependency_depth::{
     DETECTOR_DEPENDENCY_DEPTH, DependencyDepthAnalyzer, detect_dependency_depth,
 };
 pub use dependency_knots::{
-    DETECTOR_DEPENDENCY_KNOTS, DependencyKnotsAnalyzer, detect_dependency_knots,
+    DETECTOR_DEPENDENCY_KNOTS, DependencyKnotsAnalyzer, collect_dependency_knot_edges,
+    detect_dependency_knots,
 };
 pub use dependency_pressure::{
     DETECTOR_DEPENDENCY_PRESSURE, DependencyPressureAnalyzer, detect_dependency_pressure,

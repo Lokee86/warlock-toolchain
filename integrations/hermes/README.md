@@ -1,6 +1,6 @@
 # Warlock for Hermes
 
-Warlock gives Hermes local repository indexing, semantic lookup, graph analysis, and architecture policy through Lexicon, Arcana, and Pitlord. It works with one operator-selected checkout per Hermes profile. Hermes loads five workflow skills and one local stdio MCP server.
+Warlock gives Hermes local repository indexing, semantic lookup, graph analysis, architecture policy, and documentation governance through Lexicon, Arcana, Pitlord, and Archivist (`scribe`). It works with one operator-selected checkout per Hermes profile. Hermes loads six workflow skills and one local stdio MCP server.
 
 ## Setup
 
@@ -38,12 +38,13 @@ Start with `warlock_status`. For first use, ask Hermes to invoke `warlock_lexico
 - Run architecture diagnostics with `warlock_pitlord_inspect` or `warlock_pitlord_scan`. The default scan runs architecture and semantic analyzers. Choose `clippy` or `all` explicitly to include Cargo Clippy.
 - Manage policy using `warlock_pitlord_schema`, `warlock_pitlord_validate`, and `warlock_pitlord_check` against a selected snapshot. Use `warlock_pitlord_baseline` to preview a baseline. A separate approved `warlock_pitlord_save` writes a candidate policy or baseline. To update a file, supply its current SHA-256 so changed bytes trigger a new review.
 - Request `save_report: true` on a supported Pitlord report tool for a complete approved export into profile artifacts. Use graph pagination and narrower scopes for inline evidence.
+- Search and govern Markdown documentation with `warlock_archivist_search`, `warlock_archivist_get`, `warlock_archivist_check`, and `warlock_archivist_codemap`. Preview index/link reconciliation with `warlock_archivist_sync` (`{"dry_run": true}`) before approving writes, relocate docs safely with `warlock_archivist_mv`, and roll back unmodified transactions with `warlock_archivist_undo`.
 
 Hermes prefixes tool names with `mcp__warlock__`. Ask for `warlock_help` with topic `tools` for the command list, an exact tool name for its input schema, or a skill name for guidance. The command reference comes from the tool definitions.
 
 ## State and approval
 
-The plugin reads the configured trusted checkout and Warlock state and runs separately installed executables as the local user. Snapshot queries keep their published snapshot identity. Initialization, scans, rebuilds, and watches can write `.lexicon/` and `.arcana/`. Exports write to the package's profile data directory. Indexing, cleanup, watch control, consumer changes, saves, report exports, Clippy, and embeddings require interactive MCP consent. A client without interactive consent receives an approval error.
+The plugin reads the configured trusted checkout and Warlock state and runs separately installed executables as the local user. Snapshot queries keep their published snapshot identity. Initialization, scans, rebuilds, watches, and Archivist syncs can write `.warlock/` (or standalone `.lexicon/`, `.arcana/`, and `.archivist/`) and add the state folder to `.gitignore`. Exports write to the package's profile data directory. Indexing, cleanup, watch control, consumer changes, saves, report exports, Clippy, embeddings, and Archivist file/queue mutations require interactive MCP consent. A client without interactive consent receives an approval error.
 
 Lexicon reads trusted project inputs and can launch language adapters. Optional Cargo Clippy can run build scripts and resolve dependencies. A watcher may run approved local consumers until stopped or until its MCP connection ends. Arcana registration uses the bundle executable. For another consumer, the operator supplies its exact definition in the preset file and uses its name with `warlock_lexicon_consumer_add`.
 

@@ -53,7 +53,7 @@ By default, Warlock stores all generated repository state inside a single hidden
 | `.warlock/arcana/` | Arcana | `CURRENT`, snapshots under `snapshots/<digest>/` with `repository.manifest`, `graph.manifest` and packed data |
 | `.warlock/archivist/` | Archivist (`scribe`) | `cache/validation.json`, `cache/search-index.json`, `review/ledger.json`, `review/queue.json`, `demon/status.json`, `txn/pending.json`, lock file |
 
-See [State layout and migration](state-and-migration.md) for Lexicon and Arcana. The standalone `scribe` CLI accepts `ARCHIVIST_STATE_DIR` and reuses an existing `.demon-docs/` when the preferred directory is absent. Leave the override unset when running the MCP server.
+See [State layout and migration](state-and-migration.md) for Lexicon and Arcana. The standalone `scribe` CLI accepts `ARCHIVIST_STATE_DIR` and falls back to an existing `.archivist/` when `.warlock/archivist/` is absent. Leave the override unset when running the MCP server. All Warlock tools automatically add their in-repository state directory (`/.warlock/`, `/.archivist/`, or custom override) to `<repo>/.gitignore` on write and automatically ignore common VCS, editor, and AI-agent metadata folders (`.git/`, `.warlock/`, `.lexicon/`, `.arcana/`, `.pitlord/`, `.archivist/`, `.obsidian/`, `.vscode/`, `.idea/`, `.claude/`, `.cursor/`, `.codex/`, `.gemini/`, `.hermes/`, `.mercury/`, etc.).
 
 ---
 

@@ -37,7 +37,7 @@ Run `scribe watch` to keep reconciling after edits. From another terminal, use `
 
 ## State ownership
 
-Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `ARCHIVIST_STATE_DIR`, with read fallback to legacy `.demon-docs/`).
+Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `ARCHIVIST_STATE_DIR`, with standalone fallback to `<repo>/.archivist/`). In-repository state directories are added to `<repo>/.gitignore` automatically (`/.warlock/`, `/.archivist/`, or the custom override path).
 
 ## Write modes and recovery
 

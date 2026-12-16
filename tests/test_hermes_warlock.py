@@ -278,7 +278,7 @@ from tools.registry import registry
 
 discover_plugins()
 skills = get_plugin_manager().list_plugin_skills("warlock")
-assert set(skills) == {"warlock", "lexicon", "arcana", "pitlord-diagnostics", "pitlord-policy"}, skills
+assert set(skills) == {"warlock", "lexicon", "arcana", "pitlord-diagnostics", "pitlord-policy", "archivist"}, skills
 try:
     names = set(discover_mcp_tools())
     namespace = "mcp__warlock__"

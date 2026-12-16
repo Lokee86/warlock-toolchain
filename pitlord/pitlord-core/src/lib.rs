@@ -3,6 +3,7 @@ pub mod error;
 pub mod graph;
 pub mod path;
 pub mod process;
+pub mod ratchet;
 pub mod scan_model;
 
 pub use complexity::{
@@ -11,6 +12,10 @@ pub use complexity::{
     matches_wildcard, measure_graph_complexity,
 };
 pub use error::PitlordError;
+pub use ratchet::{
+    SCAN_RATCHET_VERSION, ScanRatchet, ScanRatchetEntry, ScanRatchetOutcome,
+    extract_finding_metric,
+};
 pub use graph::{
     ArchitectureCommunity, ArchitectureSummary, CommunityPath, Graph, GraphSource, InspectOptions,
     LoadOptions, Node, Relationship, Span, sort_nodes_canonically,

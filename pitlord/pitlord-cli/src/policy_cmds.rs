@@ -80,7 +80,7 @@ pub fn run_check(
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["no-tighten"])?;
+    let parsed = ParsedArgs::parse(args, &["no-tighten", "ratchet"])?;
     let repo = parsed.get_or("repo", ".");
     let snapshot = parsed.opt_non_empty("snapshot").map(PathBuf::from);
     let policy = parsed.opt_non_empty("policy").map(PathBuf::from);
@@ -112,9 +112,10 @@ pub fn run_check(
     )?;
 
     if let Some(baseline_path) = baseline {
-        let baseline_doc = pitlord_policy::baseline::load(&baseline_path)?;
+        let mut baseline_doc = pitlord_policy::baseline::load(&baseline_path)?;
+        let raw_diagnostics = result.report.diagnostics.clone();
         let (filtered, suppressed) =
-            pitlord_policy::baseline::apply(&baseline_doc, &result.report.diagnostics);
+            pitlord_policy::baseline::apply(&baseline_doc, &raw_diagnostics);
         result.report.diagnostics = filtered;
         result.report.summary = pitlord_policy::build_summary(
             &result.document,
@@ -127,6 +128,12 @@ pub fn run_check(
                 Some(&exp.expected_ids),
                 &result.report.diagnostics,
             );
+        }
+        if parsed.flag_bool("ratchet")
+            && result.report.diagnostics.is_empty()
+            && pitlord_policy::baseline::tighten(&mut baseline_doc, &raw_diagnostics) > 0
+        {
+            pitlord_policy::baseline::write(&baseline_path, &baseline_doc)?;
         }
     }
 

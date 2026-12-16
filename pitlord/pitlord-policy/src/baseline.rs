@@ -248,3 +248,18 @@ pub fn apply(document: &BaselineDocument, diagnostics: &[Diagnostic]) -> (Vec<Di
 
     (filtered, suppressed)
 }
+
+/// Ratchets `baseline` against current `diagnostics` by pruning any entry whose
+/// fingerprint is no longer present (so fixed policy violations cannot return).
+/// Returns the number of pruned entries.
+pub fn tighten(baseline: &mut BaselineDocument, diagnostics: &[Diagnostic]) -> usize {
+    let mut live: HashSet<String> = HashSet::new();
+    for diagnostic in diagnostics {
+        for evidence in &diagnostic.evidence {
+            live.insert(fingerprint(&diagnostic.rule_id, evidence));
+        }
+    }
+    let before = baseline.entries.len();
+    baseline.entries.retain(|entry| live.contains(&entry.fingerprint));
+    before.saturating_sub(baseline.entries.len())
+}

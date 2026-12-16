@@ -9,7 +9,9 @@ use pitlord_calibrate::{
     verify_mutation, verify_revision, verify_worktree_diff, write_calibration_json,
     write_calibration_text, write_mutation_json, write_mutation_text,
 };
-use pitlord_core::{GraphSource, InspectOptions, PitlordError};
+use pitlord_core::{
+    GraphSource, InspectOptions, PitlordError, ScanRatchet, finalize_scan_result,
+};
 #[cfg(feature = "docs")]
 use pitlord_docguard::{
     ChangeDetector, CodemapProvider, DdocsCliProvider, GitCliChangeDetector, load_code_files,
@@ -25,7 +27,7 @@ pub fn run_scan(
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["ratchet-tighten", "ratchet-seed"])?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let path_prefix = parsed.get_or("path-prefix", ".");
@@ -34,6 +36,9 @@ pub fn run_scan(
         .opt_non_empty("guard-analyzers")
         .map(split_comma_list)
         .unwrap_or_default();
+    let ratchet_file = parsed.opt_non_empty("ratchet").map(PathBuf::from);
+    let ratchet_tighten = parsed.flag_bool("ratchet-tighten");
+    let ratchet_seed = parsed.flag_bool("ratchet-seed");
     let format = parsed.get_or("format", "text");
     let default_jobs = std::thread::available_parallelism()
         .map(usize::from)
@@ -59,7 +64,7 @@ pub fn run_scan(
         loader: Some(&source),
         analyzers: Some(analyzers),
     };
-    let result = engine.run(&ScanInput {
+    let mut result = engine.run(&ScanInput {
         repo_root: repo_path.to_path_buf(),
         snapshot_path,
         path_prefix,
@@ -67,6 +72,18 @@ pub fn run_scan(
         jobs,
         timeout: Some(timeout),
     })?;
+
+    if let Some(ratchet_path) = ratchet_file {
+        let mut ratchet = ScanRatchet::load(&ratchet_path)?;
+        let outcome = ratchet.evaluate_and_ratchet(&result.findings, ratchet_seed);
+        if (ratchet_seed || (ratchet_tighten && outcome.regressions.is_empty()))
+            && outcome.changed()
+        {
+            ratchet.save(&ratchet_path)?;
+        }
+        result.findings = outcome.regressions;
+        result = finalize_scan_result(result);
+    }
 
     match format.as_str() {
         "text" => pitlord_report::write_scan_text(&mut *stdout, &result)?,

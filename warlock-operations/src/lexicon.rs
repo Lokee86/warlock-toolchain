@@ -133,14 +133,15 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
         report.changed.len(),
         report.languages.join(", ")
     );
-    let mut result = json!({"summary": summary, "warnings": warnings, "state": workspace.state()?});
-    match sync(workspace, false) {
+    let mut result = json!({"summary": summary, "state": workspace.state()?});
+    match sync(workspace, false, &mut warnings) {
         Ok(synced) => {
             result["state"] = synced["state"].clone();
             result["sync"] = synced;
         }
         Err(error) => result["sync_error"] = error.value()["error"].clone(),
     }
+    result["warnings"] = json!(warnings);
     Ok(result)
 }
 
@@ -397,7 +398,9 @@ pub(crate) fn consumer(workspace: &Workspace, name: &str, args: &Fields) -> Resu
     confined(&state, &Path::new("consumers").join(&file_name))?;
     confined(&state, &Path::new("consumer-state").join(&file_name))?;
     let summary = match name {
-        "warlock_lexicon_consumer_add" if consumer == "arcana" => return sync(workspace, true),
+        "warlock_lexicon_consumer_add" if consumer == "arcana" => {
+            return sync(workspace, true, &mut Vec::new());
+        }
         "warlock_lexicon_consumer_add" => {
             add_consumer_definition(
                 &state,
@@ -567,7 +570,7 @@ pub(crate) fn watch(workspace: &Arc<Workspace>, name: &str, args: &Fields) -> Re
                     }
                     let mut warnings = Vec::new();
                     run_registered(&workspace, &report.snapshot_id, &mut warnings);
-                    if let Err(error) = sync(&workspace, false) {
+                    if let Err(error) = sync(&workspace, false, &mut warnings) {
                         warnings.push(error.to_string());
                     }
                     *thread_warning.lock().unwrap() =

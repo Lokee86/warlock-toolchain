@@ -7,8 +7,9 @@ use crate::lexicon::{
     CompactLexiconSnapshot, LexiconSnapshotMetadata, load_compact, load_compact_delta,
 };
 use crate::repository::{
-    IncrementalError, RepositoryQuerySnapshot, RepositorySnapshotError, RepositoryUpdateBase,
-    plan_compact_delta_edge_changes_from_store, repository_artifact_file_checksum,
+    IncrementalError, RepositoryCompileError, RepositoryQuerySnapshot, RepositorySnapshotError,
+    RepositoryUpdateBase, plan_compact_delta_edge_changes_from_store,
+    repository_artifact_file_checksum,
 };
 use crate::repository_store::rewrite_repository_store;
 
@@ -37,6 +38,8 @@ pub(super) enum RebuildReason {
     UnsupportedPreviousManifestVersion(u64),
     PreviousGenerationInvalid,
     ChangedNodeSet,
+    DanglingEdgeEndpoint,
+    PreviousCompatibilityWarnings,
 }
 
 impl RebuildReason {
@@ -58,6 +61,8 @@ impl RebuildReason {
             }
             Self::PreviousGenerationInvalid => "previous-generation-invalid".to_owned(),
             Self::ChangedNodeSet => "changed-node-set".to_owned(),
+            Self::DanglingEdgeEndpoint => "dangling-edge-endpoint".to_owned(),
+            Self::PreviousCompatibilityWarnings => "previous-compatibility-warnings".to_owned(),
         }
     }
 }
@@ -115,6 +120,14 @@ pub(super) fn plan_snapshot(
     let previous_manifest = previous_directory.join("repository.manifest");
     if !previous_manifest.try_exists()? {
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
+    }
+
+    // Deltas inspect only changed objects. Re-evaluate earlier omissions even
+    // when the file owning a skipped edge did not change.
+    if !read_compatibility_warnings(&previous_directory)?.is_empty() {
+        return Ok(SyncPlan::Rebuild(
+            RebuildReason::PreviousCompatibilityWarnings,
+        ));
     }
 
     let previous_lexicon = match LexiconSnapshotMetadata::load(lexicon_root, previous_id) {
@@ -258,7 +271,19 @@ fn write_incremental_snapshot(
         }
     };
 
-    let delta = load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store)?;
+    let delta =
+        match load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store) {
+            Ok(delta) => delta,
+            Err(crate::lexicon::LexiconSnapshotError::Malformed("unknown relationship node")) => {
+                return rebuild_snapshot(
+                    lexicon_root,
+                    output,
+                    current,
+                    RebuildReason::DanglingEdgeEndpoint,
+                );
+            }
+            Err(error) => return Err(error.into()),
+        };
     let changes = match plan_compact_delta_edge_changes_from_store(
         &mut base_store,
         &delta.repository,
@@ -267,6 +292,17 @@ fn write_incremental_snapshot(
         Ok(changes) => changes,
         Err(IncrementalError::NodeSetChanged { .. }) => {
             return rebuild_snapshot(lexicon_root, output, current, RebuildReason::ChangedNodeSet);
+        }
+        Err(IncrementalError::Compile(
+            RepositoryCompileError::MissingEdgeEndpoint { .. }
+            | RepositoryCompileError::MissingUnresolvedSource { .. },
+        )) => {
+            return rebuild_snapshot(
+                lexicon_root,
+                output,
+                current,
+                RebuildReason::DanglingEdgeEndpoint,
+            );
         }
         Err(IncrementalError::Store(error)) if !has_unexpected_io(&error) => {
             return rebuild_snapshot(

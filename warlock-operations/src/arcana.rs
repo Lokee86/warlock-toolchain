@@ -10,23 +10,28 @@ use crate::catalog::{Arguments, Fields};
 use crate::workspace::{Workspace, confined, relative};
 use crate::{Error, Result};
 
-pub(crate) fn sync(workspace: &Workspace, register: bool) -> Result<Value> {
+pub(crate) fn sync(
+    workspace: &Workspace,
+    register: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Value> {
     let prior = workspace.lexicon_snapshot(None)?;
     let executable = register.then(|| workspace.arcana_binary()).transpose()?;
-    let summary = operator::run_sync_with_executable(
+    let (summary, sync_warnings) = operator::run_sync_with_warnings(
         &SyncCommand {
             lexicon: workspace.lexicon_root(),
             state: workspace.arcana_root(),
             register,
+            fail_on_warnings: false,
         },
         executable.as_deref(),
     )
     .map_err(failure)?;
     let state = workspace.state()?;
-    Ok(
-        json!({"snapshot": state["arcana"], "requested_lexicon_snapshot": prior,
-        "state": state, "summary": summary.trim(), "warnings": []}),
-    )
+    let result = json!({"snapshot": state["arcana"], "requested_lexicon_snapshot": prior,
+        "state": state, "summary": summary.trim(), "warnings": sync_warnings});
+    warnings.extend(sync_warnings);
+    Ok(result)
 }
 
 pub(crate) fn query(workspace: &Workspace, name: &str, options: &Fields) -> Result<Value> {
@@ -89,7 +94,11 @@ pub(crate) fn query(workspace: &Workspace, name: &str, options: &Fields) -> Resu
 
 pub(crate) fn run(workspace: &Workspace, name: &str, arguments: &Fields) -> Result<Value> {
     match name {
-        "warlock_arcana_sync" => sync(workspace, arguments.enabled("register_consumer")),
+        "warlock_arcana_sync" => sync(
+            workspace,
+            arguments.enabled("register_consumer"),
+            &mut Vec::new(),
+        ),
         "warlock_arcana_import_facts" | "warlock_arcana_update_facts" => {
             import(workspace, name == "warlock_arcana_update_facts", arguments)
         }

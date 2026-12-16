@@ -23,6 +23,14 @@ pub fn run_sync_with_executable(
     command: &SyncCommand,
     executable: Option<&Path>,
 ) -> Result<String, SyncError> {
+    run_sync_with_warnings(command, executable).map(|(summary, _)| summary)
+}
+
+/// Return the warnings from this exact generation to in-process consumers.
+pub fn run_sync_with_warnings(
+    command: &SyncCommand,
+    executable: Option<&Path>,
+) -> Result<(String, Vec<String>), SyncError> {
     if command.register && !executable.is_some_and(Path::is_absolute) {
         return Err(SyncError::InvalidState(
             "Registering Arcana requires an absolute Arcana executable".to_owned(),
@@ -61,6 +69,11 @@ pub fn run_sync_with_executable(
     for warning in &result.compatibility_warnings {
         eprintln!("arcana sync WARNING: {warning}");
     }
+    if command.fail_on_warnings && !result.compatibility_warnings.is_empty() {
+        return Err(SyncError::WarningsAsErrors(
+            result.compatibility_warnings.len(),
+        ));
+    }
     publish_current(&command.state, current.id())?;
     if let Some(executable) = executable.filter(|_| command.register) {
         register_consumer(&lexicon_root, &command.state, executable)?;
@@ -70,14 +83,15 @@ pub fn run_sync_with_executable(
         .as_deref()
         .map(|reason| format!(" reason={reason}"))
         .unwrap_or_default();
-    Ok(format!(
+    let summary = format!(
         "synced Lexicon snapshot {} mode={}{} registered={} compatibility_warnings={}\n",
         current.id(),
         result.mode,
         reason,
         command.register,
         result.compatibility_warnings.len()
-    ))
+    );
+    Ok((summary, result.compatibility_warnings))
 }
 
 fn register_consumer(
@@ -155,6 +169,7 @@ pub enum SyncError {
     Incremental(IncrementalError),
     Command(CliCommandError),
     InvalidState(String),
+    WarningsAsErrors(usize),
 }
 
 impl fmt::Display for SyncError {
@@ -167,6 +182,10 @@ impl fmt::Display for SyncError {
             Self::Incremental(error) => error.fmt(formatter),
             Self::Command(error) => error.fmt(formatter),
             Self::InvalidState(message) => formatter.write_str(message),
+            Self::WarningsAsErrors(count) => write!(
+                formatter,
+                "arcana sync failed due to {count} warning(s) with --fail-on-warnings"
+            ),
         }
     }
 }

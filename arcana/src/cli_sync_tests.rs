@@ -108,6 +108,7 @@ fn sync_builds_reuses_and_registers_a_lexicon_snapshot() {
         lexicon: lexicon.clone(),
         state: state.clone(),
         register: true,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(summary.contains("mode=rebuild") && summary.contains("registered=true"));
@@ -137,6 +138,7 @@ fn sync_builds_reuses_and_registers_a_lexicon_snapshot() {
         lexicon,
         state,
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(summary.contains("mode=existing"));
@@ -206,6 +208,7 @@ fn sync_persists_forward_compatibility_warnings() {
         lexicon,
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(summary.contains("compatibility_warnings=3"));
@@ -379,6 +382,7 @@ fn sync_builds_graph_from_typescript_exports_and_gdscript_signals() {
         lexicon,
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
 

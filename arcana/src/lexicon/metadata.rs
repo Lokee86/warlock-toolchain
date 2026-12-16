@@ -24,6 +24,19 @@ impl LexiconSnapshotMetadata {
         snapshot::load_metadata(root, id)
     }
 
+    /// Read the verified manifest's source paths and content IDs without loading fact objects.
+    pub fn indexed_sources(
+        store: &std::path::Path,
+        id: &str,
+    ) -> Result<impl Iterator<Item = (String, String)>, LexiconSnapshotError> {
+        let (manifest, _) = snapshot::read_manifest(store, id)?;
+        Ok(manifest
+            .languages
+            .into_iter()
+            .flat_map(|language| language.files)
+            .map(|file| (file.path, file.content_id)))
+    }
+
     /// Returns the SHA-256 snapshot identity, including its `sha256:` prefix.
     pub fn id(&self) -> &str {
         &self.id

@@ -28,6 +28,7 @@ The main command families are:
 | --- | --- |
 | `sync` | Synchronize managed `.warlock/arcana/` state from the current Lexicon snapshot. |
 | `sync --register` | Synchronize and register Arcana as a Lexicon post-publication consumer. |
+| `sync --fail-on-warnings` | Fail before publishing `CURRENT` if any `compatibility.warnings` are recorded (for example, skipped edges with missing endpoints). |
 | `protocol --snapshot <path>` | Serve overlay-aware `arcana.query.v1` JSONL requests against one verified snapshot. |
 | `query` | Inspect an explicitly supplied packed graph/catalogue directly; this does not apply overlays. |
 | `vectorize` | Explicitly build the optional semantic entry-point index. |
@@ -62,6 +63,8 @@ lexicon scan --repo /path/to/repository
 When registered, Arcana can be synchronized automatically after successful Lexicon publication. Explicit `arcana sync` remains valid.
 
 When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph and file-backed store with the query reader. Valid generations return `mode=existing` without loading all repository facts or rereading Lexicon objects. A manifest count mismatch triggers a rebuild from Lexicon. Keep the source snapshot available for repairs.
+
+By default, `arcana sync` skips edges with missing endpoints and unresolved references with missing sources. It reports the relation and available location on stderr and in `compatibility.warnings`. Warlock returns the same messages in `warnings` and records them during watches. In CI, `--fail-on-warnings` leaves `CURRENT` and registration unchanged when warnings occur. The generation directory remains available for inspection. The flag applies only to that invocation.
 
 ## Managed state
 

@@ -27,6 +27,7 @@ fn existing_sync_does_not_read_current_lexicon_objects() {
         lexicon: lexicon.clone(),
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
 
@@ -37,6 +38,7 @@ fn existing_sync_does_not_read_current_lexicon_objects() {
         lexicon,
         state,
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(summary.contains("mode=existing"));
@@ -60,6 +62,7 @@ fn registration_refuses_links_before_publication_and_rebuild_skips_linked_histor
         lexicon: lexicon.clone(),
         state: state.clone(),
         register: true,
+        fail_on_warnings: false,
     };
     let old = directory.path.join("previous.json");
     fs::write(&old, b"old").unwrap();
@@ -110,6 +113,7 @@ fn existing_sync_rebuilds_a_mismatched_unresolved_count() {
         lexicon,
         state,
         register: false,
+        fail_on_warnings: false,
     };
     run_sync(&command).unwrap();
     let mut manifest =
@@ -142,6 +146,7 @@ fn shared_object_change_bypasses_previous_full_state() {
         lexicon: lexicon.clone(),
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
 
@@ -162,6 +167,7 @@ fn shared_object_change_bypasses_previous_full_state() {
         lexicon,
         state: state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(

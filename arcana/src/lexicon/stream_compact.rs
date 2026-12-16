@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::LexiconSnapshotError;
+use super::binary_v2_reader::SpanRef;
 use super::binary_v2_stream::{EdgeRef, NodeRef, UnresolvedRef};
 use super::identity::LexiconIdentity;
 use super::object::{NodeReference, RecordCounts};
@@ -111,8 +112,27 @@ impl CompactPass {
 
     pub(super) fn ingest_edge(&mut self, record: EdgeRef<'_>) -> Result<(), LexiconSnapshotError> {
         validate_owner(record.owner)?;
-        let source = self.resolve(record.source)?;
-        let target = self.resolve(record.target)?;
+        let (source, target) = match (self.resolve(record.source), self.resolve(record.target)) {
+            (Some(source), Some(target)) => (source, target),
+            (source_res, target_res) => {
+                let missing = if source_res.is_some() {
+                    "target endpoint"
+                } else if target_res.is_some() {
+                    "source endpoint"
+                } else {
+                    "source and target endpoints"
+                };
+                let location = record_location(record.span.as_ref(), record.owner);
+                *self
+                    .compatibility
+                    .entry(format!(
+                        "skipped edge with missing {missing}: file={location} relation={}",
+                        record.relation
+                    ))
+                    .or_default() += 1;
+                return Ok(());
+            }
+        };
         let Some(relation_code) = relation_code(record.relation, "edge", &mut self.compatibility)
         else {
             return Ok(());
@@ -146,7 +166,17 @@ impl CompactPass {
         record: UnresolvedRef<'_>,
     ) -> Result<(), LexiconSnapshotError> {
         validate_owner(record.owner)?;
-        let source = self.resolve(record.source)?;
+        let Some(source) = self.resolve(record.source) else {
+            let location = record_location(record.span.as_ref(), record.owner);
+            *self
+                .compatibility
+                .entry(format!(
+                    "skipped unresolved reference with missing source endpoint: file={location} relation={}",
+                    record.relation
+                ))
+                .or_default() += 1;
+            return Ok(());
+        };
         let Some(relation_code) =
             relation_code(record.relation, "unresolved", &mut self.compatibility)
         else {
@@ -236,15 +266,14 @@ impl CompactPass {
         Ok((assembler.finish_delta()?, warnings))
     }
 
-    fn resolve(&self, reference: NodeReference) -> Result<NodeKey, LexiconSnapshotError> {
+    fn resolve(&self, reference: NodeReference) -> Option<NodeKey> {
         match reference {
-            NodeReference::Key(key) => Ok(key),
+            NodeReference::Key(key) => self.assembler.contains_node_key(key).then_some(key),
             NodeReference::Identity(identity) => {
                 let key = identity.node_key();
                 self.assembler
                     .contains_node_identity(key, Sha256Identity(identity.digest()))
                     .then_some(key)
-                    .ok_or(LexiconSnapshotError::Malformed("unknown relationship node"))
             }
         }
     }
@@ -287,6 +316,23 @@ fn node_staging_error(error: StagedNodeError) -> LexiconSnapshotError {
             LexiconSnapshotError::ConflictingNode(identity.canonical_string())
         }
     }
+}
+
+fn record_location(span: Option<&SpanRef<'_>>, owner: Option<&str>) -> String {
+    if let Some(span) = span
+        && !span.path.is_empty()
+    {
+        if span.start_line > 0 {
+            return format!("{}:{}", span.path, span.start_line);
+        }
+        return span.path.to_owned();
+    }
+    if let Some(owner) = owner
+        && !owner.is_empty()
+    {
+        return owner.to_owned();
+    }
+    "<unknown>".to_owned()
 }
 
 fn validate_owner(owner: Option<&str>) -> Result<(), LexiconSnapshotError> {

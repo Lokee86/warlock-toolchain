@@ -60,6 +60,31 @@ fn parses_import_and_query_arguments() {
     assert_eq!(command.lexicon, PathBuf::from("facts/.warlock/lexicon"));
     assert_eq!(command.state, PathBuf::from("graph-state"));
     assert!(command.register);
+    assert!(!command.fail_on_warnings);
+    for args in [
+        [
+            "sync",
+            "--fail-on-warnings",
+            "--state",
+            "graph",
+            "--lexicon",
+            "facts",
+        ],
+        [
+            "sync",
+            "--lexicon",
+            "facts",
+            "--state",
+            "graph",
+            "--fail-on-warnings",
+        ],
+    ] {
+        let Command::Sync(command) = cli::parse(args.map(str::to_owned)).unwrap() else {
+            panic!("wrong command");
+        };
+        assert!(command.fail_on_warnings);
+        assert_eq!(command.state, PathBuf::from("graph"));
+    }
 
     let command = cli::parse([
         "query".to_owned(),

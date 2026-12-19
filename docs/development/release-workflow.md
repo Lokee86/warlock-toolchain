@@ -30,8 +30,8 @@ The root workflow defaults to one worker across Go and Cargo:
 
 ```bash
 python scripts/workflow.py test
-python scripts/workflow.py build --version 0.5.2-dev
-python scripts/workflow.py release --version 0.5.2 --output dist
+python scripts/workflow.py build --version 0.5.4-dev
+python scripts/workflow.py release --version 0.5.4 --output dist
 ```
 
 Increase concurrency only deliberately:
@@ -158,7 +158,7 @@ Archives use sorted entries and fixed timestamps for deterministic packaging. Lo
 
 ## GitHub release workflow
 
-`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.5.2`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all five executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
+`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.5.4`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all five executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
 
 Each release job runs the MCP stdio contract fixture, installs the combined ZIP in a temporary directory, checks all five executable versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
 

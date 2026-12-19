@@ -32,6 +32,66 @@ fn scope_copies_selected_source_and_language_configuration() {
 }
 
 #[test]
+fn scope_never_copies_its_own_output_inside_the_checkout() {
+    for (language, config) in [
+        ("rust", "Cargo.toml"),
+        ("go", "go.mod"),
+        ("python", "pyproject.toml"),
+        ("typescript", "package.json"),
+        ("csharp", "Project.csproj"),
+        ("ruby", "Gemfile"),
+    ] {
+        let source = TestDirectory::new("scope-local-output");
+        fs::create_dir_all(source.path.join("scratch/scopes")).unwrap();
+        write(&source.path, config, "");
+        let repository = build_analysis_scope(
+            &source.path,
+            &source.path.join("scratch/scopes"),
+            language,
+            &[],
+        )
+        .unwrap();
+        assert!(repository.join(config).is_file(), "{language}");
+        assert!(!repository.join("scratch").exists(), "{language}");
+    }
+}
+
+#[test]
+fn scope_uses_repository_ignores_for_manifests_and_rust_targets() {
+    let source = TestDirectory::new("scope-ignores");
+    let temporary = TestDirectory::new("scope-ignores-temp");
+    write(
+        &source.path,
+        ".lexiconignore",
+        "fixtures/\npartial/Cargo.toml\n",
+    );
+    for dir in ["fixtures", "vendor", ".warlock/tools", "partial", "sibling"] {
+        write(
+            &source.path,
+            &format!("{dir}/Cargo.toml"),
+            "[lib]\npath = 'custom.rs'\n",
+        );
+        write(&source.path, &format!("{dir}/custom.rs"), "");
+    }
+    write(&source.path, "partial/leaf.rs", "");
+    let repository = build_analysis_scope(
+        &source.path,
+        &temporary.path,
+        "rust",
+        &["partial/leaf.rs".into(), "fixtures/custom.rs".into()],
+    )
+    .unwrap();
+    for dir in ["fixtures", "vendor", ".warlock"] {
+        assert!(!repository.join(dir).exists(), "{dir}");
+    }
+    assert!(repository.join("partial/leaf.rs").is_file());
+    assert!(!repository.join("partial/Cargo.toml").exists());
+    assert!(!repository.join("partial/custom.rs").exists());
+    assert!(repository.join("sibling/Cargo.toml").is_file());
+    assert!(repository.join("sibling/custom.rs").is_file());
+}
+
+#[test]
 fn scope_expands_go_packages_and_rust_crates() {
     let go = TestDirectory::new("scope-go-source");
     let temporary = TestDirectory::new("scope-go-temp");

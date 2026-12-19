@@ -188,8 +188,21 @@ fn language(name: &str) -> LanguageEntry {
 }
 
 #[test]
+fn bundled_tools_are_excluded_from_repeat_rust_scans() {
+    check_repeat_rust_scans(None, ".warlock/tools/adapters/rust");
+}
+
+#[test]
 fn custom_local_state_is_excluded_from_repeat_rust_scans() {
-    let repo = TestDir::new("custom-state");
+    check_repeat_rust_scans(Some(".local-index"), ".local-index/zzz");
+}
+
+fn check_repeat_rust_scans(state: Option<&str>, tools: &str) {
+    let repo = TestDir::new("repeat-rust-scan");
+    let state_dir = repo.path().join(state.unwrap_or(".warlock/lexicon"));
+    let tools_dir = repo.path().join(tools);
+    fs::create_dir_all(&tools_dir).unwrap();
+    fs::write(tools_dir.join("Cargo.toml"), "[workspace]\n").unwrap();
     fs::create_dir_all(repo.path().join("src")).unwrap();
     fs::write(
         repo.path().join("Cargo.toml"),
@@ -199,13 +212,15 @@ fn custom_local_state_is_excluded_from_repeat_rust_scans() {
     let entry = repo.path().join("src/lib.rs");
     fs::write(&entry, "pub fn first() {}").unwrap();
     let run = |args: &[&str]| {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"))
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"));
+        command
             .current_dir(repo.path())
             .env_remove("LEXICON_ADAPTERS")
-            .env("LEXICON_STATE_DIR", ".local-index")
-            .args(args)
-            .output()
-            .unwrap();
+            .env_remove("LEXICON_STATE_DIR");
+        if let Some(state) = state {
+            command.env("LEXICON_STATE_DIR", state);
+        }
+        let output = command.args(args).output().unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -213,12 +228,21 @@ fn custom_local_state_is_excluded_from_repeat_rust_scans() {
         );
     };
     run(&["init", "--languages", "rust"]);
-    let current = repo.path().join(".local-index/CURRENT");
+    let current = state_dir.join("CURRENT");
     let first = fs::read(&current).unwrap();
-    fs::write(entry, "pub fn after_change() {}").unwrap();
+    run(&["scan"]);
+    assert_eq!(first, fs::read(&current).unwrap());
+    fs::write(&entry, "pub fn after_change() {}").unwrap();
     run(&["scan"]);
     let after = fs::read(&current).unwrap();
     assert_ne!(first, after);
+    let scope = state_dir.join("tmp/scopes/rust/source");
+    assert_eq!(
+        fs::read(scope.join("src/lib.rs")).unwrap(),
+        fs::read(entry).unwrap()
+    );
+    assert!(scope.join("Cargo.toml").is_file());
+    assert!(!scope.join(state.unwrap_or(".warlock")).exists());
     run(&["scan"]);
     assert_eq!(after, fs::read(current).unwrap());
     run(&["doctor"]);

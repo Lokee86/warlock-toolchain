@@ -17,7 +17,7 @@ python scripts/self_review.py --base origin/main
 
 Supply a different base commit with `--base` or an existing bundle root with `--bundle`. Use a build containing the discovery and strict-sync fixes below. The released v0.5.4 binaries predate them. The command compares that base against the files in your checkout, including uncommitted edits and untracked files visible to Git. It stages two temporary trees with the same name because Go can use that name as repository identity. Only the base seeds the comparison. Temporary trees start without your registered consumers.
 
-Read `.warlock/self-review/report.md`. CI publishes the summary and a `warlock-self-review` artifact. Use `summary.json` for revisions, graph IDs and totals, `impact.json` for dependents, `scan.json` for all findings, `regressions.json` for the new or worsened findings and `docs.json` for documentation diagnostics. The area report, generated policy and SARIF cover the dependency checks. Keep reports local until you have checked the source paths and symbol names they disclose.
+Every run prints a fresh directory under `.warlock/self-review/`. Read `report.md` inside it. Use `--output PATH` to choose a new directory. Existing destinations are refused so parallel reviews keep separate evidence. CI publishes the summary and a `warlock-self-review` artifact. Use `summary.json` for revisions, graph IDs and totals, `impact.json` for dependents, `scan.json` for all findings, `regressions.json` for the new or worsened findings and `docs.json` for documentation diagnostics. The area report, generated policy and SARIF cover the dependency checks. Keep reports local until you have checked the source paths and symbol names they disclose.
 
 ## Before editing
 
@@ -44,13 +44,13 @@ For [PR #39](https://github.com/Lokee86/warlock-toolchain/pull/39), that query c
 
 ## A measured run on Warlock
 
-On Windows, two clean archives of [632c4cc](https://github.com/Lokee86/warlock-toolchain/commit/632c4cc9f11038f7172c6e42a8c23cb57cd6150e) produced the same snapshot, `sha256:3cff01282d6ca12c2174c79702052963914c2ec4d8b63ab6b5fb8976e0b62a0b`. Both indexed 1,273 source paths, 88,650 nodes and 207,301 edges. Neither graph contained any `.warlock/` nodes. Archivist reported zero findings. Pitlord reported 297 advisories, including 262 complexity findings.
+On 19 December 2026, two clean Windows archives of [632c4cc](https://github.com/Lokee86/warlock-toolchain/commit/632c4cc9f11038f7172c6e42a8c23cb57cd6150e) produced the same snapshot, `sha256:3cff01282d6ca12c2174c79702052963914c2ec4d8b63ab6b5fb8976e0b62a0b`. Both indexed 1,273 source paths, 88,650 nodes and 207,301 edges. Neither graph contained any `.warlock/` nodes. Archivist reported zero findings. Pitlord reported 297 advisories, including 262 complexity findings.
 
 To repeat the comparison, build that revision and extract two Git archives of it into separate directories both named `warlock-toolchain`. Keep the bundle outside the first tree and copy it into `.warlock/tools/` in the second. In each tree use the corresponding binaries, run `lexicon init --repo . --adapters <absolute-adapter-directory>` and `arcana sync --register --fail-on-warnings`. Compare both tools’ `CURRENT` files and run Arcana `stats` and `architecture_summary` with the latter scoped to `.warlock/`. Compare the two installations on the same machine. Tool versions and subsequent commits can change the totals.
 
 The original v0.5.4 trial added 752 hidden C# nodes when the bundle was inside the checkout. Strict sync also rejected two known labels. The corrected graph retains 299 unresolved symbols and seven incomplete analyses without treating either label as an unknown format. An unknown future label still triggers a warning. Local build outputs exposed another discrepancy. MSBuild sources and directory facts from Rust and C# builds now stay out of the repository graph.
 
-This workflow also caught a regression in its own implementation. Adding the two labels increased four already complex match expressions. A single list now defines both translations. Tests pin the persisted codes, including the original 1–15. No thresholds changed.
+This workflow also caught a regression in its own implementation. Adding the two labels increased four already complex match expressions. A single list now defines both translations. Tests pin the original 15 persisted codes and verify that both additional labels keep their previous string encoding. No thresholds changed.
 
 ## Code map
 

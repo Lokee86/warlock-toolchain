@@ -43,7 +43,7 @@ python scripts/check_docs.py
 python scripts/workflow.py test
 ```
 
-For code maps, run [Warlock self-review](development/warlock-self-review.md) against the PR base. It supplies Archivist with the matching Arcana snapshot. A plain `scribe check` cannot verify graph targets.
+For code maps, run [Warlock self-review](development/warlock-self-review.md) against the PR base. It supplies Archivist with the matching Arcana snapshot for the shared `docs/` tree only. A plain `scribe check` cannot verify graph targets. For maps in `lexicon/docs/` and `arcana/docs/`, verify each changed path from the owning component root with `git ls-files --error-unmatch -- <path>`. For symbols, use `lexicon find <symbol> --repo .` from the repository root and confirm the owner in source. Check non-code links with `python scripts/check_docs.py`.
 
 For pull-request change-impact enforcement, run `--changed-from <base>` against the shared, Lexicon, and Arcana configurations. Baselines are not accepted; every configured tree must report zero findings directly.
 

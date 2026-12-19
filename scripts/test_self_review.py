@@ -93,12 +93,19 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 review.scan(".", "pitlord", "semantic", "--ratchet", "base")
 
-    def test_reports_never_follow_a_hardlink_or_reuse_stale_success(self):
+    def test_overlapping_runs_keep_separate_reports(self):
         with patch.object(review, "ROOT", self.root):
-            output = review.prepare_output()
-            other = self.root / "other.md"
-            other.write_text("keep")
-            (output / "report.md").hardlink_to(other)
-            review.prepare_output()
-            self.assertFalse((output / "report.md").exists())
-            self.assertEqual(other.read_text(), "keep")
+            first = review.prepare_output()
+            (first / "impact.json").write_text("first")
+            second = review.prepare_output()
+            (second / "impact.json").write_text("second")
+            self.assertNotEqual(first, second)
+            self.assertEqual((first / "impact.json").read_text(), "first")
+            self.assertFalse((second / "report.md").exists())
+
+    def test_explicit_output_cannot_clobber_existing_reports(self):
+        output = review.prepare_output(self.root / "ci")
+        (output / "report.md").write_text("keep")
+        with self.assertRaises(FileExistsError):
+            review.prepare_output(output)
+        self.assertEqual((output / "report.md").read_text(), "keep")

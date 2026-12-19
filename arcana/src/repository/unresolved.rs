@@ -24,7 +24,7 @@ pub enum UnresolvedReason {
 }
 
 impl UnresolvedReason {
-    // One-based position is the persisted reason code. Append new labels only.
+    // The first 15 labels have stable one-based codes. Later labels are stored as text.
     pub(crate) const KNOWN: &'static [(Self, &'static str)] = &[
         (Self::MissingTarget, "missing-target"),
         (Self::AmbiguousTarget, "ambiguous-target"),
@@ -60,16 +60,15 @@ impl UnresolvedReason {
     }
 
     pub(crate) fn parse(value: &str) -> Option<Self> {
-        if value.is_empty() {
-            return None;
-        }
-        Some(
-            Self::KNOWN
-                .iter()
-                .find(|(_, label)| *label == value)
-                .map(|(reason, _)| reason.clone())
-                .unwrap_or_else(|| Self::Unknown(value.to_owned())),
-        )
+        (!value.is_empty()).then(|| Self::from_label(value))
+    }
+
+    pub(crate) fn from_label(value: &str) -> Self {
+        Self::KNOWN
+            .iter()
+            .find(|(_, label)| *label == value)
+            .map(|(reason, _)| reason.clone())
+            .unwrap_or_else(|| Self::Unknown(value.to_owned()))
     }
 
     pub(crate) fn is_unknown(&self) -> bool {

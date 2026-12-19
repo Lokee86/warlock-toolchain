@@ -217,11 +217,7 @@ fn absent_removal(value: Option<Ast<'_>>, pattern: Ast<'_>) -> bool {
     let Some(call) = value.and_then(|v| v.field("function")) else {
         return false;
     };
-    let name = call.normalized();
-    if !matches!(
-        name.strip_prefix("std::").unwrap_or(&name),
-        "fs::remove_dir_all" | "fs::remove_dir" | "fs::remove_file"
-    ) {
+    if !standard_removal(call) {
         return false;
     }
     let (Some(guard), Some(pat)) = (pattern.field("condition"), pattern.children().next()) else {
@@ -236,6 +232,51 @@ fn absent_removal(value: Option<Ast<'_>>, pattern: Ast<'_>) -> bool {
         test.strip_prefix(&prefix),
         Some("std::io::ErrorKind::NotFound" | "io::ErrorKind::NotFound" | "ErrorKind::NotFound")
     )
+}
+
+fn standard_removal(call: Ast<'_>) -> bool {
+    let name = call.normalized();
+    let Some((module, "remove_dir_all" | "remove_dir" | "remove_file")) = name.rsplit_once("::")
+    else {
+        return false;
+    };
+    if module == "::std::fs" {
+        return true;
+    }
+    let mut imported = module == "std::fs";
+    let items = std::iter::successors(call.parent(), |node| node.parent())
+        .take_while(|node| node.kind() != "mod_item")
+        .filter(|node| matches!(node.kind(), "source_file" | "block" | "declaration_list"))
+        .flat_map(Ast::children);
+    for item in items {
+        if item.kind() == "use_declaration" {
+            let (aliases, glob) = super::imports::local_aliases(item);
+            if glob {
+                return false;
+            }
+            for (alias, path) in aliases {
+                if alias == "std" {
+                    return false;
+                }
+                if alias == module {
+                    if path.trim_start_matches("::") != "std::fs" {
+                        return false;
+                    }
+                    imported = true;
+                }
+            }
+        } else if item
+            .field("alias")
+            .or_else(|| item.field("name"))
+            .is_some_and(|name| {
+                let name = name.text().trim_start_matches("r#");
+                name == "std" || name == module
+            })
+        {
+            return false;
+        }
+    }
+    imported
 }
 
 pub(crate) fn is_err_pattern(pattern: Ast<'_>) -> bool {

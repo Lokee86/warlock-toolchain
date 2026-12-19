@@ -30,14 +30,16 @@ impl CompactUnresolvedRecord {
         fact: &UnresolvedReferenceFact,
         strings: &(impl StringIdLookup + ?Sized),
     ) -> Result<Self, StoreFormatError> {
-        let unknown_reason = match &fact.reason {
-            UnresolvedReason::Unknown(value) => strings.id(value)?,
-            _ => StringId::ABSENT,
+        let reason_code = unresolved_reason_code(&fact.reason);
+        let unknown_reason = if reason_code == UNKNOWN_REASON_CODE {
+            strings.id(fact.reason.as_str())?
+        } else {
+            StringId::ABSENT
         };
         Ok(Self {
             source: fact.source,
             relation_code: relation_code(&fact.relation),
-            reason_code: unresolved_reason_code(&fact.reason),
+            reason_code,
             expression: strings.id(&fact.expression)?,
             candidate_namespace: optional_id(strings, fact.candidate_namespace.as_deref())?,
             candidate_name: optional_id(strings, fact.candidate_name.as_deref())?,
@@ -58,7 +60,7 @@ impl CompactUnresolvedRecord {
             let value = strings
                 .optional(self.unknown_reason)?
                 .ok_or(StoreFormatError::MissingUnknownReason)?;
-            UnresolvedReason::Unknown(value.to_owned())
+            UnresolvedReason::from_label(value)
         } else {
             if self.unknown_reason != StringId::ABSENT {
                 return Err(StoreFormatError::UnexpectedUnknownReason);

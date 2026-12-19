@@ -254,28 +254,29 @@ def review(bundle, base, output, temporary):
     return int(bool(delta or check.returncode or docs["count"]))
 
 
-def prepare_output():
-    output = ROOT / ".warlock/self-review"
-    if output.resolve() != output:
+def prepare_output(output=None):
+    if output is not None:
+        output = output.absolute()
+        output.mkdir(parents=True, exist_ok=False)
+        return output
+    parent = ROOT / ".warlock/self-review"
+    if parent.resolve() != parent:
         raise ValueError("Review output must stay in the checkout")
-    output.mkdir(parents=True, exist_ok=True)
-    # Remove only our reports so a failed run cannot leave a stale success or
-    # follow a previous report's link when writing the next one.
-    for name in ("report.md", "summary.json", "scan.json", "regressions.json", "impact.json",
-                 "docs.json", "boundaries.json", "boundaries.sarif", "areas.json"):
-        (output / name).unlink(missing_ok=True)
-    return output
+    parent.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(dir=parent, prefix="run-"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--output", type=Path, help="Fresh report directory (must not exist)")
     args = parser.parse_args()
     for name in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR", "LEXICON_ADAPTERS"):
         os.environ.pop(name, None)
-    output = prepare_output()
     base = revision(args.base)
+    output = prepare_output(args.output)
+    print(f"Review directory {output}", flush=True)
     with tempfile.TemporaryDirectory(prefix="warlock-review-") as temporary:
         return review(args.bundle.resolve(), base, output, Path(temporary).resolve())
 

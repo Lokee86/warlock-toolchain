@@ -94,15 +94,13 @@ fn stable_codes_cover_existing_semantics() {
         (13, "macro-expansion-depth"),
         (14, "compiler-analysis-failed"),
         (15, "compiler-identity-mismatch"),
-        (16, "unresolved-symbol"),
-        (17, "incomplete-analysis"),
     ] {
         let reason = UnresolvedReason::parse(label).unwrap();
         assert_eq!(reason.as_str(), label);
         assert_eq!(unresolved_reason_code(&reason), code);
         assert_eq!(unresolved_reason_from_code(code), Some(reason));
     }
-    for code in [0, 18, UNKNOWN_REASON_CODE] {
+    for code in [0, 16, 17, UNKNOWN_REASON_CODE] {
         assert_eq!(unresolved_reason_from_code(code), None);
     }
     assert_eq!(

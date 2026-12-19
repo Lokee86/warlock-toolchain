@@ -182,11 +182,11 @@ impl CompactPass {
         else {
             return Ok(());
         };
-        let (reason_code, unknown) = unresolved_reason(record.reason, &mut self.compatibility)?;
+        let (reason_code, store_label) = unresolved_reason(record.reason, &mut self.compatibility)?;
         let expression = self.assembler.intern(record.expression)?;
         let candidate_namespace = optional_intern(&mut self.assembler, record.candidate_namespace)?;
         let candidate_name = optional_intern(&mut self.assembler, record.candidate_name)?;
-        let unknown_reason = unknown
+        let unknown_reason = store_label
             .then(|| self.assembler.intern(record.reason))
             .transpose()?;
         let span = compact_span(&mut self.assembler, record.span)?;
@@ -215,11 +215,11 @@ impl CompactPass {
         else {
             return Ok(());
         };
-        let (reason_code, unknown) = unresolved_reason(record.reason, &mut self.compatibility)?;
+        let (reason_code, store_label) = unresolved_reason(record.reason, &mut self.compatibility)?;
         let expression = self.assembler.intern(record.expression)?;
         let candidate_namespace = optional_intern(&mut self.assembler, record.candidate_namespace)?;
         let candidate_name = optional_intern(&mut self.assembler, record.candidate_name)?;
-        let unknown_reason = unknown
+        let unknown_reason = store_label
             .then(|| self.assembler.intern(record.reason))
             .transpose()?;
         let span = compact_span(&mut self.assembler, record.span)?;

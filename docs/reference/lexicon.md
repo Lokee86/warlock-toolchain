@@ -112,9 +112,7 @@ A normal scan:
 
 A consumer failure does not invalidate the already-published Lexicon snapshot.
 
-The C# file walker and MSBuild document filter exclude Warlock state folders. Installing a bundle under `.warlock/tools/` must leave the C# source graph unchanged.
-
-The native Rust adapter identifies error handlers by their enclosing declarations, matched expression, pattern and occurrence among identical handlers. Moving a handler down a line updates its location without resetting its Pitlord finding. An empty `Err(e) if e.kind() == std::io::ErrorKind::NotFound` arm on a filesystem removal records recovery. The same guard on a read and an unguarded error still require handling.
+The [C# adapter](../../lexicon/adapters/csharp/README.md#project-loading) excludes Warlock state and installed bundles during discovery. The [Rust adapter](../../lexicon/adapters/rust/README.md#error-handlers) keeps handler identity stable across line shifts and checks that guarded cleanup resolves to a standard filesystem removal before recording recovery.
 
 ## Arcana handoff
 

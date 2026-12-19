@@ -147,6 +147,30 @@ fn unresolved_round_trips_unknown_reason_and_sentinel_like_strings() {
 }
 
 #[test]
+fn newer_lexicon_labels_keep_the_legacy_wire_format() {
+    for label in ["unresolved-symbol", "incomplete-analysis"] {
+        let mut reference = UnresolvedReferenceFact {
+            source: NodeKey::from_u64(11),
+            relation: RelationKind::References,
+            expression: "missing".into(),
+            candidate_namespace: None,
+            candidate_name: None,
+            reason: UnresolvedReason::parse(label).unwrap(),
+            span: None,
+        };
+        let facts =
+            RepositoryFacts::with_unresolved(Vec::new(), Vec::new(), vec![reference.clone()]);
+        let strings = table_for(&facts);
+        let current = CompactUnresolvedRecord::from_fact(&reference, &strings).unwrap();
+        assert_eq!(current.reason_code, format::UNKNOWN_REASON_CODE);
+        assert_eq!(current.to_fact(&strings).unwrap(), reference);
+        reference.reason = UnresolvedReason::Unknown(label.into());
+        let old = CompactUnresolvedRecord::from_fact(&reference, &strings).unwrap();
+        assert_eq!(current.encode(), old.encode());
+    }
+}
+
+#[test]
 fn unresolved_round_trips_absent_fields_and_known_reason() {
     let reference = UnresolvedReferenceFact {
         source: NodeKey::from_u64(11),

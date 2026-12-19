@@ -175,6 +175,22 @@ fn clean() -> std::io::Result<()> {
     assert_eq!(ids.len(), 5);
     assert_eq!(ids, handlers(&format!("// unrelated import\n\n{source}")).0);
     assert_eq!(recovered, 1);
+    let shadowed = r#"
+mod fs { pub use std::fs::read as remove_file; }
+fn check() {
+    match fs::remove_file("required") {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => {}
+    }
+}
+"#;
+    assert_eq!(handlers(shadowed).1, 0);
+    let nested = shadowed
+        .replace("mod fs", "use std::fs; mod custom")
+        .replace("match fs::", "use crate::custom as fs; match fs::");
+    assert_eq!(handlers(&nested).1, 0);
+    let direct = shadowed.replace("match fs::", "match std::fs::");
+    assert_eq!(handlers(&direct).1, 1);
 }
 
 #[test]

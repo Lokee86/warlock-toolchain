@@ -116,14 +116,13 @@ Full graphs omit ignored directory nodes and their relationships. After upgradin
 
 ## 7. Connect Arcana
 
-After Lexicon has a valid snapshot:
+After Lexicon has a valid snapshot, run this command from the repository root. Arcana discovers the existing state, including a legacy `.lexicon/` store.
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.warlock/lexicon \
-  --state /path/to/repository/.warlock/arcana \
-  --register
+arcana sync --register
 ```
+
+If both layouts exist or you keep state elsewhere, pass `--lexicon` with the directory containing the intended Lexicon `CURRENT` and `--state` with the corresponding Arcana directory. See [state selection](../../docs/reference/state-and-migration.md).
 
 `--register` installs Arcana as a Lexicon post-publication consumer. Later successful Lexicon scans can then synchronize Arcana automatically.
 

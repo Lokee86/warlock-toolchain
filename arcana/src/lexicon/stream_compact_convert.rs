@@ -3,7 +3,8 @@ use super::binary_v2_reader::SpanRef;
 use super::stream_compact::CompatibilityCounts;
 use crate::repository::{NodeKind, RelationKind, UnresolvedReason, normalize_repository_path};
 use crate::repository_store::format::{
-    node_kind_code, relation_code as store_relation_code, unresolved_reason_code,
+    UNKNOWN_REASON_CODE, node_kind_code, relation_code as store_relation_code,
+    unresolved_reason_code,
 };
 use crate::repository_store::{CompactRepositoryAssembler, TempSpan};
 
@@ -49,7 +50,8 @@ pub(super) fn unresolved_reason(
             ))
             .or_default() += 1;
     }
-    Ok((unresolved_reason_code(&reason), reason.is_unknown()))
+    let code = unresolved_reason_code(&reason);
+    Ok((code, code == UNKNOWN_REASON_CODE))
 }
 
 pub(super) fn compact_span(
@@ -80,15 +82,15 @@ fn u32_value(value: u64, field: &'static str) -> Result<u32, LexiconSnapshotErro
 
 #[test]
 fn known_reasons_survive_both_ingestion_paths_without_warnings() {
-    use crate::repository_store::format::unresolved_reason_from_code;
     let mut warnings = CompatibilityCounts::new();
     for label in ["unresolved-symbol", "incomplete-analysis"] {
         let reason = UnresolvedReason::parse(label).unwrap();
         assert!(!reason.is_unknown(), "{label}");
         assert_eq!(reason.as_str(), label);
-        let (code, unknown) = unresolved_reason(label, &mut warnings).unwrap();
-        assert!(!unknown);
-        assert_eq!(unresolved_reason_from_code(code), Some(reason));
+        assert_eq!(
+            unresolved_reason(label, &mut warnings).unwrap(),
+            (UNKNOWN_REASON_CODE, true)
+        );
     }
     assert!(warnings.is_empty());
     assert!(unresolved_reason("future-signal", &mut warnings).unwrap().1);

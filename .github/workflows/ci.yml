@@ -113,23 +113,16 @@ jobs:
           elif [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git fetch --no-tags --no-write-fetch-head origin "$BASE_SHA"
           fi
-          python -u scripts/self_review.py --bundle "$RUNNER_TEMP/warlock" --base "$BASE_SHA"
+          python -u scripts/self_review.py --bundle "$RUNNER_TEMP/warlock" --base "$BASE_SHA" --output "$RUNNER_TEMP/warlock-review"
       - name: Summarize the review
-        if: always() && hashFiles('.warlock/self-review/report.md') != ''
-        run: cat .warlock/self-review/report.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/warlock-review/report.md" ]]; then
+            cat "$RUNNER_TEMP/warlock-review/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: warlock-self-review
-          path: |
-            .warlock/self-review/report.md
-            .warlock/self-review/summary.json
-            .warlock/self-review/impact.json
-            .warlock/self-review/scan.json
-            .warlock/self-review/regressions.json
-            .warlock/self-review/docs.json
-            .warlock/self-review/areas.json
-            .warlock/self-review/boundaries.json
-            .warlock/self-review/boundaries.sarif
-          include-hidden-files: true
+          path: ${{ runner.temp }}/warlock-review/
           if-no-files-found: warn

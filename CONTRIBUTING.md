@@ -17,7 +17,7 @@ python scripts/workflow.py build --jobs 4
 python scripts/self_review.py --base origin/main
 ```
 
-Read `.warlock/self-review/report.md`. In the PR, mention affected callers, tests run and any new findings. CI publishes the same summary and a `warlock-self-review` artifact. Resolve new dependency knots, complexity regressions, swallowed errors, unobserved outcomes and documentation findings. Keep the base comparison intact.
+Open `report.md` in the run directory printed by the command under `.warlock/self-review/`. In the PR, mention affected callers, tests run and any new findings. CI publishes the same summary and a `warlock-self-review` artifact. Resolve new dependency knots, complexity regressions, swallowed errors, unobserved outcomes and documentation findings. Keep the base comparison intact.
 
 ## Verification before submitting a pull request
 

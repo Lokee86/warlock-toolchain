@@ -67,6 +67,12 @@ fn full_graph_excludes_ignored_directories_and_their_edges() {
         .collect();
     assert!(directories.contains(&"app/src"));
     assert!(!directories.iter().any(|path| path.starts_with("app/obj")));
+    for path in ["app/obj", "app/obj/Debug"] {
+        let id = lexicon::node_id("python", "directory", path);
+        assert!(!analysis.records.iter().any(|record| matches!(
+            record, FactRecord::Edge(edge) if edge.source == id || edge.target == id
+        )));
+    }
 }
 
 #[test]

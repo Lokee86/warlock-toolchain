@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use super::StoreFormatError;
-use super::format::ABSENT_STRING_ID;
-use crate::repository::{RepositoryFacts, UnresolvedReason};
+use super::format::{ABSENT_STRING_ID, UNKNOWN_REASON_CODE, unresolved_reason_code};
+use crate::repository::RepositoryFacts;
 
 #[path = "strings_binary.rs"]
 mod binary;
@@ -71,8 +71,8 @@ impl StringTableBuilder {
             if let Some(value) = &reference.candidate_name {
                 self.insert_ref(value);
             }
-            if let UnresolvedReason::Unknown(value) = &reference.reason {
-                self.insert_ref(value);
+            if unresolved_reason_code(&reference.reason) == UNKNOWN_REASON_CODE {
+                self.insert_ref(reference.reason.as_str());
             }
             if let Some(span) = &reference.span {
                 self.insert_ref(&span.path);

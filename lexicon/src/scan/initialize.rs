@@ -57,7 +57,7 @@ impl ScanEngine {
             &plans,
         )?;
         let (manifest, _) = refresh_interstack(&self.store, mirror.root(), manifest)?;
-        let (snapshot_id, committed_head) = self.commit_manifest_with_head(manifest)?;
+        let (snapshot_id, committed_head) = self.commit_manifest_with_head(manifest, &[])?;
         let index_stamp = path_stamp(&git.git_index_path());
         mirror.save_committed_stat(sync_summary.stat_entries, committed_head, index_stamp);
         Ok(ScanReport {

@@ -1,6 +1,7 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::Change;
 
@@ -63,6 +64,35 @@ impl StateRepository {
 
     pub fn stage_all(&self) -> Result<(), RepositoryError> {
         self.run(&["add", "-A"])
+    }
+
+    pub(crate) fn unstage_sources(&self, paths: &[&str]) -> Result<(), RepositoryError> {
+        // Keep the mirror files intact. Only the private index must retain the old versions.
+        let args = [
+            "--literal-pathspecs",
+            "restore",
+            "--staged",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ];
+        let mut git = Command::new("git")
+            .args(args)
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let mut input = git.stdin.take().expect("piped Git stdin");
+        let written = paths
+            .iter()
+            .try_for_each(|path| write!(input, "source/{path}\0"));
+        drop(input);
+        let status = git.wait()?;
+        written?;
+        if !status.success() {
+            return Err(RepositoryError::new(format!(
+                "unstage deferred sources: {status}"
+            )));
+        }
+        Ok(())
     }
 
     pub fn has_head(&self) -> bool {
@@ -215,9 +245,7 @@ pub(crate) fn parse_changes(data: &[u8]) -> Vec<Change> {
 }
 
 fn source_relative(value: &[u8]) -> String {
-    String::from_utf8_lossy(value)
-        .trim_start_matches("source/")
-        .replace('\\', "/")
+    String::from_utf8_lossy(value.strip_prefix(b"source/").unwrap_or(value)).replace('\\', "/")
 }
 
 fn resolve_head_fast(root: &Path) -> Option<Option<String>> {

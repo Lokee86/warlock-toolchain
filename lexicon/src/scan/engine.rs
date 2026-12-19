@@ -243,7 +243,7 @@ impl ScanEngine {
         }
         let (manifest, _) = refresh_interstack(&self.store, mirror.root(), manifest)?;
         let publication_started = crate::perf::start();
-        let (snapshot_id, committed_head) = self.commit_manifest_with_head(manifest)?;
+        let (snapshot_id, committed_head) = self.commit_manifest_with_head(manifest, &[])?;
         if let Some(summary) = sync_summary {
             let index_stamp = path_stamp(&git.git_index_path());
             mirror.save_committed_stat(summary.stat_entries, committed_head, index_stamp);
@@ -326,6 +326,7 @@ impl ScanEngine {
     pub(super) fn commit_manifest_with_head(
         &self,
         manifest: SnapshotManifest,
+        deferred: &[&str],
     ) -> Result<(String, String), ScanExecutionError> {
         let git = self.mirror_git();
         let staged = crate::perf::start();
@@ -337,6 +338,9 @@ impl ScanEngine {
             );
         }
         git.stage_all()?;
+        if !deferred.is_empty() {
+            git.unstage_sources(deferred)?;
+        }
         if let Some(staged) = staged {
             crate::perf::emit("scan.publication_stage_all", staged.elapsed(), &[]);
         }

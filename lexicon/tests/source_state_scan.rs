@@ -114,6 +114,37 @@ fn direct_scan_never_creates_mirror_and_tracks_modify_add_rename_delete() {
 }
 
 #[test]
+fn selective_rebuild_keeps_skipped_edits_pending_until_scan() {
+    let root = TestDirectory::new("rebuild-pending");
+    let repo = root.path.join("repo");
+    let adapters = root.path.join("adapters");
+    write(&repo, "app.py", "def before(): return 1\n");
+    write(&repo, "main.rb", "value = 1\n");
+    let mut host = AdapterHost::new(&adapters);
+    host.register("python", Arc::new(PythonAdapter));
+    host.register(
+        "ruby",
+        Arc::new(support::scan_adapter::FixtureAdapter::new(false)),
+    );
+    let (lex, _) = Lexicon::initialize_with_host(&repo, host).unwrap();
+
+    write(&repo, "app.py", "def after_rename(): return 22\n");
+    write(&repo, "main.rb", "value = 222\n");
+    let rebuilt = lex.rebuild(&["ruby".into()]).unwrap();
+    assert_eq!(rebuilt.languages, ["ruby"]);
+    assert!(has_node(&load_python_records(&lex), "app.before"));
+
+    let scan = lex.scan().unwrap();
+    assert_eq!(scan.languages, ["python"]);
+    assert_eq!(scan.changed.len(), 1);
+    assert_eq!(scan.changed[0].new, "app.py");
+    let records = load_python_records(&lex);
+    assert!(has_node(&records, "app.after_rename"));
+    assert!(!has_node(&records, "app.before"));
+    assert_eq!(lex.scan().unwrap().snapshot_id, scan.snapshot_id);
+}
+
+#[test]
 fn direct_scan_tracks_pyproject_semantic_config_and_watch_paths() {
     let root = TestDirectory::new("source-state-pyproject-watch");
     let repo = root.path.join("repo");

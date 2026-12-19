@@ -94,6 +94,8 @@ To force complete analysis of enabled languages:
 lexicon rebuild --repo /path/to/repository
 ```
 
+Use `lexicon rebuild --languages rust` to refresh Rust alone. If you also edited Python, the published Python facts stay at their previous version until the next `lexicon scan` or automatic refresh. Run `lexicon scan` before relying on the combined graph.
+
 To change the enabled language set:
 
 ```text

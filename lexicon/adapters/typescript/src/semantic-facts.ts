@@ -1,5 +1,5 @@
 import * as ts from "typescript";
-import { spanFor, staticTarget } from "./contract";
+import { digest, spanFor, staticTarget } from "./contract";
 import type { FactStore, FileContext } from "./model";
 
 const CAPABILITIES = "control-flow,error-handling,calls,source-spans,outcome-obligations";
@@ -46,10 +46,28 @@ function visit(node: ts.Node, context: FileContext, facts: FactStore): void {
   ts.forEachChild(node, (child) => visit(child, context, facts));
 }
 
+const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
+
+// Keep coordinates in spans. Only matching operations within the same owner share an ordinal.
+export function semanticKey(node: ts.Node, role: string, context: FileContext, facts: FactStore): string {
+  const owners = [];
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (ts.isFunctionLike(parent) || ts.isClassLike(parent) || ts.isVariableDeclaration(parent)
+      || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent) || ts.isModuleDeclaration(parent)) {
+      owners.push([ts.SyntaxKind[parent.kind], parent.name?.getText(context.sourceFile)]);
+    }
+  }
+  const text = printer.printNode(ts.EmitHint.Unspecified, node, context.sourceFile);
+  const key = digest(JSON.stringify([context.relativePath, role, owners, text]));
+  const ordinal = (facts.semanticOccurrences.get(key) ?? 0) + 1;
+  facts.semanticOccurrences.set(key, ordinal);
+  return `${key}:${ordinal}`;
+}
+
 function emitCatchClause(clause: ts.CatchClause, context: FileContext, facts: FactStore): void {
   const language = semanticLanguage(context);
-  const start = clause.getStart(context.sourceFile);
-  const identity = `@semantic/error-handler/${language}/${context.relativePath}:${start}`;
+  const key = semanticKey(clause.parent.tryBlock, "catch", context, facts);
+  const identity = `@semantic/error-handler/${language}/${context.relativePath}:${key}`;
   const handlerId = facts.addNode(
     "protocol",
     `error-handler:${language}`,
@@ -59,8 +77,8 @@ function emitCatchClause(clause: ts.CatchClause, context: FileContext, facts: Fa
     spanFor(clause, context.sourceFile, context.relativePath),
   );
   for (const evidence of collectActions(clause.block)) {
-    const actionStart = evidence.node.getStart(context.sourceFile);
-    const actionIdentity = `${identity}/${evidence.action}:${actionStart}`;
+    // collectActions retains one instance per action kind.
+    const actionIdentity = `${identity}/${evidence.action}:1`;
     const actionId = facts.addNode(
       "protocol",
       `error-action:${evidence.action}`,
@@ -73,8 +91,7 @@ function emitCatchClause(clause: ts.CatchClause, context: FileContext, facts: Fa
   }
   const flow = collectErrorFlow(clause);
   if (flow) {
-    const flowStart = flow.node.getStart(context.sourceFile);
-    const flowIdentity = `${identity}/flow-${flow.flow}:${flowStart}`;
+    const flowIdentity = `${identity}/flow-${flow.flow}:1`;
     const flowId = facts.addNode(
       "protocol",
       `error-flow:${flow.flow}`,

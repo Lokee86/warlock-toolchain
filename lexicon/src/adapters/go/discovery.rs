@@ -4,23 +4,6 @@ use crate::{AdapterError, content_id};
 
 use super::module_ownership;
 
-const EXCLUDED_DIRECTORIES: &[&str] = &[
-    ".git",
-    ".worktrees",
-    ".workingtrees",
-    ".ddocs",
-    ".lexicon",
-    ".arcana",
-    ".grimoire",
-    ".pitlord",
-    ".cantrip",
-    ".homunculus",
-    ".incubus",
-    ".ritual",
-    ".warlock",
-    "vendor",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceFile {
     pub path: String,
@@ -112,7 +95,7 @@ fn walk(
         if kind.is_dir() {
             let file_name = entry.file_name();
             let name = file_name.to_string_lossy();
-            if EXCLUDED_DIRECTORIES.contains(&name.as_ref()) {
+            if crate::ignored_directory(&name) {
                 continue;
             }
             directories.push(relative(root, &path)?);

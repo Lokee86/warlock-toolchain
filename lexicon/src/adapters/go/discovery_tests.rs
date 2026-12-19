@@ -9,6 +9,22 @@ use crate::{AdapterRequest, Analysis, FactRecord, LanguageAdapter};
 use super::{GoAdapter, discovery, tests::synthetic_helper};
 
 #[test]
+fn generated_modules_do_not_enter_go_discovery() {
+    let repo = TempDirectory::new("ignore-outputs");
+    let root = &repo.path;
+    fs::write(root.join("go.mod"), "module example.org/app").unwrap();
+    fs::create_dir_all(root.join("target/generated")).unwrap();
+    fs::write(
+        root.join("target/generated/go.mod"),
+        "module example.org/build",
+    )
+    .unwrap();
+    let inventory = discovery::discover(root).unwrap();
+    assert_eq!(inventory.modules.len(), 1);
+    assert!(inventory.directories.is_empty());
+}
+
+#[test]
 fn basic_oracle_discovery_and_structural_facts_match_legacy() {
     let repository = fixture("basic_calls");
     let inventory = discovery::discover(&repository).unwrap();

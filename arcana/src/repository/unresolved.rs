@@ -18,6 +18,8 @@ pub enum UnresolvedReason {
     MacroExpansionDepth,
     CompilerAnalysisFailed,
     CompilerIdentityMismatch,
+    UnresolvedSymbol,
+    IncompleteAnalysis,
     Unknown(String),
 }
 
@@ -39,6 +41,8 @@ impl UnresolvedReason {
             Self::MacroExpansionDepth => "macro-expansion-depth",
             Self::CompilerAnalysisFailed => "compiler-analysis-failed",
             Self::CompilerIdentityMismatch => "compiler-identity-mismatch",
+            Self::UnresolvedSymbol => "unresolved-symbol",
+            Self::IncompleteAnalysis => "incomplete-analysis",
             Self::Unknown(value) => value,
         }
     }
@@ -63,6 +67,8 @@ impl UnresolvedReason {
             "macro-expansion-depth" => Self::MacroExpansionDepth,
             "compiler-analysis-failed" => Self::CompilerAnalysisFailed,
             "compiler-identity-mismatch" => Self::CompilerIdentityMismatch,
+            "unresolved-symbol" => Self::UnresolvedSymbol,
+            "incomplete-analysis" => Self::IncompleteAnalysis,
             other => Self::Unknown(other.to_owned()),
         })
     }

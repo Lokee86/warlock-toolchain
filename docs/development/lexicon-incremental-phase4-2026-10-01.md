@@ -68,10 +68,10 @@ Artifacts: `lexicon/evaluation/performance/incremental-phase4-git60-2026-10-01.j
 | One index-resolution seam | `lexicon/src/storage/dependency_index_resolve.rs` |
 | Isolated legacy one-time migration | `lexicon/src/storage/dependency_index_legacy.rs` |
 | Common deterministic index builder | `lexicon/src/storage/dependency_index_build.rs` |
-| First migrated incremental generation | `dependency_index_delta.rs` |
+| First migrated incremental generation | `lexicon/src/storage/dependency_index_delta.rs` |
 | Scoped topology-safety decode counter | `lexicon/src/storage/topology.rs` |
 | Shared merge read counter | `lexicon/src/storage/materialize_merge.rs` |
-| Production CLI gate and unit tests | `lexicon/evaluation/performance/incremental_phase4_gate.py`, `test_incremental_phase4_gate.py` |
+| Production CLI gate and unit tests | `lexicon/evaluation/performance/incremental_phase4_gate.py`, `lexicon/evaluation/performance/test_incremental_phase4_gate.py` |
 | Legacy migration parity | `lexicon/tests/dependency_legacy_cutover.rs` |
 
 ## Related docs

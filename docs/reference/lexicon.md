@@ -110,6 +110,10 @@ A normal scan:
 
 A consumer failure does not invalidate the already-published Lexicon snapshot.
 
+The C# file walker and MSBuild document filter exclude Warlock state folders. Installing a bundle under `.warlock/tools/` must leave the C# source graph unchanged.
+
+The native Rust adapter identifies error handlers by their enclosing declarations, matched expression, pattern and occurrence among identical handlers. Moving a handler down a line updates its location without resetting its Pitlord finding. An empty `Err(e) if e.kind() == std::io::ErrorKind::NotFound` arm on a filesystem removal records recovery. The same guard on a read and an unguarded error still require handling.
+
 ## Arcana handoff
 
 Register Arcana after Lexicon has a valid snapshot:
@@ -148,11 +152,11 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 | Consumers | `lexicon/src/consumer/`, `lexicon-cli/src/commands_consumer.rs` | consumer execution and CLI tests |
 | Semantic lookup | `lexicon/src/lookup/`, `lexicon-cli/src/commands_lookup.rs` | lookup tests |
 | Language adapters & bridges | `lexicon/src/adapters/` (including Rust bridges for `go-semantic`, Roslyn `csharp`, and `typescript`) | adapter-specific Rust and integration tests |
-| Ruby superclass resolution | `lexicon/src/adapters/ruby/parser.rs`, `parser_visit.rs` (resolves scoped and absolute names against declared types, refreshes subclass owners during incremental scans and emits `missing-target` for external superclasses) | `lexicon/tests/ruby_adapter.rs` |
+| Ruby superclass resolution | `lexicon/src/adapters/ruby/parser.rs`, `lexicon/src/adapters/ruby/parser_visit.rs` (resolves scoped and absolute names against declared types, refreshes subclass owners during incremental scans and emits `missing-target` for external superclasses) | `lexicon/tests/ruby_adapter.rs` |
 | Rust workspace and source filtering | `lexicon/src/adapters/rust/discovery.rs` | Ignore tests use case-only siblings where supported and distinct names on case-insensitive volumes and Windows. |
-| Rust name resolution and semantic fixpoint | `lexicon/src/adapters/rust/` (`resolve.rs`, `imports.rs`, `items.rs`, `declarations.rs`, `declaration_special.rs`, `type_resolution.rs`, `semantic.rs`, `model.rs`, `flow.rs`, `expr_eval.rs`, `expr_values.rs`, `expr_calls.rs`, `call_support.rs`, `expr_callbacks.rs`) | `lexicon/tests/rust_adapter.rs` (same-package short-name fallback, explicit and re-exported builtin/external import precedence (unindexed imports with unknown namespaces suppress conflicting glob guesses), binding and constructor visibility through glob re-exports, integer-literal indexing of the first 32 known positions in immutable local arrays including shadowed bindings (later positions, named constants, computed indices and conditionally shadowed locals retain possible call targets across builds), bounded element propagation, generic `Self` propagation, and concrete parameter/return isolation) |
+| Rust name resolution and semantic fixpoint | `lexicon/src/adapters/rust/` (`lexicon/src/adapters/rust/resolve.rs`, `lexicon/src/adapters/rust/imports.rs`, `lexicon/src/adapters/rust/items.rs`, `lexicon/src/adapters/rust/declarations.rs`, `lexicon/src/adapters/rust/declaration_special.rs`, `lexicon/src/adapters/rust/type_resolution.rs`, `lexicon/src/adapters/rust/semantic.rs`, `lexicon/src/adapters/rust/model.rs`, `lexicon/src/adapters/rust/flow.rs`, `lexicon/src/adapters/rust/expr_eval.rs`, `lexicon/src/adapters/rust/expr_values.rs`, `lexicon/src/adapters/rust/expr_calls.rs`, `lexicon/src/adapters/rust/call_support.rs`, `lexicon/src/adapters/rust/expr_callbacks.rs`) | `lexicon/tests/rust_adapter.rs` (same-package short-name fallback, explicit and re-exported builtin/external import precedence (unindexed imports with unknown namespaces suppress conflicting glob guesses), binding and constructor visibility through glob re-exports, integer-literal indexing of the first 32 known positions in immutable local arrays including shadowed bindings (later positions, named constants, computed indices and conditionally shadowed locals retain possible call targets across builds), bounded element propagation, generic `Self` propagation, and concrete parameter/return isolation) |
 | External runtimes & parity suites | `lexicon/adapters/` | external helper and parity suites |
-| Versioned contracts | `lexicon/spec/` | contract/golden compatibility tests |
+| Versioned contracts | [lexicon/spec](../../lexicon/spec) | contract/golden compatibility tests |
 
 ## Related docs
 

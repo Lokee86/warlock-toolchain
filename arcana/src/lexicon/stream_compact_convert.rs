@@ -1,9 +1,9 @@
 use super::LexiconSnapshotError;
 use super::binary_v2_reader::SpanRef;
 use super::stream_compact::CompatibilityCounts;
-use crate::repository::{NodeKind, RelationKind, normalize_repository_path};
+use crate::repository::{NodeKind, RelationKind, UnresolvedReason, normalize_repository_path};
 use crate::repository_store::format::{
-    UNKNOWN_REASON_CODE, node_kind_code, relation_code as store_relation_code,
+    node_kind_code, relation_code as store_relation_code, unresolved_reason_code,
 };
 use crate::repository_store::{CompactRepositoryAssembler, TempSpan};
 
@@ -40,35 +40,16 @@ pub(super) fn unresolved_reason(
     value: &str,
     compatibility: &mut CompatibilityCounts,
 ) -> Result<(u16, bool), LexiconSnapshotError> {
-    if value.is_empty() {
-        return Err(LexiconSnapshotError::Malformed("empty unresolved reason"));
+    let reason = UnresolvedReason::parse(value)
+        .ok_or(LexiconSnapshotError::Malformed("empty unresolved reason"))?;
+    if reason.is_unknown() {
+        *compatibility
+            .entry(format!(
+                "unrecognized Lexicon unresolved reason {value:?}; preserving label"
+            ))
+            .or_default() += 1;
     }
-    let code = match value {
-        "missing-target" => 1,
-        "ambiguous-target" => 2,
-        "unsupported-form" => 3,
-        "dynamic-target" => 4,
-        "external-target" => 5,
-        "builtin-target" => 6,
-        "generated-target" => 7,
-        "type-conversion" => 8,
-        "self-target" => 9,
-        "unsupported-macro-expansion" => 10,
-        "macro-argument-mismatch" => 11,
-        "macro-expansion-cycle" => 12,
-        "macro-expansion-depth" => 13,
-        "compiler-analysis-failed" => 14,
-        "compiler-identity-mismatch" => 15,
-        _ => {
-            *compatibility
-                .entry(format!(
-                    "unrecognized Lexicon unresolved reason {value:?}; preserving label"
-                ))
-                .or_default() += 1;
-            return Ok((UNKNOWN_REASON_CODE, true));
-        }
-    };
-    Ok((code, false))
+    Ok((unresolved_reason_code(&reason), reason.is_unknown()))
 }
 
 pub(super) fn compact_span(
@@ -95,4 +76,21 @@ pub(super) fn compact_span(
 
 fn u32_value(value: u64, field: &'static str) -> Result<u32, LexiconSnapshotError> {
     u32::try_from(value).map_err(|_| LexiconSnapshotError::Malformed(field))
+}
+
+#[test]
+fn known_reasons_survive_both_ingestion_paths_without_warnings() {
+    use crate::repository_store::format::unresolved_reason_from_code;
+    let mut warnings = CompatibilityCounts::new();
+    for label in ["unresolved-symbol", "incomplete-analysis"] {
+        let reason = UnresolvedReason::parse(label).unwrap();
+        assert!(!reason.is_unknown(), "{label}");
+        assert_eq!(reason.as_str(), label);
+        let (code, unknown) = unresolved_reason(label, &mut warnings).unwrap();
+        assert!(!unknown);
+        assert_eq!(unresolved_reason_from_code(code), Some(reason));
+    }
+    assert!(warnings.is_empty());
+    assert!(unresolved_reason("future-signal", &mut warnings).unwrap().1);
+    assert_eq!(warnings.len(), 1);
 }

@@ -122,7 +122,7 @@ Prepared state before version 4 lacks the current preparation hashes, semantic c
 
 Successful saves also remove the former `.grimoire/index.json` file when present. The active prepared state is object-backed; JSON is used only for command and MCP output.
 
-## Code map
+## Historical code map
 
 | File | Responsibility |
 | --- | --- |

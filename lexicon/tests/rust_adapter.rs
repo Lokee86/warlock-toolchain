@@ -136,6 +136,48 @@ fn rust_sample_preserves_calls_relationships_dataflow_and_unresolved_semantics()
 }
 
 #[test]
+fn error_handlers_keep_identity_across_line_shifts_and_distinguish_cleanup() {
+    let repo = TempRepository::new("handler-identities");
+    repo.write("Cargo.toml", "[package]\nname='cleanup'\nversion='0.1.0'\n");
+    let source = r#"
+use std::fs;
+fn clean() -> std::io::Result<()> {
+    match fs::remove_dir_all("old") {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    match fs::read("required") {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => {}
+    }
+    if let Err(_) = fs::remove_file("old") {}
+    if let Err(_) = fs::remove_file("old") {}
+    Ok(())
+}
+"#;
+    let handlers = |text: &str| {
+        repo.write("src/lib.rs", text);
+        let analysis = analyze_repository(repo.0.clone(), 1, 1, 2);
+        let mut ids = BTreeSet::new();
+        let mut recovered = 0;
+        for record in &analysis.records {
+            if let FactRecord::Node(node) = record {
+                if node.name == "error-handler:rust" {
+                    ids.insert(node.id.clone());
+                }
+                recovered += usize::from(node.name == "error-action:recover");
+            }
+        }
+        (ids, recovered)
+    };
+    let (ids, recovered) = handlers(source);
+    assert_eq!(ids.len(), 5);
+    assert_eq!(ids, handlers(&format!("// unrelated import\n\n{source}")).0);
+    assert_eq!(recovered, 1);
+}
+
+#[test]
 fn rust_semantic_fixture_preserves_protocol_facts() {
     let analysis = analyze("semantic_fixture");
     let nodes = analysis

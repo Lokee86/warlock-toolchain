@@ -23,6 +23,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Existing generation validation and reuse | `arcana/src/cli_sync_build.rs`, `arcana/src/repository/repository_query_snapshot.rs` | [Arcana sync](../reference/arcana.md) |
 | Arcana application and graph lifecycle | `arcana/src/` | [Arcana documentation](../../arcana/docs/README.md) |
 | Lexicon â†’ Arcana ingestion | `arcana/src/lexicon/`, `arcana/src/repository/` | [Lexicon contract](../../arcana/docs/LEXICON_CONTRACT.md) |
+| C# bundle exclusions, Rust handler identity and typed unresolved reasons | `lexicon/adapters/csharp/Discovery.cs`, `lexicon/src/adapters/rust/semantic_facts.rs`, `arcana/src/repository/unresolved.rs` | [Lexicon](../reference/lexicon.md), [Arcana ingestion](../../arcana/docs/LEXICON_CONTRACT.md) |
 | Incremental scope construction and ignored tool bundles | `lexicon/src/scope.rs`, `lexicon/src/scan/execute.rs`, `lexicon/src/repository/ignore.rs` | [Lexicon application](../../lexicon/docs/APPLICATION.md) |
 | Repository state selection, adapter trust and legacy migration | `lexicon/src/config/`, `arcana/src/cli.rs`, `pitlord/pitlord-arcana/src/snapshot.rs`, `warlock-operations/src/workspace.rs` | [State layout and migration](../reference/state-and-migration.md) |
 | Archivist core boundaries, `.archivist/` fallback, auto-`.gitignore`, schema validation, frontmatter, unified metadata/agent ignores, and cache tests | `archivist/archivist-core/`, `archivist/archivist-policy/`, `lexicon/src/repository/ignore.rs`, `pitlord/pitlord-policy/src/filesystem.rs`, `scripts/workflow.py` | [Architecture verification](architecture-verification.md), [Warlock manual](../reference/warlock-manual.md) |
@@ -77,13 +78,13 @@ Current coverage contains two independently usable analysis products plus shared
 
 | Concern | Primary implementation | Related verification |
 | --- | --- | --- |
-| Root Cargo workspace and licensing | `Cargo.toml`, `Cargo.lock`, `LICENSE.md`, `LICENSING.md`, `CONTRIBUTING.md` | `cargo test --workspace --all-targets --locked` |
-| Shared documentation policy | `.standards/docs_policy/`, `docs-standard*.json` | documentation-standard CI and `scripts/check_docs.py` |
-| Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json`, `tools/pitlord/imports.json`, `scripts/check_architecture.py` | [Pinned CI and local verification](architecture-verification.md#workflow-integration) and `scripts/test_architecture.py` |
-| Pull request tests | `.github/workflows/ci.yml`, `scripts/workflow.py` | [Linux, Windows, and macOS checks](release-workflow.md#pull-request-checks) |
+| Root Cargo workspace and licensing | [Cargo.toml](../../Cargo.toml), [Cargo.lock](../../Cargo.lock), [LICENSE.md](../../LICENSE.md), [LICENSING.md](../../LICENSING.md), [CONTRIBUTING.md](../../CONTRIBUTING.md) | `cargo test --workspace --all-targets --locked` |
+| Shared documentation policy | `.standards/docs_policy/`, [docs-standard.json](../../docs-standard.json), [docs-standard.lexicon.json](../../docs-standard.lexicon.json), [docs-standard.arcana.json](../../docs-standard.arcana.json) | documentation-standard CI and `scripts/check_docs.py` |
+| Architecture policy | [tools/pitlord/policy.json](../../tools/pitlord/policy.json), [tools/pitlord/repository.json](../../tools/pitlord/repository.json), [tools/pitlord/imports.json](../../tools/pitlord/imports.json), `scripts/check_architecture.py` | [Pinned CI and local verification](architecture-verification.md#workflow-integration) and `scripts/test_architecture.py` |
+| Pull request tests | [.github/workflows/ci.yml](../../.github/workflows/ci.yml), `scripts/workflow.py` | [Linux, Windows, and macOS checks](release-workflow.md#pull-request-checks) |
 | Pitlord Rust workspace crates | `pitlord/` (`pitlord-core`, `pitlord-arcana`, `pitlord-policy`, `pitlord-scan`, `pitlord-docguard`, `pitlord-calibrate`, `pitlord-report`, `pitlord-cli`) | `cargo test -p pitlord-* --all-targets --locked` |
 | Archivist Rust workspace crates (`scribe`) | `archivist/` (`archivist-core`, `archivist-policy`, `archivist-links`, `archivist-codemap`, `archivist-search`, `archivist-watch`, `archivist-cli`) | `cargo test -p archivist-* --all-targets --locked` |
-| Checkout and release installation, runtime adapter destinations and the installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, `skills/lexicon-arcana/SKILL.md` | `scripts/test_workflow.py` and Pitlord policy |
+| Checkout and release installation, runtime adapter destinations and the installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, [skills/lexicon-arcana/SKILL.md](../../skills/lexicon-arcana/SKILL.md) | `scripts/test_workflow.py` and Pitlord policy |
 | Lexicon | `lexicon/` | Lexicon package and adapter tests, including [parallel Ruby fixture checks](../../lexicon/docs/DEVELOPMENT.md#focused-rust-verification) |
 | Arcana | `arcana/` | Arcana Cargo tests and protocol capability check |
 | Benchmark evidence | `evaluation/` | result-local summaries, grounding records, and benchmark reports |

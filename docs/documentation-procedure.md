@@ -29,6 +29,8 @@ Documentation changes accompany implementation changes and are applied to the na
 
 Current code maps identify implementation, tests, related artifacts, and non-ownership boundaries for their subject. Historical Grimoire pages may contain old implementation paths for evidentiary context; they are not required to track the current source tree after retirement.
 
+Use repository-relative paths in backticks under `## Code map`. Use Markdown links for non-code artifacts and policies so the link checker can verify them. Keep metric names in prose outside the code map or link them to the emitting file. Use `## Historical code map` on retired pages listed as historical in their parent index. Archivist still checks their links. Active code targets are checked against the current Arcana snapshot.
+
 Maintainer maps are routing aids only. The root Grimoire maintainer map is historical; component-local Lexicon and Arcana maintainer maps remain active.
 
 ## Verification

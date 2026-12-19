@@ -95,6 +95,8 @@ pub fn unresolved_reason_code(reason: &UnresolvedReason) -> u16 {
         UnresolvedReason::MacroExpansionDepth => 13,
         UnresolvedReason::CompilerAnalysisFailed => 14,
         UnresolvedReason::CompilerIdentityMismatch => 15,
+        UnresolvedReason::UnresolvedSymbol => 16,
+        UnresolvedReason::IncompleteAnalysis => 17,
         UnresolvedReason::Unknown(_) => UNKNOWN_REASON_CODE,
     }
 }
@@ -116,6 +118,8 @@ pub fn unresolved_reason_from_code(code: u16) -> Option<UnresolvedReason> {
         13 => UnresolvedReason::MacroExpansionDepth,
         14 => UnresolvedReason::CompilerAnalysisFailed,
         15 => UnresolvedReason::CompilerIdentityMismatch,
+        16 => UnresolvedReason::UnresolvedSymbol,
+        17 => UnresolvedReason::IncompleteAnalysis,
         UNKNOWN_REASON_CODE => return None,
         _ => return None,
     })

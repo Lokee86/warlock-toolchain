@@ -16,9 +16,9 @@ Everything else receives the existing byte-exact `copy_one` fallback. There is n
 
 ## Implementation
 
-- `repository/mirror_index.rs` obtains the published private HEAD tree, private changed-path set, source Git root/prefix, source HEAD tree and source changed-path set. It compares immutable blob IDs only for relevant desired paths and rejects dirty, absent or ambiguous paths independently. New HEADs, branch switches, staged/unstaged edits and source-tree renames need no separately maintained epoch metadata; the private HEAD already records actual last-published mirrored content.
-- `repository/mirror_index_worktree.rs` excludes Git's assume-unchanged and skip-worktree flags, CRLF/other EOL conversions, and `filter`, `ident` and `working-tree-encoding` checkout transformations. Attribute input is streamed with a concurrent writer to avoid blocking on full stdout pipes for large repositories.
-- `mirror.rs` retains the existing deterministic inventory, verified candidate comparison, removal of now-missing/ignored files and opt-in metrics. `scan.source_index_metadata` reports eligible paths and dirty-path counts; `scan.mirror_index_fallback` emits numeric reasons for unavailable Git proof.
+- `lexicon/src/repository/mirror_index.rs` obtains the published private HEAD tree, private changed-path set, source Git root/prefix, source HEAD tree and source changed-path set. It compares immutable blob IDs only for relevant desired paths and rejects dirty, absent or ambiguous paths independently. New HEADs, branch switches, staged/unstaged edits and source-tree renames need no separately maintained epoch metadata; the private HEAD already records actual last-published mirrored content.
+- `lexicon/src/repository/mirror_index_worktree.rs` excludes Git's assume-unchanged and skip-worktree flags, CRLF/other EOL conversions, and `filter`, `ident` and `working-tree-encoding` checkout transformations. Attribute input is streamed with a concurrent writer to avoid blocking on full stdout pipes for large repositories.
+- `lexicon/src/repository/mirror.rs` retains the existing deterministic inventory, verified candidate comparison, removal of now-missing/ignored files and opt-in metrics. [scan.source_index_metadata](../../lexicon/src/repository/mirror_index.rs) reports eligible paths and dirty-path counts; [scan.mirror_index_fallback](../../lexicon/src/repository/mirror_index.rs) emits numeric reasons for unavailable Git proof.
 - Without source Git, a published private commit, or trustworthy Git metadata, synchronization continues to compare source bytes against the mirror; it never silently assumes a file is unchanged.
 
 The content-ID proof does not use source HEAD alone. A file previously scanned from a dirty source has different content in the private HEAD, so reverting it, modifying it repeatedly, committing a different source HEAD or interrupting a scan does not invalidate the comparison.
@@ -55,9 +55,9 @@ Metadata discovery, Git processes, Git staging and mirror pruning still have rep
 | --- | --- |
 | Generation-bound proof and dirty-file gating | `lexicon/src/repository/mirror_index.rs` |
 | EOL, index flags and checkout attributes | `lexicon/src/repository/mirror_index_worktree.rs` |
-| Copy and deletion fallback | `lexicon/src/repository/mirror.rs`, `mirror_copy.rs` |
+| Copy and deletion fallback | `lexicon/src/repository/mirror.rs`, `lexicon/src/repository/mirror_copy.rs` |
 | Regression fixtures | `lexicon/src/repository/mirror_index_tests.rs`, `lexicon/tests/source_mirror.rs` |
-| CLI benchmark harness and evidence | `lexicon/evaluation/performance/incremental_phase0.py`, `incremental-phase1-git*-final-2026-10-01.json` |
+| CLI benchmark harness and evidence | `lexicon/evaluation/performance/incremental_phase0.py`, [lexicon/evaluation/performance/incremental-phase1-git60-final-2026-10-01.json](../../lexicon/evaluation/performance/incremental-phase1-git60-final-2026-10-01.json), [lexicon/evaluation/performance/incremental-phase1-git1000-final-2026-10-01.json](../../lexicon/evaluation/performance/incremental-phase1-git1000-final-2026-10-01.json) |
 
 ## Related docs
 

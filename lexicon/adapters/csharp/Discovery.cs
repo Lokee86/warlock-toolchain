@@ -27,7 +27,7 @@ internal static class Discovery
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".lexicon", ".worktrees", ".workingtrees", ".vs", ".idea",
+        ".git", ".warlock", ".lexicon", ".arcana", ".archivist", ".pitlord", ".worktrees", ".workingtrees", ".vs", ".idea",
         "bin", "obj", "packages", "node_modules", "vendor", "generated",
         "artifacts", "build", "dist", "target", "coverage", "tmp", "temp",
     };

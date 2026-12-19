@@ -113,9 +113,9 @@ A passing Pitlord check does not waive those review requirements.
 
 | Verification responsibility | Implementation | Related tests or gates |
 | --- | --- | --- |
-| Canonical policy composition | `tools/pitlord/policy.json` | `pitlord validate` in root workflow and CI |
-| Repository architecture rules | `tools/pitlord/repository.json` | `pitlord check` in root workflow and CI |
-| Rust dependency boundaries and scan comparison | `tools/pitlord/imports.json`, `scripts/check_architecture.py` | `scripts/test_architecture.py` and the Pitlord architecture job |
+| Canonical policy composition | [tools/pitlord/policy.json](../../tools/pitlord/policy.json) | `pitlord validate` in root workflow and CI |
+| Repository architecture rules | [tools/pitlord/repository.json](../../tools/pitlord/repository.json) | `pitlord check` in root workflow and CI |
+| Rust dependency boundaries and scan comparison | [tools/pitlord/imports.json](../../tools/pitlord/imports.json), `scripts/check_architecture.py` | `scripts/test_architecture.py` and the Pitlord architecture job |
 | Shared release workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Lexicon consumer lifecycle | `lexicon/src/consumer/` | `lexicon/tests/consumer_execution.rs` |
 | Lexicon semantics/publication | `lexicon/` | Lexicon package and adapter tests |

@@ -145,6 +145,15 @@ def main() -> int:
         fallback_path = directory / "fallback.jsonl"
         sharded_path = directory / "sharded.jsonl"
 
+        checkout = directory / "checkout"
+        shutil.copytree(SMOKE_FIXTURE, checkout)
+        clean = run_adapter(checkout, directory / "clean.jsonl")
+        bundled = checkout / ".warlock" / "tools" / "adapters" / "csharp"
+        bundled.mkdir(parents=True)
+        (bundled / "Hidden.cs").write_text("class Hidden {}", encoding="utf-8")
+        (bundled / "Hidden.csproj").write_text("<Project />", encoding="utf-8")
+        assert run_adapter(checkout, directory / "bundled.jsonl") == clean
+
         first = run_adapter(SMOKE_FIXTURE, first_path)
         second = run_adapter(SMOKE_FIXTURE, second_path)
         assert first_path.read_bytes() == second_path.read_bytes()

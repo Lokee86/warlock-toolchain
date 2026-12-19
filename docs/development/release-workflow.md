@@ -193,9 +193,9 @@ Before external publication:
 | --- | --- | --- |
 | Root workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Bundle installer | `scripts/install.py` | workflow smoke checks |
-| Pull request checks | `.github/workflows/ci.yml` | Root smoke and component tests on all four release targets |
-| GitHub release | `.github/workflows/release.yml` | release job |
-| Repository policy/docs | `tools/pitlord/`, `scripts/check_docs.py` | root test workflow |
+| Pull request checks | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | Root smoke and component tests on all four release targets |
+| GitHub release | [.github/workflows/release.yml](../../.github/workflows/release.yml) | release job |
+| Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
 | Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |
 | Arcana artifact/protocol | `arcana/Cargo.toml`, `arcana/build.rs`, `arcana/src/` | Cargo tests and protocol capability check |
 

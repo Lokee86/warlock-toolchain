@@ -54,7 +54,7 @@ grimoire eval knowledge --root . --cases evaluation/knowledge/grimoire.json --ve
 
 The report keeps corpus order and records required-section recall, recall@k, MRR, irrelevant selections, vector usage/error, latency, and every returned section for each case. Enable vectors for a supplemental comparison; missing or failed vectors are reported without replacing BM25 results.
 
-## Code map
+## Historical code map
 
 | Concern | Primary implementation | Related tests |
 | --- | --- | --- |

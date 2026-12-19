@@ -51,7 +51,7 @@ Lexicon library:
 ```text
 cargo fmt --manifest-path lexicon/Cargo.toml -- --check
 cargo test --all-targets --locked --manifest-path lexicon/Cargo.toml
-cargo clippy --manifest-path lexicon/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path lexicon/Cargo.toml --all-targets --locked -- -D warnings
 ```
 
 Use `support::TestDirectory` for temporary repositories in parallel adapter tests. The helper uses the process ID and a sequence number to create a fresh directory. If a name is already in use, it tries the next number. The guard removes only the directory it created. Run `cargo test --locked -p lexicon --test ruby_adapter -- --test-threads=9` to exercise the Ruby fixtures together.
@@ -61,10 +61,12 @@ Lexicon CLI:
 ```text
 cargo fmt --manifest-path lexicon-cli/Cargo.toml -- --check
 cargo test --all-targets --locked --manifest-path lexicon-cli/Cargo.toml
-cargo clippy --manifest-path lexicon-cli/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path lexicon-cli/Cargo.toml --all-targets --locked -- -D warnings
 ```
 
 Migration parity fixtures and the pinned Go oracle are documented in [Rust migration](RUST_MIGRATION.md). When changing a migrated language adapter, run its Rust parity tests. When changing a still-transitional runtime/oracle path, also run the owning legacy suite.
+
+For repository changes, check both Linux and Windows CI results. Windows uses the native hidden attribute for repository state. Other platforms skip that step. Keep platform-specific imports under the same conditions as their callers so both builds pass Clippy.
 
 ## Complete repository verification
 
@@ -83,6 +85,8 @@ Use `--jobs N` only when additional concurrency is intentional:
 ```text
 python scripts/workflow.py test --jobs 2
 ```
+
+The [required Rust checks](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) also run against the standalone adapter, which sits outside the root Cargo workspace.
 
 ## Adapter development
 

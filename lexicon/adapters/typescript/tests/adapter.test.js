@@ -509,8 +509,9 @@ test("uses contract IDs, canonical ordering, and stable repeat runs", () => {
   assert.ok(!first.some((record) => JSON.stringify(record).includes(repo)));
 });
 
-test("passes the repository JSONL validator", () => {
+test("passes the repository JSONL validator with a malformed manifest", () => {
   const repo = makeFixture();
+  fs.writeFileSync(path.join(repo, "package.json"), '{"dependencies":');
   const output = path.join(repo, "facts.jsonl");
   runAdapter(repo, output);
   const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
@@ -546,7 +547,9 @@ test("distinguishes absent, malformed and unreadable package metadata", (t) => {
   const diagnostics = () => buildFacts(root).filter(f => f.record === "unresolved" && f.expression === "package.json");
   assert.deepEqual(diagnostics(), []);
   fs.writeFileSync(filename, '{"dependencies":');
-  assert.equal(diagnostics()[0]?.reason, "unsupported-form");
+  const [diagnostic] = diagnostics();
+  assert.equal(diagnostic.reason, "unsupported-form");
+  assert.equal(diagnostic.relation, "depends-on");
   fs.writeFileSync(filename, '{"dependencies":{"example":"1"}}');
   const read = fs.readFileSync;
   t.mock.method(fs, "readFileSync", (file, ...args) => {

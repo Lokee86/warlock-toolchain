@@ -33,7 +33,7 @@ function readPackageJson(facts: FactStore, root: string, repositoryId: string): 
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     if (!(error instanceof SyntaxError)) throw error;
-    facts.addUnresolved(repositoryId, "parses", "package.json", "unsupported-form", undefined, "invalid-package-json");
+    facts.addUnresolved(repositoryId, "depends-on", "package.json", "unsupported-form", undefined, "invalid-package-json");
   }
 }
 

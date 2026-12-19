@@ -106,8 +106,7 @@ pub fn detect_unstable_dependency_direction(
     let mut regions: Vec<RegionTopology> = (0..region_count)
         .map(|_| RegionTopology::default())
         .collect();
-    for idx in 0..unit_count {
-        let rid = semantic.file_region[idx];
+    for &rid in &semantic.file_region[..unit_count] {
         regions[rid.0 as usize].member_count += 1;
     }
 

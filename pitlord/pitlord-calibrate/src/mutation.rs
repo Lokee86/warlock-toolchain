@@ -241,7 +241,7 @@ fn normalize_relationship(
 }
 
 fn sort_relationships(relationships: &mut [Relationship]) {
-    relationships.sort_by(|a, b| relationship_key(a).cmp(&relationship_key(b)));
+    relationships.sort_by_key(relationship_key);
 }
 
 fn relationship_key(relationship: &Relationship) -> String {

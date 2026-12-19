@@ -29,7 +29,7 @@ fn bounded_two_pass_builder_matches_monolithic_conversion() {
     let source = id('1');
     let target = id('2');
     let first = vec![
-        node(source.clone(), "function", "source"),
+        node(source, "function", "source"),
         FactRecord::Edge(EdgeRecord {
             attributes: None,
             owner: Some("source.cc".to_owned()),
@@ -40,7 +40,7 @@ fn bounded_two_pass_builder_matches_monolithic_conversion() {
         }),
     ];
     let second = vec![
-        node(target.clone(), "future-node-kind", "target"),
+        node(target, "future-node-kind", "target"),
         FactRecord::Unresolved(UnresolvedRecord {
             attributes: None,
             candidate_name: Some("target".to_owned()),
@@ -74,8 +74,8 @@ fn accepts_unknown_labels_with_explicit_degradation_warnings() {
     let source = id('1');
     let target = id('2');
     let records = vec![
-        node(source.clone(), "future-node-kind", "source"),
-        node(target.clone(), "function", "target"),
+        node(source, "future-node-kind", "source"),
+        node(target, "function", "target"),
         FactRecord::Edge(EdgeRecord {
             attributes: None,
             owner: Some("source.cc".to_owned()),

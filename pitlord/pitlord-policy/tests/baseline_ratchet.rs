@@ -35,7 +35,7 @@ fn baseline_tighten_prunes_resolved_violations_and_keeps_active_ones() {
     assert_eq!(base.entries.len(), 2);
 
     // `src/b.rs` was fixed -> tighten removes its fingerprint so it cannot regress back.
-    let pruned = tighten(&mut base, &[d1.clone()]);
+    let pruned = tighten(&mut base, std::slice::from_ref(&d1));
     assert_eq!(pruned, 1);
     assert_eq!(base.entries.len(), 1);
 

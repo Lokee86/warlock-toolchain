@@ -10,7 +10,7 @@ use super::stream_compact_node::{optional_intern, signature_digest};
 use crate::repository::{NodeKey, normalize_repository_path};
 use crate::repository_store::{
     CompactRepositoryAssembler, CompactRepositoryBuild, CompactRepositoryDelta,
-    RepositoryStoreFile, Sha256Identity, StagedNodeError,
+    RepositoryStoreFile, Sha256Identity, StagedNodeError, TempNodeRecord, TempUnresolvedRecord,
 };
 
 pub(super) type CompatibilityCounts = BTreeMap<String, usize>;
@@ -82,18 +82,18 @@ impl CompactPass {
         let name = self.assembler.intern(record.name)?;
         let qualified_name = self.assembler.intern(record.qualified_name)?;
         let span = compact_span(&mut self.assembler, record.span)?;
-        self.assembler.push_node(
+        self.assembler.push_node(TempNodeRecord {
             key,
-            Sha256Identity(record.id.digest()),
+            external_identity: Sha256Identity(record.id.digest()),
             signature_digest,
-            record.content_id.map(LexiconIdentity::content_id),
+            content_id: record.content_id.map(LexiconIdentity::content_id),
             owner,
             kind_code,
             path,
             name,
             qualified_name,
             span,
-        );
+        });
         Ok(())
     }
 
@@ -190,7 +190,7 @@ impl CompactPass {
             .then(|| self.assembler.intern(record.reason))
             .transpose()?;
         let span = compact_span(&mut self.assembler, record.span)?;
-        self.assembler.push_unresolved(
+        self.assembler.push_unresolved(TempUnresolvedRecord {
             source,
             relation_code,
             reason_code,
@@ -199,7 +199,7 @@ impl CompactPass {
             candidate_name,
             unknown_reason,
             span,
-        );
+        });
         Ok(())
     }
 
@@ -223,7 +223,7 @@ impl CompactPass {
             .then(|| self.assembler.intern(record.reason))
             .transpose()?;
         let span = compact_span(&mut self.assembler, record.span)?;
-        self.assembler.push_unresolved(
+        self.assembler.push_unresolved(TempUnresolvedRecord {
             source,
             relation_code,
             reason_code,
@@ -232,7 +232,7 @@ impl CompactPass {
             candidate_name,
             unknown_reason,
             span,
-        );
+        });
         Ok(())
     }
 

@@ -103,7 +103,7 @@ pub fn load_dataset(
 
     let output = match arcana_env {
         None => run_command_with_timeout(&resolved_str, &arg_refs, cwd, timeout)
-            .map_err(|err| remap_ddocs_spawn_err(err))?,
+            .map_err(remap_ddocs_spawn_err)?,
         Some(arcana_cmd) => {
             run_ddocs_with_arcana_env(&resolved_str, &arg_refs, cwd, &arcana_cmd, timeout)?
         }

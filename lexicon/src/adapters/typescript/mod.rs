@@ -145,7 +145,9 @@ fn stderr_suffix(stderr: &[u8]) -> String {
     let start = stderr.len().saturating_sub(LIMIT);
     let text = String::from_utf8_lossy(&stderr[start..]);
     let trimmed = text.trim();
-    (!trimmed.is_empty())
-        .then(|| format!(": {trimmed}"))
-        .unwrap_or_default()
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!(": {trimmed}")
+    }
 }

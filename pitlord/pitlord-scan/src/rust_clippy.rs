@@ -530,13 +530,15 @@ mod tests {
 
     use super::*;
 
+    type CapturedCommand = (PathBuf, String, Vec<String>, Duration);
+
     struct FakeClippyRunner {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
         success: bool,
         status_code: Option<i32>,
         err: Option<PitlordError>,
-        captured: Mutex<Option<(PathBuf, String, Vec<String>, Duration)>>,
+        captured: Mutex<Option<CapturedCommand>>,
     }
 
     impl FakeClippyRunner {

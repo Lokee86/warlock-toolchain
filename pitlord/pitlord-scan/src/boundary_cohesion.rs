@@ -195,8 +195,7 @@ fn compute_boundary_cohesion_regions(
     let mut incoming = vec![0usize; region_count];
     let mut targets: Vec<FxHashSet<RegionId>> = vec![FxHashSet::default(); region_count];
 
-    for idx in 0..unit_count {
-        let rid = semantic.file_region[idx];
+    for (idx, &rid) in semantic.file_region[..unit_count].iter().enumerate() {
         members[rid.0 as usize].push(FileId(idx as u32));
     }
 

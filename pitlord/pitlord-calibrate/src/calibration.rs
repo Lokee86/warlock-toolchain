@@ -583,10 +583,7 @@ fn matches_reference(reference: &Reference, finding: &Finding) -> bool {
         return false;
     }
     let language = reference.language.trim();
-    if !language.is_empty() && finding.language != language {
-        return false;
-    }
-    true
+    language.is_empty() || finding.language == language
 }
 
 fn matches_location(expectation: &Expectation, actual: Option<&SourceSpan>) -> bool {

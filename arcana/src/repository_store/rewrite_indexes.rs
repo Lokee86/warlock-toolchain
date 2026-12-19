@@ -42,7 +42,6 @@ pub(super) fn stage_indexes(
         nodes,
         SectionKind::NameIndex,
         &name_path,
-        |node| node.name,
     )?;
     stage_string_index(
         base,
@@ -52,7 +51,6 @@ pub(super) fn stage_indexes(
         nodes,
         SectionKind::PathIndex,
         &path_path,
-        |node| node.path,
     )?;
     stage_kind_index(base, delta, changed, nodes, &kind_path)?;
 
@@ -72,8 +70,12 @@ fn stage_string_index(
     nodes: &NodeStage,
     kind: SectionKind,
     output: &std::path::Path,
-    key: impl Fn(&super::CompactNodeRecord) -> StringId,
 ) -> Result<(), RepositoryStoreWriteError> {
+    let key = |node: &super::CompactNodeRecord| match kind {
+        SectionKind::NameIndex => node.name,
+        SectionKind::PathIndex => node.path,
+        _ => unreachable!("string index section"),
+    };
     let mut delta_entries = delta
         .nodes()
         .iter()

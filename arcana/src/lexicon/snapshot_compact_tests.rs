@@ -167,7 +167,9 @@ fn sha_id(value: &str) -> String {
 fn decode_hex(value: &str) -> Vec<u8> {
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| (hex(pair[0]) << 4) | hex(pair[1]))
         .collect()
 }

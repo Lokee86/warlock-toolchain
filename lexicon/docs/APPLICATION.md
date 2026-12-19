@@ -101,7 +101,9 @@ For ordinary source-file modifications, Lexicon expands changed paths through th
 
 `lexicon demon` watches the repository recursively and invokes the same scan transaction (targeting changed paths when possible) after a debounce. A periodic complete reconciliation repairs missed filesystem events.
 
-`lexicon rebuild` forces complete analysis of all enabled detected languages or an explicit enabled subset. `lexicon languages set` updates the configured selection, removes disabled language entries from the snapshot, scans immediately, and publishes the result.
+`lexicon rebuild` forces complete analysis of all enabled detected languages or an explicit enabled subset. With `--languages`, Lexicon advances the saved file hashes and configuration only for the requested languages. The next `lexicon scan` still sees pending edits, additions, deletions and renames in the others. If the saved source state is missing or mismatched and the working tree has changed, Lexicon cannot safely retain an unselected language's baseline. It leaves the snapshot intact and asks you to run `lexicon scan` first.
+
+`lexicon languages set` updates the configured selection, removes disabled language entries from the snapshot, scans immediately, and publishes the result.
 
 `lexicon status` reports the repository, current snapshot, detected and enabled languages, and consumers. `lexicon doctor` verifies configuration, `.warlock/lexicon/source-state-v1` (or legacy `.lexicon/repo` when present), immutable objects, adapter paths, runtime requirements, and consumer commands.
 

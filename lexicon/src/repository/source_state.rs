@@ -213,6 +213,24 @@ impl SourceState {
         })
     }
 
+    pub(crate) fn defer_paths(&mut self, previous: &Self, paths: &[&str]) {
+        for &path in paths {
+            if let Some(mut entry) = previous.entries.get(path).copied() {
+                // Never let the new scan timestamp certify a deferred, same-stamp edit.
+                entry.stamp.mtime_ns = 0;
+                self.entries.insert(path.to_owned(), entry);
+            } else {
+                self.entries.remove(path);
+            }
+            if path == "pyproject.toml" {
+                self.pyproject_config.clone_from(&previous.pyproject_config);
+            }
+        }
+        if !paths.is_empty() {
+            self.state_digest = compute_state_digest(&self.entries);
+        }
+    }
+
     pub(crate) fn language_hashes(&self, language: &str) -> BTreeMap<String, (String, u64)> {
         let mut out = BTreeMap::new();
         for (path, entry) in &self.entries {

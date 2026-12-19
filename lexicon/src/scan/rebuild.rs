@@ -1,7 +1,7 @@
 use crate::{
-    AnalysisPlan, RecoveryOutcome,
+    AnalysisPlan, Change, RecoveryOutcome,
     interstack::refresh_interstack,
-    languages::{language_enabled, supported},
+    languages::{for_path, language_enabled, supported},
     repository::mirror_stat::path_stamp,
 };
 
@@ -9,6 +9,20 @@ use super::engine::ScanEngine;
 use super::legacy::remove_legacy_library;
 use super::planner::prune_disabled_languages;
 use super::{ScanExecutionError, ScanReport, execute_analysis_plans};
+
+// A rename can cross language boundaries. Each side advances independently.
+pub(super) fn deferred_paths<'a>(changes: &'a [Change], requested: &[String]) -> Vec<&'a str> {
+    if requested.is_empty() {
+        return Vec::new();
+    }
+    changes
+        .iter()
+        .flat_map(|change| [change.old.as_str(), change.new.as_str()])
+        .filter(|path| {
+            !path.is_empty() && for_path(path).iter().any(|lang| !requested.contains(lang))
+        })
+        .collect()
+}
 
 impl ScanEngine {
     pub fn rebuild(&self, languages: &[String]) -> Result<ScanReport, ScanExecutionError> {
@@ -33,6 +47,7 @@ impl ScanEngine {
         let changes = git.source_changes()?;
         let (manifest, _) = prune_disabled_languages(manifest, &self.enabled_languages);
 
+        let deferred = deferred_paths(&changes, languages);
         let languages = self.rebuild_languages(languages, &sync_summary.present_languages)?;
         let plans = languages
             .iter()
@@ -56,9 +71,13 @@ impl ScanEngine {
             &plans,
         )?;
         let (manifest, _) = refresh_interstack(&self.store, mirror.root(), manifest)?;
-        let (snapshot_id, committed_head) = self.commit_manifest_with_head(manifest)?;
-        let index_stamp = path_stamp(&git.git_index_path());
-        mirror.save_committed_stat(sync_summary.stat_entries, committed_head, index_stamp);
+        let (snapshot_id, committed_head) = self.commit_manifest_with_head(manifest, &deferred)?;
+        if deferred.is_empty() {
+            let index_stamp = path_stamp(&git.git_index_path());
+            mirror.save_committed_stat(sync_summary.stat_entries, committed_head, index_stamp);
+        } else {
+            mirror.invalidate_stat_cache();
+        }
         Ok(ScanReport {
             changed: changes,
             languages,

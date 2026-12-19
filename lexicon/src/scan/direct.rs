@@ -10,6 +10,7 @@ use super::engine::ScanEngine;
 use super::engine_support::adapter_fingerprints;
 use super::execute::execute_analysis_plans_with_state;
 use super::planner::prune_disabled_languages;
+use super::rebuild::deferred_paths;
 use super::{PlanningInput, ScanExecutionError, ScanReport, plan_scan};
 
 impl ScanEngine {
@@ -258,10 +259,26 @@ impl ScanEngine {
             },
             Err(error) => return Err(error.into()),
         };
-        let scan = SourceState::scan(&self.repository, loaded_state.as_ref())?;
+        let previous = loaded_state.filter(|state| state.state_digest == manifest.state_commit);
+        let mut scan = SourceState::scan(&self.repository, previous.as_ref())?;
         scan.validate_manifests(&self.enabled_languages)?;
         let (manifest, _) = prune_disabled_languages(manifest, &self.enabled_languages);
         let languages = self.rebuild_languages(requested, &scan.present_languages)?;
+        if let Some(previous) = &previous {
+            scan.state
+                .defer_paths(previous, &deferred_paths(&scan.changes, requested));
+        } else if !requested.is_empty()
+            && scan.state.state_digest != manifest.state_commit
+            && manifest
+                .languages
+                .iter()
+                .flatten()
+                .any(|entry| entry.language != "interstack" && !languages.contains(&entry.language))
+        {
+            return Err(ScanExecutionError::new(
+                "cannot preserve unselected changes without matching source state; run lexicon scan first",
+            ));
+        }
         let plans = languages
             .iter()
             .map(|language| AnalysisPlan {

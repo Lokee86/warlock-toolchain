@@ -536,3 +536,22 @@ test("emits package manifest and sound local module dependencies", () => {
   assert.ok(edges.some((record) => record.attributes?.path === true && record.attributes.source === "package.json:dependencies"));
   assert.ok(edges.every((record) => record.attributes && typeof record.attributes.source === "string"));
 });
+
+test("distinguishes absent, malformed and unreadable package metadata", (t) => {
+  const { buildFacts } = require("../dist/orchestration");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lexicon-manifest-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "index.ts"), "export const n = 1;");
+  const filename = path.resolve(root, "package.json");
+  const diagnostics = () => buildFacts(root).filter(f => f.record === "unresolved" && f.expression === "package.json");
+  assert.deepEqual(diagnostics(), []);
+  fs.writeFileSync(filename, '{"dependencies":');
+  assert.equal(diagnostics()[0]?.reason, "unsupported-form");
+  fs.writeFileSync(filename, '{"dependencies":{"example":"1"}}');
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (file === filename) throw Object.assign(new Error("package.json read denied"), { code: "EACCES" });
+    return read(file, ...args);
+  });
+  assert.throws(() => buildFacts(root), { code: "EACCES" });
+});

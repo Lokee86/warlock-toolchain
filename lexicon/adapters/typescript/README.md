@@ -44,6 +44,8 @@ The adapter creates one TypeScript `Program` for all discovered JS, TS, and Svel
 
 It emits declarations, imports, exports, inheritance, implementation, definite calls, possible calls, source spans, and explicit unresolved classifications. Semantic fact contract v1 support includes error handlers/actions plus `outcome-obligations`: Promise-like calls proven by the TypeScript checker emit async outcome operations, with `consume` actions for awaited, returned, transferred, assigned, explicitly discarded, or rejection-handled outcomes.
 
+Handler and Promise operation IDs use the enclosing declarations, the operation and its occurrence among matching operations in the same file. Consumed and pending calls have separate counts. Moving a declaration, inserting a comment above it or switching between LF and CRLF preserves finding identity. Source spans still follow the code. The first scan after upgrading refreshes these identities. Rebuild any saved semantic baseline from the trusted base revision using the updated adapter.
+
 Class `extends` and `implements` relationships are compiler-backed. Mixin-style `extends factory(Base)` heritage is emitted as `uses-trait` when the factory is repository-local, and concrete overrides target inherited class methods rather than interface declarations. Interface signatures are contracts only: they are removed from runtime call targets, with one concrete implementation emitted as `calls` and multiple candidates as `possible-calls`.
 
 Call resolution covers:
@@ -97,7 +99,7 @@ The suite covers TypeScript semantics, JavaScript ESM, JSX, CommonJS, JSDoc flow
 
 Literal `package.json` `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies` entries emit repository `depends-on` facts. `file:` and `link:` values are marked with `path: true`; targets use facts-v1 `module` nodes with `dependency:typescript:<normalized-target>` identity and `@dependencies/typescript/...` paths. Relative imports and unique exact/single-wildcard `tsconfig.json` or `jsconfig.json` path mappings emit local module `depends-on` edges while preserving `imports`. The same rules apply to JavaScript and Svelte script modules.
 
-Malformed package JSON, computed or runtime-generated dependency entries, unresolved package aliases, and dynamic module expressions are unsupported. The adapter reads package metadata as data and never executes package manifests.
+A missing root manifest is normal. Invalid JSON emits an `unsupported-form` record for `package.json`. Other read failures stop the analysis so an incomplete dependency graph cannot silently replace the current one. Computed or runtime-generated dependency entries, unresolved package aliases and dynamic module expressions remain unsupported. The adapter reads package metadata as data and never executes package manifests.
 ## Dataflow facts
 
 The TypeScript adapter, including JavaScript and Svelte script blocks, emits conservative `reads` and `writes` edges from callables to repository-local parameters, variables, constants, and resolved class fields. Assignments write, compound/update expressions read and write, and initializer, argument, and return expressions contribute reads. Destructured bindings and lexical shadowing are tracked. Dynamic properties, computed members without a sound target, globals, framework runtime injection, and external values are omitted.

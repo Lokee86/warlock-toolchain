@@ -70,6 +70,8 @@ Adapters must not select an arbitrary same-named declaration to avoid an unresol
 
 The application may execute independent adapters concurrently. An adapter must therefore keep all mutable execution state process-local and must not write shared repository files outside its requested output.
 
+Python divides files into contiguous ranges before assigning workers. A nonempty input with one logical shard produces one range covering all files, even if the sum of their sizes would overflow. A single worker can process several ranges. Run `cargo test --locked -p lexicon --lib adapters::python::extract::parallel` from the repository root to check these boundaries.
+
 The native Go adapter also accepts worker, logical-shard, and merge-fan-in parameters. Its shard-local semantic work must merge deterministically and produce the same facts for every valid execution plan; frozen compatibility fixtures and canonical outputs live under `../testdata/go_oracle/`.
 
 Other adapters may add safe process or project partitioning later, but partition boundaries must preserve language semantics and deterministic ownership. Arbitrary file sharding is not acceptable when it changes the available type, import, or dispatch context.

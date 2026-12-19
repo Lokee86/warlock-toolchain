@@ -162,8 +162,8 @@ pub fn build(diagnostics: &[Diagnostic]) -> BaselineDocument {
 }
 
 pub fn load(path: &Path) -> Result<BaselineDocument, PitlordError> {
-    let bytes = std::fs::read(path)
-        .map_err(|err| PitlordError::io(format!("open baseline: {err}")))?;
+    let bytes =
+        std::fs::read(path).map_err(|err| PitlordError::io(format!("open baseline: {err}")))?;
     let document: BaselineDocument = serde_json::from_slice(&bytes)
         .map_err(|err| PitlordError::policy(format!("decode baseline: {err}")))?;
     validate(&document)?;
@@ -179,8 +179,7 @@ pub fn write(path: &Path, document: &BaselineDocument) -> Result<(), PitlordErro
     let mut data = serde_json::to_vec_pretty(&to_write)
         .map_err(|err| PitlordError::policy(format!("encode baseline: {err}")))?;
     data.push(b'\n');
-    std::fs::write(path, data)
-        .map_err(|err| PitlordError::io(format!("write baseline: {err}")))?;
+    std::fs::write(path, data).map_err(|err| PitlordError::io(format!("write baseline: {err}")))?;
     Ok(())
 }
 
@@ -260,6 +259,8 @@ pub fn tighten(baseline: &mut BaselineDocument, diagnostics: &[Diagnostic]) -> u
         }
     }
     let before = baseline.entries.len();
-    baseline.entries.retain(|entry| live.contains(&entry.fingerprint));
+    baseline
+        .entries
+        .retain(|entry| live.contains(&entry.fingerprint));
     before.saturating_sub(baseline.entries.len())
 }

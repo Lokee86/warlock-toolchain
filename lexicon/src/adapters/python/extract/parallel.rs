@@ -222,7 +222,7 @@ fn partition_ranges(files: &[SourceInput], count: usize) -> Vec<Range<usize>> {
     }
     let count = count.max(1).min(files.len());
     if count == 1 {
-        return vec![0..files.len()];
+        return std::iter::once(0..files.len()).collect();
     }
 
     let mut remaining_total = files.iter().map(|file| file.size.max(1)).sum::<u64>();
@@ -264,6 +264,16 @@ mod tests {
             relative: String::new(),
             module: String::new(),
             size,
+        }
+    }
+
+    #[test]
+    fn one_partition_covers_every_file_without_adding_sizes() {
+        let files = [input(u64::MAX), input(1)];
+        for count in [0, 1] {
+            let ranges = partition_ranges(&files, count);
+            assert_eq!(ranges.len(), 1);
+            assert_eq!(ranges[0], 0..files.len());
         }
     }
 

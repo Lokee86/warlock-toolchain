@@ -33,8 +33,7 @@ pub(crate) fn copy_all(
                 .map(usize::from)
                 .unwrap_or(1),
         )
-        .min(MAX_COPY_WORKERS)
-        .max(1);
+        .clamp(1, MAX_COPY_WORKERS);
     if workers == 1 {
         return summarize(
             jobs.into_iter()

@@ -57,7 +57,9 @@ mod writer_sink;
 #[doc(hidden)]
 pub use build::{CompactRepositoryBuild, CompactRepositoryDelta};
 #[allow(unused_imports)]
-pub(crate) use build_stream::{CompactRepositoryAssembler, TempSpan};
+pub(crate) use build_stream::{
+    CompactRepositoryAssembler, TempNodeRecord, TempSpan, TempUnresolvedRecord,
+};
 pub(crate) use build_stream_nodes::StagedNodeError;
 pub use edge_record::CompactEdgeRecord;
 pub use error::StoreFormatError;

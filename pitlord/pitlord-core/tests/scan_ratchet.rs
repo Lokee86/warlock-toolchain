@@ -118,7 +118,10 @@ fn extracts_metrics_and_ratchets_all_pitlord_scan_detectors() {
         "cc-1",
         "cyclomatic-complexity",
         "function `parse` has cyclomatic complexity 18",
-        vec![("cyclomatic-complexity", "cyclomatic_complexity=18 (warn=15)")],
+        vec![(
+            "cyclomatic-complexity",
+            "cyclomatic_complexity=18 (warn=15)",
+        )],
     );
 
     assert_eq!(extract_finding_metric(&knot3), Some(3));
@@ -132,7 +135,8 @@ fn extracts_metrics_and_ratchets_all_pitlord_scan_detectors() {
     let ratchet_path = dir.join("scan-ratchet.json");
 
     let mut ratchet = ScanRatchet::load(&ratchet_path).unwrap();
-    let seeded = ratchet.evaluate_and_ratchet(&[knot3.clone(), blast10.clone(), bypass.clone()], true);
+    let seeded =
+        ratchet.evaluate_and_ratchet(&[knot3.clone(), blast10.clone(), bypass.clone()], true);
     assert!(seeded.regressions.is_empty());
     assert_eq!(seeded.added, 3);
     assert_eq!(ratchet.entries["knot-1"].metric, Some(3));
@@ -150,10 +154,12 @@ fn extracts_metrics_and_ratchets_all_pitlord_scan_detectors() {
     );
     let reg = loaded.evaluate_and_ratchet(&[knot4, blast10.clone(), bypass.clone(), cc18], false);
     assert_eq!(reg.regressions.len(), 2);
-    assert!(reg.regressions.iter().any(|f| f.id == "knot-1"
-        && f.evidence
-            .iter()
-            .any(|e| e.kind == "scan-ratchet-regression")));
+    assert!(reg.regressions.iter().any(|f| {
+        f.id == "knot-1"
+            && f.evidence
+                .iter()
+                .any(|e| e.kind == "scan-ratchet-regression")
+    }));
     assert!(reg.regressions.iter().any(|f| f.id == "cc-1"));
     // Ceiling must never be raised on regression.
     assert_eq!(loaded.entries["knot-1"].metric, Some(3));

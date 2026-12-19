@@ -76,23 +76,28 @@ pub fn decode_facts(bytes: &[u8]) -> RepositoryFacts {
     .unwrap();
 
     let mut facts = RepositoryFacts::default();
-    for chunk in section(bytes, &header, SectionKind::Nodes).chunks_exact(NODE_RECORD_LEN as usize)
+    for chunk in section(bytes, &header, SectionKind::Nodes)
+        .as_chunks::<{ NODE_RECORD_LEN as usize }>()
+        .0
     {
-        let record = CompactNodeRecord::decode(chunk.try_into().unwrap()).unwrap();
+        let record = CompactNodeRecord::decode(chunk).unwrap();
         let fact = record.to_fact(&strings).unwrap();
         for _ in 0..record.occurrence_count {
             facts.nodes.push(fact.clone());
         }
     }
-    for chunk in section(bytes, &header, SectionKind::Edges).chunks_exact(EDGE_RECORD_LEN as usize)
+    for chunk in section(bytes, &header, SectionKind::Edges)
+        .as_chunks::<{ EDGE_RECORD_LEN as usize }>()
+        .0
     {
-        let record = CompactEdgeRecord::decode(chunk.try_into().unwrap()).unwrap();
+        let record = CompactEdgeRecord::decode(chunk).unwrap();
         facts.edges.push(record.to_fact(&strings).unwrap());
     }
     for chunk in section(bytes, &header, SectionKind::Unresolved)
-        .chunks_exact(UNRESOLVED_RECORD_LEN as usize)
+        .as_chunks::<{ UNRESOLVED_RECORD_LEN as usize }>()
+        .0
     {
-        let record = CompactUnresolvedRecord::decode(chunk.try_into().unwrap()).unwrap();
+        let record = CompactUnresolvedRecord::decode(chunk).unwrap();
         facts.unresolved.push(record.to_fact(&strings).unwrap());
     }
     facts

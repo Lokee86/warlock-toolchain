@@ -1,5 +1,6 @@
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::{
-    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -106,14 +107,14 @@ fn scripted_frontend(root: &Path, stdout: &str, stderr: &str, exit_code: i32) ->
             .join("WindowsPowerShell")
             .join("v1.0")
             .join("powershell.exe");
-        return FrontendRunner::explicit(
+        FrontendRunner::explicit(
             program,
             vec![
                 OsString::from("-NoProfile"),
                 OsString::from("-File"),
                 script.into_os_string(),
             ],
-        );
+        )
     }
     #[cfg(not(windows))]
     {

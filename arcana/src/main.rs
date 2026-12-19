@@ -85,7 +85,7 @@ fn run_benchmark_command(arguments: Vec<String>, json_diag: bool) -> ExitCode {
                 Some("benchmark"),
                 cli_diagnostics::ExitClass::UsageError,
                 &message,
-                Some(&benchmark_usage()),
+                Some(benchmark_usage()),
                 json_diag,
             );
         }

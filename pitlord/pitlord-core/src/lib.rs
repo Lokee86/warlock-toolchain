@@ -12,13 +12,13 @@ pub use complexity::{
     matches_wildcard, measure_graph_complexity,
 };
 pub use error::PitlordError;
-pub use ratchet::{
-    CyclicEdge, SCAN_RATCHET_VERSION, ScanRatchet, ScanRatchetEntry, ScanRatchetOutcome,
-    extract_finding_metric,
-};
 pub use graph::{
     ArchitectureCommunity, ArchitectureSummary, CommunityPath, Graph, GraphSource, InspectOptions,
     LoadOptions, Node, Relationship, Span, sort_nodes_canonically,
+};
+pub use ratchet::{
+    CyclicEdge, SCAN_RATCHET_VERSION, ScanRatchet, ScanRatchetEntry, ScanRatchetOutcome,
+    extract_finding_metric,
 };
 pub use scan_model::{
     Applicability, Disposition, Evidence, Finding, SCAN_SCHEMA, ScanResult, Scope, Severity,

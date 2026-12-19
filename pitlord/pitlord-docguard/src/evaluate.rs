@@ -135,7 +135,8 @@ fn select_changed_code(
                 candidate = old;
             }
         }
-        if !candidate.is_empty() && (code_set.contains(&candidate) || owners.contains_key(&candidate))
+        if !candidate.is_empty()
+            && (code_set.contains(&candidate) || owners.contains_key(&candidate))
         {
             selected.insert(candidate);
         }

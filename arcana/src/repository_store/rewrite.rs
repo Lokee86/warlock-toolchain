@@ -7,7 +7,7 @@ use super::rewrite_indexes::stage_indexes;
 use super::rewrite_io::RewriteWorkspace;
 use super::rewrite_output::write_rewritten_store;
 use super::rewrite_ownership::stage_ownership;
-use super::rewrite_records::{stage_edges, stage_nodes, stage_unresolved};
+use super::rewrite_records::{StagedRecords, stage_edges, stage_nodes, stage_unresolved};
 use super::rewrite_strings::RewriteStrings;
 use super::{
     CompactRepositoryDelta, ContributionKindView, RepositoryStoreFile, RepositoryStoreWrite,
@@ -54,31 +54,16 @@ pub fn rewrite_repository_store(
     std::fs::create_dir(work.path("sort"))?;
 
     let mut strings = RewriteStrings::build(base, delta, &changed, &work)?;
-    let nodes = stage_nodes(base, delta, &changed, &mut strings, &work)?;
-    let mut edges = stage_edges(base, delta, &changed, &mut strings, &work)?;
-    let mut unresolved = stage_unresolved(base, delta, &changed, &mut strings, &work)?;
-    let ownership = stage_ownership(
-        base,
-        delta,
-        &changed,
-        &mut strings,
-        &nodes,
-        &mut edges,
-        &mut unresolved,
-        &work,
-    )?;
-    let indexes = stage_indexes(base, delta, &changed, &mut strings, &nodes, &work)?;
+    let mut records = StagedRecords {
+        nodes: stage_nodes(base, delta, &changed, &mut strings, &work)?,
+        edges: stage_edges(base, delta, &changed, &mut strings, &work)?,
+        unresolved: stage_unresolved(base, delta, &changed, &mut strings, &work)?,
+    };
+    let ownership = stage_ownership(base, delta, &changed, &mut strings, &mut records, &work)?;
+    let indexes = stage_indexes(base, delta, &changed, &mut strings, &records.nodes, &work)?;
 
-    let repository_key = nodes.repository_key;
-    let write = write_rewritten_store(
-        path.as_ref(),
-        &strings,
-        &nodes,
-        &edges,
-        &unresolved,
-        &ownership,
-        &indexes,
-    )?;
+    let repository_key = records.nodes.repository_key;
+    let write = write_rewritten_store(path.as_ref(), &strings, &records, &ownership, &indexes)?;
     Ok(RepositoryStoreRewrite {
         write,
         repository_key,

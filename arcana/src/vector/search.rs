@@ -125,8 +125,14 @@ fn search_index(
             VectorIndexError::CorruptIndex(format!("cannot read vector {index}: {error}"))
         })?;
         let mut score = 0.0_f32;
-        for (position, (bytes, query)) in buffer.chunks_exact(4).zip(&query_vector).enumerate() {
-            let value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        for (position, (bytes, query)) in buffer
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(&query_vector)
+            .enumerate()
+        {
+            let value = f32::from_le_bytes(*bytes);
             if !value.is_finite() {
                 return Err(VectorIndexError::CorruptIndex(format!(
                     "vector index contains a non-finite value at vector {index}, position {position}"

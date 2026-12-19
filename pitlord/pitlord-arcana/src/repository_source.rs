@@ -89,10 +89,10 @@ fn build_dense_outgoing(
                 PitlordError::arcana(format!("unknown Arcana edge kind {}", neighbor.kind.0))
             })?;
             count += 1;
-            if let Some(mask) = relation_mask {
-                if (mask & (1u32 << (neighbor.kind.0 - 1))) == 0 {
-                    continue;
-                }
+            if let Some(mask) = relation_mask
+                && (mask & (1u32 << (neighbor.kind.0 - 1))) == 0
+            {
+                continue;
             }
             let dst_id = neighbor.node.0;
             let dst_node = dense.get(dst_id as usize).cloned().ok_or_else(|| {
@@ -232,10 +232,10 @@ impl GraphSource for RepositoryGraphSource {
                         .forward_neighbors_iter(NodeId(src.node_id))
                         .map_err(|e| PitlordError::arcana(format!("read Arcana neighbors: {e}")))?;
                     for neighbor in iter {
-                        if let Some(mask) = relation_mask {
-                            if (mask & (1u32 << (neighbor.kind.0 - 1))) == 0 {
-                                continue;
-                            }
+                        if let Some(mask) = relation_mask
+                            && (mask & (1u32 << (neighbor.kind.0 - 1))) == 0
+                        {
+                            continue;
                         }
                         let dst_id = neighbor.node.0;
                         if !target_cache.contains_key(&dst_id) && missing_seen.insert(dst_id) {
@@ -271,10 +271,10 @@ impl GraphSource for RepositoryGraphSource {
                             ))
                         })?;
                         total_relationships += 1;
-                        if let Some(mask) = relation_mask {
-                            if (mask & (1u32 << (neighbor.kind.0 - 1))) == 0 {
-                                continue;
-                            }
+                        if let Some(mask) = relation_mask
+                            && (mask & (1u32 << (neighbor.kind.0 - 1))) == 0
+                        {
+                            continue;
                         }
                         let dst_id = neighbor.node.0;
                         let dst_node = target_cache.get(&dst_id).cloned().ok_or_else(|| {

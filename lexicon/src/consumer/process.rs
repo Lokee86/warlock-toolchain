@@ -25,12 +25,33 @@ pub(super) fn invoke(
 
     let mut command = Command::new(&definition.command);
     if restrict_environment {
-        command.env_clear().envs(std::env::vars_os().filter(|(key, _)| {
-            const PRESERVED: &[&str] = &["PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
-                "HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL",
-                "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME", "DOTNET_ROOT", "GOROOT", "GOPATH"];
-            PRESERVED.iter().any(|name| key.to_string_lossy().eq_ignore_ascii_case(name))
-        }));
+        command
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(key, _)| {
+                const PRESERVED: &[&str] = &[
+                    "PATH",
+                    "SYSTEMROOT",
+                    "WINDIR",
+                    "COMSPEC",
+                    "PATHEXT",
+                    "HOME",
+                    "USERPROFILE",
+                    "TMP",
+                    "TEMP",
+                    "TMPDIR",
+                    "LANG",
+                    "LC_ALL",
+                    "CARGO_HOME",
+                    "RUSTUP_HOME",
+                    "JAVA_HOME",
+                    "DOTNET_ROOT",
+                    "GOROOT",
+                    "GOPATH",
+                ];
+                PRESERVED
+                    .iter()
+                    .any(|name| key.to_string_lossy().eq_ignore_ascii_case(name))
+            }));
         command.stdin(Stdio::null());
     }
     command

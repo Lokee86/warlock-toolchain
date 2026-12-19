@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 
 use serde_json::{Value, json};
 
-pub(crate) use crate::repository::{RelationMask, bounded_result_limit};
 use crate::repository::{RelationKind, edge_kind_to_relation};
+pub(crate) use crate::repository::{RelationMask, bounded_result_limit};
 use crate::synthetic::NodeId;
 
 use super::request::QueryDirection;

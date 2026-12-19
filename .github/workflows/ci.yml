@@ -71,7 +71,12 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           toolchain: stable
-          components: clippy
+          components: clippy, rustfmt
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path lexicon/adapters/rust/Cargo.toml --all -- --check
       - name: Test packaging and installation
         run: python scripts/workflow.py smoke
       - name: Test adapters and Rust workspace
@@ -80,9 +85,10 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: python -u scripts/workflow.py test --components-only --jobs "${{ matrix.workers || 4 }}"
-      - name: Check Rust code with Clippy
-        if: runner.os == 'Linux'
-        run: cargo clippy --workspace --all-targets --locked --jobs 4
+      - name: Check Rust workspace with Clippy
+        run: cargo clippy --workspace --all-targets --locked --jobs ${{ matrix.workers || 4 }} -- -D warnings
+      - name: Check standalone Rust adapter with Clippy
+        run: cargo clippy --manifest-path lexicon/adapters/rust/Cargo.toml --all-targets --locked --jobs ${{ matrix.workers || 4 }} -- -D warnings
 
   self-review:
     name: Warlock self-review

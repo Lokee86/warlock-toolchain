@@ -5,9 +5,7 @@ use pitlord_policy::baseline::fingerprint;
 use pitlord_policy::{Diagnostic, Report};
 use serde_json::Value;
 
-use crate::format::{
-    BUF_CAPACITY, evidence_text, write_diagnostic_text_to, write_json_pretty,
-};
+use crate::format::{BUF_CAPACITY, evidence_text, write_diagnostic_text_to, write_json_pretty};
 use crate::sarif::{
     SARIF_SCHEMA, SARIF_VERSION, SarifConfig, SarifDriver, SarifLog, SarifMessage, SarifResult,
     SarifRule, SarifRun, SarifTool, location_for_node, policy_sarif_level,
@@ -102,14 +100,7 @@ pub fn write_check_sarif<W: Write>(
             if !evidence.areas.is_empty() {
                 properties.insert(
                     "areas".to_owned(),
-                    Value::Array(
-                        evidence
-                            .areas
-                            .iter()
-                            .cloned()
-                            .map(Value::String)
-                            .collect(),
-                    ),
+                    Value::Array(evidence.areas.iter().cloned().map(Value::String).collect()),
                 );
             }
             if !evidence.source_area.is_empty() {
@@ -145,7 +136,10 @@ pub fn write_check_sarif<W: Write>(
     }
 
     let mut run_properties = BTreeMap::new();
-    run_properties.insert("snapshot".to_owned(), Value::String(report.snapshot.clone()));
+    run_properties.insert(
+        "snapshot".to_owned(),
+        Value::String(report.snapshot.clone()),
+    );
     run_properties.insert(
         "policySource".to_owned(),
         Value::String(report.policy_source.clone()),

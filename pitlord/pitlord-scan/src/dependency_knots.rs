@@ -300,16 +300,20 @@ mod tests {
     }
 
     fn add_dependency(graph: &mut Graph, source: u32, target: u32, relation: &str) {
-        graph.outgoing.entry(symbol_id(source)).or_default().push(Relationship {
-            relation: relation.to_owned(),
-            node: Node {
-                node_id: symbol_id(target),
-                kind: "symbol".to_owned(),
-                path: file_path(target),
-                name: "target".to_owned(),
-                ..Default::default()
-            },
-        });
+        graph
+            .outgoing
+            .entry(symbol_id(source))
+            .or_default()
+            .push(Relationship {
+                relation: relation.to_owned(),
+                node: Node {
+                    node_id: symbol_id(target),
+                    kind: "symbol".to_owned(),
+                    path: file_path(target),
+                    name: "target".to_owned(),
+                    ..Default::default()
+                },
+            });
         graph.relationships += 1;
     }
 
@@ -402,7 +406,9 @@ mod tests {
         assert_eq!(detect_dependency_knots(&dense).len(), 1);
 
         let paths: Vec<String> = (0..20).map(|i| format!("src/file{i:02}.any")).collect();
-        let nexts: Vec<Vec<&str>> = (0..20).map(|i| vec![paths[(i + 1) % 20].as_str()]).collect();
+        let nexts: Vec<Vec<&str>> = (0..20)
+            .map(|i| vec![paths[(i + 1) % 20].as_str()])
+            .collect();
         let units: Vec<(&str, &[&str])> = paths
             .iter()
             .zip(nexts.iter())

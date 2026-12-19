@@ -1,4 +1,6 @@
-use pitlord_core::{Disposition, Evidence, Finding, Graph, Node, PitlordError, Scope, Severity, finding_id};
+use pitlord_core::{
+    Disposition, Evidence, Finding, Graph, Node, PitlordError, Scope, Severity, finding_id,
+};
 
 use crate::analyzer::{Analyzer, AnalyzerContext, AnalyzerMetadata};
 use crate::prepared::normalized_unit_path;
@@ -31,8 +33,7 @@ impl Analyzer for UnobservedOutcomeAnalyzer {
     }
 
     fn analyze(&self, ctx: &AnalyzerContext<'_>) -> Result<Vec<Finding>, PitlordError> {
-        let supported_paths =
-            semantic_capability_paths(ctx.graph, UNOBSERVED_OUTCOME_CAPABILITIES);
+        let supported_paths = semantic_capability_paths(ctx.graph, UNOBSERVED_OUTCOME_CAPABILITIES);
         let mut findings = Vec::new();
         for node in &ctx.graph.sources {
             if node.kind != "protocol" || !node.name.starts_with("outcome-operation:") {
@@ -62,10 +63,7 @@ fn outcome_is_consumed(graph: &Graph, node_id: u32) -> bool {
 }
 
 fn unobserved_outcome_finding(node: &Node) -> Finding {
-    let rest = node
-        .name
-        .strip_prefix("outcome-operation:")
-        .unwrap_or("");
+    let rest = node.name.strip_prefix("outcome-operation:").unwrap_or("");
     let (language, obligation) = match rest.split_once(':') {
         Some((lang, ob)) => (lang, ob),
         None => (rest, "outcome"),

@@ -166,10 +166,7 @@ pub fn analyze_areas(
     let mut area_dependencies = Vec::with_capacity(dependencies.len());
     let mut cycle_edges = Vec::new();
     for ((source_area, target_area), acc) in dependencies {
-        let representative = acc
-            .representative
-            .map(|(ev, _)| ev)
-            .unwrap_or_default();
+        let representative = acc.representative.map(|(ev, _)| ev).unwrap_or_default();
         if target_area != EXTERNAL_AREA {
             cycle_edges.push(AreaEdge {
                 from: source_area.clone(),

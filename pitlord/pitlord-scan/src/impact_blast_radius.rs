@@ -425,9 +425,9 @@ fn transitive_impact_candidate(
 
 fn impacted_region_count(dependents: &BitSet, unit_count: usize, semantic: &RegionTable) -> usize {
     let mut regions = FxHashSet::default();
-    for idx in 0..unit_count {
+    for (idx, &region) in semantic.file_region[..unit_count].iter().enumerate() {
         if dependents.has(idx) {
-            regions.insert(semantic.file_region[idx]);
+            regions.insert(region);
         }
     }
     regions.len()

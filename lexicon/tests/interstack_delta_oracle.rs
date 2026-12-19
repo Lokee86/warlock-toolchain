@@ -365,7 +365,10 @@ fn gc_prunes_orphaned_interstack_proofs_and_retains_current() {
         .store()
         .plan_gc(lexicon::GcOptions { keep_snapshots: 1 })
         .unwrap();
-    assert_eq!(plan.delete_interstack_proofs, [first_id.clone()]);
+    assert_eq!(
+        plan.delete_interstack_proofs,
+        std::slice::from_ref(&first_id)
+    );
     let preview = lex.store().execute_gc(plan.clone(), true).unwrap();
     assert_eq!(
         preview.deleted_interstack_proofs,

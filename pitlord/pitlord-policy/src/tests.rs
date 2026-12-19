@@ -80,7 +80,11 @@ impl GraphSource for MockGraphSource {
         Ok(self.graph.clone())
     }
 
-    fn resolve_qualified(&self, _snapshot: &Path, _qualified: &str) -> Result<Vec<Node>, PitlordError> {
+    fn resolve_qualified(
+        &self,
+        _snapshot: &Path,
+        _qualified: &str,
+    ) -> Result<Vec<Node>, PitlordError> {
         Ok(Vec::new())
     }
 
@@ -285,7 +289,10 @@ fn validate_rules_and_defaults() {
         ..Document::default()
     };
     let err = doc.normalize_and_validate().unwrap_err().to_string();
-    assert!(err.contains("references unknown area \"missing\""), "got: {err}");
+    assert!(
+        err.contains("references unknown area \"missing\""),
+        "got: {err}"
+    );
 
     // No-op ownership
     let mut noop_own = Document {
@@ -355,7 +362,10 @@ fn validate_rules_and_defaults() {
         }],
         ..Document::default()
     };
-    let err = bad_content.normalize_and_validate().unwrap_err().to_string();
+    let err = bad_content
+        .normalize_and_validate()
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("cannot combine pattern_type"), "got: {err}");
 }
 
@@ -452,11 +462,7 @@ fn evaluate_forbid_dependency_ownership_and_area_cycles() {
             Rule {
                 id: "no-cycles".to_owned(),
                 rule_type: RULE_FORBID_AREA_CYCLES.to_owned(),
-                areas: vec![
-                    "api".to_owned(),
-                    "service".to_owned(),
-                    "storage".to_owned(),
-                ],
+                areas: vec!["api".to_owned(), "service".to_owned(), "storage".to_owned()],
                 relations: vec!["calls".to_owned(), "imports".to_owned()],
                 ..Rule::default()
             },
@@ -514,10 +520,7 @@ fn filesystem_rules_single_pass_non_utf8_trailing_newline_and_ignored_dirs() {
         dir.write_file(&format!("{ignored}/secret.txt"), b"FORBIDDEN\n");
     }
     // Non-UTF-8 bytes + trailing newline + CRLF
-    dir.write_file(
-        "src/bin_data.rs",
-        b"// ok\r\n// \xff\xfe BAD_TOKEN \x80\n",
-    );
+    dir.write_file("src/bin_data.rs", b"// ok\r\n// \xff\xfe BAD_TOKEN \x80\n");
     dir.write_file("src/clean.rs", b"// clean\n");
     dir.write_file("src/empty_nl.txt", b"hello\n");
     dir.write_file("src/excluded/skip.rs", b"BAD_TOKEN\n");
@@ -769,7 +772,10 @@ fn homunculus_conversion_and_expectation_matching() {
         }"#,
     );
     let err = crate::from_homunculus(&bad).unwrap_err().to_string();
-    assert!(err.contains("references unknown area \"ghost\""), "got: {err}");
+    assert!(
+        err.contains("references unknown area \"ghost\""),
+        "got: {err}"
+    );
 }
 
 #[test]
@@ -967,8 +973,14 @@ fn required_relations_collects_sorted_deduped_and_passes_to_loader() {
     let source = RecordingSource {
         seen_options: std::sync::Mutex::new(None),
     };
-    crate::checker::evaluate(doc, "policy.json", Path::new("."), Path::new("snap.db"), &source)
-        .expect("checker evaluate");
+    crate::checker::evaluate(
+        doc,
+        "policy.json",
+        Path::new("."),
+        Path::new("snap.db"),
+        &source,
+    )
+    .expect("checker evaluate");
     let captured = source.seen_options.lock().unwrap().clone().unwrap();
     assert_eq!(
         captured.relation_filter,
@@ -1068,7 +1080,10 @@ fn changed_files_and_plan_scoped_document_unit() {
     assert!(
         crate::snapshotdiff::plan_scoped_document(
             &doc,
-            &["core/generated/gen.rs".to_owned(), "billing/tests/t.rs".to_owned()]
+            &[
+                "core/generated/gen.rs".to_owned(),
+                "billing/tests/t.rs".to_owned()
+            ]
         )
         .is_none()
     );
@@ -1236,7 +1251,8 @@ fn scoped_diff_matches_full_diff_across_all_rule_changes() {
         ],
         ..Document::default()
     };
-    doc.normalize_and_validate().expect("valid differential doc");
+    doc.normalize_and_validate()
+        .expect("valid differential doc");
 
     let n_api = make_node(1, "file", "api/handler.rs", "handler.rs", Some(1));
     let n_storage = make_node(2, "file", "storage/db.rs", "db.rs", Some(1));

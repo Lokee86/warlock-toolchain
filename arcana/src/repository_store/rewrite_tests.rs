@@ -86,18 +86,18 @@ fn streaming_rewrite_rejects_changed_owned_node_set() {
     let path = assembler.intern("src/a.rs").unwrap();
     let name = assembler.intern("replacement").unwrap();
     let qualified = assembler.intern("crate::replacement").unwrap();
-    assembler.push_node(
-        NodeKey::from_u64(99),
-        Sha256Identity([99; 32]),
-        [99; 32],
-        None,
-        None,
-        node_kind_code(&NodeKind::Function),
+    assembler.push_node(TempNodeRecord {
+        key: NodeKey::from_u64(99),
+        external_identity: Sha256Identity([99; 32]),
+        signature_digest: [99; 32],
+        content_id: None,
+        owner: None,
+        kind_code: node_kind_code(&NodeKind::Function),
         path,
         name,
-        qualified,
-        None,
-    );
+        qualified_name: qualified,
+        span: None,
+    });
     let delta = assembler.finish_delta().unwrap();
 
     assert!(matches!(

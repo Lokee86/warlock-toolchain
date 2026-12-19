@@ -83,9 +83,9 @@ pub fn from_homunculus(path: &Path) -> Result<(Document, Vec<String>), PitlordEr
         });
     }
 
-    document
-        .normalize_and_validate()
-        .map_err(|err| PitlordError::policy(format!("build policy from Homunculus manifest: {err}")))?;
+    document.normalize_and_validate().map_err(|err| {
+        PitlordError::policy(format!("build policy from Homunculus manifest: {err}"))
+    })?;
 
     let mut expected_set = BTreeSet::new();
     for mutation in &manifest.mutations {

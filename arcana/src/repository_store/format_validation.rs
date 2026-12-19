@@ -6,7 +6,7 @@ impl RepositoryHeader {
         for kind in SectionKind::ALL {
             let section = self.section(kind);
             let expected_offset = align_up(cursor)?;
-            if section.offset % ALIGNMENT != 0 {
+            if !section.offset.is_multiple_of(ALIGNMENT) {
                 return Err(FormatError::MisalignedSection(kind));
             }
             if section.offset != expected_offset {
@@ -65,7 +65,9 @@ fn validate_section_shape(
             .record_count
             .checked_mul(FILE_OWNERSHIP_RECORD_LEN)
             .ok_or(FormatError::SizeOverflow)?;
-        if fixed > section.byte_len || (section.byte_len - fixed) % CONTRIBUTION_RECORD_LEN != 0 {
+        if fixed > section.byte_len
+            || !(section.byte_len - fixed).is_multiple_of(CONTRIBUTION_RECORD_LEN)
+        {
             return Err(FormatError::InvalidSectionLength(kind));
         }
         return Ok(());

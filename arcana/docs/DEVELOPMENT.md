@@ -16,7 +16,7 @@ Arcana is independently buildable, but it does not own language parsing or highe
 
 ## Prerequisites
 
-- Use a stable Rust toolchain with Cargo and `rustfmt` that supports Rust edition 2024. The crate declares edition 2024 in [`Cargo.toml`](../Cargo.toml), and the release workflow installs the stable toolchain.
+- Use a stable Rust toolchain with Cargo, Clippy and `rustfmt` that supports Rust edition 2024. The crate declares edition 2024 in [`Cargo.toml`](../Cargo.toml), and the release workflow installs the stable toolchain.
 - Keep the checked-in `Cargo.lock` authoritative. Build, check, test, and benchmark commands below use `--locked` so dependency resolution cannot silently rewrite it.
 - Use Python when running the repository documentation checker or the root workflow. Python is not part of Arcana's Rust library or binary build.
 - Run direct Cargo commands from `arcana/`. From the repository root, use `--manifest-path arcana/Cargo.toml` instead.
@@ -54,6 +54,20 @@ A change crossing those boundaries needs the owning component's tests in additio
 Correctness tests are Rust tests run by `cargo test`. Start with the narrow owner affected by the change, then run the complete Arcana suite before handoff.
 
 ### Focused test ownership
+
+Check both the library and CLI before submitting changes. From the Arcana directory, run these commands.
+
+```bash
+cargo fmt -- --check
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+For changes to compact ingestion or repository rewrites, run the byte-for-byte store comparison. To compare protocol replies, set `ARCANA_PARITY_BASELINE` to the absolute path of the previous Arcana executable before running the second command.
+
+```bash
+cargo test --locked --lib streaming_rewrite_is_byte_identical_to_clean_canonical_store
+cargo test --locked --lib every_operation_matches_pre_cutover_json_responses -- --ignored
+```
 
 Cargo's test-name filter follows the module paths shown by `cargo test --all-targets --locked -- --list`.
 

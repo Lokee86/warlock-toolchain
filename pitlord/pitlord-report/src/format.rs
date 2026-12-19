@@ -35,15 +35,26 @@ pub(crate) fn node_location(node: &Node) -> String {
 }
 
 pub(crate) fn evidence_text(evidence: &Evidence) -> String {
-    let prefix = format!("{} {}", node_location(&evidence.source), display_node(&evidence.source));
+    let prefix = format!(
+        "{} {}",
+        node_location(&evidence.source),
+        display_node(&evidence.source)
+    );
     match evidence.issue.as_str() {
         "forbidden_dependency" => match &evidence.target {
             None => format!("{prefix} has malformed dependency evidence"),
-            Some(target) => format!("{prefix} --{}--> {}", evidence.relation, display_node(target)),
+            Some(target) => format!(
+                "{prefix} --{}--> {}",
+                evidence.relation,
+                display_node(target)
+            ),
         },
         "unowned" => format!("{prefix} has no declared owner"),
         "multiple_owners" => {
-            format!("{prefix} matches multiple owners: {}", evidence.areas.join(", "))
+            format!(
+                "{prefix} matches multiple owners: {}",
+                evidence.areas.join(", ")
+            )
         }
         "area_cycle" => match &evidence.target {
             None => format!("{prefix} has malformed area-cycle evidence"),

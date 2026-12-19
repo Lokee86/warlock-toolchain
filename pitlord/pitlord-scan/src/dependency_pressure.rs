@@ -68,7 +68,8 @@ pub fn detect_dependency_pressure(prepared: &PreparedScanGraph, scope_path: &str
     if median == 0 {
         return Vec::new();
     }
-    let trigger = MINIMUM_HUB_DEGREE.max(((median as f64) * PEER_MEDIAN_MULTIPLIER).ceil() as usize);
+    let trigger =
+        MINIMUM_HUB_DEGREE.max(((median as f64) * PEER_MEDIAN_MULTIPLIER).ceil() as usize);
     let boundary_aware = prepared.dir_regions.distinct_count() > 1;
 
     let mut candidates = Vec::new();
@@ -277,16 +278,20 @@ mod tests {
     }
 
     fn add_dependency(graph: &mut Graph, source: u32, target: u32, relation: &str) {
-        graph.outgoing.entry(symbol_id(source)).or_default().push(Relationship {
-            relation: relation.to_owned(),
-            node: Node {
-                node_id: symbol_id(target),
-                kind: "symbol".to_owned(),
-                path: file_path(target),
-                name: "target".to_owned(),
-                ..Default::default()
-            },
-        });
+        graph
+            .outgoing
+            .entry(symbol_id(source))
+            .or_default()
+            .push(Relationship {
+                relation: relation.to_owned(),
+                node: Node {
+                    node_id: symbol_id(target),
+                    kind: "symbol".to_owned(),
+                    path: file_path(target),
+                    name: "target".to_owned(),
+                    ..Default::default()
+                },
+            });
         graph.relationships += 1;
     }
 
@@ -358,28 +363,32 @@ mod tests {
             ..Default::default()
         });
         for source in 1..=10 {
-            graph.outgoing.entry(symbol_id(source)).or_default().extend([
-                Relationship {
-                    relation: "imports".to_owned(),
-                    node: Node {
-                        node_id: 90,
-                        kind: "file".to_owned(),
-                        path: "@stdlib/fmt".to_owned(),
-                        name: "fmt".to_owned(),
-                        ..Default::default()
+            graph
+                .outgoing
+                .entry(symbol_id(source))
+                .or_default()
+                .extend([
+                    Relationship {
+                        relation: "imports".to_owned(),
+                        node: Node {
+                            node_id: 90,
+                            kind: "file".to_owned(),
+                            path: "@stdlib/fmt".to_owned(),
+                            name: "fmt".to_owned(),
+                            ..Default::default()
+                        },
                     },
-                },
-                Relationship {
-                    relation: "depends-on".to_owned(),
-                    node: Node {
-                        node_id: 91,
-                        kind: "module".to_owned(),
-                        path: "internal/shared".to_owned(),
-                        name: "shared".to_owned(),
-                        ..Default::default()
+                    Relationship {
+                        relation: "depends-on".to_owned(),
+                        node: Node {
+                            node_id: 91,
+                            kind: "module".to_owned(),
+                            path: "internal/shared".to_owned(),
+                            name: "shared".to_owned(),
+                            ..Default::default()
+                        },
                     },
-                },
-            ]);
+                ]);
             let next = if source == 10 { 1 } else { source + 1 };
             add_dependency(&mut graph, source, next, "references");
         }
@@ -394,16 +403,20 @@ mod tests {
             ..Default::default()
         });
         for target in 1..=8 {
-            dir_graph.outgoing.entry(99).or_default().push(Relationship {
-                relation: "depends-on".to_owned(),
-                node: Node {
-                    node_id: target,
-                    kind: "symbol".to_owned(),
-                    path: file_path(target),
-                    name: "target".to_owned(),
-                    ..Default::default()
-                },
-            });
+            dir_graph
+                .outgoing
+                .entry(99)
+                .or_default()
+                .push(Relationship {
+                    relation: "depends-on".to_owned(),
+                    node: Node {
+                        node_id: target,
+                        kind: "symbol".to_owned(),
+                        path: file_path(target),
+                        name: "target".to_owned(),
+                        ..Default::default()
+                    },
+                });
         }
         for source in 1..8 {
             add_dependency(&mut dir_graph, source, source + 1, "references");

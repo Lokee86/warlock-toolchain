@@ -137,7 +137,11 @@ pub trait GraphSource {
         )
     }
 
-    fn resolve_qualified(&self, snapshot: &Path, qualified: &str) -> Result<Vec<Node>, PitlordError>;
+    fn resolve_qualified(
+        &self,
+        snapshot: &Path,
+        qualified: &str,
+    ) -> Result<Vec<Node>, PitlordError>;
 
     fn has_qualified_relationship(
         &self,

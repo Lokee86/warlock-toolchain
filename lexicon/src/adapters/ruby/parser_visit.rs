@@ -19,16 +19,21 @@ fn interpolation_body(node: Node<'_>, text: &str) -> Option<std::ops::Range<usiz
     }
 }
 
+struct RubySource<'a> {
+    bytes: &'a [u8],
+    path: &'a str,
+    file: &'a str,
+}
+
 fn visit(
     node: Node<'_>,
-    bytes: &[u8],
-    path: &str,
-    file: &str,
+    source: &RubySource<'_>,
     scope: Vec<String>,
     out: &mut Vec<FactRecord>,
     lines: &mut SemanticLines,
     pending_superclasses: &mut Vec<PendingSuperclass>,
 ) {
+    let RubySource { bytes, path, file } = *source;
     let kind = node.kind();
     let text = node.utf8_text(bytes).unwrap_or("");
     if kind == "do_block" && node.start_position().row < node.end_position().row {
@@ -236,9 +241,7 @@ fn visit(
     for child in node.children(&mut cursor) {
         visit(
             child,
-            bytes,
-            path,
-            file,
+            source,
             next.clone(),
             out,
             lines,

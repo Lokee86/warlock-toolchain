@@ -54,7 +54,14 @@ impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (&self.path, self.line) {
             (Some(path), Some(line)) => {
-                write!(f, "[{}] {}:{}: {}", self.code, path.display(), line, self.message)
+                write!(
+                    f,
+                    "[{}] {}:{}: {}",
+                    self.code,
+                    path.display(),
+                    line,
+                    self.message
+                )
             }
             (Some(path), None) => write!(f, "[{}] {}: {}", self.code, path.display(), self.message),
             (None, _) => write!(f, "[{}] {}", self.code, self.message),

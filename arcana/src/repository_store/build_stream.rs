@@ -16,7 +16,7 @@ pub(crate) struct TempSpan {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct TempNodeRecord {
+pub(crate) struct TempNodeRecord {
     pub key: NodeKey,
     pub external_identity: Sha256Identity,
     pub signature_digest: [u8; 32],
@@ -38,7 +38,7 @@ pub(super) struct TempEdgeRecord {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct TempUnresolvedRecord {
+pub(crate) struct TempUnresolvedRecord {
     pub source: NodeKey,
     pub relation_code: u16,
     pub reason_code: u16,
@@ -108,31 +108,8 @@ impl CompactRepositoryAssembler {
         self.strings.intern(value).map_err(Into::into)
     }
 
-    pub(crate) fn push_node(
-        &mut self,
-        key: NodeKey,
-        external_identity: Sha256Identity,
-        signature_digest: [u8; 32],
-        content_id: Option<ContentId>,
-        owner: Option<TempStringId>,
-        kind_code: u16,
-        path: TempStringId,
-        name: TempStringId,
-        qualified_name: TempStringId,
-        span: Option<TempSpan>,
-    ) {
-        self.nodes.push(TempNodeRecord {
-            key,
-            external_identity,
-            signature_digest,
-            content_id,
-            owner,
-            path,
-            name,
-            qualified_name,
-            span,
-            kind_code,
-        });
+    pub(crate) fn push_node(&mut self, node: TempNodeRecord) {
+        self.nodes.push(node);
     }
 
     pub(crate) fn push_edge(
@@ -150,27 +127,8 @@ impl CompactRepositoryAssembler {
         });
     }
 
-    pub(crate) fn push_unresolved(
-        &mut self,
-        source: NodeKey,
-        relation_code: u16,
-        reason_code: u16,
-        expression: TempStringId,
-        candidate_namespace: Option<TempStringId>,
-        candidate_name: Option<TempStringId>,
-        unknown_reason: Option<TempStringId>,
-        span: Option<TempSpan>,
-    ) {
-        self.unresolved.push(TempUnresolvedRecord {
-            source,
-            relation_code,
-            reason_code,
-            expression,
-            candidate_namespace,
-            candidate_name,
-            unknown_reason,
-            span,
-        });
+    pub(crate) fn push_unresolved(&mut self, reference: TempUnresolvedRecord) {
+        self.unresolved.push(reference);
     }
 
     pub(crate) fn finish(self) -> Result<CompactRepositoryBuild, RepositoryStoreWriteError> {

@@ -5,7 +5,7 @@ use super::format::{SECTION_COUNT, SectionKind, SectionSpec};
 use super::rewrite_indexes::IndexStage;
 use super::rewrite_io::copy_file;
 use super::rewrite_ownership::OwnershipStage;
-use super::rewrite_records::{NodeStage, RecordStage};
+use super::rewrite_records::StagedRecords;
 use super::rewrite_strings::RewriteStrings;
 use super::writer_sink::PayloadWriter;
 use super::{RepositoryStoreWrite, RepositoryStoreWriteError};
@@ -13,32 +13,33 @@ use super::{RepositoryStoreWrite, RepositoryStoreWriteError};
 pub(super) fn write_rewritten_store(
     path: &Path,
     strings: &RewriteStrings,
-    nodes: &NodeStage,
-    edges: &RecordStage,
-    unresolved: &RecordStage,
+    records: &StagedRecords,
     ownership: &OwnershipStage,
     indexes: &IndexStage,
 ) -> Result<RepositoryStoreWrite, RepositoryStoreWriteError> {
     let file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    let result = write_open(file, strings, nodes, edges, unresolved, ownership, indexes);
+    let result = write_open(file, strings, records, ownership, indexes);
     if result.is_err() {
         let _ = fs::remove_file(path);
     }
     result.map(|header| RepositoryStoreWrite {
         header,
-        node_key_checksum: nodes.node_key_checksum,
+        node_key_checksum: records.nodes.node_key_checksum,
     })
 }
 
 fn write_open(
     file: std::fs::File,
     strings: &RewriteStrings,
-    nodes: &NodeStage,
-    edges: &RecordStage,
-    unresolved: &RecordStage,
+    records: &StagedRecords,
     ownership: &OwnershipStage,
     indexes: &IndexStage,
 ) -> Result<super::format::RepositoryHeader, RepositoryStoreWriteError> {
+    let StagedRecords {
+        nodes,
+        edges,
+        unresolved,
+    } = records;
     let mut writer = PayloadWriter::new(file)?;
     let mut specs = [SectionSpec::default(); SECTION_COUNT as usize];
 

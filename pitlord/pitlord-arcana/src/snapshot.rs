@@ -7,11 +7,11 @@ use sha2::{Digest, Sha256};
 /// Resolves an Arcana snapshot directory from an explicit snapshot path,
 /// `<repo>/.warlock/arcana/CURRENT`, or legacy `<repo>/.arcana/CURRENT`.
 pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf, PitlordError> {
-    if let Some(path) = explicit {
-        if !path.as_os_str().is_empty() {
-            require_directory(path)?;
-            return Ok(path.to_path_buf());
-        }
+    if let Some(path) = explicit
+        && !path.as_os_str().is_empty()
+    {
+        require_directory(path)?;
+        return Ok(path.to_path_buf());
     }
 
     let repo_root = if repo.as_os_str().is_empty() {

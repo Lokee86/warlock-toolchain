@@ -20,16 +20,14 @@ fn fixture() -> (Analysis, Vec<SourceFile>) {
             span: None,
         }));
     }
-    for (source, target, owner) in [("node-c.py", "node-b.py", "c.py")] {
-        records.push(FactRecord::Edge(EdgeRecord {
-            attributes: None,
-            owner: Some(owner.into()),
-            source: source.into(),
-            target: target.into(),
-            relation: "calls".into(),
-            span: None,
-        }));
-    }
+    records.push(FactRecord::Edge(EdgeRecord {
+        attributes: None,
+        owner: Some("c.py".into()),
+        source: "node-c.py".into(),
+        target: "node-b.py".into(),
+        relation: "calls".into(),
+        span: None,
+    }));
     records.push(FactRecord::Unresolved(lexicon::UnresolvedRecord {
         attributes: None,
         candidate_name: Some("pkg.new".into()),

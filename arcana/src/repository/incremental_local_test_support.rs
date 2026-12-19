@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::repository_store::{CompactRepositoryAssembler, CompactRepositoryDelta, Sha256Identity};
+use crate::repository_store::{
+    CompactRepositoryAssembler, CompactRepositoryDelta, Sha256Identity, TempNodeRecord,
+};
 
 use super::*;
 
@@ -54,18 +56,18 @@ pub(super) fn delta(reverse: bool) -> CompactRepositoryDelta {
 
 pub(super) fn push_function(assembler: &mut CompactRepositoryAssembler, key: NodeKey, path: &str) {
     let path_id = assembler.intern(path).unwrap();
-    assembler.push_node(
+    assembler.push_node(TempNodeRecord {
         key,
-        Sha256Identity([key.as_u64() as u8; 32]),
-        [key.as_u64() as u8; 32],
-        None,
-        None,
-        crate::repository_store::format::node_kind_code(&NodeKind::Function),
-        path_id,
-        path_id,
-        path_id,
-        None,
-    );
+        external_identity: Sha256Identity([key.as_u64() as u8; 32]),
+        signature_digest: [key.as_u64() as u8; 32],
+        content_id: None,
+        owner: None,
+        kind_code: crate::repository_store::format::node_kind_code(&NodeKind::Function),
+        path: path_id,
+        name: path_id,
+        qualified_name: path_id,
+        span: None,
+    });
 }
 
 pub(super) fn temp_path() -> PathBuf {

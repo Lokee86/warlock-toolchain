@@ -85,7 +85,14 @@ fn semantic_dependency_regions(
             .cmp(&right.kind)
             .then_with(|| left.key.cmp(&right.key))
     });
-    assign_container_regions(graph, &containers, file_paths, &mut regions, "namespace", false);
+    assign_container_regions(
+        graph,
+        &containers,
+        file_paths,
+        &mut regions,
+        "namespace",
+        false,
+    );
     assign_container_regions(graph, &containers, file_paths, &mut regions, "module", true);
     regions
 }

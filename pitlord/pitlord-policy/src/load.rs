@@ -27,8 +27,7 @@ pub fn write(path: &Path, document: &Document) -> Result<(), PitlordError> {
     let mut data = serde_json::to_vec_pretty(&normalized)
         .map_err(|err| PitlordError::policy(format!("encode policy: {err}")))?;
     data.push(b'\n');
-    std::fs::write(path, data)
-        .map_err(|err| PitlordError::io(format!("write policy: {err}")))?;
+    std::fs::write(path, data).map_err(|err| PitlordError::io(format!("write policy: {err}")))?;
     Ok(())
 }
 
@@ -40,7 +39,12 @@ struct PolicyLoader {
 }
 
 impl PolicyLoader {
-    fn load(&mut self, path: &Path, chain: &[String], candidate: Option<Document>) -> Result<Document, PitlordError> {
+    fn load(
+        &mut self,
+        path: &Path,
+        chain: &[String],
+        candidate: Option<Document>,
+    ) -> Result<Document, PitlordError> {
         let path = clean_path(path);
         if self.loaded.contains(&path) {
             return Ok(Document::default());
@@ -57,17 +61,19 @@ impl PolicyLoader {
             )));
         }
 
-        let mut raw = candidate.map_or_else(|| decode_document(&path), Ok).map_err(|err| {
-            if !chain.is_empty() {
-                let message = format!("include {}: {err}", chain.join(" -> "));
-                match err {
-                    PitlordError::Io(_) => PitlordError::io(message),
-                    _ => PitlordError::policy(message),
+        let mut raw = candidate
+            .map_or_else(|| decode_document(&path), Ok)
+            .map_err(|err| {
+                if !chain.is_empty() {
+                    let message = format!("include {}: {err}", chain.join(" -> "));
+                    match err {
+                        PitlordError::Io(_) => PitlordError::io(message),
+                        _ => PitlordError::policy(message),
+                    }
+                } else {
+                    err
                 }
-            } else {
-                err
-            }
-        })?;
+            })?;
         if raw.version == 0 {
             raw.version = VERSION;
         }

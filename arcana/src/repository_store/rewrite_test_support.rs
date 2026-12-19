@@ -124,24 +124,24 @@ pub(super) fn moved_delta(path_value: &str) -> CompactRepositoryDelta {
     let path = assembler.intern(path_value).unwrap();
     let name = assembler.intern("moved").unwrap();
     let qualified = assembler.intern("crate::moved").unwrap();
-    assembler.push_node(
-        NodeKey::from_u64(2),
-        Sha256Identity([2; 32]),
-        [2; 32],
-        None,
-        None,
-        node_kind_code(&NodeKind::Function),
+    assembler.push_node(TempNodeRecord {
+        key: NodeKey::from_u64(2),
+        external_identity: Sha256Identity([2; 32]),
+        signature_digest: [2; 32],
+        content_id: None,
+        owner: None,
+        kind_code: node_kind_code(&NodeKind::Function),
         path,
         name,
-        qualified,
-        Some(TempSpan {
+        qualified_name: qualified,
+        span: Some(TempSpan {
             path,
             start_line: 2,
             start_column: 1,
             end_line: 2,
             end_column: 2,
         }),
-    );
+    });
     assembler.push_edge(
         NodeKey::from_u64(2),
         NodeKey::from_u64(3),
@@ -163,24 +163,24 @@ pub(super) fn delta() -> CompactRepositoryDelta {
     let name = assembler.intern("a-new").unwrap();
     let qualified = assembler.intern("crate::a_new").unwrap();
     let expression = assembler.intern("new-expression").unwrap();
-    assembler.push_node(
-        NodeKey::from_u64(2),
-        Sha256Identity([2; 32]),
-        [2; 32],
-        None,
-        None,
-        node_kind_code(&NodeKind::Function),
+    assembler.push_node(TempNodeRecord {
+        key: NodeKey::from_u64(2),
+        external_identity: Sha256Identity([2; 32]),
+        signature_digest: [2; 32],
+        content_id: None,
+        owner: None,
+        kind_code: node_kind_code(&NodeKind::Function),
         path,
         name,
-        qualified,
-        Some(TempSpan {
+        qualified_name: qualified,
+        span: Some(TempSpan {
             path,
             start_line: 2,
             start_column: 1,
             end_line: 2,
             end_column: 2,
         }),
-    );
+    });
     assembler.push_edge(
         NodeKey::from_u64(2),
         NodeKey::from_u64(3),
@@ -193,22 +193,22 @@ pub(super) fn delta() -> CompactRepositoryDelta {
             end_column: 2,
         }),
     );
-    assembler.push_unresolved(
-        NodeKey::from_u64(2),
-        relation_code(&RelationKind::References),
-        unresolved_reason_code(&UnresolvedReason::MissingTarget),
+    assembler.push_unresolved(TempUnresolvedRecord {
+        source: NodeKey::from_u64(2),
+        relation_code: relation_code(&RelationKind::References),
+        reason_code: unresolved_reason_code(&UnresolvedReason::MissingTarget),
         expression,
-        None,
-        None,
-        None,
-        Some(TempSpan {
+        candidate_namespace: None,
+        candidate_name: None,
+        unknown_reason: None,
+        span: Some(TempSpan {
             path,
             start_line: 6,
             start_column: 1,
             end_line: 6,
             end_column: 2,
         }),
-    );
+    });
     assembler.finish_delta().unwrap()
 }
 

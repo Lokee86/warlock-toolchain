@@ -359,9 +359,11 @@ fn parse_file(
     };
     visit(
         tree.root_node(),
-        source.as_bytes(),
-        &rel,
-        &fid,
+        &RubySource {
+            bytes: source.as_bytes(),
+            path: &rel,
+            file: &fid,
+        },
         vec![repo.to_owned()],
         out,
         &mut lines,

@@ -6,9 +6,7 @@ use super::analysis::normalized_paths;
 use super::binary::{ObjectView, RecordSelection};
 use super::{Analysis, FileEntry, LanguageEntry, SourceFile, StorageError, Store};
 
-pub(crate) fn source_map<'a>(
-    sources: &'a [SourceFile],
-) -> Result<BTreeMap<&'a str, &'a [u8]>, StorageError> {
+pub(crate) fn source_map(sources: &[SourceFile]) -> Result<BTreeMap<&str, &[u8]>, StorageError> {
     let started = crate::perf::start();
     let source_bytes = sources
         .iter()

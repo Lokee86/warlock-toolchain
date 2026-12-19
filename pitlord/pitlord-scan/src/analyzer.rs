@@ -124,7 +124,7 @@ impl AnalyzerRegistry {
         );
         let _ = registry.register_group(
             AnalyzerGroup::Clippy,
-            [Arc::new(crate::rust_clippy::RustClippyAnalyzer::default()) as Arc<dyn Analyzer>],
+            [Arc::new(crate::rust_clippy::RustClippyAnalyzer) as Arc<dyn Analyzer>],
         );
         registry
     }
@@ -1159,21 +1159,13 @@ mod tests {
         }
 
         // 3-region knot across reg_01, reg_02, reg_03.
-        add_edge(
-            1 * FILES_PER_REGION + 5,
-            2 * FILES_PER_REGION + 5,
-            "imports",
-        );
+        add_edge(FILES_PER_REGION + 5, 2 * FILES_PER_REGION + 5, "imports");
         add_edge(
             2 * FILES_PER_REGION + 5,
             3 * FILES_PER_REGION + 5,
             "imports",
         );
-        add_edge(
-            3 * FILES_PER_REGION + 5,
-            1 * FILES_PER_REGION + 5,
-            "imports",
-        );
+        add_edge(3 * FILES_PER_REGION + 5, FILES_PER_REGION + 5, "imports");
 
         // 6-hop dominant depth chain across reg_04..reg_09.
         for r in 4..9 {
@@ -1186,7 +1178,7 @@ mod tests {
 
         // Boundary bypass: peers in reg_02 -> gateway (reg_01/file_01) -> target (reg_03/file_01),
         // with one direct bypasser in reg_02 -> target.
-        let gateway = 1 * FILES_PER_REGION + 1;
+        let gateway = FILES_PER_REGION + 1;
         let target = 3 * FILES_PER_REGION + 1;
         add_edge(gateway, target, "calls");
         for peer_f in 25..30 {

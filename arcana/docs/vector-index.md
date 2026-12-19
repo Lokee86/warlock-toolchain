@@ -96,6 +96,8 @@ Reusable vector objects are stored independently from indexes, which remain keye
 
 The cache key is SHA-256 over a domain separator, rendered graph-document bytes, model reference, stable embedding identity, and dimensions. Node keys are intentionally absent from rendered documents, so a node-key rename can reuse an object; a changed name, path, span, relationship neighborhood, unresolved reference, model, identity, or dimension cannot. Objects contain their content key, dimensions, vector checksum, and normalized little-endian `f32` values. Invalid objects are re-embedded and atomically repaired. Cache objects are immutable once valid.
 
+Each dimension occupies exactly four bytes. The cache reader verifies the full object length before decoding. Search reads exactly one vector at a time. Both paths reject non-finite values, so a truncated vector or a NaN cannot silently affect the ranking.
+
 `manifest.json` binds the index to:
 
 - repository snapshot ID;

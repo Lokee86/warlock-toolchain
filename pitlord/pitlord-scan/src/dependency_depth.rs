@@ -3,8 +3,8 @@ use rustc_hash::FxHashSet;
 
 use crate::analyzer::{Analyzer, AnalyzerContext, AnalyzerMetadata};
 use crate::prepared::{
-    FileAdjGraph, FileId, PreparedScanGraph, RegionId, RegionTable,
-    is_highly_reused_central_hub, summarized_paths,
+    FileAdjGraph, FileId, PreparedScanGraph, RegionId, RegionTable, is_highly_reused_central_hub,
+    summarized_paths,
 };
 
 pub const DETECTOR_DEPENDENCY_DEPTH: &str = "dependency-depth";
@@ -197,7 +197,8 @@ fn dependency_depth_profiles(graph: &FileAdjGraph, cyclic: &[bool]) -> Vec<Depth
         }
         profile.dominant = branches.len() == 1
             || (branches.len() > 1
-                && profile.depth.saturating_sub(profile.second_depth) >= MINIMUM_DOMINANT_DEPTH_GAP);
+                && profile.depth.saturating_sub(profile.second_depth)
+                    >= MINIMUM_DOMINANT_DEPTH_GAP);
         profiles[idx] = profile;
     }
 
@@ -415,16 +416,20 @@ mod tests {
     ) {
         let source_id = (10_001 + source) as u32;
         let target_id = (10_001 + target) as u32;
-        graph.outgoing.entry(source_id).or_default().push(Relationship {
-            relation: relation.to_owned(),
-            node: Node {
-                node_id: target_id,
-                kind: "symbol".to_owned(),
-                path: paths[target].to_owned(),
-                name: "target".to_owned(),
-                ..Default::default()
-            },
-        });
+        graph
+            .outgoing
+            .entry(source_id)
+            .or_default()
+            .push(Relationship {
+                relation: relation.to_owned(),
+                node: Node {
+                    node_id: target_id,
+                    kind: "symbol".to_owned(),
+                    path: paths[target].to_owned(),
+                    name: "target".to_owned(),
+                    ..Default::default()
+                },
+            });
         graph.relationships += 1;
     }
 
@@ -519,7 +524,13 @@ mod tests {
         for layer in 0..6 {
             for file in 0..3 {
                 let src = layer * 3 + file;
-                add_depth_dep(&mut g2, &wide_paths, src, (layer + 1) * 3 + file, "depends-on");
+                add_depth_dep(
+                    &mut g2,
+                    &wide_paths,
+                    src,
+                    (layer + 1) * 3 + file,
+                    "depends-on",
+                );
                 add_depth_dep(
                     &mut g2,
                     &wide_paths,

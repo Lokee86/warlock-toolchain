@@ -62,7 +62,11 @@ impl GraphSource for MockGraphSource {
         })
     }
 
-    fn resolve_qualified(&self, _snapshot: &Path, _qualified: &str) -> Result<Vec<Node>, PitlordError> {
+    fn resolve_qualified(
+        &self,
+        _snapshot: &Path,
+        _qualified: &str,
+    ) -> Result<Vec<Node>, PitlordError> {
         unreachable!("not used by docguard")
     }
 
@@ -292,7 +296,8 @@ fn evaluate_deleted_mapped_file_checks_owning_document() {
 
 #[test]
 fn parse_changes_preserves_rename_destination_and_deletions() {
-    let changes = parse_changes(b"R100\0src/old.go\0src/new.go\0M\0docs/runtime.md\0D\0src/gone.go\0");
+    let changes =
+        parse_changes(b"R100\0src/old.go\0src/new.go\0M\0docs/runtime.md\0D\0src/gone.go\0");
     assert_eq!(changes.len(), 3);
     assert_eq!(
         changes[0],

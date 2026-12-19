@@ -22,17 +22,16 @@ pub(super) fn finish_stream_delta(
     CompactRepositoryDelta::from_canonical_records(strings, nodes, edges, unresolved)
 }
 
+type StreamRecords = (
+    CompactStringTable,
+    Vec<CompactNodeRecord>,
+    Vec<CompactEdgeRecord>,
+    Vec<CompactUnresolvedRecord>,
+);
+
 fn finish_stream_records(
     build: CompactRepositoryAssembler,
-) -> Result<
-    (
-        CompactStringTable,
-        Vec<CompactNodeRecord>,
-        Vec<CompactEdgeRecord>,
-        Vec<CompactUnresolvedRecord>,
-    ),
-    RepositoryStoreWriteError,
-> {
+) -> Result<StreamRecords, RepositoryStoreWriteError> {
     let CompactRepositoryAssembler {
         strings: staged_strings,
         nodes: staged_nodes,

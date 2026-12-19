@@ -62,7 +62,8 @@ pub use prepared::{
 };
 pub use rust_clippy::{
     ANALYZER_CLIPPY, ClippyCommandRunner, DEFAULT_CLIPPY_TIMEOUT, RustClippyAnalyzer,
-    StdClippyCommandRunner, analyze_clippy_with_runner, parse_clippy_output, resolve_cargo_manifest,
+    StdClippyCommandRunner, analyze_clippy_with_runner, parse_clippy_output,
+    resolve_cargo_manifest,
 };
 pub use semantic_capability::{SemanticCapability, validate_analyzer_capabilities};
 pub use semantic_swallowed_error::{ANALYZER_SWALLOWED_ERROR, SwallowedErrorAnalyzer};

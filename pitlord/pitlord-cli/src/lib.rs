@@ -52,7 +52,9 @@ pub fn run_with_writers(
             if !diagnostics::json_diagnostics_enabled(args) {
                 write_usage(stderr)?;
             }
-            Err(PitlordError::invalid(format!("unknown command \"{other}\"")))
+            Err(PitlordError::invalid(format!(
+                "unknown command \"{other}\""
+            )))
         }
     }
 }
@@ -231,8 +233,14 @@ mod tests {
 
         let out_file = dir.join("pitlord.json");
         let out_str = out_file.to_str().unwrap();
-        let (code, out, _) =
-            run_capture(&["generate", "--homunculus-manifest", m_str, "--output", out_str]).unwrap();
+        let (code, out, _) = run_capture(&[
+            "generate",
+            "--homunculus-manifest",
+            m_str,
+            "--output",
+            out_str,
+        ])
+        .unwrap();
         assert_eq!(code, 0);
         assert!(out_file.exists());
         assert!(!out.trim().is_empty());
@@ -250,7 +258,10 @@ mod tests {
     fn check_runs_on_workspace_policy_and_validates_flags() {
         let root = workspace_root();
         let policy = root.join("tools").join("pitlord").join("policy.json");
-        assert!(policy.exists(), "expected workspace tools/pitlord/policy.json");
+        assert!(
+            policy.exists(),
+            "expected workspace tools/pitlord/policy.json"
+        );
 
         let (code, out, _) = run_capture(&[
             "check",
@@ -284,7 +295,10 @@ mod tests {
 
         // Flag validation failures
         let (e, _) = run_capture(&["check"]).unwrap_err();
-        assert!(e.to_string().contains("exactly one of --policy or --homunculus-manifest"));
+        assert!(
+            e.to_string()
+                .contains("exactly one of --policy or --homunculus-manifest")
+        );
 
         let (e, _) = run_capture(&[
             "check",
@@ -310,10 +324,16 @@ mod tests {
     #[test]
     fn subcommand_flag_validation_returns_errors() {
         let (e, _) = run_capture(&["diff"]).unwrap_err();
-        assert!(e.to_string().contains("--before-snapshot and --policy are required"));
+        assert!(
+            e.to_string()
+                .contains("--before-snapshot and --policy are required")
+        );
 
         let (e, _) = run_capture(&["diff", "--full"]).unwrap_err();
-        assert!(e.to_string().contains("--before-snapshot and --policy are required"));
+        assert!(
+            e.to_string()
+                .contains("--before-snapshot and --policy are required")
+        );
 
         let (e, _) = run_capture(&["diff", "--format", "bogus"]).unwrap_err();
         assert!(e.to_string().contains("unsupported format \"bogus\""));
@@ -322,12 +342,22 @@ mod tests {
         assert!(e.to_string().contains("--policy is required"));
 
         let (e, _) = run_capture(&["analyze", "--example-limit", "0"]).unwrap_err();
-        assert!(e.to_string().contains("--example-limit must be a positive integer"));
+        assert!(
+            e.to_string()
+                .contains("--example-limit must be a positive integer")
+        );
 
         let (e, _) = run_capture(&["scan", "--analyzers", "nonexistent"]).unwrap_err();
         assert!(e.to_string().contains("unknown built-in analyzer"));
 
-        let (e, _) = run_capture(&["scan", "--guard-analyzers", "dependency-knots", "--analyzers", "clippy"]).unwrap_err();
+        let (e, _) = run_capture(&[
+            "scan",
+            "--guard-analyzers",
+            "dependency-knots",
+            "--analyzers",
+            "clippy",
+        ])
+        .unwrap_err();
         assert!(e.to_string().contains("is not selected"));
 
         let (e, _) = run_capture(&["inspect", "--format", "sarif"]).unwrap_err();
@@ -340,7 +370,10 @@ mod tests {
         assert!(e.to_string().contains("--reference is required"));
 
         let (e, _) = run_capture(&["verify-mutation"]).unwrap_err();
-        assert!(e.to_string().contains("--manifest and --baseline-snapshot are required"));
+        assert!(
+            e.to_string()
+                .contains("--manifest and --baseline-snapshot are required")
+        );
     }
 
     #[test]
@@ -383,9 +416,10 @@ mod tests {
 
         let baseline_path = dir.join("pitlord.baseline.json");
         let b_str = baseline_path.to_str().unwrap();
-        let (code, _, _) =
-            run_capture(&["baseline", "--repo", repo_str, "--policy", pol_str, "--output", b_str])
-                .unwrap();
+        let (code, _, _) = run_capture(&[
+            "baseline", "--repo", repo_str, "--policy", pol_str, "--output", b_str,
+        ])
+        .unwrap();
         assert_eq!(code, 0);
 
         // Check with baseline now passes (exit 0)
@@ -403,8 +437,12 @@ mod tests {
         assert!(check_out.contains("suppressed 1 baseline finding(s)"));
 
         // analyze rejects policy with 0 areas
-        let (e, _) = run_capture(&["analyze", "--repo", repo_str, "--policy", pol_str]).unwrap_err();
-        assert!(e.to_string().contains("policy must declare at least one area"));
+        let (e, _) =
+            run_capture(&["analyze", "--repo", repo_str, "--policy", pol_str]).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("policy must declare at least one area")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

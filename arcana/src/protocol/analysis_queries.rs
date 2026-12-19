@@ -10,8 +10,8 @@ use super::response::node_value;
 use super::session::{ProtocolSnapshot, RequestFailure};
 use super::traversal::{
     bfs_distances, bfs_distances_with_certainty, bounded_depth, bounded_result_limit,
-    call_relations, graph_neighbors, impact_relations, parse_relations, path_value,
-    related_values, require_entries, require_node, shortest_path,
+    call_relations, graph_neighbors, impact_relations, parse_relations, path_value, related_values,
+    require_entries, require_node, shortest_path,
 };
 
 impl ProtocolSnapshot {

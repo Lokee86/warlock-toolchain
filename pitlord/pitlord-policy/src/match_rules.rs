@@ -19,9 +19,7 @@ impl CompiledGlob {
     }
 
     pub fn is_match(&self, candidate: &str) -> bool {
-        self.regex
-            .as_ref()
-            .is_some_and(|re| re.is_match(candidate))
+        self.regex.as_ref().is_some_and(|re| re.is_match(candidate))
     }
 }
 
@@ -119,7 +117,7 @@ pub fn matches_kind(kind: &str, kinds: &[String]) -> bool {
         return true;
     }
     let normalized = kind.trim().to_ascii_lowercase();
-    kinds.iter().any(|candidate| *candidate == normalized)
+    kinds.contains(&normalized)
 }
 
 pub fn matches_area(node: &Node, area: &Area) -> bool {
@@ -156,10 +154,10 @@ pub fn matches_endpoint(
         return true;
     }
     for area_id in area_ids {
-        if let Some(area) = areas.get(area_id) {
-            if matches_area(node, area) {
-                return true;
-            }
+        if let Some(area) = areas.get(area_id)
+            && matches_area(node, area)
+        {
+            return true;
         }
     }
     false

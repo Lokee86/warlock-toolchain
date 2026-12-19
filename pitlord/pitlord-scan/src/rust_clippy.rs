@@ -222,8 +222,8 @@ pub fn parse_clippy_output(
     let mut by_id: BTreeMap<String, Finding> = BTreeMap::new();
     let reader = Cursor::new(output);
     for line_res in reader.lines() {
-        let line = line_res
-            .map_err(|err| PitlordError::io(format!("read cargo JSON output: {err}")))?;
+        let line =
+            line_res.map_err(|err| PitlordError::io(format!("read cargo JSON output: {err}")))?;
         let message: CargoMessage = serde_json::from_str(&line)
             .map_err(|err| PitlordError::invalid(format!("decode cargo JSON output: {err}")))?;
         let Some(finding) = clippy_finding(&message, repository_root, manifest_directory) else {
@@ -368,7 +368,8 @@ fn clippy_repository_path(
     } else {
         manifest_directory.join(file_path)
     };
-    let abs_root = std::path::absolute(repository_root).unwrap_or_else(|_| repository_root.to_path_buf());
+    let abs_root =
+        std::path::absolute(repository_root).unwrap_or_else(|_| repository_root.to_path_buf());
     let abs_candidate = std::path::absolute(&candidate).unwrap_or(candidate);
     let clean_root = clean_os_path(&abs_root);
     let clean_candidate = clean_os_path(&abs_candidate);
@@ -383,10 +384,7 @@ fn clippy_repository_path(
 
 fn matches_path_prefix(path: &str, prefix: &str) -> bool {
     let prefix = normalized_unit_path(prefix);
-    prefix.is_empty()
-        || prefix == "."
-        || path == prefix
-        || path.starts_with(&format!("{prefix}/"))
+    prefix.is_empty() || prefix == "." || path == prefix || path.starts_with(&format!("{prefix}/"))
 }
 
 fn clippy_severity(level: &str) -> Severity {
@@ -480,11 +478,13 @@ fn relative_path(base: &Path, target: &Path) -> Option<PathBuf> {
     }
 
     if common == 0
-        && (matches!(base_comps.first(), Some(Component::Prefix(_) | Component::RootDir))
-            || matches!(
-                target_comps.first(),
-                Some(Component::Prefix(_) | Component::RootDir)
-            ))
+        && (matches!(
+            base_comps.first(),
+            Some(Component::Prefix(_) | Component::RootDir)
+        ) || matches!(
+            target_comps.first(),
+            Some(Component::Prefix(_) | Component::RootDir)
+        ))
     {
         return None;
     }
@@ -530,13 +530,15 @@ mod tests {
 
     use super::*;
 
+    type CapturedCommand = (PathBuf, String, Vec<String>, Duration);
+
     struct FakeClippyRunner {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
         success: bool,
         status_code: Option<i32>,
         err: Option<PitlordError>,
-        captured: Mutex<Option<(PathBuf, String, Vec<String>, Duration)>>,
+        captured: Mutex<Option<CapturedCommand>>,
     }
 
     impl FakeClippyRunner {
@@ -590,10 +592,8 @@ mod tests {
     }
 
     fn temp_repo_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "pitlord-clippy-test-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("pitlord-clippy-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -660,7 +660,11 @@ mod tests {
             snapshot_path: Path::new(""),
             timeout: Some(Duration::from_secs(30)),
         };
-        assert!(analyze_clippy_with_runner(&runner, &ctx_miss).unwrap().is_empty());
+        assert!(
+            analyze_clippy_with_runner(&runner, &ctx_miss)
+                .unwrap()
+                .is_empty()
+        );
 
         let ctx_hit = AnalyzerContext {
             graph: &graph,
@@ -689,7 +693,8 @@ mod tests {
             snapshot_path: Path::new(""),
             timeout: None,
         };
-        let missing = analyze_clippy_with_runner(&FakeClippyRunner::ok(Vec::new()), &ctx).unwrap_err();
+        let missing =
+            analyze_clippy_with_runner(&FakeClippyRunner::ok(Vec::new()), &ctx).unwrap_err();
         assert!(missing.to_string().contains("Cargo.toml was not found"));
 
         std::fs::write(repo.join("Cargo.toml"), "[workspace]\n").unwrap();

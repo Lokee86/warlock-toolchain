@@ -93,7 +93,9 @@ fn ownership_section_preserves_file_contribution_record_ids() {
     let contributions = &ownership[contribution_base + a.start as usize * 16
         ..contribution_base + (a.start + a.count) as usize * 16];
     let kinds = contributions
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(|record| {
             (
                 record[CONTRIBUTION_KIND_OFFSET],

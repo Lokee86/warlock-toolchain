@@ -239,11 +239,20 @@ fn conservative() -> bool {
     // Some(v) belongs to an Ok arm, never to an error handler.
     assert_eq!(recovered, 5);
     for (from, to) in [
+        ("return Err(e),", "{ return Err(e); }"),
+        ("return Err(disconnected),", "{ return Err(disconnected); }"),
+        ("return Err(disconnected),", "return,"),
+    ] {
+        assert_eq!(count(&source.replace(from, to)), recovered, "{to}");
+    }
+    for (from, to) in [
         ("let status =", "let _ ="),
         ("let opt =", "let _ ="),
         ("Err(_) => true", "Err(_) => {}"),
         ("e.kind()", "other.kind()"),
         ("Err(e) => return Err(e)", "Err(e) => {}"),
+        ("return Err(e),", "{ if failed { return Err(e); } }"),
+        ("return Err(e),", "return,"),
         (
             "Err(e) => return Err(e)",
             "Err(e) if transient(e) => return Err(e)",

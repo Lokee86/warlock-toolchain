@@ -235,7 +235,11 @@ fn explicit_recovery(owner: Ast<'_>, pattern: Ast<'_>, body: Ast<'_>) -> bool {
         "remove_dir_all" | "remove_dir" | "remove_file" => {}
         "metadata" | "symlink_metadata" | "read" | "read_to_string"
             if returning_arms(owner).any(|(other, result)| {
-                is_err_pattern(other) && super::semantic_actions::is_err_expression(result)
+                is_err_pattern(other)
+                    && result
+                        .children()
+                        .next()
+                        .is_some_and(super::semantic_actions::is_err_expression)
             }) => {}
         _ => return false,
     }
@@ -250,11 +254,17 @@ fn returning_arms(owner: Ast<'_>) -> impl Iterator<Item = (Ast<'_>, Ast<'_>)> {
         .flat_map(Ast::children)
         .filter_map(|arm| {
             let pattern = arm.field("pattern")?;
-            let body = arm.field("value")?;
-            if body.kind() != "return_expression" || pattern.field("condition").is_some() {
+            if pattern.field("condition").is_some() {
                 return None;
             }
-            Some((pattern, body.children().next()?))
+            let mut body = arm.field("value")?;
+            if body.kind() == "block" {
+                body = body.children().last()?;
+            }
+            if body.kind() == "expression_statement" {
+                body = body.children().next()?;
+            }
+            (body.kind() == "return_expression").then_some((pattern, body))
         })
 }
 

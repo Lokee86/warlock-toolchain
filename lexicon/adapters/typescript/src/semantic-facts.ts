@@ -48,16 +48,21 @@ function visit(node: ts.Node, context: FileContext, facts: FactStore): void {
 
 const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
 
+function canonicalText(node: ts.Node, context: FileContext): string {
+  // Template literals can retain the original line endings even with an LF printer.
+  return printer.printNode(ts.EmitHint.Unspecified, node, context.sourceFile).replace(/\r\n?/g, "\n");
+}
+
 // Keep coordinates in spans. Only matching operations within the same owner share an ordinal.
 export function semanticKey(node: ts.Node, role: string, context: FileContext, facts: FactStore): string {
   const owners = [];
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (ts.isFunctionLike(parent) || ts.isClassLike(parent) || ts.isVariableDeclaration(parent)
       || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent) || ts.isModuleDeclaration(parent)) {
-      owners.push([ts.SyntaxKind[parent.kind], parent.name?.getText(context.sourceFile)]);
+      owners.push([ts.SyntaxKind[parent.kind], parent.name && canonicalText(parent.name, context)]);
     }
   }
-  const text = printer.printNode(ts.EmitHint.Unspecified, node, context.sourceFile);
+  const text = canonicalText(node, context);
   const key = digest(JSON.stringify([context.relativePath, role, owners, text]));
   const ordinal = (facts.semanticOccurrences.get(key) ?? 0) + 1;
   facts.semanticOccurrences.set(key, ordinal);

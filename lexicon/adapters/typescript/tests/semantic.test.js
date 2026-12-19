@@ -86,6 +86,13 @@ test("semantic IDs survive formatting and distinguish owners and repeated operat
     return buildFacts(root).filter(n => n.record === "node" && /^(error|outcome)-/.test(n.name) && n.span.start_line >= first)
       .map(n => n.id).sort();
   }
+  const computed = 'class C { [\n"x"\n]() { try { load(`one\ntwo`); } catch {} } }';
+  const owner = computed.replace('`one\ntwo`', '"one"');
+  const full = (method) => "async function load(s: string) { return s; }\n" + method;
+  const before = ids(full(owner));
+  assert.equal(before.length, 2);
+  assert.deepEqual(ids(full(owner.replace('"x"', '/* key */ "x"')).replaceAll("\n", "\r\n")), before);
+  assert.deepEqual(ids(full(computed).replaceAll("\n", "\r\n")), ids(full(computed)));
   const original = ids(source);
   assert.equal(original.length, 6); // Three operations, consumption, handler and recovery.
   assert.deepEqual(ids("// heading\r\n" + source.replaceAll("\n", "\r\n")), original);

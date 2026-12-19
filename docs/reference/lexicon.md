@@ -169,6 +169,8 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 
 ## Notes
 
+A missing or ambiguous node selector in `show`, `refs` or `calls` returns exit code 1 (`operational_error`), even if the selector contains text such as `corrupt_file` or `timed out`.
+
 See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes.
 
 Direct source inspection remains authoritative for implementation details. Lexicon supplies deterministic semantic evidence; Arcana owns graph traversal; higher-level agent/task orchestration belongs to consumers such as Warlock.

@@ -299,7 +299,7 @@ class WorkflowSmokeTests(unittest.TestCase):
 
 
             def fail_late(staged, target):
-                if target == locked:
+                if target.name == locked.name:
                     raise PermissionError("in use")
                 return replace(staged, target)
 

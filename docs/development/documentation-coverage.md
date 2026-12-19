@@ -88,7 +88,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Checkout and release installation, runtime adapter destinations and the installed L+A skill | `scripts/workflow.py`, `scripts/install.py`, [skills/lexicon-arcana/SKILL.md](../../skills/lexicon-arcana/SKILL.md) | `scripts/test_workflow.py` and Pitlord policy |
 | Lexicon | `lexicon/` | Lexicon package and adapter tests, including [parallel Ruby fixture checks](../../lexicon/docs/DEVELOPMENT.md#focused-rust-verification) |
 | Arcana | `arcana/` | Arcana Cargo tests and protocol capability check |
-| Benchmark evidence | `evaluation/` | result-local summaries, grounding records, and benchmark reports |
+| Benchmark evidence | `evaluation/benchmark_collection.py`, `scripts/process_rss.py`, `scripts/arcana_sync_profile.py`, `scripts/lexicon_lifecycle_baseline.py` | [Reading benchmark results](testing-and-benchmarks.md#benchmark-results), `scripts/test_advisories.py` |
 
 ## Related docs
 

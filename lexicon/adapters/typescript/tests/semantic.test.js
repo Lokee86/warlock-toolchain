@@ -46,7 +46,8 @@ test("emits downstream error-flow dispositions without treating continuation as 
 
   const nodes = buildFacts(root).filter((record) => record.record === "node");
   assert.deepEqual(
-    nodes.filter((node) => String(node.name).startsWith("error-flow:")).map((node) => node.name),
+    nodes.filter((node) => String(node.name).startsWith("error-flow:"))
+      .sort((a, b) => a.span.start_line - b.span.start_line).map((node) => node.name),
     ["error-flow:fallback", "error-flow:continuation"],
   );
 });
@@ -66,4 +67,42 @@ test("omits semantic protocol facts for generated sources", () => {
     nodes.filter((node) => String(node.qualified_name ?? "").startsWith("@semantic/")).length,
     0,
   );
+});
+
+test("semantic IDs survive formatting and distinguish owners and repeated operations", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lexicon-semantic-ids-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const body = "try { load(); } catch { return 0; }";
+  const source = [
+    "async function load() { return 1; }",
+    "function run() {",
+    "  load();",
+    "  const result = load();",
+    "  " + body,
+    "}",
+  ].join("\n");
+  function ids(text, first = 1) {
+    fs.writeFileSync(path.join(root, "sample.ts"), text);
+    return buildFacts(root).filter(n => n.record === "node" && /^(error|outcome)-/.test(n.name) && n.span.start_line >= first)
+      .map(n => n.id).sort();
+  }
+  const computed = 'class C { [\n"x"\n]() { try { load(`one\ntwo`); } catch {} } }';
+  const owner = computed.replace('`one\ntwo`', '"one"');
+  const full = (method) => "async function load(s: string) { return s; }\n" + method;
+  const before = ids(full(owner));
+  assert.equal(before.length, 2);
+  assert.deepEqual(ids(full(owner.replace('"x"', '/* key */ "x"')).replaceAll("\n", "\r\n")), before);
+  assert.deepEqual(ids(full(computed).replaceAll("\n", "\r\n")), ids(full(computed)));
+  const original = ids(source);
+  assert.equal(original.length, 6); // Three operations, consumption, handler and recovery.
+  assert.deepEqual(ids("// heading\r\n" + source.replaceAll("\n", "\r\n")), original);
+  const repeated = ids(source + "\nfunction other() { " + body + " }");
+  const reordered = ids("function other() { " + body + " }\n" + source);
+  assert.deepEqual(reordered, repeated);
+  assert.deepEqual(ids("function other() { " + body + " }\n" + source, 2), original);
+  assert.equal(repeated.length, original.length + 3);
+  assert.ok(original.every(id => repeated.includes(id)));
+  const extra = ids(source.replace("  load();", "  load(); load();"));
+  assert.equal(extra.length, original.length + 1);
+  assert.ok(original.every(id => extra.includes(id)));
 });

@@ -164,6 +164,12 @@ A fair current comparison uses:
 
 Measure answer quality separately from grounding validity and efficiency. Prepared analysis is useful only if it improves the task outcome or reduces discovery cost without degrading correctness.
 
+## Benchmark results
+
+[Benchmark collection](../../evaluation/benchmark_collection.py) records `timed_out` separately from `termination_confirmed`. A timed-out run cannot score, even if it later exits successfully. An unconfirmed stop leaves `exit_code` null. [Revalidation](../../evaluation/revalidate_agent_benchmark.py) skips answer and audit files for timed-out or unconfirmed runs and preserves their exclusion from scoring. Check for a surviving process before reusing that checkout. A malformed usage file sets `usage_error` on its own run.
+
+The Arcana and Lexicon profilers share a [process-tree sampler](../../scripts/process_rss.py). Treat `peak_process_tree_rss_bytes` as a lower bound if `process_tree_rss_complete` is false. A null peak means no readable sample was obtained.
+
 ## Interpretation
 
 Repository graphs and semantic facts are not expected to win every task. Exact identifiers and small local call chains often remain cheaper with direct inspection. Larger or ambiguous ownership, cross-language, dependency, or architecture investigations are the intended cases where L+A may reduce rediscovery.

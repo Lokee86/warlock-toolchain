@@ -79,18 +79,8 @@ pub(crate) fn parse_sources(
     // shard fragments, so this vector is already in lexical path order.
     let parsed = current.pop().unwrap_or_default();
     let mut sources = BTreeMap::new();
-    let mut first_error = None;
     for (path, result) in parsed {
-        match result {
-            Ok(source) => {
-                sources.insert(path, source);
-            }
-            Err(error) if first_error.is_none() => first_error = Some(error),
-            Err(_) => {}
-        }
-    }
-    if let Some(error) = first_error {
-        return Err(error);
+        sources.insert(path, result?);
     }
     Ok(sources)
 }

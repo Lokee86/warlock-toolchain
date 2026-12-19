@@ -13,12 +13,11 @@ import tempfile
 import time
 from pathlib import Path
 
-try:
-    import psutil
-except ImportError as exc:  # pragma: no cover - developer environment dependency
-    raise SystemExit(
-        "psutil is required for process-tree RSS sampling: python -m pip install psutil"
-    ) from exc
+if __package__:
+    from .process_rss import sample_tree_rss
+else:
+    from process_rss import sample_tree_rss
+
 
 ROOT = Path(__file__).resolve().parents[1]
 LEXICON = ROOT / "lexicon"
@@ -69,43 +68,6 @@ def parse_perf(stderr: str) -> list[dict[str, object]]:
     return stages
 
 
-def sample_tree_rss(
-    process: subprocess.Popen[str],
-    timeout_seconds: float | None,
-) -> tuple[int, bool]:
-    peak = 0
-    timed_out = False
-    started = time.perf_counter()
-    root = psutil.Process(process.pid)
-    while process.poll() is None:
-        total = 0
-        try:
-            members = [root, *root.children(recursive=True)]
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            members = []
-        seen: set[int] = set()
-        for member in members:
-            if member.pid in seen:
-                continue
-            seen.add(member.pid)
-            try:
-                total += member.memory_info().rss
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-        peak = max(peak, total)
-        if timeout_seconds is not None and time.perf_counter() - started >= timeout_seconds:
-            timed_out = True
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-            break
-        time.sleep(0.05)
-    return peak, timed_out
-
-
 def run_profile(
     command: list[str],
     env: dict[str, str],
@@ -126,7 +88,7 @@ def run_profile(
                 stdout=stdout,
                 stderr=stderr,
             )
-            peak_rss, timed_out = sample_tree_rss(process, timeout_seconds)
+            peak_rss, complete, timed_out = sample_tree_rss(process, timeout_seconds)
             return_code = process.wait()
         wall_ms = (time.perf_counter() - started) * 1000.0
         stdout_text = stdout_path.read_text(encoding="utf-8")
@@ -142,6 +104,7 @@ def run_profile(
         "timed_out": timed_out,
         "wall_ms": wall_ms,
         "peak_process_tree_rss_bytes": peak_rss,
+        "process_tree_rss_complete": complete,
         "metadata": metadata,
         "stages": parse_perf(stderr_text),
     }

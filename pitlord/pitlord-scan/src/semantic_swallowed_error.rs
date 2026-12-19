@@ -49,7 +49,7 @@ impl Analyzer for SwallowedErrorAnalyzer {
             if !supported_paths.contains(&unit_path) {
                 continue;
             }
-            if handler_has_disposition(ctx.graph, node.node_id) {
+            if handler_has_disposition(ctx.graph, node.node_id, &unit_path) {
                 continue;
             }
             findings.push(swallowed_error_finding(node));
@@ -80,17 +80,18 @@ fn capability_node_satisfies(name: &str, required: &[SemanticCapability]) -> boo
         return false;
     };
     let available: FxHashSet<&str> = raw_caps.split(',').map(str::trim).collect();
-    required
-        .iter()
-        .all(|cap| available.contains(cap.as_str()))
+    required.iter().all(|cap| available.contains(cap.as_str()))
 }
 
-fn handler_has_disposition(graph: &Graph, node_id: u32) -> bool {
+fn handler_has_disposition(graph: &Graph, node_id: u32, unit_path: &str) -> bool {
     let Some(relationships) = graph.outgoing.get(&node_id) else {
         return false;
     };
     for relationship in relationships {
-        if relationship.relation != "contains" || relationship.node.kind != "protocol" {
+        if relationship.relation != "contains"
+            || relationship.node.kind != "protocol"
+            || normalized_unit_path(&relationship.node.path) != unit_path
+        {
             continue;
         }
         if matches!(
@@ -178,7 +179,9 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use pitlord_core::{ArchitectureSummary, GraphSource, InspectOptions, LoadOptions, Relationship};
+    use pitlord_core::{
+        ArchitectureSummary, GraphSource, InspectOptions, LoadOptions, Relationship,
+    };
 
     use super::*;
     use crate::analyzer::{ScanEngine, ScanInput};
@@ -422,6 +425,28 @@ mod tests {
             assert!(finding.location.is_some());
             assert_ne!(finding.scope.path, "src/fallback.py");
         }
+    }
+
+    #[test]
+    fn recovery_must_belong_to_the_handlers_source_file() {
+        let mut graph = semantic_fixture_graph();
+        let handler = &graph.sources[2];
+        graph.outgoing.get_mut(&3).unwrap()[0].node.path = "src/other.rs".to_owned();
+        let report = SwallowedErrorAnalyzer
+            .analyze(&AnalyzerContext {
+                graph: &graph,
+                prepared: None,
+                path_prefix: ".",
+                repo_root: Path::new("."),
+                snapshot_path: Path::new(""),
+                timeout: None,
+            })
+            .unwrap();
+        assert!(
+            report
+                .iter()
+                .any(|finding| finding.scope.path == handler.path)
+        );
     }
 
     #[test]

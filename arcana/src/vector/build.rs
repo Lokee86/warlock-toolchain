@@ -247,14 +247,16 @@ fn embed_missing(
             for handle in handles {
                 match handle.join() {
                     Ok(Ok(())) => {}
-                    Ok(Err(error)) if first_error.is_none() => first_error = Some(error),
-                    Ok(Err(_)) => {}
-                    Err(_) if first_error.is_none() => {
-                        first_error = Some(VectorIndexError::InvalidState(
-                            "graph-document embedding worker panicked".to_owned(),
-                        ));
+                    Ok(Err(error)) => {
+                        first_error.get_or_insert(error);
                     }
-                    Err(_) => {}
+                    Err(_) => {
+                        first_error.get_or_insert_with(|| {
+                            VectorIndexError::InvalidState(
+                                "graph-document embedding worker panicked".to_owned(),
+                            )
+                        });
+                    }
                 }
             }
             if let Some(error) = first_error {

@@ -129,3 +129,85 @@ fn interstack_proof_reuses_when_unchanged_signaling_dependent_is_reemitted() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn refresh_distinguishes_reuse_metadata_changes_and_oversized_deltas() {
+    let root = temp_repo("refresh-scope");
+    let repo = root.join("repo");
+    let adapters = root.join("adapters");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&adapters).unwrap();
+    // One real signal gives the proof an immutable interstack object to bind to.
+    fs::write(
+        repo.join("config.py"),
+        "import os\nmode = os.getenv('APP_MODE')\n",
+    )
+    .unwrap();
+    for i in 0..16 {
+        fs::write(repo.join(format!("unit{i}.py")), "def run(): pass\n").unwrap();
+    }
+    let (lex, _) = Lexicon::initialize_with_host_and_languages(
+        &repo,
+        AdapterHost::new(&adapters),
+        &["python".to_owned()],
+    )
+    .unwrap();
+    let store = lex.store();
+    let (_, manifest) = store.current().unwrap();
+    let previous = manifest.language("interstack").unwrap();
+    let ordinary = std::slice::from_ref(manifest.language("python").unwrap());
+    let refresh = || {
+        try_incremental_refresh(
+            store,
+            &repo,
+            previous,
+            ordinary,
+            &previous.adapter_fingerprint,
+        )
+        .unwrap()
+    };
+    let Some(IncrementalOutcome::Reuse {
+        proof,
+        checked_files: 0,
+    }) = refresh()
+    else {
+        panic!("unchanged files should not require object reads");
+    };
+
+    // A missing object in the current manifest is an error, not a cache miss.
+    let mut broken = ordinary[0].clone();
+    broken.files.as_mut().unwrap()[0].object_id = crate::content_id(b"missing object");
+    assert!(
+        try_incremental_refresh(
+            store,
+            &repo,
+            previous,
+            &[broken],
+            &previous.adapter_fingerprint,
+        )
+        .is_err()
+    );
+
+    // Simulate re-emission with different object IDs but identical sources and nodes.
+    let object_id = &previous.shared_object_id;
+    let mut stale = proof.clone();
+    for file in stale.files.values_mut().take(16) {
+        file.object_id = crate::content_id(b"prior object");
+    }
+    stale.clone().save(store, object_id);
+    let Some(IncrementalOutcome::Reuse {
+        proof: updated,
+        checked_files: 16,
+    }) = refresh()
+    else {
+        panic!("the small-repository limit should permit exactly 16 checks");
+    };
+    assert_eq!(updated, proof);
+
+    for file in stale.files.values_mut() {
+        file.object_id = crate::content_id(b"prior object");
+    }
+    stale.save(store, object_id);
+    assert!(refresh().is_none(), "17 changes require full resolution");
+    let _ = fs::remove_dir_all(root);
+}

@@ -144,6 +144,12 @@ The Git source path compares the published private Git HEAD tree with source Git
 
 The [December Phase 5 report](../../docs/development/lexicon-phase5-acceptance-2026-12-14.md) records the measured Hermes timings. Production acceptance still needs a paired ten-edit and RSS comparison, full-checkout semantic parity and recovery evidence. Run `cargo test --locked -p lexicon --test interstack_delta_oracle` to compare incremental facts with fresh scans and check proof recovery and garbage collection.
 
+### Incremental interstack refresh
+
+Run `cargo test --locked -p lexicon --lib interstack::proof` to verify the reuse path directly. The proof must match the repository, adapter, language set and shared objects. Unchanged files require no object reads. A different object ID with identical content, node identities and relevant callable spans only updates the proof. When a constant or HTTP provider changes, the refresh also checks the consumers recorded in the proof.
+
+The initial change limit is one quarter of current files, bounded to 16–128. Rechecking more than 128 files after consumer expansion requires a full scan. A missing or invalid proof, an untracked eligible source or unsafe global callable changes also trigger full resolution. Object and source read errors still propagate. All intermediate changes stay local until refresh succeeds.
+
 ## Documentation checks
 
 From the shared repository root:

@@ -169,6 +169,63 @@ fn backslash_in_rust_filename_yields_a_valid_fact_path() {
 }
 
 #[test]
+fn incremental_scan_rejects_a_planned_file_ignored_during_staging() {
+    use lexicon::{AdapterHost, Change, Lexicon, PlanningInput, execute_analysis_plans, plan_scan};
+
+    let repo = TestDirectory::new("scope-ignore-change");
+    let adapters = TestDirectory::new("scope-ignore-adapters");
+    let host = || AdapterHost::new(&adapters.path);
+    write(
+        &repo.path,
+        "Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n",
+    );
+    write(&repo.path, "src/lib.rs", "pub mod leaf;");
+    write(&repo.path, "src/leaf.rs", "pub fn before() {}");
+    let (lex, _) =
+        Lexicon::initialize_with_host_and_languages(&repo.path, host(), &["rust".into()]).unwrap();
+    let (before, manifest) = lex.store().current().unwrap();
+    write(&repo.path, "src/leaf.rs", "pub fn after() {}");
+    let plan = plan_scan(
+        lex.store(),
+        &manifest,
+        &PlanningInput {
+            changes: vec![Change {
+                status: "M".into(),
+                old: String::new(),
+                new: "src/leaf.rs".into(),
+            }],
+            present_languages: vec!["rust".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!plan.analyses[0].full);
+    assert!(
+        plan.analyses[0]
+            .changed_files
+            .iter()
+            .any(|path| path == "src/leaf.rs")
+    );
+
+    write(&repo.path, ".lexiconignore", "src/leaf.rs\n");
+    let err = execute_analysis_plans(
+        lex.store(),
+        &host(),
+        &repo.path,
+        &lex.store().root().join("tmp"),
+        plan.manifest,
+        &plan.analyses,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("src/leaf.rs"), "{err}");
+    assert_eq!(lex.store().current().unwrap().0, before);
+    write(&repo.path, ".lexiconignore", "");
+    lex.scan().unwrap();
+    assert_ne!(lex.store().current().unwrap().0, before);
+}
+
+#[test]
 fn rust_scoped_missing_implicit_bin_retries_against_the_full_tree() {
     use lexicon::{AdapterHost, FactRecord, Lexicon};
 

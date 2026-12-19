@@ -124,7 +124,12 @@ fn execute_plan(
     execution: &super::ExecutionPlan,
     source_state: Option<&SourceState>,
 ) -> Result<(LanguageResult, Vec<Analysis>), ScanExecutionError> {
-    if !plan.known_present && !language_present(source_root, &plan.language)? {
+    // A second discovery must not turn a planned edit into a language removal.
+    if !plan.known_present
+        && plan.changed_files.is_empty()
+        && plan.context_files.is_empty()
+        && !language_present(source_root, &plan.language)?
+    {
         return Ok((
             LanguageResult {
                 language: plan.language.clone(),
@@ -138,7 +143,8 @@ fn execute_plan(
     let repository = if plan.full {
         source_root.to_path_buf()
     } else {
-        let mut context: BTreeSet<String> = plan.context_files.iter().cloned().collect();
+        let planned = plan.changed_files.iter().chain(&plan.context_files);
+        let mut context: BTreeSet<String> = planned.clone().cloned().collect();
         if plan.language == "python" && !plan.changed_files.is_empty() {
             context.extend(super::python_scope::changed_context(
                 source_root,
@@ -146,12 +152,23 @@ fn execute_plan(
             )?);
         }
         let context = context.into_iter().collect::<Vec<_>>();
-        build_analysis_scope(
+        let scope = build_analysis_scope(
             source_root,
             &temporary_root.join("scopes"),
             &plan.language,
             &context,
-        )?
+        )?;
+        // Ignore rules or files can change after planning. Reject an incomplete
+        // scope before an adapter can replace facts for an omitted input.
+        for path in planned {
+            if !scope.join(path).is_file() {
+                return Err(ScanExecutionError::new(format!(
+                    "planned file {path:?} missing from {} scope. Check .lexiconignore and retry the scan",
+                    plan.language
+                )));
+            }
+        }
+        scope
     };
     if let Some(scope_started) = scope_started {
         crate::perf::emit(

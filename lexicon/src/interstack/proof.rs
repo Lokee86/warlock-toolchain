@@ -203,7 +203,7 @@ pub(crate) fn try_incremental_refresh(
     let Some(delta) = refresh.delta(ordinary, &proof)? else {
         return Ok(None);
     };
-    if delta.added.is_empty() && delta.changed.is_empty() && delta.removed.is_empty() {
+    if delta.is_empty() {
         return Ok(Some(IncrementalOutcome::Reuse {
             proof,
             checked_files: 0,
@@ -284,6 +284,12 @@ struct FileDelta {
     added: Vec<String>,
     changed: Vec<String>,
     removed: Vec<String>,
+}
+
+impl FileDelta {
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+    }
 }
 
 // Scratch data lives only for this attempt. A fallback discards the working

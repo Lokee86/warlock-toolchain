@@ -162,13 +162,11 @@ impl HandlerCollector {
             && let (Some(pattern), Some(body)) = (node.field("pattern"), node.field("value"))
             && is_err_pattern(pattern)
         {
-            let value = node
-                .parent()
-                .and_then(Ast::parent)
-                .and_then(|m| m.field("value"));
+            let owner = node.parent().and_then(Ast::parent);
+            let value = owner.and_then(|m| m.field("value"));
             let key = self.key(node, value, pattern);
             let mut actions = actions_for_expr(body);
-            if body.normalized() == "{}" && absent_removal(value, pattern) {
+            if actions.is_empty() && owner.is_some_and(|m| explicit_recovery(m, pattern, body)) {
                 actions.push((ErrorAction::Recover, body.span()));
             }
             self.handlers.push(Handler {
@@ -210,15 +208,84 @@ impl HandlerCollector {
     }
 }
 
-// An explicitly matched NotFound already satisfies a removal request.
-// Do not extend that assumption to reads, unguarded errors or other bindings.
-fn absent_removal(value: Option<Ast<'_>>, pattern: Ast<'_>) -> bool {
-    let Some(call) = value.and_then(|v| v.field("function")) else {
-        return false;
-    };
-    if !standard_removal(call) {
+// A fallback must supply the match result. Empty arms need more specific evidence.
+fn explicit_recovery(owner: Ast<'_>, pattern: Ast<'_>, body: Ast<'_>) -> bool {
+    if matches!(body.kind(), "integer_literal" | "boolean_literal") || body.text() == "None" {
+        return uses_match_value(owner);
+    }
+    if body.kind() != "block" || body.children().next().is_some() {
         return false;
     }
+    let Some(call) = owner.field("value").and_then(|v| v.field("function")) else {
+        return false;
+    };
+    if call
+        .field("field")
+        .is_some_and(|f| f.text() == "recv_timeout")
+    {
+        return pattern.normalized() == "Err(RecvTimeoutError::Timeout)"
+            && returning_arms(owner)
+                .any(|(other, _)| other.normalized() == "Err(RecvTimeoutError::Disconnected)");
+    }
+    let name = call.normalized();
+    let Some((module, operation)) = name.rsplit_once("::") else {
+        return false;
+    };
+    match operation {
+        "remove_dir_all" | "remove_dir" | "remove_file" => {}
+        "metadata" | "symlink_metadata" | "read" | "read_to_string"
+            if returning_arms(owner).any(|(other, result)| {
+                is_err_pattern(other) && super::semantic_actions::is_err_expression(result)
+            }) => {}
+        _ => return false,
+    }
+    not_found_guard(pattern) && standard_fs(call, module)
+}
+
+// A guarded return does not cover the other errors.
+fn returning_arms(owner: Ast<'_>) -> impl Iterator<Item = (Ast<'_>, Ast<'_>)> {
+    owner
+        .field("body")
+        .into_iter()
+        .flat_map(Ast::children)
+        .filter_map(|arm| {
+            let pattern = arm.field("pattern")?;
+            let body = arm.field("value")?;
+            if body.kind() != "return_expression" || pattern.field("condition").is_some() {
+                return None;
+            }
+            Some((pattern, body.children().next()?))
+        })
+}
+
+fn uses_match_value(owner: Ast<'_>) -> bool {
+    let Some(parent) = owner.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "let_declaration" => parent
+            .field("pattern")
+            .is_some_and(|p| p.kind() == "identifier" && !p.text().starts_with('_')),
+        "return_expression" => true,
+        "expression_statement" if !parent.text().ends_with(';') => parent
+            .parent()
+            .is_some_and(|block| tail_value(block, parent)),
+        "block" => tail_value(parent, owner),
+        _ => false,
+    }
+}
+
+fn tail_value(block: Ast<'_>, value: Ast<'_>) -> bool {
+    block
+        .children()
+        .last()
+        .is_some_and(|n| n.range() == value.range())
+        && block
+            .parent()
+            .is_some_and(|n| n.kind() == "function_item" && n.field("return_type").is_some())
+}
+
+fn not_found_guard(pattern: Ast<'_>) -> bool {
     let (Some(guard), Some(pat)) = (pattern.field("condition"), pattern.children().next()) else {
         return false;
     };
@@ -233,12 +300,7 @@ fn absent_removal(value: Option<Ast<'_>>, pattern: Ast<'_>) -> bool {
     )
 }
 
-fn standard_removal(call: Ast<'_>) -> bool {
-    let name = call.normalized();
-    let Some((module, "remove_dir_all" | "remove_dir" | "remove_file")) = name.rsplit_once("::")
-    else {
-        return false;
-    };
+fn standard_fs(call: Ast<'_>, module: &str) -> bool {
     if module == "::std::fs" {
         return true;
     }

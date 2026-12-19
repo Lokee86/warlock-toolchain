@@ -199,6 +199,67 @@ fn check() {
 }
 
 #[test]
+fn intentional_rust_error_handling_needs_local_evidence() {
+    let repo = TempRepository::new("handler-dispositions");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname='dispositions'\nversion='0.1.0'\n",
+    );
+    let source = r#"
+use std::fs;
+use std::io::ErrorKind;
+fn load() -> std::io::Result<()> {
+    let status = match check() { Ok(_) => 0, Err(_) => 3 };
+    let opt = match check() { Ok(v) => Some(v), Err(_) => None };
+    match fs::metadata("optional") {
+        Ok(_) => {},
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    match receiver.recv_timeout(delay) {
+        Err(RecvTimeoutError::Disconnected) => return Err(disconnected),
+        Err(RecvTimeoutError::Timeout) => {}
+        Ok(_) => {}
+    }
+    Ok(())
+}
+fn conservative() -> bool {
+    match check() { Ok(_) => false, Err(_) => true }
+}
+"#;
+    let count = |text: &str| {
+        repo.write("src/lib.rs", text);
+        analyze_repository(repo.0.clone(), 1, 1, 2)
+            .records
+            .iter()
+            .filter(|r| matches!(r, FactRecord::Node(n) if n.name == "error-action:recover"))
+            .count()
+    };
+    let recovered = count(source);
+    // Some(v) belongs to an Ok arm, never to an error handler.
+    assert_eq!(recovered, 5);
+    for (from, to) in [
+        ("let status =", "let _ ="),
+        ("let opt =", "let _ ="),
+        ("Err(_) => true", "Err(_) => {}"),
+        ("e.kind()", "other.kind()"),
+        ("Err(e) => return Err(e)", "Err(e) => {}"),
+        (
+            "Err(e) => return Err(e)",
+            "Err(e) if transient(e) => return Err(e)",
+        ),
+        ("fs::metadata", "custom::metadata"),
+        ("receiver.recv_timeout", "receiver.receive"),
+        (
+            "Err(RecvTimeoutError::Disconnected) => return Err(disconnected),",
+            "",
+        ),
+    ] {
+        assert_eq!(count(&source.replace(from, to)), recovered - 1, "{to}");
+    }
+}
+
+#[test]
 fn nested_function_and_module_handlers_have_independent_ordinals() {
     let repo = TempRepository::new("handler-owners");
     repo.write("Cargo.toml", "[package]\nname='owners'\nversion='0.1.0'\n");

@@ -48,7 +48,9 @@ For each function the argument pass permits up to 256 parses and 1 MiB of cumula
 
 The [native adapter](../../src/adapters/rust/semantic_facts.rs) identifies an error handler by the kinds and named fields of its enclosing declarations, matched expression, pattern and occurrence among identical handlers. A line shift changes the reported location while preserving the handler identity.
 
-An empty `Err(e) if e.kind() == std::io::ErrorKind::NotFound` arm counts as recovery for `remove_file`, `remove_dir` or `remove_dir_all` when the call names `std::fs` directly or through an unambiguous import. An inner import takes precedence over a hidden outer alias. A read, a call through a nonstandard module, an unguarded error or a guard on another binding supplies no such evidence. [Regression tests](../../tests/rust_adapter.rs) exercise identity and cleanup.
+An empty `Err(e) if e.kind() == std::io::ErrorKind::NotFound` arm counts as recovery for `remove_file`, `remove_dir` or `remove_dir_all` when the call names `std::fs` directly or through an unambiguous import. An inner import takes precedence over a hidden outer alias. For a standard metadata lookup or file read, the same guard also needs a separate unguarded error arm that returns an error. Calls through nonstandard modules and guards on another binding stay visible.
+
+The adapter also recognizes a literal status, boolean or `None` fallback in a named binding or returned match, and a `recv_timeout` timeout paired with an explicit return on disconnection. A discarded match value or an empty catch-all supplies no such evidence. [Regression tests](../../tests/rust_adapter.rs) cover the supported forms and nearby counterexamples.
 
 ## Conservative boundaries
 

@@ -42,6 +42,16 @@ For [PR #39](https://github.com/Lokee86/warlock-toolchain/pull/39), that query c
 - Pitlord runs the repository policy and checks Cargo imports, graph coverage and cycles. Its native ratchet blocks new cyclic edges, new or worse complexity findings, swallowed errors and unobserved outcomes. Other findings remain visible. The [separate pinned checker](architecture-verification.md#workflow-integration) retains its own rules.
 - Archivist checks the shared `docs/` tree against the current graph, including active code maps. [Historical maps](../documentation-procedure.md#code-maps-and-historical-pages) retain retired paths. The repository link check and all three documentation policies still run separately.
 
+## Interpreting error findings
+
+Pitlord looks for action or flow evidence attached to the handler in the same source file. A neighboring handler or another file cannot supply that evidence. Check the [Rust recovery rules](../../lexicon/adapters/rust/README.md#error-handlers) and [TypeScript identity rules](../../lexicon/adapters/typescript/README.md) before treating a moved finding as a new defect. The two discarded results in the [Rust semantic fixture](../../lexicon/adapters/rust/tests/fixtures/semantic_fixture/src/lib.rs) exercise the detector.
+
+## Benchmark results
+
+[Benchmark collection](../../evaluation/benchmark_collection.py) records `timed_out` separately from `termination_confirmed`. A timed-out run cannot score, even if it later exits successfully. An unconfirmed stop leaves `exit_code` null. Check for a surviving process before reusing that checkout. A malformed usage file sets `usage_error` on its own run.
+
+The Arcana and Lexicon profilers share a [process-tree sampler](../../scripts/process_rss.py). Treat `peak_process_tree_rss_bytes` as a lower bound if `process_tree_rss_complete` is false. A null peak means no readable sample was obtained.
+
 ## A measured run on Warlock
 
 On 19 December 2026, two clean Windows archives of [632c4cc](https://github.com/Lokee86/warlock-toolchain/commit/632c4cc9f11038f7172c6e42a8c23cb57cd6150e) produced the same snapshot, `sha256:3cff01282d6ca12c2174c79702052963914c2ec4d8b63ab6b5fb8976e0b62a0b`. Both indexed 1,273 source paths, 88,650 nodes and 207,301 edges. Neither graph contained any `.warlock/` nodes. Archivist reported zero findings. Pitlord reported 297 advisories, including 262 complexity findings.

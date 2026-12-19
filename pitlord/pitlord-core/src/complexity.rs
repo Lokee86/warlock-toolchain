@@ -401,7 +401,7 @@ fn measure_file(
         });
     }
     if let Some(file) = parsed {
-        file.append_nested(results);
+        file.append_nested(content, results);
     }
     Ok(())
 }

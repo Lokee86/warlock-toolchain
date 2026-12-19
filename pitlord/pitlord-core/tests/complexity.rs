@@ -163,3 +163,22 @@ fn nested_declarations_and_closures_own_their_decisions() {
         assert_eq!(cc(source, ext), 2, "{ext}: {source}");
     }
 }
+
+#[test]
+fn lotusscript_accepts_trailing_backslashes_and_doubled_quotes() {
+    let source = r#"path = "C:\"
+If exists Then Print "a ""If"" b"
+End If"#;
+    for ext in ["ls", "lss"] {
+        assert_eq!(cc("s = \"C:\\\"\nIf exists Then run\nEnd If", ext), 2);
+        assert_eq!(cc(source, ext), 2);
+    }
+}
+
+#[test]
+fn ruby_blocks_do_not_own_the_enclosing_method_decisions() {
+    for block in ["do |x| if x then work end end", "{ |x| work if x }"] {
+        let source = format!("def f(xs)\n  xs.each {block}\n  return if done\nend");
+        assert_eq!(cc(&source, "rb"), 2, "{block}");
+    }
+}

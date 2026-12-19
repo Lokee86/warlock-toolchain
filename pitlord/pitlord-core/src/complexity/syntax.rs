@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser, Point, Tree};
 
 fn parse(source: &str, ext: &str) -> Option<Tree> {
-    let grammar = match ext.to_ascii_lowercase().as_str() {
+    let grammar = match ext {
         "rs" => tree_sitter_rust::LANGUAGE,
         "py" | "pyi" => tree_sitter_python::LANGUAGE,
         "ts" | "mts" | "cts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
@@ -26,7 +26,30 @@ fn parse(source: &str, ext: &str) -> Option<Tree> {
     parser.parse(source, None)
 }
 
-fn callable(node: Node<'_>) -> bool {
+// Lexicon uses Unicode scalar columns for several native adapters, UTF-16
+// for TypeScript and Roslyn, and byte columns for Ruby and Go.
+fn graph_point(mut point: Point, byte: usize, source: &str, ext: &str) -> Point {
+    let prefix = &source[byte - point.column..byte];
+    point.column = match ext {
+        "rs" | "py" | "pyi" | "kt" | "kts" | "java" => prefix.chars().count(),
+        "ts" | "tsx" | "js" | "jsx" | "cjs" | "mjs" | "cts" | "mts" | "cs" => {
+            prefix.encode_utf16().count()
+        }
+        _ => point.column,
+    };
+    point
+}
+
+fn callable(node: Node<'_>, ext: &str) -> bool {
+    if !node.is_named() {
+        return false;
+    }
+    if ext == "rb" && matches!(node.kind(), "block" | "do_block") {
+        // The body of a -> lambda already belongs to the lambda.
+        return !node
+            .parent()
+            .is_some_and(|parent| parent.kind() == "lambda");
+    }
     matches!(
         node.kind(),
         "function_item"
@@ -56,6 +79,7 @@ fn callable(node: Node<'_>) -> bool {
 }
 
 struct Scope {
+    bytes: std::ops::Range<usize>,
     start: Point,
     end: Point,
     parent: Option<usize>,
@@ -74,6 +98,7 @@ pub(super) struct Syntax {
 
 impl Syntax {
     pub(super) fn new(source: &str, ext: &str) -> Option<Self> {
+        let ext = &*ext.to_ascii_lowercase();
         let tree = parse(source, ext)?;
         let mut syntax = Self::default();
         let mut cursor = tree.walk();
@@ -81,13 +106,13 @@ impl Syntax {
         loop {
             let node = cursor.node();
             if node.is_named() {
-                current = syntax.enter(node, source, current);
+                current = syntax.enter(node, source, current, ext);
             }
             if cursor.goto_first_child() {
                 continue;
             }
             loop {
-                if cursor.node().is_named() && callable(cursor.node()) {
+                if callable(cursor.node(), ext) {
                     current = current.and_then(|i| syntax.scopes[i].parent);
                 }
                 if cursor.goto_next_sibling() {
@@ -100,11 +125,18 @@ impl Syntax {
         }
     }
 
-    fn enter(&mut self, node: Node<'_>, source: &str, current: Option<usize>) -> Option<usize> {
-        if callable(node) {
+    fn enter(
+        &mut self,
+        node: Node<'_>,
+        source: &str,
+        current: Option<usize>,
+        ext: &str,
+    ) -> Option<usize> {
+        if callable(node, ext) {
             self.scopes.push(Scope {
-                start: node.start_position(),
-                end: node.end_position(),
+                bytes: node.byte_range(),
+                start: graph_point(node.start_position(), node.start_byte(), source, ext),
+                end: graph_point(node.end_position(), node.end_byte(), source, ext),
                 parent: current,
                 decisions: 0,
                 name: node
@@ -158,7 +190,7 @@ impl Syntax {
 
     /// A language adapter can omit local functions. Keep those independently
     /// enforceable, but only underneath an indexed owner, never twice.
-    pub(super) fn append_nested(mut self, results: &mut Vec<ComplexityMeasurement>) {
+    pub(super) fn append_nested(mut self, source: &str, results: &mut Vec<ComplexityMeasurement>) {
         let mut ordinals = BTreeMap::new();
         for i in 0..self.scopes.len() {
             let scope = &self.scopes[i];
@@ -169,14 +201,16 @@ impl Syntax {
                 continue;
             };
             let owner = &results[parent];
+            // A positional ID could hand an unrelated sibling a saved ceiling
+            // after a move or deletion. Only identical bodies share an ordinal.
             let name = scope.name.as_deref().unwrap_or("<anonymous>");
-            let ordinal = ordinals.entry((parent, name.to_owned())).or_insert(0);
+            let digest = crate::sha256_hex(&source.as_bytes()[scope.bytes.clone()]);
+            let ordinal = ordinals.entry((parent, digest.clone())).or_insert(0);
             *ordinal += 1;
-            let unique = if *ordinal == 1 {
-                name.to_owned()
-            } else {
-                format!("{name}#{ordinal}")
-            };
+            let mut unique = format!("{name}@{}", &digest[..16]);
+            if *ordinal > 1 {
+                unique.push_str(&format!("#{ordinal}"));
+            }
             let measurement = ComplexityMeasurement {
                 path: owner.path.clone(),
                 symbol: format!("{}::{unique}", owner.symbol),

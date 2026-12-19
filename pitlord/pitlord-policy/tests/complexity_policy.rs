@@ -328,7 +328,11 @@ fn nested_function_is_measured_once_with_or_without_a_graph_entry() {
     assert_eq!(without.len(), 2);
     assert_eq!(without[0].complexity, 2);
     assert_eq!(without[1].complexity, 3);
-    assert_eq!(without[1].qualified_name, "example::outer::inner");
+    assert!(
+        without[1]
+            .qualified_name
+            .starts_with("example::outer::inner@")
+    );
     assert_eq!((without[1].start_line, without[1].end_line), (3, 5));
 
     graph.sources.push(function(path, "inner", 3, 5, 5));
@@ -397,5 +401,83 @@ fn python_soft_keyword_rename_does_not_trip_the_complexity_limit() {
     let findings = evaluate(&doc, &graph, &root);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].severity, "error");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn same_line_unicode_prefix_matches_the_correct_lambda() {
+    let root = temp_repo("unicode");
+    for (path, prefix, first, second) in [
+        (
+            "src/case.py",
+            "é".repeat(40),
+            "lambda: 0",
+            "lambda x: 1 if x else 0",
+        ),
+        ("src/case.ts", "🦀".repeat(40), "() => 0", "x => x ? 1 : 0"),
+    ] {
+        let start = format!("\"{prefix}\"; a = ");
+        let middle = format!("{start}{first}; b = ");
+        let col = |text: &str| {
+            if path.ends_with(".py") {
+                text.chars().count() as u32 + 1
+            } else {
+                text.encode_utf16().count() as u32 + 1
+            }
+        };
+        fs::write(root.join(path), format!("{middle}{second}")).unwrap();
+        let graph = Graph {
+            sources: vec![
+                function(path, "a", 1, col(&start), 1),
+                function(path, "b", 1, col(&middle), 1),
+            ],
+            ..Graph::default()
+        };
+        let scores = measure_graph_complexity(&graph, &root, "");
+        assert_eq!(
+            scores.iter().map(|m| m.complexity).collect::<Vec<_>>(),
+            [1, 2],
+            "{path}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn unindexed_siblings_cannot_inherit_each_others_ceilings() {
+    let root = temp_repo("siblings");
+    let path = "src/example.rb";
+    let graph = Graph {
+        sources: vec![function(path, "visit", 1, 1, 4)],
+        ..Graph::default()
+    };
+    let score = |a: &str, b: &str| {
+        fs::write(root.join(path), format!("def visit(xs)\n{a}\n{b}\nend")).unwrap();
+        measure_graph_complexity(&graph, &root, "")
+    };
+    let first = "xs.each { |x| work if x && x.ok? }";
+    let next = "xs.each do |x| work if x end";
+    let before = score(first, next);
+    assert_eq!(
+        before.iter().map(|m| m.complexity).collect::<Vec<_>>(),
+        [1, 3, 2]
+    );
+    let reordered = score(next, first);
+    assert_eq!(before[1].key(), reordered[2].key());
+    assert_eq!(before[2].qualified_name, reordered[1].qualified_name);
+
+    let after = score("xs.each do |x| work if x && x.ready? end", "");
+    assert_eq!(after.len(), 2);
+    assert!(
+        before
+            .iter()
+            .all(|m| m.qualified_name != after[1].qualified_name)
+    );
+    let mut ratchet = ComplexityRatchet {
+        version: 1,
+        entries: BTreeMap::new(),
+    };
+    ratchet.ratchet(&before, 2, true);
+    assert!(!ratchet.entries.contains_key(&after[1].key()));
     fs::remove_dir_all(root).unwrap();
 }

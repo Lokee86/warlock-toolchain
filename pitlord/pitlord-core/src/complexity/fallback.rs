@@ -11,7 +11,7 @@ pub(super) fn estimate(source: &str, ext: &str) -> usize {
                 .windows(2)
                 .position(|w| w == b"*/")
                 .map_or(&[][..], |n| &tail[n + 3..]),
-            b'"' | b'\'' | b'`' => skip_string(tail, first),
+            b'"' | b'\'' | b'`' => skip_string(tail, first, lotus),
             _ if first.is_ascii_alphabetic() || first == b'_' => {
                 let (extra, tail) = word(rest, lotus);
                 score += extra;
@@ -71,12 +71,12 @@ fn skip_line(bytes: &[u8]) -> &[u8] {
         .map_or(&[], |n| &bytes[n + 1..])
 }
 
-fn skip_string(mut bytes: &[u8], quote: u8) -> &[u8] {
+fn skip_string(mut bytes: &[u8], quote: u8, lotus: bool) -> &[u8] {
     while let Some((&first, tail)) = bytes.split_first() {
         if first == quote {
             return tail;
         }
-        bytes = if first == b'\\' && quote != b'`' {
+        bytes = if !lotus && first == b'\\' && quote != b'`' {
             tail.get(1..).unwrap_or_default()
         } else {
             tail

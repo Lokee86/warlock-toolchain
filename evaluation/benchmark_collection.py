@@ -27,6 +27,11 @@ def stop_run(process: subprocess.Popen) -> int | None:
         return process.poll()
 
 
+def timeout_report(exit_code: int | None) -> GroundingReport:
+    detail = "termination unconfirmed" if exit_code is None else f"exit code {exit_code}"
+    return GroundingReport(findings=[Finding("timeout", f"Agent timed out, {detail}")])
+
+
 def collect_runs(
     active: dict[str, tuple],
     *,
@@ -55,8 +60,7 @@ def collect_runs(
             audit_path = None
             answer_bytes = None
             if timed_out:
-                detail = "termination unconfirmed" if exit_code is None else f"exit code {exit_code}"
-                grounding = GroundingReport(findings=[Finding("timeout", f"Agent timed out, {detail}")])
+                grounding = timeout_report(exit_code)
             else:
                 answer_path = output / f"{condition}.stdout.txt"
                 answer = answer_path.read_bytes() if answer_path.is_file() else b""

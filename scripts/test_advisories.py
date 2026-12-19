@@ -1,6 +1,7 @@
 """Regression tests for benchmark collection and process-tree memory sampling."""
 
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from unittest.mock import Mock, patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "evaluation"), *sys.path]):
     from benchmark_collection import collect_runs
+    import revalidate_agent_benchmark as revalidate
 
 
 class CollectionTests(unittest.TestCase):
@@ -71,6 +73,44 @@ class CollectionTests(unittest.TestCase):
         self.assertIsNone(result["usage"])
         self.assertTrue(result["usage_error"])
         self.assertFalse(result["timed_out"])
+
+
+class RevalidationTests(unittest.TestCase):
+    def test_selects_requested_tasks_in_suite_order_and_rejects_unknown_ids(self):
+        tasks = [{"id": "a"}, {"id": "b"}]
+        self.assertEqual(revalidate.select_tasks(tasks, ["b", "a"]), tasks)
+        self.assertEqual(revalidate.select_tasks(tasks, ["b"]), tasks[1:])
+        with self.assertRaisesRegex(ValueError, "unknown task ids: missing"):
+            revalidate.select_tasks(tasks, ["a", "missing"])
+
+    def test_skips_live_outputs_and_never_rescores_timeouts(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            runs = {
+                "live": {"timed_out": True, "termination_confirmed": False, "exit_code": None},
+                "late": {"timed_out": True, "termination_confirmed": True, "exit_code": 0},
+                "normal": {"exit_code": 0},
+            }
+            summary = root / "summary.json"
+            summary.write_text(json.dumps({"tasks": {"one": {"runs": runs}}}), encoding="utf-8")
+            suite = {"tasks": [{"id": "one", "rubric": {"required_evidence": []}}], "evidence_sections": []}
+            (root / "one" / "normal").mkdir(parents=True)
+            (root / "one" / "normal.stdout.txt").write_text("answer", encoding="utf-8")
+            args = ["revalidate", "--output", raw, "--checkout-root", raw]
+            with (patch.object(sys, "argv", args), patch.object(revalidate, "load_task_suite", return_value=suite),
+                  patch.object(revalidate, "validate_answer") as validate, patch("builtins.print")):
+                validate.return_value.valid = True
+                validate.return_value.process_completed = True
+                validate.return_value.to_dict.return_value = {"valid": True}
+                revalidate.main()
+                validate.assert_called_once()
+            saved = json.loads(summary.read_text(encoding="utf-8"))["tasks"]["one"]["runs"]
+            self.assertIsNone(saved["live"]["exit_code"])
+            for name in ("live", "late"):
+                self.assertFalse(saved[name]["execution_valid"])
+                self.assertFalse(saved[name]["eligible_for_scoring"])
+                self.assertFalse(saved[name]["grounding"]["valid"])
+            self.assertTrue(saved["normal"]["eligible_for_scoring"])
 
 
 class MemoryTests(unittest.TestCase):

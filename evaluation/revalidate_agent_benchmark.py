@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
+from benchmark_collection import timeout_report
 from benchmark_grounding import validate_answer
-from benchmark_runner import prepare_worktree, run_checked
+from benchmark_process import prepare_worktree, run_checked
 from benchmark_tasks import load_task_suite
 
 ROOT = Path(r"C:\!bin\workspace")
@@ -14,6 +15,17 @@ GRIMOIRE_REPO = ROOT / "grimoire"
 DEFAULT_TASKS = GRIMOIRE_REPO / "evaluation" / "agent_benchmark_tasks.v2.json"
 DEFAULT_OUTPUT = GRIMOIRE_REPO / "evaluation" / "results" / "agent-benchmark-v2"
 DEFAULT_CHECKOUTS = ROOT / "benchmark-checkouts" / "agent-benchmark-v2"
+
+
+def select_tasks(tasks: list[dict], requested: list[str]) -> list[dict]:
+    if not requested:
+        return tasks
+    selected = set(requested)
+    matches = [task for task in tasks if task["id"] in selected]
+    missing = selected - {task["id"] for task in matches}
+    if missing:
+        raise ValueError(f"unknown task ids: {', '.join(sorted(missing))}")
+    return matches
 
 
 def main() -> int:
@@ -25,13 +37,7 @@ def main() -> int:
     args = parser.parse_args()
 
     suite = load_task_suite(args.tasks.resolve(), ROOT)
-    tasks = suite["tasks"]
-    if args.task:
-        selected = set(args.task)
-        tasks = [task for task in tasks if task["id"] in selected]
-        missing = selected - {task["id"] for task in tasks}
-        if missing:
-            raise ValueError(f"unknown task ids: {', '.join(sorted(missing))}")
+    tasks = select_tasks(suite["tasks"], args.task)
 
     summary_path = args.output / "summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -47,29 +53,33 @@ def main() -> int:
         created_checkouts: list[Path] = []
         try:
             for condition, run in task_summary["runs"].items():
-                answer_path = task_output / f"{condition}.stdout.txt"
-                checkout = args.checkout_root / task_id / condition
-                if not checkout.is_dir():
-                    prepare_worktree(task["repo"], checkout, task_summary["commit"])
-                    created_checkouts.append(checkout)
-                audit = task_output / "grimoire.mcp-audit.jsonl" if condition == "grimoire" else None
-                report = validate_answer(
-                    checkout,
-                    answer_path.read_text(encoding="utf-8"),
-                    exit_code=int(run["exit_code"]),
-                    expected_sections=suite["evidence_sections"],
-                    audit_log=audit,
-                    required_path_prefixes=required_prefixes,
-                )
+                # Timed-out answers cannot become eligible on a later pass.
+                if run.get("timed_out") or run["exit_code"] is None or run.get("termination_confirmed") is False:
+                    report = timeout_report(run["exit_code"])
+                else:
+                    answer_path = task_output / f"{condition}.stdout.txt"
+                    checkout = args.checkout_root / task_id / condition
+                    if not checkout.is_dir():
+                        prepare_worktree(task["repo"], checkout, task_summary["commit"])
+                        created_checkouts.append(checkout)
+                    audit = task_output / "grimoire.mcp-audit.jsonl" if condition == "grimoire" else None
+                    report = validate_answer(
+                        checkout,
+                        answer_path.read_text(encoding="utf-8"),
+                        exit_code=int(run["exit_code"]),
+                        expected_sections=suite["evidence_sections"],
+                        audit_log=audit,
+                        required_path_prefixes=required_prefixes,
+                    )
                 payload = report.to_dict()
                 (task_output / f"{condition}.grounding.json").write_text(
                     json.dumps(payload, indent=2) + "\n",
                     encoding="utf-8",
                 )
                 run["grounding"] = payload
-                run["execution_valid"] = int(run["exit_code"]) == 0
+                run["execution_valid"] = report.process_completed
                 run["grounding_valid"] = report.valid
-                run["eligible_for_scoring"] = int(run["exit_code"]) == 0 and report.valid
+                run["eligible_for_scoring"] = report.process_completed and report.valid
                 run["quality_assessed"] = False
                 run.pop("valid", None)
                 task_results[condition] = run["eligible_for_scoring"]

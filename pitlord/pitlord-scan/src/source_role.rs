@@ -102,12 +102,9 @@ pub fn is_conventional_composition_seam(file_path: &str) -> bool {
 /// `legacy`, or `deprecated`.
 pub fn is_compatibility_path(file_path: &str) -> bool {
     let normalized = normalized_unit_path(file_path).to_ascii_lowercase();
-    normalized.split('/').any(|seg| {
-        matches!(
-            seg,
-            "compat" | "compatibility" | "legacy" | "deprecated"
-        )
-    })
+    normalized
+        .split('/')
+        .any(|seg| matches!(seg, "compat" | "compatibility" | "legacy" | "deprecated"))
 }
 
 #[cfg(test)]
@@ -127,7 +124,10 @@ mod tests {
                 "src/test/java/example/AppTest.java",
                 SourceRole::NonProduction,
             ),
-            ("tests/Dapper.Tests/AsyncTests.cs", SourceRole::NonProduction),
+            (
+                "tests/Dapper.Tests/AsyncTests.cs",
+                SourceRole::NonProduction,
+            ),
             (
                 "bench/Polly.Core.Benchmarks/BridgeBenchmark.cs",
                 SourceRole::NonProduction,
@@ -145,7 +145,10 @@ mod tests {
                 "test-shrinker/src/main/java/Fixture.java",
                 SourceRole::NonProduction,
             ),
-            ("src/Snippets/Docs/Chaos.Fault.cs", SourceRole::NonProduction),
+            (
+                "src/Snippets/Docs/Chaos.Fault.cs",
+                SourceRole::NonProduction,
+            ),
             (
                 "jmh-samples/src/main/java/Sample.java",
                 SourceRole::NonProduction,

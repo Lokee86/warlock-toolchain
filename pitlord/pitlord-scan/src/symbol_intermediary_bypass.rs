@@ -1,4 +1,6 @@
-use pitlord_core::{Disposition, Evidence, Finding, Graph, Node, PitlordError, Scope, Severity, finding_id};
+use pitlord_core::{
+    Disposition, Evidence, Finding, Graph, Node, PitlordError, Scope, Severity, finding_id,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::analyzer::{Analyzer, AnalyzerContext, AnalyzerMetadata};
@@ -26,7 +28,10 @@ impl Analyzer for SymbolIntermediaryBypassAnalyzer {
     }
 
     fn analyze(&self, ctx: &AnalyzerContext<'_>) -> Result<Vec<Finding>, PitlordError> {
-        Ok(detect_symbol_intermediary_bypass(ctx.graph, ctx.path_prefix))
+        Ok(detect_symbol_intermediary_bypass(
+            ctx.graph,
+            ctx.path_prefix,
+        ))
     }
 }
 
@@ -139,8 +144,16 @@ pub(crate) fn build_symbol_call_graph(graph: &Graph) -> SymbolCallGraph {
                 .nodes
                 .entry(target_id)
                 .or_insert_with(|| relationship.node.clone());
-            result.outgoing.entry(source_id).or_default().insert(target_id);
-            result.incoming.entry(target_id).or_default().insert(source_id);
+            result
+                .outgoing
+                .entry(source_id)
+                .or_default()
+                .insert(target_id);
+            result
+                .incoming
+                .entry(target_id)
+                .or_default()
+                .insert(source_id);
         }
     }
     result
@@ -241,12 +254,7 @@ fn established_wrapper_support(
     let mut matches: Vec<&Node> = outgoing
         .iter()
         .filter(|target_id| {
-            metrics
-                .support
-                .get(*target_id)
-                .copied()
-                .unwrap_or(0)
-                >= MINIMUM_SYMBOL_WRAPPER_PEERS
+            metrics.support.get(*target_id).copied().unwrap_or(0) >= MINIMUM_SYMBOL_WRAPPER_PEERS
         })
         .map(|target_id| &graph.nodes[target_id])
         .collect();
@@ -525,8 +533,12 @@ mod tests {
         });
 
         let handler = add_symbol_node(&mut graph, 10, "handleDebugAddScore", source_fixture_path());
-        let intermediary =
-            add_symbol_node(&mut graph, 12, "addDebugScoreForPlayer", source_fixture_path());
+        let intermediary = add_symbol_node(
+            &mut graph,
+            12,
+            "addDebugScoreForPlayer",
+            source_fixture_path(),
+        );
         let target = add_symbol_node(&mut graph, 20, "AddPlayerScore", target_fixture_path());
         let resolve = add_symbol_node(
             &mut graph,
@@ -545,7 +557,12 @@ mod tests {
 
         for index in 0..peers {
             let base = 40 + (index as u32) * 3;
-            let h = add_symbol_node(&mut graph, base, &format!("handler{index}"), source_fixture_path());
+            let h = add_symbol_node(
+                &mut graph,
+                base,
+                &format!("handler{index}"),
+                source_fixture_path(),
+            );
             let w = add_symbol_node(
                 &mut graph,
                 base + 1,

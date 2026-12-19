@@ -20,8 +20,8 @@ impl ProtocolSnapshot {
     /// Opens and validates a manifest-bound repository snapshot.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, ProtocolError> {
         let root = root.as_ref().to_path_buf();
-        let query = RepositoryQuerySnapshot::open(root.join(REPOSITORY_MANIFEST_FILE))
-            .map_err(|error| {
+        let query = RepositoryQuerySnapshot::open(root.join(REPOSITORY_MANIFEST_FILE)).map_err(
+            |error| {
                 use std::error::Error;
                 let mut cause = error.source();
                 while let Some(inner) = cause {
@@ -31,7 +31,8 @@ impl ProtocolSnapshot {
                     cause = inner.source();
                 }
                 ProtocolError::InvalidSnapshot(error.to_string())
-            })?;
+            },
+        )?;
         Ok(Self { root, query })
     }
 

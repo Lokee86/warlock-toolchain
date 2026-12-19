@@ -6,7 +6,9 @@ pub mod model;
 pub mod report;
 
 pub use codefiles::{extract_code_files, load_code_files};
-pub use dataset::{CodemapProvider, DdocsCliProvider, decode_dataset, load_dataset, resolve_ddocs_command};
+pub use dataset::{
+    CodemapProvider, DdocsCliProvider, decode_dataset, load_dataset, resolve_ddocs_command,
+};
 pub use evaluate::evaluate;
 pub use git::{ChangeDetector, GitCliChangeDetector, load_changes, parse_changes};
 pub use model::{

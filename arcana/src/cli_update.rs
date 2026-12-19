@@ -1,9 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::repository::{
-    IncrementalUpdate, RepositoryFacts, RepositorySnapshot, plan_file_update,
-};
+use crate::repository::{IncrementalUpdate, RepositoryFacts, RepositorySnapshot, plan_file_update};
 use crate::snapshot::{publish_snapshot, write_overlay};
 use crate::storage::PackedGraph;
 

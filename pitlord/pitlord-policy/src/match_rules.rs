@@ -19,9 +19,7 @@ impl CompiledGlob {
     }
 
     pub fn is_match(&self, candidate: &str) -> bool {
-        self.regex
-            .as_ref()
-            .is_some_and(|re| re.is_match(candidate))
+        self.regex.as_ref().is_some_and(|re| re.is_match(candidate))
     }
 }
 

@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufWriter, Write};
 
-use pitlord_core::{
-    Applicability, Finding, ScanResult, Scope, Severity, SourceSpan, finding_id,
-};
+use pitlord_core::{Applicability, Finding, ScanResult, Scope, Severity, SourceSpan, finding_id};
 use serde_json::Value;
 
 use crate::format::{BUF_CAPACITY, write_json_pretty};
@@ -20,7 +18,11 @@ pub fn write_scan_json<W: Write>(writer: W, result: &ScanResult) -> io::Result<(
 pub fn write_scan_text<W: Write>(writer: W, result: &ScanResult) -> io::Result<()> {
     let mut buf = BufWriter::with_capacity(BUF_CAPACITY, writer);
     if result.findings.is_empty() {
-        writeln!(buf, "Pitlord scan: no findings in {}.", scan_scope(&result.scope))?;
+        writeln!(
+            buf,
+            "Pitlord scan: no findings in {}.",
+            scan_scope(&result.scope)
+        )?;
         return buf.flush();
     }
 

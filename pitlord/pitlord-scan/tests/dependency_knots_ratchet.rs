@@ -8,8 +8,8 @@ use pitlord_core::{
     ScanRatchet, ScanRatchetEntry,
 };
 use pitlord_scan::{
-    Analyzer, AnalyzerContext, AnalyzerMetadata, DETECTOR_DEPENDENCY_KNOTS, DependencyKnotsAnalyzer,
-    ScanEngine, ScanInput,
+    Analyzer, AnalyzerContext, AnalyzerMetadata, DETECTOR_DEPENDENCY_KNOTS,
+    DependencyKnotsAnalyzer, ScanEngine, ScanInput,
 };
 
 struct MemoryGraphLoader {
@@ -33,7 +33,11 @@ impl GraphSource for MemoryGraphLoader {
         Err(PitlordError::invalid("not used"))
     }
 
-    fn resolve_qualified(&self, _snapshot: &Path, _qualified: &str) -> Result<Vec<Node>, PitlordError> {
+    fn resolve_qualified(
+        &self,
+        _snapshot: &Path,
+        _qualified: &str,
+    ) -> Result<Vec<Node>, PitlordError> {
         Ok(Vec::new())
     }
 
@@ -107,7 +111,10 @@ fn run_with_analyzer(
             timeout: None,
         })
         .unwrap();
-    (res, edges.expect("dependency-knots analyzer returns cyclic edge set"))
+    (
+        res,
+        edges.expect("dependency-knots analyzer returns cyclic edge set"),
+    )
 }
 
 #[test]

@@ -327,11 +327,7 @@ fn validate_location(location: &LocationExpectation) -> std::result::Result<(), 
 fn validate_relative_path(value: &str) -> std::result::Result<(), PitlordError> {
     let normalized = value.trim().replace('\\', "/");
     let cleaned = posix_clean(&normalized);
-    if cleaned == "."
-        || cleaned == ".."
-        || cleaned.starts_with("../")
-        || cleaned.starts_with('/')
-    {
+    if cleaned == "." || cleaned == ".." || cleaned.starts_with("../") || cleaned.starts_with('/') {
         return Err(PitlordError::invalid("must be a repository-relative path"));
     }
     Ok(())
@@ -345,8 +341,10 @@ fn valid_sha256(value: &str) -> bool {
 /// Abstract Git revision and tracked worktree diff resolver.
 pub trait RevisionResolver {
     fn resolve_head(&self, repo: &Path) -> std::result::Result<String, PitlordError>;
-    fn resolve_worktree_diff_sha256(&self, repo: &Path)
-    -> std::result::Result<String, PitlordError>;
+    fn resolve_worktree_diff_sha256(
+        &self,
+        repo: &Path,
+    ) -> std::result::Result<String, PitlordError>;
 }
 
 /// Default `RevisionResolver` invoking `git` via `run_command_with_timeout`.
@@ -726,7 +724,12 @@ pub fn format_calibration_text(result: &Result) -> String {
         }
         out.push('\n');
         for finding in &item.matched_findings {
-            let _ = writeln!(out, "  {} {}", finding.severity.as_str(), finding.scope.path);
+            let _ = writeln!(
+                out,
+                "  {} {}",
+                finding.severity.as_str(),
+                finding.scope.path
+            );
         }
     }
     if !result.unlabelled_findings.is_empty() {
@@ -736,7 +739,12 @@ pub fn format_calibration_text(result: &Result) -> String {
             result.unlabelled_findings.len()
         );
         for finding in &result.unlabelled_findings {
-            let _ = writeln!(out, "  {} {}", finding.severity.as_str(), finding.scope.path);
+            let _ = writeln!(
+                out,
+                "  {} {}",
+                finding.severity.as_str(),
+                finding.scope.path
+            );
         }
     }
     let _ = writeln!(
@@ -1031,8 +1039,8 @@ mod tests {
 
     #[test]
     fn decode_all_go_testdata_calibration_references_if_present() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../pitlord/testdata/calibration");
+        let dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../pitlord/testdata/calibration");
         if !dir.is_dir() {
             return;
         }
@@ -1137,7 +1145,11 @@ mod tests {
             &scan_result(vec![
                 finding("dependency-pressure", Severity::High, "src/pressure.go"),
                 finding("dependency-pressure", Severity::Warning, "src/clean.go"),
-                finding("dependency-pressure", Severity::Warning, "src/watch/item.go"),
+                finding(
+                    "dependency-pressure",
+                    Severity::Warning,
+                    "src/watch/item.go",
+                ),
                 finding(
                     "dependency-pressure",
                     Severity::Warning,
@@ -1353,7 +1365,10 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_slice(&json_buf).unwrap();
         assert_eq!(parsed["schema"], SCHEMA);
         assert_eq!(parsed["summary"]["false_negative"], 1);
-        assert_eq!(parsed["items"][0]["matched_findings"], serde_json::json!([]));
+        assert_eq!(
+            parsed["items"][0]["matched_findings"],
+            serde_json::json!([])
+        );
     }
 
     #[test]
@@ -1370,7 +1385,8 @@ mod tests {
             );
             let err = decode_reference(json.as_bytes()).unwrap_err();
             assert!(
-                err.to_string().contains("must be a repository-relative path"),
+                err.to_string()
+                    .contains("must be a repository-relative path"),
                 "path {bad_path}: got {err}"
             );
         }

@@ -378,7 +378,13 @@ fn build_semantic_regions(
             None => {
                 let dir = posix_dir(&files[idx]);
                 let region_id_str = format!("directory:{dir}");
-                intern_region(&mut ids, &mut labels, &mut id_to_region, &region_id_str, dir)
+                intern_region(
+                    &mut ids,
+                    &mut labels,
+                    &mut id_to_region,
+                    &region_id_str,
+                    dir,
+                )
             }
         };
         file_region.push(rid);
@@ -579,10 +585,7 @@ pub fn is_highly_reused_central_hub(incoming: usize, outgoing: usize) -> bool {
 
 /// Helper for unit tests and internal callers building a `PreparedScanGraph`
 /// directly from `(path, outgoing_paths)` tuples without constructing raw Arcana nodes.
-pub fn prepared_from_unit_edges(
-    units: &[(&str, &[&str])],
-    relation: &str,
-) -> PreparedScanGraph {
+pub fn prepared_from_unit_edges(units: &[(&str, &[&str])], relation: &str) -> PreparedScanGraph {
     let mut graph = Graph {
         sources: Vec::new(),
         outgoing: BTreeMap::new(),
@@ -775,27 +778,23 @@ mod tests {
             prepared.semantic_regions.id_of(a),
             prepared.semantic_regions.id_of(b)
         );
-        assert_eq!(
-            prepared.semantic_regions.label_of(a),
-            "module internal/net"
-        );
+        assert_eq!(prepared.semantic_regions.label_of(a), "module internal/net");
     }
 
     #[test]
     fn strongly_connected_components_are_deterministic() {
         let prepared = prepared_from_unit_edges(
-            &[
-                ("c", &["a"]),
-                ("a", &["b"]),
-                ("b", &["c"]),
-                ("d", &[]),
-            ],
+            &[("c", &["a"]), ("a", &["b"]), ("b", &["c"]), ("d", &[])],
             "imports",
         );
         let sccs: Vec<Vec<&str>> = prepared
             .knot_sccs
             .iter()
-            .map(|c| c.iter().map(|fid| prepared.files[fid.0 as usize].as_str()).collect())
+            .map(|c| {
+                c.iter()
+                    .map(|fid| prepared.files[fid.0 as usize].as_str())
+                    .collect()
+            })
             .collect();
         assert_eq!(sccs, vec![vec!["a", "b", "c"], vec!["d"]]);
     }

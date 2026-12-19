@@ -9,9 +9,7 @@ use pitlord_calibrate::{
     verify_mutation, verify_revision, verify_worktree_diff, write_calibration_json,
     write_calibration_text, write_mutation_json, write_mutation_text,
 };
-use pitlord_core::{
-    GraphSource, InspectOptions, PitlordError, ScanRatchet, finalize_scan_result,
-};
+use pitlord_core::{GraphSource, InspectOptions, PitlordError, ScanRatchet, finalize_scan_result};
 #[cfg(feature = "docs")]
 use pitlord_docguard::{
     ChangeDetector, CodemapProvider, DdocsCliProvider, GitCliChangeDetector, load_code_files,
@@ -76,8 +74,11 @@ pub fn run_scan(
 
     if let Some(ratchet_path) = ratchet_file {
         let mut ratchet = ScanRatchet::load(&ratchet_path)?;
-        let outcome =
-            ratchet.evaluate_and_ratchet_with_knots(&result.findings, knot_edges.as_ref(), ratchet_seed)?;
+        let outcome = ratchet.evaluate_and_ratchet_with_knots(
+            &result.findings,
+            knot_edges.as_ref(),
+            ratchet_seed,
+        )?;
         if (ratchet_seed || (ratchet_tighten && outcome.regressions.is_empty()))
             && outcome.changed()
         {

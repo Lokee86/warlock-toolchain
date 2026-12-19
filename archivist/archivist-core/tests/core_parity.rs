@@ -168,7 +168,10 @@ fn docignore_and_tree_scanner_order_folders_and_classify_stubs() {
     );
     let stubs = &tree.folders[&repo.path().join("docs/stubs")];
     assert!(stubs.is_stubs);
-    assert_eq!(stubs.stub_files, vec![repo.path().join("docs/stubs/todo.md")]);
+    assert_eq!(
+        stubs.stub_files,
+        vec![repo.path().join("docs/stubs/todo.md")]
+    );
 }
 
 #[test]
@@ -208,8 +211,20 @@ fn state_root_defaults_to_warlock_falls_back_to_legacy_and_rejects_escapes() {
 
     // Common metadata/agent folders are ignored by default.
     let matcher = IgnoreMatcher::load(repo.path(), &[]).unwrap();
-    for dir in [".git", ".warlock", ".archivist", ".obsidian", ".claude", ".cursor", ".codex", ".vscode"] {
-        assert!(matcher.is_ignored(dir, true), "expected {dir} to be ignored");
+    for dir in [
+        ".git",
+        ".warlock",
+        ".archivist",
+        ".obsidian",
+        ".claude",
+        ".cursor",
+        ".codex",
+        ".vscode",
+    ] {
+        assert!(
+            matcher.is_ignored(dir, true),
+            "expected {dir} to be ignored"
+        );
     }
 }
 

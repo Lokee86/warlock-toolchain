@@ -35,8 +35,7 @@ pub use model::{
     Evidence, Expectation, OwnershipOverlap, OwnershipStatistics, REPORT_SCHEMA_V1,
     RULE_FORBID_AREA_CYCLES, RULE_FORBID_CONTENT, RULE_FORBID_DEPENDENCY, RULE_FORBID_PATH,
     RULE_MAX_CYCLOMATIC_COMPLEXITY, RULE_REQUIRE_CONTENT, RULE_REQUIRE_OWNERSHIP,
-    RULE_REQUIRE_PATH, Report, Rule, Summary,
-    VERSION,
+    RULE_REQUIRE_PATH, Report, Rule, Summary, VERSION,
 };
 pub use schema::{BASELINE_SCHEMA_V1_BYTES, POLICY_SCHEMA_V1_BYTES, schema_bytes};
 pub use snapshotdiff::{

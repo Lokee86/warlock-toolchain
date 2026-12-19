@@ -107,7 +107,11 @@ impl Default for WatchConfig {
     fn default() -> Self {
         Self {
             debounce_seconds: 0.5,
-            ignored_dirs: vec![".git".to_owned(), ".warlock".to_owned(), "node_modules".to_owned()],
+            ignored_dirs: vec![
+                ".git".to_owned(),
+                ".warlock".to_owned(),
+                "node_modules".to_owned(),
+            ],
             ignored_suffixes: vec![".tmp".to_owned(), ".swp".to_owned()],
         }
     }

@@ -216,7 +216,9 @@ impl Manifest {
     }
 }
 
-fn normalize_relationship(relationship: &mut Relationship) -> std::result::Result<(), PitlordError> {
+fn normalize_relationship(
+    relationship: &mut Relationship,
+) -> std::result::Result<(), PitlordError> {
     relationship.source = relationship.source.trim().to_owned();
     relationship.relation = relationship.relation.trim().to_ascii_lowercase();
     relationship.target = relationship.target.trim().to_owned();
@@ -324,7 +326,10 @@ fn verify_relationship(
         )
         .map_err(|e| {
             prefix_error(
-                &format!("check baseline relationship {}", relationship_key(relationship)),
+                &format!(
+                    "check baseline relationship {}",
+                    relationship_key(relationship)
+                ),
                 e,
             )
         })?;
@@ -337,7 +342,10 @@ fn verify_relationship(
         )
         .map_err(|e| {
             prefix_error(
-                &format!("check mutated relationship {}", relationship_key(relationship)),
+                &format!(
+                    "check mutated relationship {}",
+                    relationship_key(relationship)
+                ),
                 e,
             )
         })?;
@@ -401,12 +409,18 @@ pub fn format_text(result: &Result) -> String {
     out
 }
 
-pub fn write_text(result: &Result, writer: &mut dyn Write) -> std::result::Result<(), PitlordError> {
+pub fn write_text(
+    result: &Result,
+    writer: &mut dyn Write,
+) -> std::result::Result<(), PitlordError> {
     writer.write_all(format_text(result).as_bytes())?;
     Ok(())
 }
 
-pub fn write_json(result: &Result, writer: &mut dyn Write) -> std::result::Result<(), PitlordError> {
+pub fn write_json(
+    result: &Result,
+    writer: &mut dyn Write,
+) -> std::result::Result<(), PitlordError> {
     serde_json::to_writer_pretty(&mut *writer, result)?;
     writer.write_all(b"\n")?;
     Ok(())
@@ -519,7 +533,10 @@ mod tests {
             .as_slice(),
         )
         .unwrap_err();
-        assert!(unknown.to_string().contains("unknown field"), "got {unknown}");
+        assert!(
+            unknown.to_string().contains("unknown field"),
+            "got {unknown}"
+        );
     }
 
     struct MockGraphSource {
@@ -554,9 +571,9 @@ mod tests {
                 .edges_by_snapshot
                 .get(snapshot)
                 .ok_or_else(|| PitlordError::snapshot("missing snapshot"))?;
-            Ok(edges.iter().any(|(s, r, t)| {
-                s == source_qualified && r == relation && t == target_qualified
-            }))
+            Ok(edges
+                .iter()
+                .any(|(s, r, t)| s == source_qualified && r == relation && t == target_qualified))
         }
 
         fn inspect_architecture(

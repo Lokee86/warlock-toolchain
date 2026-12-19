@@ -68,9 +68,7 @@ fn capability_node_satisfies(name: &str, required: &[SemanticCapability]) -> boo
         return false;
     };
     let available: HashSet<&str> = raw_caps.split(',').map(str::trim).collect();
-    required
-        .iter()
-        .all(|cap| available.contains(cap.as_str()))
+    required.iter().all(|cap| available.contains(cap.as_str()))
 }
 
 fn join_capabilities(capabilities: &[SemanticCapability]) -> String {

@@ -204,7 +204,9 @@ fn absolutize(path: PathBuf) -> PathBuf {
 
 fn remap_ddocs_spawn_err(err: PitlordError) -> PitlordError {
     match err {
-        PitlordError::Process(msg) => PitlordError::process(format!("run ddocs codemap export: {msg}")),
+        PitlordError::Process(msg) => {
+            PitlordError::process(format!("run ddocs codemap export: {msg}"))
+        }
         other => other,
     }
 }
@@ -267,7 +269,9 @@ fn run_ddocs_with_arcana_env(
                 let _ = child.kill();
                 let _ = stdout_thread.join();
                 let _ = stderr_thread.join();
-                return Err(PitlordError::process(format!("run ddocs codemap export: {e}")));
+                return Err(PitlordError::process(format!(
+                    "run ddocs codemap export: {e}"
+                )));
             }
         }
     };

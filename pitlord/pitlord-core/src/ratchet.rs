@@ -82,8 +82,9 @@ impl ScanRatchet {
                 dependency_knot_edges: BTreeSet::new(),
             });
         }
-        let raw = fs::read_to_string(path)
-            .map_err(|err| PitlordError::io(format!("read scan ratchet {}: {err}", path.display())))?;
+        let raw = fs::read_to_string(path).map_err(|err| {
+            PitlordError::io(format!("read scan ratchet {}: {err}", path.display()))
+        })?;
         let mut doc: Self = serde_json::from_str(&raw).map_err(|err| {
             PitlordError::policy(format!("parse scan ratchet {}: {err}", path.display()))
         })?;
@@ -118,8 +119,9 @@ impl ScanRatchet {
         };
         let encoded = serde_json::to_string_pretty(&doc)
             .map_err(|err| PitlordError::io(format!("encode scan ratchet: {err}")))?;
-        fs::write(path, format!("{encoded}\n"))
-            .map_err(|err| PitlordError::io(format!("write scan ratchet {}: {err}", path.display())))
+        fs::write(path, format!("{encoded}\n")).map_err(|err| {
+            PitlordError::io(format!("write scan ratchet {}: {err}", path.display()))
+        })
     }
 
     /// Evaluates `findings` against this ratchet without separate cyclic-edge sets.

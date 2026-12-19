@@ -30,7 +30,7 @@ mod tests {
     use pitlord_policy::snapshotdiff;
     use pitlord_policy::{
         AREA_ANALYSIS_SCHEMA_V1, AreaAnalysis, AreaAnalysisSummary, AreaDependency, AreaStatistics,
-        Diagnostic, Evidence, Expectation, EXTERNAL_AREA, OwnershipStatistics, REPORT_SCHEMA_V1,
+        Diagnostic, EXTERNAL_AREA, Evidence, Expectation, OwnershipStatistics, REPORT_SCHEMA_V1,
         Report, Summary,
     };
     use serde_json::Value;
@@ -91,7 +91,11 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("ERROR api-must-not-access-storage: api must not access storage"));
         assert!(text.contains("api/handler.go:12:1 CreateUser --calls--> InsertUser"));
-        assert!(text.contains("Pitlord: 1 errors, 0 warnings (1 rules, 1 source nodes, 1 relationships)."));
+        assert!(
+            text.contains(
+                "Pitlord: 1 errors, 0 warnings (1 rules, 1 source nodes, 1 relationships)."
+            )
+        );
         assert!(text.contains("Pitlord: suppressed 2 baseline finding(s)."));
         assert!(text.contains("Missing expected diagnostics: expected-missing"));
         assert!(text.contains("Unexpected diagnostics: api-must-not-access-storage"));
@@ -336,7 +340,11 @@ mod tests {
         let mut text_out = Vec::new();
         write_diff_text(&mut text_out, &diff).unwrap();
         let text = String::from_utf8(text_out).unwrap();
-        assert!(text.contains("Pitlord snapshot diff: 1 introduced, 1 resolved, 1 persistent finding(s)."));
+        assert!(
+            text.contains(
+                "Pitlord snapshot diff: 1 introduced, 1 resolved, 1 persistent finding(s)."
+            )
+        );
         assert!(text.contains("\nIntroduced:\n"));
         assert!(text.contains("src/introduced.go"));
         assert!(text.contains("\nResolved:\n"));
@@ -456,7 +464,11 @@ mod tests {
             r0["partialFingerprints"]["pitlordFindingId/v1"],
             "rust-lints:1234abcd"
         );
-        assert!(r0["locations"][0]["physicalLocation"]["region"].get("endLine").is_none());
+        assert!(
+            r0["locations"][0]["physicalLocation"]["region"]
+                .get("endLine")
+                .is_none()
+        );
     }
 
     #[test]

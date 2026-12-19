@@ -39,7 +39,11 @@ pub fn write_architecture_text<W: Write>(
             community.community_id, community.node_count, community.edge_count,
         )?;
         if !community.relation_counts.is_empty() {
-            writeln!(buf, "  Relations: {}", format_counts(&community.relation_counts))?;
+            writeln!(
+                buf,
+                "  Relations: {}",
+                format_counts(&community.relation_counts)
+            )?;
         }
         if !community.incoming_boundary_counts.is_empty() {
             writeln!(

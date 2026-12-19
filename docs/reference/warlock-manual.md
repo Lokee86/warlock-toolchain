@@ -133,7 +133,7 @@ Pitlord policies are versioned JSON documents defining `areas` and `rules`. Use 
 - `require_ownership`: ensures every file in scope belongs to a unique owning area.
 - `forbid_area_cycles`: fails on cyclic dependencies between areas.
 - `forbid_content` / `require_content` / `forbid_path` / `require_path`: enforces repository hygiene and release-surface invariants.
-- `max_cyclomatic_complexity`: enforces McCabe cyclomatic complexity limits per area or path, derived directly from Lexicon/Arcana callable spans + source slices (Rust, Go, Python, TS/JS, C#, Ruby, LotusScript).
+- `max_cyclomatic_complexity`: enforces McCabe cyclomatic complexity limits per area or path, using graph spans and the [same syntax and fallback rules as the scanner](../development/architecture-verification.md#cyclomatic-complexity). Nested functions and closures in parsed sources have separate scores.
 
 #### Configuring complexity limits, ignores, and legacy ratchets
 

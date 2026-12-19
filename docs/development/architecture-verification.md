@@ -33,7 +33,13 @@ The current policy protects:
 
 ## Cyclomatic complexity
 
-For a local estimate, run `pitlord scan --repo . --analyzers cyclomatic-complexity` against a checkout with an up-to-date Arcana snapshot. The scanner counts decision points in callable source spans, starting at one. It reports scores above 15 as warnings and above 25 as high severity. Both are advisory by default. Add `--guard-analyzers cyclomatic-complexity` to fail the scan on findings. Treat the result as a heuristic. Spans can contain nested functions and language-specific syntax can affect the count.
+For a local estimate, run `pitlord scan --repo . --analyzers cyclomatic-complexity` against a checkout with an up-to-date Arcana snapshot. The scanner counts decision points in callable source spans, starting at one. It reports scores above 15 as warnings and above 25 as high severity. Both are advisory by default. Add `--guard-analyzers cyclomatic-complexity` to fail the scan on findings. The [self-review](warlock-self-review.md) compares both revisions with the same scorer and blocks new or increased findings.
+
+Pitlord uses Tree-sitter to parse Rust, Python, JavaScript, TypeScript (including JSX and TSX), Go, Ruby, C, C++, C#, Java, Kotlin and GDScript. It matches declarations to graph spans and assigns each decision to its innermost function or closure. Nested functions missing from the graph get names scoped to their indexed parent and a source fingerprint. Editing such a function, including its formatting, can require a new ceiling. Moving it among siblings preserves its fingerprint. Comments, literal text, type syntax and identifiers such as Python's `case` add no decisions. Branches inside parsed string interpolations still count.
+
+Each function starts at one. Conditions, short-circuit operators, conditional expressions, guards and exception handlers add paths. Each parsed `for`, `while` or `do ... while` loop adds one, including a `for` loop without a condition. A default arm adds no decision. An exhaustive Rust `match` with N arms adds N minus one. A plain return adds nothing. A Rust `?` or `let ... else` adds one for its conditional exit.
+
+Scores are estimates. Pitlord does not expand macros or evaluate compile-time conditions. Incomplete syntax can limit parser recovery. LotusScript and unrecognized extensions use a lexical estimate. When upgrading a persisted ratchet, compare both revisions with the new scorer before reviewing ceiling changes.
 
 To enforce a limit, add a rule to a policy and use `pitlord check`. For example, this policy checks Rust sources under `src/` and excludes generated code.
 

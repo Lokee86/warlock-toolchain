@@ -1,3 +1,7 @@
+mod decisions;
+mod fallback;
+mod syntax;
+
 use atomicwrites::{AllowOverwrite, AtomicFile};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -330,48 +334,7 @@ pub fn measure_sources(
                 "stale or missing snapshot digest for {rel_path}; refresh the index and sync Arcana"
             )));
         }
-        let lines: Vec<&str> = content.lines().collect();
-        let ext = Path::new(&rel_path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
-
-        for node in nodes {
-            let Some(span) = &node.span else {
-                continue;
-            };
-            let start = span.start_line.max(1) as usize;
-            let end = span.end_line.max(span.start_line).max(1) as usize;
-            if start > lines.len() || end > lines.len() {
-                if require_source {
-                    return Err(PitlordError::policy(format!(
-                        "source span is stale: {rel_path}:{start}"
-                    )));
-                }
-                continue;
-            }
-            let slice = lines[start - 1..end].join("\n");
-            let complexity = compute_cyclomatic_complexity(&slice, ext);
-            let symbol = if node.name.is_empty() {
-                node.identity.clone()
-            } else {
-                node.name.clone()
-            };
-            let qualified_name = if node.identity.is_empty() {
-                symbol.clone()
-            } else {
-                node.identity.clone()
-            };
-            results.push(ComplexityMeasurement {
-                path: rel_path.clone(),
-                symbol,
-                qualified_name,
-                start_line: span.start_line.max(1),
-                end_line: end as u32,
-                complexity,
-                decision_points: complexity.saturating_sub(1),
-            });
-        }
+        measure_file(&mut results, &rel_path, &content, nodes, require_source)?;
     }
 
     results.sort_by(|a, b| {
@@ -383,263 +346,70 @@ pub fn measure_sources(
     Ok(results)
 }
 
-#[derive(Copy, Clone, Eq, PartialEq)]
-enum LangFamily {
-    CLike,
-    Rust,
-    Python,
-    Ruby,
-    LotusScript,
-}
+fn measure_file(
+    results: &mut Vec<ComplexityMeasurement>,
+    rel_path: &str,
+    content: &str,
+    nodes: Vec<&Node>,
+    require_source: bool,
+) -> Result<(), PitlordError> {
+    let lines: Vec<&str> = content.lines().collect();
+    let ext = Path::new(rel_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
 
-fn lang_family(ext: &str) -> LangFamily {
-    match ext.to_ascii_lowercase().as_str() {
-        "rs" => LangFamily::Rust,
-        "py" | "pyi" => LangFamily::Python,
-        "rb" => LangFamily::Ruby,
-        "lss" | "ls" => LangFamily::LotusScript,
-        _ => LangFamily::CLike,
+    let mut parsed = syntax::Syntax::new(content, ext);
+    for node in nodes {
+        let Some(span) = &node.span else {
+            continue;
+        };
+        let start = span.start_line.max(1) as usize;
+        let end = span.end_line.max(span.start_line).max(1) as usize;
+        if start > lines.len() || end > lines.len() {
+            if require_source {
+                return Err(PitlordError::policy(format!(
+                    "source span is stale: {rel_path}:{start}"
+                )));
+            }
+            continue;
+        }
+        let complexity = parsed
+            .as_mut()
+            .and_then(|file| file.score_span(span, results.len()))
+            .unwrap_or_else(|| {
+                compute_cyclomatic_complexity(&lines[start - 1..end].join("\n"), ext)
+            });
+        let symbol = if node.name.is_empty() {
+            node.identity.clone()
+        } else {
+            node.name.clone()
+        };
+        let qualified_name = if node.identity.is_empty() {
+            symbol.clone()
+        } else {
+            node.identity.clone()
+        };
+        results.push(ComplexityMeasurement {
+            path: rel_path.to_owned(),
+            symbol,
+            qualified_name,
+            start_line: span.start_line.max(1),
+            end_line: end as u32,
+            complexity,
+            decision_points: complexity.saturating_sub(1),
+        });
     }
+    if let Some(file) = parsed {
+        file.append_nested(content, results);
+    }
+    Ok(())
 }
 
-/// Computes McCabe cyclomatic complexity (`1 + decision_points`) for a function
-/// source slice, ignoring comments and string/character literals.
+/// Estimate cyclomatic complexity for a callable or snippet, excluding nested bodies.
 pub fn compute_cyclomatic_complexity(source: &str, ext: &str) -> usize {
-    let family = lang_family(ext);
-    let cleaned = strip_comments_and_strings(source, family);
-    let bytes = cleaned.as_bytes();
-    let mut decisions = 0usize;
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        // Two-character logical / match-arm operators.
-        if i + 1 < bytes.len() {
-            let pair = [b, bytes[i + 1]];
-            match family {
-                LangFamily::Rust => {
-                    if pair == *b"||" {
-                        let prev = cleaned[..i].trim_end();
-                        if prev.is_empty()
-                            || prev.ends_with(['=', '(', '{', '[', ',', ':'])
-                            || prev
-                                .split_whitespace()
-                                .next_back()
-                                .is_some_and(|word| matches!(word, "move" | "return" | "async"))
-                        {
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    if pair == *b"&&" || pair == *b"||" || pair == *b"=>" {
-                        decisions += 1;
-                        i += 2;
-                        continue;
-                    }
-                }
-                LangFamily::CLike | LangFamily::Ruby => {
-                    if pair == *b"&&" || pair == *b"||" {
-                        decisions += 1;
-                        i += 2;
-                        continue;
-                    }
-                }
-                LangFamily::Python | LangFamily::LotusScript => {}
-            }
-        }
-        // Single-character ternary `?` in C-like languages (skip `?.` and `??`).
-        if family == LangFamily::CLike && b == b'?' {
-            let next = bytes.get(i + 1).copied().unwrap_or(0);
-            if next == b'?' {
-                i += 2;
-                continue;
-            }
-            if next != b'.' {
-                decisions += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if b.is_ascii_alphabetic() || b == b'_' {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let word = &cleaned[start..i];
-            if is_decision_keyword(word, family) {
-                decisions += 1;
-            }
-            continue;
-        }
-        i += 1;
-    }
-
-    1 + decisions
-}
-
-fn is_decision_keyword(word: &str, family: LangFamily) -> bool {
-    match family {
-        LangFamily::Rust => matches!(word, "if" | "for" | "while"),
-        LangFamily::CLike => matches!(word, "if" | "for" | "while" | "case" | "catch"),
-        LangFamily::Python => matches!(
-            word,
-            "if" | "elif" | "for" | "while" | "except" | "and" | "or" | "case"
-        ),
-        LangFamily::Ruby => matches!(
-            word,
-            "if" | "elsif" | "unless" | "for" | "while" | "until" | "when" | "rescue"
-        ),
-        LangFamily::LotusScript => {
-            matches!(
-                word.to_ascii_lowercase().as_str(),
-                "if" | "elseif" | "for" | "while" | "case" | "and" | "or"
-            )
-        }
-    }
-}
-
-fn strip_comments_and_strings(source: &str, family: LangFamily) -> String {
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        // Line comments
-        if matches!(family, LangFamily::Rust | LangFamily::CLike)
-            && b == b'/'
-            && bytes.get(i + 1) == Some(&b'/')
-        {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if matches!(family, LangFamily::Python | LangFamily::Ruby) && b == b'#' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if family == LangFamily::LotusScript && b == b'\'' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        // Block comments `/* ... */`
-        if matches!(family, LangFamily::Rust | LangFamily::CLike)
-            && b == b'/'
-            && bytes.get(i + 1) == Some(&b'*')
-        {
-            i += 2;
-            let mut depth = 1;
-            while i + 1 < bytes.len() && depth > 0 {
-                match &bytes[i..i + 2] {
-                    b"/*" if family == LangFamily::Rust => {
-                        depth += 1;
-                        i += 2;
-                    }
-                    b"*/" => {
-                        depth -= 1;
-                        i += 2;
-                    }
-                    _ => i += 1,
-                }
-            }
-            out.push(' ');
-            continue;
-        }
-        // Rust raw strings `r#"..."#`
-        if family == LangFamily::Rust
-            && b == b'r'
-            && let Some(end_idx) = skip_rust_raw_string(bytes, i)
-        {
-            i = end_idx;
-            out.push(' ');
-            continue;
-        }
-        // Double-quoted or backtick strings
-        if b == b'"' || (family == LangFamily::CLike && b == b'`') {
-            let quote = b;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && quote != b'`' {
-                    i = (i + 2).min(bytes.len());
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            out.push(' ');
-            continue;
-        }
-        // Single-quoted strings/chars (skip Rust lifetimes like `'a`)
-        if b == b'\'' && family != LangFamily::LotusScript {
-            if family == LangFamily::Rust {
-                // Only treat as char literal if closed within 4 bytes (`'x'` or `'\n'`).
-                let next_is_escape = bytes.get(i + 1) == Some(&b'\\');
-                let close_offset = if next_is_escape { 3 } else { 2 };
-                if bytes.get(i + close_offset) == Some(&b'\'') {
-                    i += close_offset + 1;
-                    out.push(' ');
-                    continue;
-                }
-                out.push('\'');
-                i += 1;
-                continue;
-            }
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(bytes.len());
-                    continue;
-                }
-                if bytes[i] == b'\'' {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            out.push(' ');
-            continue;
-        }
-
-        out.push(if b.is_ascii() { b as char } else { '_' });
-        i += 1;
-    }
-    out
-}
-
-fn skip_rust_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut j = start + 1;
-    let mut hashes = 0usize;
-    while j < bytes.len() && bytes[j] == b'#' {
-        hashes += 1;
-        j += 1;
-    }
-    if bytes.get(j) != Some(&b'"') {
-        return None;
-    }
-    j += 1;
-    while j < bytes.len() {
-        if bytes[j] == b'"' {
-            let mut k = j + 1;
-            let mut matched = 0usize;
-            while matched < hashes && k < bytes.len() && bytes[k] == b'#' {
-                matched += 1;
-                k += 1;
-            }
-            if matched == hashes {
-                return Some(k);
-            }
-        }
-        j += 1;
-    }
-    Some(bytes.len())
+    syntax::Syntax::new(source, ext)
+        .map_or_else(|| fallback::estimate(source, ext), |parsed| parsed.score())
 }
 
 /// Wildcard-aware pattern matcher (`*` matches any substring) used for

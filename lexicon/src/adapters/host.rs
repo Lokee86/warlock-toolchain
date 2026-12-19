@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::{AdapterMode, Analysis, FactRecord, IgnorePolicy};
+use crate::{AdapterMode, Analysis, IgnorePolicy};
 
 use super::{
     ADAPTER_CONTRACT_VERSION, AdapterError, AdapterRequest, LanguageAdapter,
@@ -111,7 +111,10 @@ impl AdapterHost {
             )));
         }
         if request.mode == AdapterMode::Full {
-            exclude_ignored_directories(&mut analysis, &request.repository)?;
+            // Full adapters can enumerate directories beyond the source inventory.
+            let root = std::env::current_dir()?.join(&request.repository);
+            let policy = IgnorePolicy::load(&root).map_err(|e| AdapterError::new(e.to_string()))?;
+            analysis.exclude_directories(|path| policy.ignored(&root.join(path), true));
         }
         Ok(analysis)
     }
@@ -127,33 +130,4 @@ impl AdapterHost {
             "no adapter registered for {language:?}"
         )))
     }
-}
-
-// Full adapters walk the real checkout. Some emit directory facts even when
-// the input inventory contains no files under those directories.
-fn exclude_ignored_directories(
-    analysis: &mut Analysis,
-    repository: &Path,
-) -> Result<(), AdapterError> {
-    let root = std::env::current_dir()?.join(repository);
-    let policy = IgnorePolicy::load(&root).map_err(|error| AdapterError::new(error.to_string()))?;
-    let mut excluded = BTreeSet::new();
-    for record in &analysis.records {
-        if let FactRecord::Node(node) = record
-            && node.kind == "directory"
-            && policy.ignored(&root.join(&node.path), true)
-        {
-            excluded.insert(node.id.clone());
-        }
-    }
-    if !excluded.is_empty() {
-        analysis.records.retain(|record| match record {
-            FactRecord::Node(node) => !excluded.contains(&node.id),
-            FactRecord::Edge(edge) => {
-                !excluded.contains(&edge.source) && !excluded.contains(&edge.target)
-            }
-            FactRecord::Unresolved(record) => !excluded.contains(&record.source),
-        });
-    }
-    Ok(())
 }

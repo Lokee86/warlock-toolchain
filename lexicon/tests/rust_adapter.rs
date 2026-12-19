@@ -189,8 +189,37 @@ fn check() {
         .replace("mod fs", "use std::fs; mod custom")
         .replace("match fs::", "use crate::custom as fs; match fs::");
     assert_eq!(handlers(&nested).1, 0);
+    let inner_std = shadowed
+        .replace("mod fs", "mod custom")
+        .replace("fn check()", "use crate::custom as fs; fn check()")
+        .replace("match fs::", "use std::fs; match fs::");
+    assert_eq!(handlers(&inner_std).1, 1);
     let direct = shadowed.replace("match fs::", "match std::fs::");
     assert_eq!(handlers(&direct).1, 1);
+}
+
+#[test]
+fn nested_function_and_module_handlers_have_independent_ordinals() {
+    let repo = TempRepository::new("handler-owners");
+    repo.write("Cargo.toml", "[package]\nname='owners'\nversion='0.1.0'\n");
+    let check = r#"fn check() { if let Err(_) = std::fs::remove_file("old") {} }"#;
+    let ids = |prefix: &str| {
+        repo.write("src/lib.rs", &format!("{prefix}\nmod owner {{ {check} }}"));
+        analyze_repository(repo.0.clone(), 1, 1, 2)
+            .records
+            .into_iter()
+            .filter_map(|r| match r {
+                FactRecord::Node(node) if node.name == "error-handler:rust" => {
+                    Some((node.span.unwrap().start_line, node.id))
+                }
+                _ => None,
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = ids("");
+    let after = ids(&format!("fn owner() {{ {check} }}"));
+    assert_eq!(after.len(), 2);
+    assert_eq!(before[&2], after[&2]);
 }
 
 #[test]

@@ -27,6 +27,33 @@ fn compact_build_preserves_canonical_records_and_occurrences() {
 }
 
 #[test]
+fn unresolved_reasons_have_the_same_order_in_rich_and_compact_builds() {
+    use crate::repository::UnresolvedReason;
+    let mut facts = sample_facts();
+    let template = facts.unresolved[0].clone();
+    facts.unresolved = [
+        UnresolvedReason::UnresolvedSymbol,
+        UnresolvedReason::Unknown("another-reason".into()),
+        UnresolvedReason::IncompleteAnalysis,
+        UnresolvedReason::MissingTarget,
+        UnresolvedReason::Unknown("z-future".into()),
+    ]
+    .into_iter()
+    .map(|reason| crate::repository::UnresolvedReferenceFact {
+        reason,
+        ..template.clone()
+    })
+    .collect();
+    let mut build = CompactRepositoryBuild::from_facts(&facts).unwrap();
+    let rich = materialize(&build).unresolved;
+    super::super::build_indexes::canonicalize_unresolved(&mut build.unresolved);
+    let compact = materialize(&build).unresolved;
+    assert_eq!(rich, compact);
+    assert_eq!(rich[0].reason, UnresolvedReason::MissingTarget);
+    assert_eq!(rich[1].reason.as_str(), "another-reason");
+}
+
+#[test]
 fn compact_build_preserves_dense_lookup_indexes_and_ownership() {
     let facts = sample_facts();
     let canonical = CanonicalFacts::prepare(&facts).unwrap();

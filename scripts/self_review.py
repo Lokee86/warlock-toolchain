@@ -2,10 +2,12 @@
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -194,6 +196,30 @@ def safe(path):
     return re.sub(r"[^A-Za-z0-9_./+# -]", "_", path)
 
 
+def bundle_digest(bundle):
+    digest = hashlib.sha256()
+    for name in ("bin", "adapters"):
+        for path in sorted((bundle / name).rglob("*")):
+            if path.is_symlink() and not path.resolve(strict=True).is_relative_to(bundle):
+                raise ValueError(f"Tool link escapes bundle: {path}")
+            if path.is_file():
+                digest.update(path.relative_to(bundle).as_posix().encode() + b"\0")
+                with path.open("rb") as stream:
+                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest()
+
+
+def stage_bundle(source, destination):
+    # The build command replaces its output directory. A shared version
+    # string such as "dev" cannot distinguish successive local builds.
+    expected = bundle_digest(source)
+    for name in ("bin", "adapters"):
+        shutil.copytree(source / name, destination / name, symlinks=True)
+    if bundle_digest(destination) != expected:
+        raise ValueError("The Warlock bundle changed while being copied. Finish building and retry.")
+    return expected
+
+
 def stage_revisions(temporary, base):
     # Go falls back to the checkout name for repositories without a root module.
     previous, repo = (temporary / side / ROOT.name for side in ("base", "current"))
@@ -202,7 +228,9 @@ def stage_revisions(temporary, base):
     return previous, repo
 
 
-def review(bundle, base, output, temporary):
+def review(source, base, output, temporary):
+    bundle = temporary / "tools"
+    bundle_sha256 = stage_bundle(source, bundle)
     crates = temporary / "crates"
     pitlord = bundle / "bin" / executable_name("pitlord")
     arcana = bundle / "bin" / executable_name("arcana")
@@ -241,7 +269,7 @@ def review(bundle, base, output, temporary):
     docs = json.loads(check.stdout)
     if check.returncode not in (0, 1) or "count" not in docs:
         raise ValueError("Archivist could not finish documentation checks")
-    report = dict(base=base, head=revision("HEAD"), version=version, tools=tools,
+    report = dict(base=base, head=revision("HEAD"), version=version, bundle_sha256=bundle_sha256, tools=tools,
                   snapshots={"base": old.name, "current": current.name},
                   nodes=stats["node_count"], edges=stats["edge_count"], regressions=len(delta),
                   areas=areas["area_count"], cycles=areas["cycle_count"], changed=len(paths),

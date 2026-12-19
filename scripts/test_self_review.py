@@ -93,6 +93,33 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 review.scan(".", "pitlord", "semantic", "--ratchet", "base")
 
+    def test_bundle_replacement_cannot_change_staged_tools(self):
+        source = self.root / "build"
+        for directory in ("bin", "adapters"):
+            (source / directory).mkdir(parents=True)
+            (source / directory / "tool").write_text("original")
+        staged = self.root / "staged"
+        digest = review.stage_bundle(source, staged)
+        (source / "bin/tool").write_text("different build, same version")
+        self.assertEqual(review.bundle_digest(staged), digest)
+        self.assertNotEqual(review.bundle_digest(source), digest)
+
+    def test_rebuild_during_bundle_copy_aborts_review(self):
+        source = self.root / "build"
+        (source / "bin").mkdir(parents=True)
+        (source / "adapters").mkdir()
+        adapter = source / "adapters/tool"
+        adapter.write_text("original")
+        copy = review.shutil.copytree
+
+        def rebuild(src, dst, **kwargs):
+            adapter.write_text("replacement")
+            return copy(src, dst, **kwargs)
+
+        with patch.object(review.shutil, "copytree", side_effect=rebuild):
+            with self.assertRaisesRegex(ValueError, "changed while being copied"):
+                review.stage_bundle(source, self.root / "staged")
+
     def test_overlapping_runs_keep_separate_reports(self):
         with patch.object(review, "ROOT", self.root):
             first = review.prepare_output()

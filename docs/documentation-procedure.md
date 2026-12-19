@@ -29,7 +29,7 @@ Documentation changes accompany implementation changes and are applied to the na
 
 Current code maps identify implementation, tests, related artifacts, and non-ownership boundaries for their subject. Historical Grimoire pages may contain old implementation paths for evidentiary context; they are not required to track the current source tree after retirement.
 
-Use repository-relative paths in backticks under `## Code map`. Use Markdown links for non-code artifacts and policies so the link checker can verify them. Keep metric names in prose outside the code map or link them to the emitting file. Use `## Historical code map` on retired pages listed as historical in their parent index. Archivist still checks their links. Active code targets are checked against the current Arcana snapshot.
+Under `## Code map`, use paths in backticks relative to the repository root for shared `docs/` pages. Component maps in `lexicon/docs/` and `arcana/docs/` use their respective component roots. For example, the Lexicon map can reference `src/scan/` and `../lexicon-cli/src/`. Use Markdown links for non-code artifacts and policies so the link checker can verify them. Keep metric names in prose outside the code map or link them to the emitting file. Use `## Historical code map` on retired pages listed as historical in their parent index. Archivist still checks their links. Active code targets are checked against the current Arcana snapshot.
 
 Maintainer maps are routing aids only. The root Grimoire maintainer map is historical; component-local Lexicon and Arcana maintainer maps remain active.
 
@@ -43,7 +43,7 @@ python scripts/check_docs.py
 python scripts/workflow.py test
 ```
 
-For code maps, run [Warlock self-review](development/warlock-self-review.md) against the PR base. It supplies Archivist with the matching Arcana snapshot for the shared `docs/` tree only. A plain `scribe check` cannot verify graph targets. For maps in `lexicon/docs/` and `arcana/docs/`, verify each changed path from the owning component root with `git ls-files --error-unmatch -- <path>`. For symbols, use `lexicon find <symbol> --repo .` from the repository root and confirm the owner in source. Check non-code links with `python scripts/check_docs.py`.
+For code maps, run [Warlock self-review](development/warlock-self-review.md) against the PR base. It supplies Archivist with the matching Arcana snapshot for the shared `docs/` tree only. A plain `scribe check` cannot verify graph targets. For maps in `lexicon/docs/` and `arcana/docs/`, check each changed path on disk from the owning component root. From `lexicon/`, for example, run `python -c "from pathlib import Path; import sys; sys.exit(not Path(sys.argv[1]).exists())" src/scan/`. This check sees untracked additions and unstaged deletions. Confirm new targets are included in the PR. For symbols, use `lexicon find <symbol> --repo .` from the repository root and confirm the owner in source. Check non-code links with `python scripts/check_docs.py`.
 
 For pull-request change-impact enforcement, run `--changed-from <base>` against the shared, Lexicon, and Arcana configurations. Baselines are not accepted; every configured tree must report zero findings directly.
 

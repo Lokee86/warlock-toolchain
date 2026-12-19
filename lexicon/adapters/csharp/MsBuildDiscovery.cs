@@ -51,9 +51,12 @@ internal static class MsBuildDiscovery
             }
         }
 
+        // Filter the solution before compilation so a tracked caller cannot
+        // resolve a symbol in an explicitly included tool or referenced project.
+        var solution = WithoutToolState(workspace.CurrentSolution, root);
         var documents = new Dictionary<string, SourceDocument>(StringComparer.Ordinal);
         var loadedProjects = 0;
-        foreach (var project in workspace.CurrentSolution.Projects
+        foreach (var project in solution.Projects
                      .Where(project => project.Language == LanguageNames.CSharp)
                      .OrderBy(project => project.FilePath, StringComparer.OrdinalIgnoreCase)
                      .ThenBy(project => project.Name, StringComparer.Ordinal))
@@ -111,6 +114,24 @@ internal static class MsBuildDiscovery
             root,
             targetFramework,
             normalizedDiagnostics);
+    }
+
+    private static Solution WithoutToolState(Solution original, string root)
+    {
+        var solution = original;
+        foreach (var project in original.Projects)
+        {
+            if (Discovery.IsStatePath(root, project.FilePath))
+            {
+                solution = solution.RemoveProject(project.Id);
+                continue;
+            }
+            foreach (var document in project.Documents.Where(doc => Discovery.IsStatePath(root, doc.FilePath)))
+            {
+                solution = solution.RemoveDocument(document.Id);
+            }
+        }
+        return solution;
     }
 
     private static bool TryRegisterMsBuild()

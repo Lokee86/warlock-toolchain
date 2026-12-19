@@ -142,10 +142,9 @@ impl HandlerCollector {
                 owner.kind(),
                 "function_item" | "mod_item" | "trait_item" | "impl_item"
             ) {
+                parts.push(owner.kind().to_owned());
                 for field in ["name", "type", "trait"] {
-                    if let Some(name) = owner.field(field) {
-                        parts.push(name.normalized());
-                    }
+                    parts.push(owner.field(field).map(Ast::normalized).unwrap_or_default());
                 }
             }
         }
@@ -243,6 +242,8 @@ fn standard_removal(call: Ast<'_>) -> bool {
     if module == "::std::fs" {
         return true;
     }
+    // Walk from the innermost scope out. Once an explicit import resolves
+    // the module, outer aliases of the same name are hidden.
     let mut imported = module == "std::fs";
     let items = std::iter::successors(call.parent(), |node| node.parent())
         .take_while(|node| node.kind() != "mod_item")
@@ -251,14 +252,14 @@ fn standard_removal(call: Ast<'_>) -> bool {
     for item in items {
         if item.kind() == "use_declaration" {
             let (aliases, glob) = super::imports::local_aliases(item);
-            if glob {
+            if glob && !imported {
                 return false;
             }
             for (alias, path) in aliases {
                 if alias == "std" {
                     return false;
                 }
-                if alias == module {
+                if !imported && alias == module {
                     if path.trim_start_matches("::") != "std::fs" {
                         return false;
                     }
@@ -270,7 +271,7 @@ fn standard_removal(call: Ast<'_>) -> bool {
             .or_else(|| item.field("name"))
             .is_some_and(|name| {
                 let name = name.text().trim_start_matches("r#");
-                name == "std" || name == module
+                name == "std" || (!imported && name == module)
             })
         {
             return false;

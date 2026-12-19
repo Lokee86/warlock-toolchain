@@ -1,7 +1,7 @@
 use super::model::{NodeKey, RelationKind, SourceSpan};
 
 /// Why an adapter could not resolve a symbolic relationship target.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum UnresolvedReason {
     MissingTarget,
     AmbiguousTarget,
@@ -25,7 +25,7 @@ pub enum UnresolvedReason {
 
 impl UnresolvedReason {
     // The first 15 labels have stable one-based codes. Later labels are stored as text.
-    pub(crate) const KNOWN: &'static [(Self, &'static str)] = &[
+    const KNOWN: &'static [(Self, &'static str)] = &[
         (Self::MissingTarget, "missing-target"),
         (Self::AmbiguousTarget, "ambiguous-target"),
         (Self::UnsupportedForm, "unsupported-form"),
@@ -47,6 +47,24 @@ impl UnresolvedReason {
         (Self::UnresolvedSymbol, "unresolved-symbol"),
         (Self::IncompleteAnalysis, "incomplete-analysis"),
     ];
+
+    pub(crate) const PACKED: &'static [(Self, &'static str)] = Self::KNOWN.split_at(15).0;
+
+    pub(crate) fn packed_code(&self) -> Option<u16> {
+        Self::PACKED
+            .iter()
+            .position(|(known, _)| known == self)
+            .map(|i| i as u16 + 1)
+    }
+
+    // The compact store orders numeric reasons before text, then by label.
+    // Preserve a total order for callers constructing Unknown with a known label.
+    fn order_key(&self) -> (u16, &str, bool) {
+        match self.packed_code() {
+            Some(code) => (code, "", false),
+            None => (u16::MAX, self.as_str(), self.is_unknown()),
+        }
+    }
 
     pub(crate) fn as_str(&self) -> &str {
         if let Self::Unknown(value) = self {
@@ -73,6 +91,18 @@ impl UnresolvedReason {
 
     pub(crate) fn is_unknown(&self) -> bool {
         matches!(self, Self::Unknown(_))
+    }
+}
+
+impl Ord for UnresolvedReason {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order_key().cmp(&other.order_key())
+    }
+}
+
+impl PartialOrd for UnresolvedReason {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 

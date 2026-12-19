@@ -80,17 +80,12 @@ pub fn relation_from_code(code: u16) -> Option<RelationKind> {
 
 // Existing readers understand codes 1..=15 and the string sentinel. Recognizing
 // another Lexicon label must not silently extend the packed store format.
-const PACKED_REASONS: &[(UnresolvedReason, &str)] = UnresolvedReason::KNOWN.split_at(15).0;
-
 pub fn unresolved_reason_code(reason: &UnresolvedReason) -> u16 {
-    PACKED_REASONS
-        .iter()
-        .position(|(known, _)| known == reason)
-        .map_or(UNKNOWN_REASON_CODE, |index| index as u16 + 1)
+    reason.packed_code().unwrap_or(UNKNOWN_REASON_CODE)
 }
 
 pub fn unresolved_reason_from_code(code: u16) -> Option<UnresolvedReason> {
-    PACKED_REASONS
+    UnresolvedReason::PACKED
         .get(usize::from(code.checked_sub(1)?))
         .map(|(reason, _)| reason.clone())
 }

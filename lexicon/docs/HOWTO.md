@@ -10,7 +10,7 @@ For the exact command and storage contracts, use [Application](APPLICATION.md). 
 
 ## Overview
 
-The normal lifecycle is: install Lexicon, initialize a repository once, inspect or query the published semantic snapshot, run `scan` after source changes, and optionally register Arcana as a post-publication consumer. `.lexicon/` is generated state; repository-owned exclusions belong in `.lexiconignore` instead.
+The normal lifecycle is: install Lexicon, initialize a repository once, inspect or query the published semantic snapshot, run `scan` after source changes, and optionally register Arcana as a post-publication consumer. `.warlock/lexicon/` is generated state; repository-owned exclusions belong in `.lexiconignore` instead.
 
 ## 1. Install and verify
 
@@ -36,13 +36,13 @@ From anywhere, point Lexicon at the repository root:
 lexicon init --repo /path/to/repository
 ```
 
-This creates generated repository state under:
+A fresh clone uses this directory by default. For existing stores or overrides, see [state selection](../../docs/reference/state-and-migration.md).
 
 ```text
-/path/to/repository/.lexicon/
+/path/to/repository/.warlock/lexicon/
 ```
 
-`.lexicon/` is generated analysis state. Do not commit it. Add it to the target repository's ignore rules if the repository does not already ignore it.
+`.warlock/lexicon/` is generated analysis state. Do not commit it. Add it to the target repository's ignore rules if the repository does not already ignore it.
 
 If only selected supported languages should be active:
 
@@ -112,14 +112,16 @@ The watcher feeds changes into the same scan transaction used by `lexicon scan`.
 
 A repository-root `.lexiconignore` can exclude additional paths from analysis. It is repository configuration and may be committed when the exclusions are shared project policy.
 
+Full graphs omit ignored directory nodes and their relationships. After upgrading, an adapter fingerprint change triggers a one-time refresh. Warlock uses [repository rules](../../.lexiconignore) to exclude MSBuild output under the C# adapter while retaining fixture sources.
+
 ## 7. Connect Arcana
 
 After Lexicon has a valid snapshot:
 
 ```text
 arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
+  --lexicon /path/to/repository/.warlock/lexicon \
+  --state /path/to/repository/.warlock/arcana \
   --register
 ```
 
@@ -131,7 +133,7 @@ Verify the registration with:
 lexicon consumer list --repo /path/to/repository
 ```
 
-`.arcana/` is also generated state and should not be committed.
+`.warlock/arcana/` is also generated state and should not be committed.
 
 ## 8. Export facts when another tool needs them
 
@@ -182,7 +184,7 @@ If initialization or scans fail:
 4. use `lexicon status` to confirm the last published snapshot remains valid;
 5. use a full `rebuild` when adapter or configuration changes require complete analysis.
 
-Do not manually edit `.lexicon/CURRENT`, snapshot manifests, objects, or the private mirror. They are Lexicon-owned generated state.
+Do not manually edit `.warlock/lexicon/CURRENT`, snapshot manifests, objects, or the private mirror. They are Lexicon-owned generated state.
 
 ## Related docs
 

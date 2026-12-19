@@ -20,17 +20,17 @@ SOURCES = ("*.rs", "Cargo.toml", "*/Cargo.toml", "Cargo.lock", "*/Cargo.lock",
            ":(exclude)lexicon/adapters/rust/tests/fixtures/**")
 
 
-def stage(destination, base=None):
-    destination.mkdir()
+def stage(destination, base=None, *, sources=SOURCES):
+    destination.mkdir(parents=True)
     if base:
-        data = subprocess.check_output(["git", "archive", base, "--", *SOURCES], cwd=ROOT)
+        data = subprocess.check_output(["git", "archive", base, "--", *sources], cwd=ROOT)
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             if any(not (m.isfile() or m.isdir()) for m in archive):
-                raise ValueError("Unexpected link in Rust baseline")
+                raise ValueError("Unexpected link in baseline")
             archive.extractall(destination, filter="data")
         return
     files = subprocess.check_output(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *SOURCES],
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *sources],
         cwd=ROOT,
     )
     for name in os.fsdecode(files).split("\0"):
@@ -38,7 +38,7 @@ def stage(destination, base=None):
             continue
         source = ROOT / name
         if source.is_symlink() or not source.resolve().is_relative_to(ROOT):
-            raise ValueError(f"Unexpected Rust source link: {name}")
+            raise ValueError(f"Unexpected source link: {name}")
         if source.exists():
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)

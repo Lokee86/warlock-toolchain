@@ -8,6 +8,17 @@ Issues, design proposals, documentation improvements, and pull requests are welc
 
 This repository is licensed under the [Apache License, Version 2.0](LICENSE.md). By submitting a pull request or other contribution for inclusion, you agree that your contribution is licensed under the Apache License 2.0 (Section 5 — inbound = outbound), with no separate CLA required.
 
+## Review your change with Warlock
+
+Use [Warlock self-review](docs/development/warlock-self-review.md) to find callers and tests before editing. Build from this checkout once and rebuild after changing an analyzer or adapter. The build replaces the generated `build/` directory.
+
+```bash
+python scripts/workflow.py build --jobs 4
+python scripts/self_review.py --base origin/main
+```
+
+Read `.warlock/self-review/report.md`. In the PR, mention affected callers, tests run and any new findings. CI publishes the same summary and a `warlock-self-review` artifact. Resolve new dependency knots, complexity regressions, swallowed errors, unobserved outcomes and documentation findings. Keep the base comparison intact.
+
 ## Verification before submitting a pull request
 
 GitHub Actions tests every pull request and push to `main` on Linux x86-64, Windows x86-64, and both Apple Silicon and Intel Macs. To reproduce a job locally, install the [build prerequisites](docs/development/release-workflow.md#requirements) and run these commands from the repository root.

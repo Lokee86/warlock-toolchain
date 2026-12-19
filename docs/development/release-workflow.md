@@ -66,7 +66,7 @@ It verifies component selection, archive layout, checksums, adapter installation
 
 ## Pull request checks
 
-[`ci.yml`](../../.github/workflows/ci.yml) runs four independent platform jobs on every pull request and push to `main`. Each job runs the packaging smoke tests and `test --components-only`. Documentation and [pinned architecture checks](architecture-verification.md#workflow-integration) run separately. Local `test` and `release` retain the repository policy and documentation checks. A failure on one platform leaves the other jobs running.
+[`ci.yml`](../../.github/workflows/ci.yml) runs four independent platform jobs on every pull request and push to `main`. Each job runs the packaging smoke tests and `test --components-only`. A separate Linux [self-review](warlock-self-review.md) builds one candidate bundle for both revisions. Documentation and [pinned architecture checks](architecture-verification.md#workflow-integration) run separately. Local `test` and `release` retain the repository policy and documentation checks. A failure on one platform leaves the other jobs running.
 
 Linux also runs Clippy with the workspace's lint levels. On pull requests, dependency review checks newly introduced dependencies for high and critical vulnerabilities.
 

@@ -155,6 +155,8 @@ Each layer is **deterministic**, **immutable**, and **independently usable** —
 
 ## Development
 
+[See Warlock review its own changes](docs/development/warlock-self-review.md). Follow a scope change from Rust to a Go regression test, reproduce the analysis locally and read the same report that CI generates on pull requests.
+
 ```bash
 # Build all workspace crates (lexicon, lexicon-cli, arcana, pitlord-*, archivist-*, warlock-*)
 cargo build --release --locked --workspace

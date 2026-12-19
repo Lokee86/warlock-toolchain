@@ -58,12 +58,12 @@ This phase retains the legacy one-time whole-language bootstrap for older uninde
 
 | Boundary | Ownership |
 | --- | --- |
-| Partition CAS, shared path encoding | `lexicon/src/storage/dependency_index_partition.rs`, `dependency_index_parts.rs`, `dependency_index_model.rs` |
-| Delta and link maintenance | `dependency_index_delta.rs`, `dependency_index_delta_links.rs`, `materialize.rs` |
+| Partition CAS, shared path encoding | `lexicon/src/storage/dependency_index_partition.rs`, `lexicon/src/storage/dependency_index_parts.rs`, `lexicon/src/storage/dependency_index_model.rs` |
+| Delta and link maintenance | `lexicon/src/storage/dependency_index_delta.rs`, `lexicon/src/storage/dependency_index_delta_links.rs`, `lexicon/src/storage/materialize.rs` |
 | Conservative full retry | `lexicon/src/scan/execute.rs` |
-| Retention and crash safety | `lexicon/src/storage/gc*.rs`, `pending.rs`, `store.rs` |
-| Regression gates | `lexicon/tests/dependency_delta.rs`, `dependency_recovery.rs`, `storage_gc.rs`, `storage_topology_gc.rs`, `dependency_index.rs`, `dependency_upgrade.rs`, `scan_engine.rs` |
-| Production fixture | `lexicon/evaluation/performance/incremental-phase3-git1000-2026-10-01.json` |
+| Retention and crash safety | `lexicon/src/storage/gc.rs`, `lexicon/src/storage/gc_execute.rs`, `lexicon/src/storage/gc_storage.rs`, `lexicon/src/storage/gc_topology.rs`, `lexicon/src/storage/pending.rs`, `lexicon/src/storage/store.rs` |
+| Regression gates | `lexicon/tests/dependency_delta.rs`, `lexicon/tests/dependency_recovery.rs`, `lexicon/tests/storage_gc.rs`, `lexicon/tests/storage_topology_gc.rs`, `lexicon/tests/dependency_index.rs`, `lexicon/tests/dependency_upgrade.rs`, `lexicon/tests/scan_engine.rs` |
+| Production fixture | [lexicon/evaluation/performance/incremental-phase3-git1000-2026-10-01.json](../../lexicon/evaluation/performance/incremental-phase3-git1000-2026-10-01.json) |
 
 ## Related docs
 

@@ -44,7 +44,7 @@ impl<'a> UnresolvedRecordView<'a> {
                 .strings
                 .optional(self.record.unknown_reason)?
                 .ok_or(StoreFormatError::MissingUnknownReason)?;
-            Ok(UnresolvedReason::Unknown(value.to_owned()))
+            Ok(UnresolvedReason::from_label(value))
         } else {
             unresolved_reason_from_code(self.record.reason_code)
                 .ok_or(StoreFormatError::InvalidUnresolvedReason(self.record.reason_code).into())

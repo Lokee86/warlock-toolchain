@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::Analysis;
+use crate::{AdapterMode, Analysis, IgnorePolicy};
 
 use super::{
     ADAPTER_CONTRACT_VERSION, AdapterError, AdapterRequest, LanguageAdapter,
@@ -109,6 +109,12 @@ impl AdapterHost {
                 "{} adapter emitted language {:?}",
                 request.language, analysis.header.language
             )));
+        }
+        if request.mode == AdapterMode::Full {
+            // Full adapters can enumerate directories beyond the source inventory.
+            let root = std::env::current_dir()?.join(&request.repository);
+            let policy = IgnorePolicy::load(&root).map_err(|e| AdapterError::new(e.to_string()))?;
+            analysis.exclude_directories(|path| policy.ignored(&root.join(path), true));
         }
         Ok(analysis)
     }

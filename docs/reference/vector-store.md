@@ -78,7 +78,7 @@ Missing, stale, incompatible, or unavailable documentation vectors leave the doc
 
 Lodestone owns immutable objects, packed snapshots, validation, exact vector search, the stable C ABI, and the shared Go loader. `internal/vectorstore` preserves Grimoire's internal package boundary. `internal/knowledgevector` owns documentation manifests, freshness, build orchestration, and ranking integration. Embedding and BM25 ranking remain outside Lodestone.
 
-## Code map
+## Historical code map
 
 | Concern | Primary implementation | Related tests |
 | --- | --- | --- |

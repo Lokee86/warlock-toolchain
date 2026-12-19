@@ -173,13 +173,12 @@ impl RepositoryStoreFile {
                 continue;
             }
             if let Some(reason) = reason {
-                let wanted = super::format::unresolved_reason_code(reason);
-                if wanted != record.reason_code {
-                    continue;
-                }
-                if wanted == super::format::UNKNOWN_REASON_CODE
-                    && self.string(record.unknown_reason)? != reason.as_str()
-                {
+                let matches = if record.reason_code == super::format::UNKNOWN_REASON_CODE {
+                    self.string(record.unknown_reason)? == reason.as_str()
+                } else {
+                    super::format::unresolved_reason_code(reason) == record.reason_code
+                };
+                if !matches {
                     continue;
                 }
             }

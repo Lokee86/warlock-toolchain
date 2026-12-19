@@ -15,6 +15,7 @@ const GENERATED_MARKERS: &[&str] = &[
 use crate::adapters::rust::semantic_actions::{ErrorAction, actions_for_block, actions_for_expr};
 
 struct Handler {
+    key: String,
     span: Span,
     actions: Vec<(ErrorAction, Span)>,
     flows: Vec<(&'static str, Span)>,
@@ -66,10 +67,9 @@ fn emit_capabilities(context: &mut Context, source: &SourceFile) {
 }
 
 fn emit_handler(context: &mut Context, source: &SourceFile, handler: Handler) {
-    let (line, column) = span_start(handler.span);
     let identity = format!(
-        "@semantic/error-handler/rust/{}:{line}:{column}",
-        source.relative
+        "@semantic/error-handler/rust/{}:{}",
+        source.relative, handler.key
     );
     let handler_id = context.facts.add_node(
         "rust",
@@ -129,26 +129,63 @@ fn emit_handler(context: &mut Context, source: &SourceFile, handler: Handler) {
 #[derive(Default)]
 struct HandlerCollector {
     handlers: Vec<Handler>,
+    occurrences: BTreeMap<String, usize>,
 }
 
 impl HandlerCollector {
+    // Source coordinates belong in spans. Only identical handlers in the same
+    // owner need an ordinal to keep their graph identities distinct.
+    fn key(&mut self, node: Ast<'_>, value: Option<Ast<'_>>, pattern: Ast<'_>) -> String {
+        let mut parts = Vec::new();
+        for owner in std::iter::successors(node.parent(), |n| n.parent()) {
+            if matches!(
+                owner.kind(),
+                "function_item" | "mod_item" | "trait_item" | "impl_item"
+            ) {
+                parts.push(owner.kind().to_owned());
+                for field in ["name", "type", "trait"] {
+                    parts.push(owner.field(field).map(Ast::normalized).unwrap_or_default());
+                }
+            }
+        }
+        parts.push(node.kind().to_owned());
+        parts.push(value.map(Ast::normalized).unwrap_or_default());
+        parts.push(pattern.normalized());
+        let key = super::contract::content_id(parts.join("\0").as_bytes());
+        let ordinal = self.occurrences.entry(key.clone()).or_default();
+        *ordinal += 1;
+        format!("{key}:{ordinal}")
+    }
+
     fn visit(&mut self, node: Ast<'_>) {
         if node.kind() == "match_arm"
             && let (Some(pattern), Some(body)) = (node.field("pattern"), node.field("value"))
             && is_err_pattern(pattern)
         {
+            let value = node
+                .parent()
+                .and_then(Ast::parent)
+                .and_then(|m| m.field("value"));
+            let key = self.key(node, value, pattern);
+            let mut actions = actions_for_expr(body);
+            if body.normalized() == "{}" && absent_removal(value, pattern) {
+                actions.push((ErrorAction::Recover, body.span()));
+            }
             self.handlers.push(Handler {
+                key,
                 span: node.span(),
-                actions: actions_for_expr(body),
+                actions,
                 flows: Vec::new(),
             });
         } else if node.kind() == "if_expression"
             && let (Some(condition), Some(body)) =
                 (node.field("condition"), node.field("consequence"))
             && condition.kind() == "let_condition"
-            && condition.field("pattern").is_some_and(is_err_pattern)
+            && let Some(pattern) = condition.field("pattern").filter(|p| is_err_pattern(*p))
         {
+            let key = self.key(node, condition.field("value"), pattern);
             self.handlers.push(Handler {
+                key,
                 span: body.span(),
                 actions: actions_for_block(body),
                 flows: Vec::new(),
@@ -171,6 +208,76 @@ impl HandlerCollector {
             handler.flows.push((flow, evidence));
         }
     }
+}
+
+// An explicitly matched NotFound already satisfies a removal request.
+// Do not extend that assumption to reads, unguarded errors or other bindings.
+fn absent_removal(value: Option<Ast<'_>>, pattern: Ast<'_>) -> bool {
+    let Some(call) = value.and_then(|v| v.field("function")) else {
+        return false;
+    };
+    if !standard_removal(call) {
+        return false;
+    }
+    let (Some(guard), Some(pat)) = (pattern.field("condition"), pattern.children().next()) else {
+        return false;
+    };
+    let Some(binding) = pat.children().nth(1).filter(|n| n.kind() == "identifier") else {
+        return false;
+    };
+    let test = guard.normalized();
+    let prefix = format!("{}.kind()==", binding.text());
+    matches!(
+        test.strip_prefix(&prefix),
+        Some("std::io::ErrorKind::NotFound" | "io::ErrorKind::NotFound" | "ErrorKind::NotFound")
+    )
+}
+
+fn standard_removal(call: Ast<'_>) -> bool {
+    let name = call.normalized();
+    let Some((module, "remove_dir_all" | "remove_dir" | "remove_file")) = name.rsplit_once("::")
+    else {
+        return false;
+    };
+    if module == "::std::fs" {
+        return true;
+    }
+    // Walk from the innermost scope out. Once an explicit import resolves
+    // the module, outer aliases of the same name are hidden.
+    let mut imported = module == "std::fs";
+    let items = std::iter::successors(call.parent(), |node| node.parent())
+        .take_while(|node| node.kind() != "mod_item")
+        .filter(|node| matches!(node.kind(), "source_file" | "block" | "declaration_list"))
+        .flat_map(Ast::children);
+    for item in items {
+        if item.kind() == "use_declaration" {
+            let (aliases, glob) = super::imports::local_aliases(item);
+            if glob && !imported {
+                return false;
+            }
+            for (alias, path) in aliases {
+                if alias == "std" {
+                    return false;
+                }
+                if !imported && alias == module {
+                    if path.trim_start_matches("::") != "std::fs" {
+                        return false;
+                    }
+                    imported = true;
+                }
+            }
+        } else if item
+            .field("alias")
+            .or_else(|| item.field("name"))
+            .is_some_and(|name| {
+                let name = name.text().trim_start_matches("r#");
+                name == "std" || (!imported && name == module)
+            })
+        {
+            return false;
+        }
+    }
+    imported
 }
 
 pub(crate) fn is_err_pattern(pattern: Ast<'_>) -> bool {

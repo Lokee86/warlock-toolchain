@@ -25,9 +25,14 @@ internal static class Discovery
 {
     private const int MaxFallbackCompilationFiles = 512;
 
-    private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> StateDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".lexicon", ".worktrees", ".workingtrees", ".vs", ".idea",
+        ".warlock", ".lexicon", ".arcana", ".archivist", ".pitlord",
+    };
+
+    private static readonly HashSet<string> IgnoredDirectories = new(StateDirectories, StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", ".worktrees", ".workingtrees", ".vs", ".idea",
         "bin", "obj", "packages", "node_modules", "vendor", "generated",
         "artifacts", "build", "dist", "target", "coverage", "tmp", "temp",
     };
@@ -68,6 +73,11 @@ internal static class Discovery
 
         return LoadFiles(root);
     }
+
+    internal static bool IsStatePath(string root, string? path) =>
+        path is not null && Path.GetRelativePath(root, path)
+            .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .Any(StateDirectories.Contains);
 
     internal static bool IsIgnoredPath(string root, string path)
     {

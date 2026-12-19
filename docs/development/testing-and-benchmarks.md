@@ -177,13 +177,13 @@ Historical Grimoire results remain useful specifically as evidence for why the u
 | Verification surface | Primary implementation or artifact | Protecting checks |
 | --- | --- | --- |
 | Root active matrix | `scripts/workflow.py` | `scripts/test_workflow.py` and component suites |
-| Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json` | root workflow and standards CI |
+| Architecture policy | [tools/pitlord/policy.json](../../tools/pitlord/policy.json), [tools/pitlord/repository.json](../../tools/pitlord/repository.json) | root workflow and standards CI |
 | Documentation governance | `scripts/check_docs.py`, `.standards/docs_policy/` | root and component documentation checks |
 | Lexicon correctness | `lexicon/` | package, adapter, corpus, and publication tests |
-| Lexicon performance regression | `scripts/lexicon_perf_regression.py`, `scripts/lexicon_perf_multilang.py`, `scripts/lexicon_perf_baselines.json`, `lexicon/examples/fact_stream_perf.rs`, `lexicon/examples/multilang_perf.rs` | quick micro + nine-language semantic matrix + Go oracle gate, plus explicit pinned repository tier |
+| Lexicon performance regression | `scripts/lexicon_perf_regression.py`, `scripts/lexicon_perf_multilang.py`, [scripts/lexicon_perf_baselines.json](../../scripts/lexicon_perf_baselines.json), `lexicon/examples/fact_stream_perf.rs`, `lexicon/examples/multilang_perf.rs` | quick micro + nine-language semantic matrix + Go oracle gate, plus explicit pinned repository tier |
 | Arcana correctness | `arcana/` | Cargo storage, snapshot, ingestion, traversal, protocol, and vector tests |
-| Current agent benchmark | `evaluation/run_agent_benchmark.py`, `benchmark_runner.py`, `benchmark_component_ablation.py` | preflight/provenance and grounding validation |
-| Historical result compatibility | `evaluation/benchmark_grounding.py`, `revalidate_agent_benchmark.py`, `import_agent_benchmark_run.py` | frozen saved reports and pinned checkout reconstruction |
+| Current agent benchmark | `evaluation/run_agent_benchmark.py`, `evaluation/benchmark_runner.py`, `evaluation/benchmark_component_ablation.py` | preflight/provenance and grounding validation |
+| Historical result compatibility | `evaluation/benchmark_grounding.py`, `evaluation/revalidate_agent_benchmark.py`, `evaluation/import_agent_benchmark_run.py` | frozen saved reports and pinned checkout reconstruction |
 
 ## Related docs
 

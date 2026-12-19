@@ -77,9 +77,11 @@ The checker stages Rust sources and Cargo manifests and lockfiles in a temporary
 
 The platform test jobs include every Archivist crate. Run `cargo test --locked --all-targets -p "archivist-*"` to check them locally. The core scanner and file operations have no dependency on other Warlock tools.
 
-The [Pitlord architecture job](../../.github/workflows/documentation-standard.yml) builds Lexicon, Arcana and Pitlord from commit `c3887d7007b5c08283d4e2d835860bcb62c68763` in a separate checkout before checking out the proposed code. The proposed checkout supplies the policy, orchestration and source files. Review changes to those files together. To upgrade the checker, review the new commit and run both sides of the comparison with the same binaries.
+The [Pitlord architecture job](../../.github/workflows/documentation-standard.yml) builds Lexicon, Arcana and Pitlord from commit `d334237b22a0f2f7be42a8e18e7b705ea259708f` in a separate checkout before checking out the proposed code. The proposed checkout supplies the policy, orchestration and source files. Review changes to those files together. To upgrade the checker, review the new commit and run both sides of the comparison with the same binaries.
 
-The repository rules and crate boundaries always apply. For scan findings, the comparison uses the PR base commit or the previous push tip. If a rebase removes the previous tip from the checkout, CI fetches that exact commit and fails if it cannot be retrieved. If there is no previous tip, the job records the current findings without a comparison.
+The separate [Warlock self-review](warlock-self-review.md) builds the proposed bundle and analyzes the entire checkout on both sides of the change. It verifies strict sync, MCP and live documentation targets and uses Pitlord's native ratchet for cyclic edges, complexity and semantic errors. It runs alongside the trusted checker. The separate checkout protects the pinned build from the proposed Cargo configuration. Proposed Python tests and orchestration still run on the same runner afterward and can replace or bypass those binaries. Review changes to those steps.
+
+The repository rules and crate boundaries always apply in the pinned job. For scan findings, the comparison uses the PR base commit or the previous push tip. If a rebase removes the previous tip from the checkout, CI fetches that exact commit and fails if it cannot be retrieved. If there is no previous tip, the job records the current findings without a comparison.
 
 - New dependency knots fail the job. Pitlord identifies a knot by its member files. An existing knot may shrink in place if its first member stays the same. Changing that first member can require review of a new finding.
 - Other new findings, including hubs, bypasses, swallowed errors and unobserved outcomes, produce warnings. Growth in the reported direct or transitive dependent count also produces a warning.
@@ -113,9 +115,9 @@ A passing Pitlord check does not waive those review requirements.
 
 | Verification responsibility | Implementation | Related tests or gates |
 | --- | --- | --- |
-| Canonical policy composition | `tools/pitlord/policy.json` | `pitlord validate` in root workflow and CI |
-| Repository architecture rules | `tools/pitlord/repository.json` | `pitlord check` in root workflow and CI |
-| Rust dependency boundaries and scan comparison | `tools/pitlord/imports.json`, `scripts/check_architecture.py` | `scripts/test_architecture.py` and the Pitlord architecture job |
+| Canonical policy composition | [tools/pitlord/policy.json](../../tools/pitlord/policy.json) | `pitlord validate` in root workflow and CI |
+| Repository architecture rules | [tools/pitlord/repository.json](../../tools/pitlord/repository.json) | `pitlord check` in root workflow and CI |
+| Rust dependency boundaries and scan comparison | [tools/pitlord/imports.json](../../tools/pitlord/imports.json), `scripts/check_architecture.py` | `scripts/test_architecture.py` and the Pitlord architecture job |
 | Shared release workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Lexicon consumer lifecycle | `lexicon/src/consumer/` | `lexicon/tests/consumer_execution.rs` |
 | Lexicon semantics/publication | `lexicon/` | Lexicon package and adapter tests |

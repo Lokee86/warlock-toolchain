@@ -4,6 +4,7 @@ Development documentation defines current L+A verification/release practice and 
 
 ## Current verification and release
 
+- [Warlock self-review](warlock-self-review.md) covers change impact, local graph checks, PR reports and measurements on this repository.
 - [Documentation coverage](documentation-coverage.md) — active component, contract, stateful-flow, release, and benchmark owners.
 - [Architecture verification](architecture-verification.md) — Pitlord and focused component/workflow gates.
 - [Behavioral contract matrix](behavioral-contract-matrix.md) — active L+A invariants and protecting tests.

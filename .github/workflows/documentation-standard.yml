@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: Lokee86/warlock-toolchain
-          ref: c3887d7007b5c08283d4e2d835860bcb62c68763 # Pitlord Rust scanner fixes (#5)
+          ref: d334237b22a0f2f7be42a8e18e7b705ea259708f # Warlock v0.5.4
           path: checker
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1

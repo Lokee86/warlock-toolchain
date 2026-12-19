@@ -61,6 +61,26 @@ fn ignore_policy_matches_go_patterns_and_permanent_exclusions() {
 }
 
 #[test]
+fn warlock_ignores_dotnet_build_outputs_but_keeps_adapter_and_fixture_sources() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let policy = IgnorePolicy::load(root).unwrap();
+    let adapter = root.join("lexicon/adapters/csharp");
+    let fixture = adapter.join("testdata/project-graph/App");
+    for path in [
+        adapter.join("obj/Debug/net8.0/AssemblyInfo.cs"),
+        fixture.join("obj/Debug/net8.0/App.GlobalUsings.g.cs"),
+        fixture.join("bin/Debug/Generated.cs"),
+    ] {
+        assert!(policy.ignored(&path, false), "{}", path.display());
+    }
+    assert!(!policy.ignored(&adapter.join("Discovery.cs"), false));
+    assert!(!policy.ignored(&fixture.join("Program.cs"), false));
+    assert!(!policy.ignored(&root.join("lexicon/src/bin/tool.rs"), false));
+}
+
+#[test]
 fn prepare_state_directory_is_idempotent_and_preserves_crlf() {
     let root = TestDirectory::new("state-ignore");
     fs::write(root.path.join(".gitignore"), b"node_modules/\r\n").unwrap();

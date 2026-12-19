@@ -49,6 +49,33 @@ fn python_declarations_imports_inheritance_and_nested_suffixes_resolve() {
 }
 
 #[test]
+fn full_graph_excludes_ignored_directories_and_their_edges() {
+    let root = TestDirectory::new("python-ignored-directories");
+    let repo = root.path.join("fixture");
+    write(&repo, ".lexiconignore", "/app/obj/\n");
+    write(&repo, "app/obj/Debug/generated.cs", "");
+    write(&repo, "app/src/main.py", "value = 1\n");
+    let analysis = analyze(&repo);
+    analysis.validate().unwrap();
+    let directories: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.kind == "directory" => Some(node.path.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(directories.contains(&"app/src"));
+    assert!(!directories.iter().any(|path| path.starts_with("app/obj")));
+    for path in ["app/obj", "app/obj/Debug"] {
+        let id = lexicon::node_id("python", "directory", path);
+        assert!(!analysis.records.iter().any(|record| matches!(
+            record, FactRecord::Edge(edge) if edge.source == id || edge.target == id
+        )));
+    }
+}
+
+#[test]
 fn python_large_integer_literals_preserve_call_edges() {
     let root = TestDirectory::new("python-large-integers");
     let repo = root.path.join("fixture");

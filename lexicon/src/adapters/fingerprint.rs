@@ -17,7 +17,8 @@ pub(crate) fn adapter_fingerprint(
     }
 
     let mut hash = Sha256::new();
-    write_field(&mut hash, b"lexicon:native-adapter-fingerprint:v1");
+    // v2 drops ignored directory facts emitted by full-checkout adapters.
+    write_field(&mut hash, b"lexicon:native-adapter-fingerprint:v2");
     write_field(&mut hash, language.as_bytes());
     write_field(&mut hash, contract.version.to_string().as_bytes());
     write_field(

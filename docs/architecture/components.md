@@ -106,11 +106,11 @@ Warlock's linked operations bind a checkout grant and delegate analysis, graph p
 | Lexicon executable host | `lexicon-cli/src/` | Lexicon CLI tests |
 | Lexicon library, scan, and publication | `lexicon/src/api/`, `lexicon/src/scan/`, `lexicon/src/storage/`, `lexicon/src/repository/` | Rust public API, scan, publication, recovery, and storage tests |
 | Lexicon semantic adapters | native `lexicon/src/adapters/`; transitional/oracle `lexicon/adapters/` | adapter-owned Rust parity and legacy oracle suites |
-| Arcana executable | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_*.rs` | `arcana/src/cli*_tests.rs` |
+| Arcana executable | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_query.rs`, `arcana/src/cli_sync.rs` | `arcana/src/cli_tests.rs`, `arcana/src/cli_sync_tests.rs` |
 | Arcana graph and snapshots | `arcana/src/repository/`, `arcana/src/storage/`, `arcana/src/snapshot/` | module-local Rust tests |
 | Arcana query protocol | `arcana/src/protocol/` | protocol module tests |
-| Archivist documentation engine (`scribe`) | `archivist/archivist-*/src/` | `archivist/archivist-*/tests/` |
-| Root L+A release composition | `scripts/workflow.py`, `.github/workflows/release.yml` | `scripts/test_workflow.py` |
+| Archivist documentation engine (`scribe`) | `archivist/archivist-cli/src/`, `archivist/archivist-codemap/src/` | `archivist/archivist-cli/tests/`, `archivist/archivist-codemap/tests/` |
+| Root L+A release composition | `scripts/workflow.py`, [.github/workflows/release.yml](../../.github/workflows/release.yml) | `scripts/test_workflow.py` |
 
 ## Tests
 

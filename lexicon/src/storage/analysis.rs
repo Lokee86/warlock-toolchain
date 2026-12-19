@@ -110,6 +110,27 @@ impl Analysis {
         });
     }
 
+    pub(crate) fn exclude_directories(&mut self, ignored: impl Fn(&str) -> bool) {
+        let mut excluded = BTreeSet::new();
+        for record in &self.records {
+            if let FactRecord::Node(node) = record
+                && node.kind == "directory"
+                && ignored(&node.path)
+            {
+                excluded.insert(node.id.clone());
+            }
+        }
+        if !excluded.is_empty() {
+            self.records.retain(|record| match record {
+                FactRecord::Node(node) => !excluded.contains(&node.id),
+                FactRecord::Edge(edge) => {
+                    !excluded.contains(&edge.source) && !excluded.contains(&edge.target)
+                }
+                FactRecord::Unresolved(record) => !excluded.contains(&record.source),
+            });
+        }
+    }
+
     pub fn canonicalize(&mut self) -> Result<(), ValidationError> {
         crate::facts::sort_records(&mut self.records)
     }

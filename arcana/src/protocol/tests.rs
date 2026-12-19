@@ -326,6 +326,39 @@ fn opens_verified_overlay_snapshots() {
 }
 
 #[test]
+fn unresolved_filters_match_legacy_string_labels_and_current_records() {
+    let directory = TestDirectory::new();
+    let path = directory.path.join("reason-compatibility");
+    let mut facts = unresolved_index_facts();
+    for label in ["unresolved-symbol", "incomplete-analysis", "future-signal"] {
+        facts.unresolved.push(unresolved(
+            20,
+            label,
+            UnresolvedReason::Unknown(label.into()),
+        ));
+        facts.unresolved.push(unresolved(
+            30,
+            label,
+            UnresolvedReason::parse(label).unwrap(),
+        ));
+    }
+    write_snapshot(&path, facts);
+    let snapshot = ProtocolSnapshot::open(path).unwrap();
+    let stats = request(&snapshot, r#"{"op":"stats"}"#);
+    for label in ["unresolved-symbol", "incomplete-analysis", "future-signal"] {
+        assert_eq!(stats["result"]["unresolved_by_reason"][label], 2);
+        for (node, count) in [(None, 2), (Some(1), 1), (Some(2), 1)] {
+            let mut query = json!({"op":"unresolved", "reason":label});
+            if let Some(id) = node {
+                query["node_id"] = json!(id);
+            }
+            let result = request(&snapshot, &query.to_string());
+            assert_eq!(result["result"]["count"], count, "{query}");
+        }
+    }
+}
+
+#[test]
 fn unresolved_node_filter_uses_source_index_and_preserves_full_scan_filters() {
     let directory = TestDirectory::new();
     let snapshot_path = directory.path.join("unresolved-index");

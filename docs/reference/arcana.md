@@ -156,7 +156,7 @@ If direct `query` disagrees with a managed snapshot containing an overlay, use `
 
 | Concern | Current implementation | Verification |
 | --- | --- | --- |
-| CLI parsing/dispatch | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_*.rs` | Arcana CLI tests |
+| CLI parsing/dispatch | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_query.rs`, `arcana/src/cli_sync.rs` | Arcana CLI tests |
 | Lexicon synchronization | `arcana/src/cli_sync.rs`, `arcana/src/cli_sync_state.rs`, `arcana/src/lexicon/` | sync/Lexicon tests |
 | Repository fact collection | `arcana/src/repository/facts.rs` | repository parsing and encoding tests |
 | Repository compilation/catalogue | `arcana/src/repository/` | repository tests |

@@ -281,6 +281,44 @@ class WorkflowSmokeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workflow.validate_version("../outside")
 
+    def test_install_rolls_back_late_replacement_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "package"
+            (source / "bin").mkdir(parents=True)
+            out = root / "bin"
+            out.mkdir()
+            selected = ["lexicon", "arcana", "pitlord"]
+            adapter_payload(source / "adapters")
+            first, added, locked = [out / bundle_installer.executable_name(name) for name in selected]
+            for dst in (first, added, locked):
+                (source / "bin" / dst.name).write_bytes(b"new")
+            first.write_bytes(b"old")
+            locked.write_bytes(b"old")
+            replace = Path.replace
+
+
+            def fail_late(staged, target):
+                if target == locked:
+                    raise PermissionError("in use")
+                return replace(staged, target)
+
+
+            with mock.patch.object(Path, "replace", fail_late), self.assertRaises(PermissionError):
+                bundle_installer.install(source, out, selected, skill_roots=[])
+            self.assertEqual(first.read_bytes(), b"old")
+            self.assertEqual(locked.read_bytes(), b"old")
+            self.assertEqual(set(out.iterdir()), {first, locked})
+
+            adapters = out / "adapters"
+            adapters.mkdir()
+            with mock.patch.object(Path, "rename", side_effect=PermissionError("busy")), self.assertRaises(PermissionError):
+                bundle_installer.install(source, out, selected, skill_roots=[])
+            self.assertEqual(first.read_bytes(), b"old")
+            self.assertEqual(locked.read_bytes(), b"old")
+            self.assertEqual(set(out.iterdir()), {first, locked, adapters})
+            self.assertEqual(list(adapters.iterdir()), [])
+
     def test_install_preflights_sources_and_preserves_destinations(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)

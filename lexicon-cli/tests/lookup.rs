@@ -509,3 +509,28 @@ impl Drop for TestDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+#[test]
+fn missing_selector_text_cannot_change_exit_class() {
+    let fixture = Fixture::new();
+    let repo = fixture.repository.to_str().unwrap();
+    for command in ["show", "refs", "calls"] {
+        for selector in [
+            "missing",
+            "corrupt_file",
+            "timed out",
+            "lock is held",
+            "adapter error",
+            "permission denied",
+            "a requires --example",
+        ] {
+            let (code, _, err) =
+                invoke([command, selector, "--repo", repo, "--json", "--no-refresh"]);
+            let diag: serde_json::Value = serde_json::from_str(&err).unwrap();
+            assert_eq!(code, 1, "{err}");
+            assert_eq!(diag["exit_code"], 1);
+            assert_eq!(diag["exit_class"], "operational_error");
+            assert!(diag["message"].as_str().unwrap().contains(selector));
+        }
+    }
+}

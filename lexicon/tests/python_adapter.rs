@@ -1215,3 +1215,64 @@ def use_loop(job):
     lines.sort_unstable();
     assert_eq!(lines, [4, 9, 13, 16, 18, 29]);
 }
+
+#[test]
+fn python_special_calls_respect_local_definitions_and_dictionary_defaults() {
+    let root = TestDirectory::new("python-special-calls");
+    write(
+        &root.path,
+        "special.py",
+        r#"
+from functools import partial as bind
+def wrong(): pass
+def right(): pass
+def partial(fn): return right
+def getattr(obj, name): return right
+class Service:
+    def serve(self): pass
+def local_partial():
+    partial(wrong)()
+def local_getattr():
+    getattr(Service(), 'serve')()
+def real_partial():
+    bind(right)()
+def rebound():
+    bind = partial
+    bind(wrong)()
+def empty():
+    {}.setdefault('a', right)()
+def duplicate():
+    {'a': wrong, 'a': right}.get('a', wrong)()
+def miss():
+    callbacks = {'a': wrong}
+    callbacks.get('b', right)()
+def hit():
+    callbacks = {'a': right, 'b': wrong}
+    callbacks.pop('a', wrong)()
+def unknown(key):
+    callbacks = {'a': wrong}
+    callbacks.get(key, right)()
+"#,
+    );
+    let records = analyze(&root.path).records;
+    let right = node(&records, "special.right");
+    let wrong = node(&records, "special.wrong");
+    for name in [
+        "local_partial",
+        "local_getattr",
+        "real_partial",
+        "rebound",
+        "empty",
+        "duplicate",
+        "miss",
+        "hit",
+    ] {
+        let source = node(&records, &format!("special.{name}"));
+        assert!(edge(&records, &source, &right, "calls"), "{name}");
+        assert!(!edge(&records, &source, &wrong, "calls"), "{name}");
+    }
+    let unknown = node(&records, "special.unknown");
+    for target in [right, wrong] {
+        assert!(edge(&records, &unknown, &target, "possible-calls"));
+    }
+}

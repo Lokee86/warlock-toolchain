@@ -1221,3 +1221,33 @@ fn absolute_superclasses_refresh_when_another_file_changes() {
     write(&root.path, "z.rb", "# removed base\n");
     assert!(unresolved(&incremental().records));
 }
+
+#[test]
+fn ruby_imports_require_exact_methods_and_static_targets() {
+    let records = analyze(&[
+        (
+            "main.rb",
+            r##"require "json"
+require_relative('lib/real')
+def require_feature(name)
+  name
+end
+require_feature('ghost')
+require File.join('lib', 'loader')
+require "plugins/#{name}"
+require_relative(path)
+require 'literal#{text}'
+"##,
+        ),
+        ("lib/real.rb", "class Real; end"),
+    ]);
+    let mut found = nodes(&records)
+        .values()
+        .filter(|n| n.kind == "import")
+        .map(|n| n.name.clone())
+        .collect::<Vec<_>>();
+    found.sort();
+    assert_eq!(found, ["json", "lib/real", "literal#{text}"]);
+    assert_eq!(records.iter().filter(|r| matches!(r,FactRecord::Unresolved(u) if u.relation=="imports" && u.reason=="dynamic-target")).count(),3);
+    assert!(records.iter().any(|r|matches!(r,FactRecord::Edge(e) if e.relation=="depends-on" && e.target==lexicon::node_id("ruby","file","lib/real.rb"))));
+}

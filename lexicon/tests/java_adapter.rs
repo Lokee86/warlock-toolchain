@@ -1233,3 +1233,32 @@ fn java_var_field_receivers_static_imports_method_refs_and_incremental_scans() {
         before_shared
     );
 }
+
+#[test]
+fn maven_decodes_numeric_references_and_reports_unclosed_containers() {
+    let root = TestDirectory::new("maven-entities");
+    let dep = |name: &str| {
+        format!(
+            "<dependency><groupId>de&#x6D;o</groupId><artifactId>{name}</artifactId></dependency>"
+        )
+    };
+    let pom = format!(
+        "<project><dependencies>{}{}{}{}",
+        dep("li&#98;"),
+        dep("bad&#xD800;"),
+        dep("bad&#0;"),
+        dep("bad&#9999999999999;")
+    );
+    fs::write(root.path.join("pom.xml"), pom).unwrap();
+    let records = analyze(&root.path).records;
+    let index = node_index(&records);
+    assert!(index.contains_key("dependency:maven:demo:lib"));
+    assert_eq!(
+        index
+            .keys()
+            .filter(|name| name.starts_with("dependency:maven:"))
+            .count(),
+        1
+    );
+    assert_eq!(records.iter().filter(|r|matches!(r,FactRecord::Unresolved(u) if u.expression=="malformed Maven XML: unexpected EOF")).count(),1);
+}

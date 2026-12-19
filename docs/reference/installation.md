@@ -31,6 +31,8 @@ Lexicon adapters default to the `adapters` child of the binary directory. For a 
 
 The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
+The installer stages commands, skills and any new adapters before replacing files. It publishes adapters last. If a replacement fails, it restores earlier files and removes newly installed ones. If restoration itself fails, check the reported recovery paths before retrying. Keep a separate backup for power loss or process termination.
+
 For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli` produces executables in `target/release/`. Select a trusted runtime tree at initialization before analyzing languages with external helpers.
 
 ### Upgrade an existing installation

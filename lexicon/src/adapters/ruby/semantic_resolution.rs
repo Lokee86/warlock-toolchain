@@ -14,7 +14,7 @@ fn resolve_call(
     if expr == "yield" || expr.starts_with("send(") || expr.contains("@clock.call") {
         return;
     }
-    if expr.starts_with("require") || expr.starts_with("include ") || expr.contains(".include(") {
+    if matches!(expr.split(['(', ' ', '\t']).next(), Some("require" | "require_relative")) || expr.starts_with("include ") || expr.contains(".include(") {
         return;
     }
 

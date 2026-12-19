@@ -47,6 +47,7 @@ struct PendingSuperclass {
 
 #[derive(Default)]
 pub(super) struct SemanticLines {
+    pub(super) relative_imports: Vec<String>,
     digest: String,
     pub(super) blocks: BTreeMap<usize, Vec<usize>>,
     multiline_content: Vec<std::ops::Range<usize>>,
@@ -184,7 +185,7 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
         normalized(&paths)
     });
     resolve_superclasses(pending_superclasses, &mut out);
-    super::dependencies::add(&root, &mut out);
+    super::dependencies::add(&root, &mut out, &parsed);
     super::semantic::enrich(&root, &mut out, &parsed)?;
     let removed =
         (request.mode == AdapterMode::Incremental).then(|| normalized(&request.removed_files));

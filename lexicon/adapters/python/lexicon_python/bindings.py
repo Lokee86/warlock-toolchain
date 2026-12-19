@@ -205,8 +205,6 @@ class BindingResolver:
     ) -> tuple[str | None, str]:
         if not reference:
             return None, "unsupported-form"
-        if reference in BUILTINS:
-            return None, "builtin-target"
         parts = reference.split(".")
         if class_qname and parts[0] in {"self", "cls"} and len(parts) == 2:
             candidate = f"{class_qname}.{parts[1]}"
@@ -244,4 +242,6 @@ class BindingResolver:
                 return self.facts.modules[candidate], ""
         if binding and binding[1] == "external-target":
             return None, "external-target"
+        if reference in BUILTINS:
+            return None, "builtin-target"
         return None, "missing-target"

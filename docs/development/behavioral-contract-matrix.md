@@ -14,6 +14,11 @@ The matrix protects independently usable component boundaries, immutable publica
 
 | Contract | Primary verification owner |
 | --- | --- |
+| A failed install rolls back replaced commands and skills and preserves existing adapter trees | `scripts/test_workflow.py` |
+| Missing and ambiguous selectors retain operational exit status even when they contain diagnostic phrases | `lexicon-cli/tests/lookup.rs` |
+| Python call targets respect shadowed helpers, imported partials and dictionary defaults | `lexicon/tests/python_adapter.rs`, `lexicon/adapters/python/tests/test_adapter.py` |
+| Ruby imports and local file dependencies use the same literal require arguments | `lexicon/tests/ruby_adapter.rs` |
+| Maven decodes numeric references once, rejects invalid characters and reports unclosed containers | `lexicon/tests/java_adapter.rs` |
 | CLI errors preserve human output by default and pair JSON diagnostics with the process exit class when requested | `lexicon-cli/src/lib.rs`, `arcana/src/cli_diagnostics.rs`, `pitlord/pitlord-cli/tests/diagnostics.rs` |
 | Lexicon adapters integrate the authoritative language frontend and own normalized semantic facts | Lexicon adapter, frontend-boundary, contract, scan, and publication tests |
 | Rust migration preserves facts-v1 identities, validation, ordering, and canonical JSONL against pinned historical oracles; the Go language adapter additionally preserves its frozen semantic fixture corpus byte-for-byte | `lexicon/tests/facts_contract.rs`, `lexicon/src/identity.rs` tests, `lexicon/evaluation/rust_migration/compare.py`, and `lexicon/src/adapters/go/oracle_parity_tests.rs` |

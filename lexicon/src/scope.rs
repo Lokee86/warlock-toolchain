@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::languages::{for_path, owns_source};
+use crate::repository::IgnorePolicy;
 
 pub fn build_analysis_scope(
     source_root: &Path,
@@ -19,12 +20,34 @@ pub fn build_analysis_scope(
         }
     }
 
+    fs::create_dir_all(&repository)?;
+    let root = source_root.canonicalize()?;
+    let destination = repository.canonicalize()?;
+    let policy = IgnorePolicy::load(&root).map_err(std::io::Error::other)?;
     let mut selected: BTreeSet<String> = context_files
         .iter()
         .map(|path| path.replace('\\', "/"))
         .collect();
-    expand_semantic_units(source_root, language, &mut selected)?;
-    copy_scope_tree(source_root, &repository, language, &selected)?;
+    expand_semantic_units(&root, language, &mut selected)?;
+    if language == "rust" {
+        // Keep target roots for every mirrored manifest so cargo metadata
+        // preserves the full repository's multi-package identity.
+        walk_scope_files(&root, &destination, &policy, |path, relative| {
+            if path.file_name().is_some_and(|name| name == "Cargo.toml")
+                && let Some(parent) = relative.parent()
+            {
+                include_rust_crate_roots(&root, parent, &mut selected);
+            }
+            Ok(())
+        })?;
+    }
+    walk_scope_files(&root, &destination, &policy, |path, relative| {
+        let normalized = relative.to_string_lossy().replace('\\', "/");
+        if selected.contains(&normalized) || language_config(language, &normalized) {
+            copy_file(path, &destination.join(relative))?;
+        }
+        Ok(())
+    })?;
     Ok(repository)
 }
 
@@ -47,49 +70,55 @@ fn expand_semantic_units(
             }
         }
         "rust" => {
-            let mut visited_crates = BTreeSet::new();
+            let mut has_standalone_sources = false;
             for path in seeds {
                 if extension_eq(&path, "rs") {
                     let directory = Path::new(&path).parent().unwrap_or(Path::new(""));
                     let crate_root = nearest_config(root, directory, "Cargo.toml");
                     include_rust_module_spine(root, &crate_root, Path::new(&path), selected);
-                    if visited_crates.insert(crate_root.clone()) {
-                        include_rust_crate_roots(root, &crate_root, selected);
-                    }
+                    has_standalone_sources |= crate_root == Path::new(".");
                 }
             }
-            // Ensure every Cargo.toml in the mirror has its target root files
-            // present so `cargo metadata --no-deps` succeeds and preserves the
-            // exact same multi-package repository identity as full analysis.
-            include_all_rust_crate_roots(root, selected)?;
+            // Sources without a manifest still need conventional crate roots.
+            if has_standalone_sources {
+                include_rust_crate_roots(root, Path::new("."), selected);
+            }
         }
         _ => {}
     }
     Ok(())
 }
 
-fn copy_scope_tree(
+fn walk_scope_files(
     source_root: &Path,
-    destination_root: &Path,
-    language: &str,
-    selected: &BTreeSet<String>,
-) -> Result<(), std::io::Error> {
+    destination: &Path,
+    policy: &IgnorePolicy,
+    mut visit: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let mut stack = vec![source_root.to_path_buf()];
     while let Some(directory) = stack.pop() {
         let mut entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
         entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
             let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                stack.push(path);
+            let ty = entry.file_type()?;
+            // Callers may stage under an otherwise visible checkout directory.
+            if path == destination
+                || policy.ignored_direct_child(
+                    &path,
+                    &entry.file_name().to_string_lossy(),
+                    ty.is_dir(),
+                )
+            {
                 continue;
             }
-            let relative = path
-                .strip_prefix(source_root)
-                .expect("walked path must remain beneath source root");
-            let normalized = relative.to_string_lossy().replace('\\', "/");
-            if selected.contains(&normalized) || language_config(language, &normalized) {
-                copy_file(&path, &destination_root.join(relative))?;
+            if ty.is_dir() {
+                stack.push(path);
+            } else if ty.is_file() {
+                let relative = path
+                    .strip_prefix(source_root)
+                    .expect("walked path must remain beneath source root");
+                visit(&path, relative)?;
             }
         }
     }
@@ -172,28 +201,6 @@ fn include_rust_crate_roots(root: &Path, crate_root: &Path, selected: &mut BTree
             }
         }
     }
-}
-
-fn include_all_rust_crate_roots(
-    root: &Path,
-    selected: &mut BTreeSet<String>,
-) -> Result<(), std::io::Error> {
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(directory) = stack.pop() {
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                stack.push(path);
-            } else if path.file_name().and_then(|name| name.to_str()) == Some("Cargo.toml")
-                && let Some(parent) = path.parent()
-                && let Ok(rel_parent) = parent.strip_prefix(root)
-            {
-                include_rust_crate_roots(root, rel_parent, selected);
-            }
-        }
-    }
-    Ok(())
 }
 
 fn nearest_config(root: &Path, relative_dir: &Path, name: &str) -> PathBuf {

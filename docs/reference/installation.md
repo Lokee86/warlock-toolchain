@@ -124,7 +124,7 @@ cargo test --all-targets --locked --manifest-path arcana/Cargo.toml
 Or via the combined workflow:
 
 ```bash
-python scripts/workflow.py build --version 0.5.2-dev
+python scripts/workflow.py build --version 0.5.4-dev
 ```
 
 ## Agent integration

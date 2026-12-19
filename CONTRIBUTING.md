@@ -28,6 +28,15 @@ python scripts/workflow.py smoke
 python -u scripts/workflow.py test --components-only --jobs 4
 ```
 
-Use `--jobs 3` to match the Apple Silicon runner. On Windows, use a short temporary directory for `TEMP` and `TMP` if the dependency index tests report a missing path. The Linux job also runs `cargo clippy --workspace --all-targets --locked`.
+Use `--jobs 3` to match the Apple Silicon runner. On Windows, use a short temporary directory for `TEMP` and `TMP` if the dependency index tests report a missing path.
+
+Linux checks Rust formatting. Every platform treats Clippy warnings as errors. Use stable Rust for both the root workspace and the separately packaged Rust adapter.
+
+```bash
+cargo fmt --all -- --check
+cargo fmt --manifest-path lexicon/adapters/rust/Cargo.toml --all -- --check
+cargo clippy --workspace --all-targets --locked --jobs 4 -- -D warnings
+cargo clippy --manifest-path lexicon/adapters/rust/Cargo.toml --all-targets --locked --jobs 4 -- -D warnings
+```
 
 Before adding a dependency between tools, check the [approved direct imports](tools/pitlord/imports.json). Explain any proposed change to those boundaries in the PR. The separate [architecture job](docs/development/architecture-verification.md#workflow-integration) checks both Cargo declarations and the Rust graph. See [documentation verification](docs/documentation-procedure.md#verification) for the change-impact checks.

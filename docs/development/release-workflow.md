@@ -68,7 +68,7 @@ It verifies component selection, archive layout, checksums, adapter installation
 
 [`ci.yml`](../../.github/workflows/ci.yml) runs four independent platform jobs on every pull request and push to `main`. Each job runs the packaging smoke tests and `test --components-only`. A separate Linux [self-review](warlock-self-review.md) builds one candidate bundle for both revisions. Documentation and [pinned architecture checks](architecture-verification.md#workflow-integration) run separately. Local `test` and `release` retain the repository policy and documentation checks. A failure on one platform leaves the other jobs running.
 
-Linux also runs Clippy with the workspace's lint levels. On pull requests, dependency review checks newly introduced dependencies for high and critical vulnerabilities.
+Linux checks formatting with rustfmt. All four platform jobs run Clippy across all targets and fail on warnings. Both checks cover the root workspace and the standalone Rust adapter. See the [local verification commands](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request). On pull requests, dependency review checks newly introduced dependencies for high and critical vulnerabilities.
 
 | Platform | GitHub runner | Workers | Timeout |
 | --- | --- | ---: | ---: |

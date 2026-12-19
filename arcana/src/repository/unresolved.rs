@@ -24,53 +24,52 @@ pub enum UnresolvedReason {
 }
 
 impl UnresolvedReason {
+    // One-based position is the persisted reason code. Append new labels only.
+    pub(crate) const KNOWN: &'static [(Self, &'static str)] = &[
+        (Self::MissingTarget, "missing-target"),
+        (Self::AmbiguousTarget, "ambiguous-target"),
+        (Self::UnsupportedForm, "unsupported-form"),
+        (Self::DynamicTarget, "dynamic-target"),
+        (Self::ExternalTarget, "external-target"),
+        (Self::BuiltinTarget, "builtin-target"),
+        (Self::GeneratedTarget, "generated-target"),
+        (Self::TypeConversion, "type-conversion"),
+        (Self::SelfTarget, "self-target"),
+        (
+            Self::UnsupportedMacroExpansion,
+            "unsupported-macro-expansion",
+        ),
+        (Self::MacroArgumentMismatch, "macro-argument-mismatch"),
+        (Self::MacroExpansionCycle, "macro-expansion-cycle"),
+        (Self::MacroExpansionDepth, "macro-expansion-depth"),
+        (Self::CompilerAnalysisFailed, "compiler-analysis-failed"),
+        (Self::CompilerIdentityMismatch, "compiler-identity-mismatch"),
+        (Self::UnresolvedSymbol, "unresolved-symbol"),
+        (Self::IncompleteAnalysis, "incomplete-analysis"),
+    ];
+
     pub(crate) fn as_str(&self) -> &str {
-        match self {
-            Self::MissingTarget => "missing-target",
-            Self::AmbiguousTarget => "ambiguous-target",
-            Self::UnsupportedForm => "unsupported-form",
-            Self::DynamicTarget => "dynamic-target",
-            Self::ExternalTarget => "external-target",
-            Self::BuiltinTarget => "builtin-target",
-            Self::GeneratedTarget => "generated-target",
-            Self::TypeConversion => "type-conversion",
-            Self::SelfTarget => "self-target",
-            Self::UnsupportedMacroExpansion => "unsupported-macro-expansion",
-            Self::MacroArgumentMismatch => "macro-argument-mismatch",
-            Self::MacroExpansionCycle => "macro-expansion-cycle",
-            Self::MacroExpansionDepth => "macro-expansion-depth",
-            Self::CompilerAnalysisFailed => "compiler-analysis-failed",
-            Self::CompilerIdentityMismatch => "compiler-identity-mismatch",
-            Self::UnresolvedSymbol => "unresolved-symbol",
-            Self::IncompleteAnalysis => "incomplete-analysis",
-            Self::Unknown(value) => value,
+        if let Self::Unknown(value) = self {
+            return value;
         }
+        Self::KNOWN
+            .iter()
+            .find(|(reason, _)| reason == self)
+            .expect("known unresolved reason must have a label")
+            .1
     }
 
     pub(crate) fn parse(value: &str) -> Option<Self> {
         if value.is_empty() {
             return None;
         }
-        Some(match value {
-            "missing-target" => Self::MissingTarget,
-            "ambiguous-target" => Self::AmbiguousTarget,
-            "unsupported-form" => Self::UnsupportedForm,
-            "dynamic-target" => Self::DynamicTarget,
-            "external-target" => Self::ExternalTarget,
-            "builtin-target" => Self::BuiltinTarget,
-            "generated-target" => Self::GeneratedTarget,
-            "type-conversion" => Self::TypeConversion,
-            "self-target" => Self::SelfTarget,
-            "unsupported-macro-expansion" => Self::UnsupportedMacroExpansion,
-            "macro-argument-mismatch" => Self::MacroArgumentMismatch,
-            "macro-expansion-cycle" => Self::MacroExpansionCycle,
-            "macro-expansion-depth" => Self::MacroExpansionDepth,
-            "compiler-analysis-failed" => Self::CompilerAnalysisFailed,
-            "compiler-identity-mismatch" => Self::CompilerIdentityMismatch,
-            "unresolved-symbol" => Self::UnresolvedSymbol,
-            "incomplete-analysis" => Self::IncompleteAnalysis,
-            other => Self::Unknown(other.to_owned()),
-        })
+        Some(
+            Self::KNOWN
+                .iter()
+                .find(|(_, label)| *label == value)
+                .map(|(reason, _)| reason.clone())
+                .unwrap_or_else(|| Self::Unknown(value.to_owned())),
+        )
     }
 
     pub(crate) fn is_unknown(&self) -> bool {

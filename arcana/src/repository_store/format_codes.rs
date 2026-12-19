@@ -79,48 +79,14 @@ pub fn relation_from_code(code: u16) -> Option<RelationKind> {
 }
 
 pub fn unresolved_reason_code(reason: &UnresolvedReason) -> u16 {
-    match reason {
-        UnresolvedReason::MissingTarget => 1,
-        UnresolvedReason::AmbiguousTarget => 2,
-        UnresolvedReason::UnsupportedForm => 3,
-        UnresolvedReason::DynamicTarget => 4,
-        UnresolvedReason::ExternalTarget => 5,
-        UnresolvedReason::BuiltinTarget => 6,
-        UnresolvedReason::GeneratedTarget => 7,
-        UnresolvedReason::TypeConversion => 8,
-        UnresolvedReason::SelfTarget => 9,
-        UnresolvedReason::UnsupportedMacroExpansion => 10,
-        UnresolvedReason::MacroArgumentMismatch => 11,
-        UnresolvedReason::MacroExpansionCycle => 12,
-        UnresolvedReason::MacroExpansionDepth => 13,
-        UnresolvedReason::CompilerAnalysisFailed => 14,
-        UnresolvedReason::CompilerIdentityMismatch => 15,
-        UnresolvedReason::UnresolvedSymbol => 16,
-        UnresolvedReason::IncompleteAnalysis => 17,
-        UnresolvedReason::Unknown(_) => UNKNOWN_REASON_CODE,
-    }
+    UnresolvedReason::KNOWN
+        .iter()
+        .position(|(known, _)| known == reason)
+        .map_or(UNKNOWN_REASON_CODE, |index| index as u16 + 1)
 }
 
 pub fn unresolved_reason_from_code(code: u16) -> Option<UnresolvedReason> {
-    Some(match code {
-        1 => UnresolvedReason::MissingTarget,
-        2 => UnresolvedReason::AmbiguousTarget,
-        3 => UnresolvedReason::UnsupportedForm,
-        4 => UnresolvedReason::DynamicTarget,
-        5 => UnresolvedReason::ExternalTarget,
-        6 => UnresolvedReason::BuiltinTarget,
-        7 => UnresolvedReason::GeneratedTarget,
-        8 => UnresolvedReason::TypeConversion,
-        9 => UnresolvedReason::SelfTarget,
-        10 => UnresolvedReason::UnsupportedMacroExpansion,
-        11 => UnresolvedReason::MacroArgumentMismatch,
-        12 => UnresolvedReason::MacroExpansionCycle,
-        13 => UnresolvedReason::MacroExpansionDepth,
-        14 => UnresolvedReason::CompilerAnalysisFailed,
-        15 => UnresolvedReason::CompilerIdentityMismatch,
-        16 => UnresolvedReason::UnresolvedSymbol,
-        17 => UnresolvedReason::IncompleteAnalysis,
-        UNKNOWN_REASON_CODE => return None,
-        _ => return None,
-    })
+    UnresolvedReason::KNOWN
+        .get(usize::from(code.checked_sub(1)?))
+        .map(|(reason, _)| reason.clone())
 }

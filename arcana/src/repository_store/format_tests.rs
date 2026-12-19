@@ -78,15 +78,32 @@ fn stable_codes_cover_existing_semantics() {
     ] {
         assert_eq!(relation_from_code(relation_code(&relation)), Some(relation));
     }
-    for reason in [
-        UnresolvedReason::MissingTarget,
-        UnresolvedReason::MacroExpansionCycle,
-        UnresolvedReason::CompilerIdentityMismatch,
+    for (code, label) in [
+        (1, "missing-target"),
+        (2, "ambiguous-target"),
+        (3, "unsupported-form"),
+        (4, "dynamic-target"),
+        (5, "external-target"),
+        (6, "builtin-target"),
+        (7, "generated-target"),
+        (8, "type-conversion"),
+        (9, "self-target"),
+        (10, "unsupported-macro-expansion"),
+        (11, "macro-argument-mismatch"),
+        (12, "macro-expansion-cycle"),
+        (13, "macro-expansion-depth"),
+        (14, "compiler-analysis-failed"),
+        (15, "compiler-identity-mismatch"),
+        (16, "unresolved-symbol"),
+        (17, "incomplete-analysis"),
     ] {
-        assert_eq!(
-            unresolved_reason_from_code(unresolved_reason_code(&reason)),
-            Some(reason)
-        );
+        let reason = UnresolvedReason::parse(label).unwrap();
+        assert_eq!(reason.as_str(), label);
+        assert_eq!(unresolved_reason_code(&reason), code);
+        assert_eq!(unresolved_reason_from_code(code), Some(reason));
+    }
+    for code in [0, 18, UNKNOWN_REASON_CODE] {
+        assert_eq!(unresolved_reason_from_code(code), None);
     }
     assert_eq!(
         unresolved_reason_code(&UnresolvedReason::Unknown("future".into())),

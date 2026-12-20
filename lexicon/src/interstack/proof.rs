@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{FileEntry, LanguageEntry, ScanExecutionError, Store};
 
 use super::http::HttpProducer;
-use super::model::{Library, Node, SourceFile, normalize_source_path};
+use super::model::{Library, SourceFile, normalize_source_path};
 use super::node_loading::{FileNodeSignatures, load_single_object_nodes, node_signatures};
 use super::resolver::{
     FileInterstackContribution, ProofInputs, ResolveResult, extract_file_contribution,
@@ -59,6 +59,17 @@ pub(crate) struct InterstackProof {
 }
 
 impl InterstackProof {
+    fn remove_files(&mut self, keys: &[String]) -> bool {
+        let mut changed = false;
+        for key in keys {
+            self.files.remove(key);
+            if let Some(previous) = self.contributions.remove(key) {
+                changed |= !previous.is_empty();
+            }
+        }
+        changed
+    }
+
     pub(crate) fn build(
         adapter_fingerprint: String,
         repository: String,
@@ -184,320 +195,37 @@ pub(crate) fn try_incremental_refresh(
     ordinary: &[LanguageEntry],
     expected_fingerprint: &str,
 ) -> Result<Option<IncrementalOutcome>, ScanExecutionError> {
-    if prev_interstack.shared_object_id.is_empty()
-        || prev_interstack.adapter_fingerprint != expected_fingerprint
-        || prev_interstack.adapter_version != super::ADAPTER_VERSION
-        || prev_interstack.schema_version != 1
-    {
-        return Ok(None);
-    }
-    let Some(mut proof) = InterstackProof::load(store, &prev_interstack.shared_object_id) else {
+    let Some(mut proof) = compatible_proof(store, prev_interstack, ordinary, expected_fingerprint)
+    else {
         return Ok(None);
     };
-    if proof.adapter_fingerprint != expected_fingerprint || proof.untracked_eligible_files > 0 {
+    let mut refresh = Refresh::new(store, source_root);
+    let Some(delta) = refresh.delta(ordinary, &proof)? else {
         return Ok(None);
-    }
-
-    // Verify language set and shared objects are identical.
-    let current_shared: BTreeMap<String, String> = ordinary
-        .iter()
-        .map(|entry| (entry.language.clone(), entry.shared_object_id.clone()))
-        .collect();
-    if current_shared != proof.shared_objects {
-        return Ok(None);
-    }
-
-    // Verify repository identity still matches.
-    let current_repo = ordinary
-        .iter()
-        .find_map(|entry| (!entry.repository.is_empty()).then(|| entry.repository.clone()))
-        .unwrap_or_default();
-    if !current_repo.is_empty() && !proof.repository.is_empty() && current_repo != proof.repository
-    {
-        return Ok(None);
-    }
-
-    let mut current_files: HashMap<String, (&LanguageEntry, &FileEntry)> = HashMap::new();
-    let mut added: Vec<String> = Vec::new();
-    let mut changed: Vec<String> = Vec::new();
-    for entry in ordinary {
-        for file in entry.files.as_deref().unwrap_or_default() {
-            let key = file_key(&entry.language, &file.path);
-            current_files.insert(key.clone(), (entry, file));
-            match proof.files.get(&key) {
-                None => added.push(key),
-                Some(old)
-                    if old.object_id != file.object_id || old.content_id != file.content_id =>
-                {
-                    changed.push(key);
-                }
-                Some(_) => {}
-            }
-        }
-    }
-    let allowed_languages: HashSet<String> = ordinary
-        .iter()
-        .map(|entry| entry.language.clone())
-        .collect();
-    let tracked_paths = current_files
-        .values()
-        .map(|(_, file)| normalize_source_path(&file.path))
-        .collect();
-    if super::source::has_untracked_sources(source_root, &allowed_languages, &tracked_paths)? {
-        return Ok(None);
-    }
-    let removed: Vec<String> = proof
-        .files
-        .keys()
-        .filter(|key| !current_files.contains_key(*key))
-        .cloned()
-        .collect();
-
-    if added.is_empty() && removed.is_empty() && changed.is_empty() {
+    };
+    if delta.is_empty() {
         return Ok(Some(IncrementalOutcome::Reuse {
             proof,
             checked_files: 0,
         }));
     }
-
-    let total_delta = added.len() + removed.len() + changed.len();
-    let delta_limit = (current_files.len() / 4).clamp(16, MAX_INCREMENTAL_FILES);
-    if total_delta > delta_limit {
+    let Some(mut reextract) = refresh.classify(&mut proof, &delta)? else {
         return Ok(None);
-    }
-
-    let has_global_callable_users = proof
-        .contributions
-        .values()
-        .any(|contrib| contrib.uses_global_callables);
-    if has_global_callable_users && (!added.is_empty() || !removed.is_empty()) {
-        return Ok(None);
-    }
-
-    let mut loaded_nodes: HashMap<String, (Vec<Node>, FileNodeSignatures)> = HashMap::new();
-    let mut reextract_keys: BTreeSet<String> = BTreeSet::new();
-    let mut metadata_only_keys: Vec<String> = Vec::new();
-
-    for key in &changed {
-        let (_, file) = current_files[key];
-        let nodes = load_single_object_nodes(store, &file.object_id)?;
-        let sigs = node_signatures(&nodes);
-        let old = &proof.files[key];
-        let source_changed = old.content_id != file.content_id;
-
-        if has_global_callable_users
-            && (sigs.identity != old.node_signature
-                || proof
-                    .contributions
-                    .get(key)
-                    .is_some_and(|c| c.uses_global_callables))
-        {
+    };
+    let mut changed = proof.remove_files(&delta.removed);
+    if !delta.removed.is_empty() || !reextract.is_empty() {
+        refresh.update_globals(&mut proof, &mut reextract)?;
+        if reextract.len() > MAX_INCREMENTAL_FILES {
             return Ok(None);
         }
-
-        let needs_reextract = if !source_changed && sigs.identity == old.node_signature {
-            old.has_interstack_signals && sigs.callable_spans != old.callable_span_signature
-        } else {
-            true
-        };
-        loaded_nodes.insert(key.clone(), (nodes, sigs));
-        if needs_reextract {
-            reextract_keys.insert(key.clone());
-        } else {
-            metadata_only_keys.push(key.clone());
-        }
-    }
-
-    for key in &added {
-        let (_, file) = current_files[key];
-        let nodes = load_single_object_nodes(store, &file.object_id)?;
-        let sigs = node_signatures(&nodes);
-        loaded_nodes.insert(key.clone(), (nodes, sigs));
-        reextract_keys.insert(key.clone());
-    }
-
-    if removed.is_empty() && reextract_keys.is_empty() {
-        for key in &metadata_only_keys {
-            let (_, file) = current_files[key];
-            if let Some(slot) = proof.files.get_mut(key) {
-                slot.object_id = file.object_id.clone();
-                slot.content_id = file.content_id.clone();
-            }
-        }
-        return Ok(Some(IncrementalOutcome::Reuse {
-            proof,
-            checked_files: metadata_only_keys.len(),
-        }));
-    }
-
-    let mut loaded_sources: HashMap<String, Option<SourceFile>> = HashMap::new();
-    let mut new_file_constants: HashMap<String, BTreeMap<String, Vec<String>>> = HashMap::new();
-    let mut new_file_providers: HashMap<String, BTreeMap<String, Vec<HttpProducer>>> =
-        HashMap::new();
-
-    for key in &reextract_keys {
-        let (entry, file) = current_files[key];
-        let source = load_single_source(
-            source_root,
-            &file.path,
-            &file.content_id,
-            &allowed_languages,
-        )?;
-        if let Some(source_file) = &source {
-            let (nodes, _) = &loaded_nodes[key];
-            let library = Library {
-                language: entry.language.clone(),
-                repository: entry.repository.clone(),
-                nodes: nodes.clone(),
-            };
-            let (consts, providers) = extract_file_providers(source_file, &library);
-            if !consts.is_empty() {
-                new_file_constants.insert(key.clone(), consts);
-            }
-            if !providers.is_empty() {
-                new_file_providers.insert(key.clone(), providers);
-            }
-        }
-        loaded_sources.insert(key.clone(), source);
-    }
-
-    let removed_set: HashSet<&str> = removed.iter().map(String::as_str).collect();
-    let (new_global_constants_btree, new_global_providers_btree) = rebuild_globals(
-        &proof.contributions,
-        &removed_set,
-        &reextract_keys,
-        &new_file_constants,
-        &new_file_providers,
-    );
-
-    let changed_constants = diff_map_keys(&proof.global_constants, &new_global_constants_btree);
-    let changed_providers =
-        diff_map_keys(&proof.global_http_providers, &new_global_providers_btree);
-
-    let mut affected_consumers: BTreeSet<String> = BTreeSet::new();
-    if !changed_constants.is_empty() || !changed_providers.is_empty() {
-        for (key, contrib) in &proof.contributions {
-            if removed_set.contains(key.as_str()) || reextract_keys.contains(key) {
-                continue;
-            }
-            if contrib
-                .used_constants
-                .iter()
-                .any(|name| changed_constants.contains(name))
-                || contrib
-                    .used_http_providers
-                    .iter()
-                    .any(|name| changed_providers.contains(name))
-            {
-                affected_consumers.insert(key.clone());
-            }
-        }
-    }
-
-    let mut all_reextract: BTreeSet<String> = reextract_keys.clone();
-    all_reextract.extend(affected_consumers);
-    if all_reextract.len() > MAX_INCREMENTAL_FILES {
-        return Ok(None);
-    }
-
-    let global_constants_map: HashMap<String, HashSet<String>> = new_global_constants_btree
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-    let global_providers_map: HashMap<String, Vec<HttpProducer>> = new_global_providers_btree
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-
-    let mut any_contribution_changed = removed
-        .iter()
-        .any(|key| proof.contributions.get(key).is_some_and(|c| !c.is_empty()));
-
-    let mut updated_contribs: HashMap<String, FileInterstackContribution> = HashMap::new();
-    for key in &all_reextract {
-        let (entry, file) = current_files[key];
-        if !loaded_nodes.contains_key(key) {
-            let nodes = load_single_object_nodes(store, &file.object_id)?;
-            let sigs = node_signatures(&nodes);
-            loaded_nodes.insert(key.clone(), (nodes, sigs));
-        }
-        if !loaded_sources.contains_key(key) {
-            let source = load_single_source(
-                source_root,
-                &file.path,
-                &file.content_id,
-                &allowed_languages,
-            )?;
-            loaded_sources.insert(key.clone(), source);
-        }
-        let new_contrib = if let Some(source_file) = loaded_sources[key].as_ref() {
-            let (nodes, _) = &loaded_nodes[key];
-            let library = Library {
-                language: entry.language.clone(),
-                repository: entry.repository.clone(),
-                nodes: nodes.clone(),
-            };
-            extract_file_contribution(
-                source_file,
-                &library,
-                &global_constants_map,
-                &global_providers_map,
-            )
-        } else {
-            FileInterstackContribution::default()
-        };
-        if new_contrib.uses_global_callables {
+        let Some(updated) = refresh.update_contributions(&mut proof, &reextract)? else {
             return Ok(None);
-        }
-        let prev_empty = FileInterstackContribution::default();
-        let prev_contrib = proof.contributions.get(key).unwrap_or(&prev_empty);
-        if &new_contrib != prev_contrib {
-            any_contribution_changed = true;
-        }
-        updated_contribs.insert(key.clone(), new_contrib);
+        };
+        changed |= updated;
     }
 
-    // Apply all proof updates.
-    for key in &removed {
-        proof.contributions.remove(key);
-        proof.files.remove(key);
-    }
-    for key in &metadata_only_keys {
-        let (_, file) = current_files[key];
-        if let Some(slot) = proof.files.get_mut(key) {
-            slot.object_id = file.object_id.clone();
-            slot.content_id = file.content_id.clone();
-        }
-    }
-    for (key, new_contrib) in updated_contribs {
-        let (_, file) = current_files[&key];
-        let (_, sigs) = &loaded_nodes[&key];
-        let has_interstack_signals = new_contrib.has_signals();
-        if new_contrib.is_empty() {
-            proof.contributions.remove(&key);
-        } else {
-            proof.contributions.insert(key.clone(), new_contrib);
-        }
-        proof.files.insert(
-            key,
-            FileContributionProof {
-                object_id: file.object_id.clone(),
-                content_id: file.content_id.clone(),
-                has_interstack_signals,
-                node_signature: sigs.identity.clone(),
-                callable_span_signature: if has_interstack_signals {
-                    sigs.callable_spans.clone()
-                } else {
-                    String::new()
-                },
-            },
-        );
-    }
-    proof.global_constants = new_global_constants_btree;
-    proof.global_http_providers = new_global_providers_btree;
-
-    let checked_files = loaded_nodes.len();
-    if !any_contribution_changed {
+    let checked_files = refresh.objects.len();
+    if !changed {
         return Ok(Some(IncrementalOutcome::Reuse {
             proof,
             checked_files,
@@ -512,9 +240,319 @@ pub(crate) fn try_incremental_refresh(
     }))
 }
 
+fn compatible_proof(
+    store: &Store,
+    prev_interstack: &LanguageEntry,
+    ordinary: &[LanguageEntry],
+    expected_fingerprint: &str,
+) -> Option<InterstackProof> {
+    if prev_interstack.shared_object_id.is_empty()
+        || prev_interstack.adapter_fingerprint != expected_fingerprint
+        || prev_interstack.adapter_version != super::ADAPTER_VERSION
+        || prev_interstack.schema_version != 1
+    {
+        return None;
+    }
+    let proof = InterstackProof::load(store, &prev_interstack.shared_object_id)?;
+    if proof.adapter_fingerprint != expected_fingerprint || proof.untracked_eligible_files > 0 {
+        return None;
+    }
+
+    // Verify language set and shared objects are identical.
+    let current_shared: BTreeMap<String, String> = ordinary
+        .iter()
+        .map(|entry| (entry.language.clone(), entry.shared_object_id.clone()))
+        .collect();
+    if current_shared != proof.shared_objects {
+        return None;
+    }
+
+    // Verify repository identity still matches.
+    let current_repo = ordinary
+        .iter()
+        .find_map(|entry| (!entry.repository.is_empty()).then(|| entry.repository.clone()))
+        .unwrap_or_default();
+    if !current_repo.is_empty() && !proof.repository.is_empty() && current_repo != proof.repository
+    {
+        return None;
+    }
+
+    Some(proof)
+}
+
+struct FileDelta {
+    added: Vec<String>,
+    changed: Vec<String>,
+    removed: Vec<String>,
+}
+
+impl FileDelta {
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+    }
+}
+
+// Scratch data lives only for this attempt. A fallback discards the working
+// proof and these caches together, without publishing a partial update.
+struct Refresh<'a> {
+    store: &'a Store,
+    source_root: &'a Path,
+    languages: HashSet<String>,
+    files: HashMap<String, (&'a LanguageEntry, &'a FileEntry)>,
+    objects: HashMap<String, (Library, FileNodeSignatures)>,
+    sources: HashMap<String, Option<SourceFile>>,
+}
+
+impl<'a> Refresh<'a> {
+    fn new(store: &'a Store, source_root: &'a Path) -> Self {
+        Self {
+            store,
+            source_root,
+            languages: HashSet::new(),
+            files: HashMap::new(),
+            objects: HashMap::new(),
+            sources: HashMap::new(),
+        }
+    }
+
+    fn delta(
+        &mut self,
+        ordinary: &'a [LanguageEntry],
+        proof: &InterstackProof,
+    ) -> Result<Option<FileDelta>, ScanExecutionError> {
+        let mut added: Vec<String> = Vec::new();
+        let mut changed: Vec<String> = Vec::new();
+        for entry in ordinary {
+            self.languages.insert(entry.language.clone());
+            for file in entry.files.as_deref().unwrap_or_default() {
+                let key = file_key(&entry.language, &file.path);
+                self.files.insert(key.clone(), (entry, file));
+                match proof.files.get(&key) {
+                    None => added.push(key),
+                    Some(old)
+                        if old.object_id != file.object_id || old.content_id != file.content_id =>
+                    {
+                        changed.push(key);
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        let tracked_paths = self
+            .files
+            .values()
+            .map(|(_, file)| normalize_source_path(&file.path))
+            .collect();
+        if super::source::has_untracked_sources(self.source_root, &self.languages, &tracked_paths)?
+        {
+            return Ok(None);
+        }
+        let removed: Vec<String> = proof
+            .files
+            .keys()
+            .filter(|key| !self.files.contains_key(*key))
+            .cloned()
+            .collect();
+
+        let limit = (self.files.len() / 4).clamp(16, MAX_INCREMENTAL_FILES);
+        if added.len() + changed.len() + removed.len() > limit {
+            return Ok(None);
+        }
+        Ok(Some(FileDelta {
+            added,
+            changed,
+            removed,
+        }))
+    }
+
+    fn load_object(&mut self, key: &str) -> Result<(), ScanExecutionError> {
+        if !self.objects.contains_key(key) {
+            let (entry, file) = self.files[key];
+            let nodes = load_single_object_nodes(self.store, &file.object_id)?;
+            let sigs = node_signatures(&nodes);
+            let library = Library {
+                language: entry.language.clone(),
+                repository: entry.repository.clone(),
+                nodes,
+            };
+            self.objects.insert(key.to_owned(), (library, sigs));
+        }
+        Ok(())
+    }
+
+    fn inputs(&mut self, key: &str) -> Result<Option<(&SourceFile, &Library)>, ScanExecutionError> {
+        self.load_object(key)?;
+        if !self.sources.contains_key(key) {
+            let (_, file) = self.files[key];
+            let source = load_single_source(
+                self.source_root,
+                &file.path,
+                &file.content_id,
+                &self.languages,
+            )?;
+            self.sources.insert(key.to_owned(), source);
+        }
+        Ok(self.sources[key]
+            .as_ref()
+            .map(|source| (source, &self.objects[key].0)))
+    }
+
+    fn classify(
+        &mut self,
+        proof: &mut InterstackProof,
+        delta: &FileDelta,
+    ) -> Result<Option<BTreeSet<String>>, ScanExecutionError> {
+        let global = proof
+            .contributions
+            .values()
+            .any(|c| c.uses_global_callables);
+        if global && (!delta.added.is_empty() || !delta.removed.is_empty()) {
+            return Ok(None);
+        }
+        let mut reextract = BTreeSet::new();
+        for key in &delta.changed {
+            self.load_object(key)?;
+            let sigs = &self.objects[key].1;
+            let Some(old) = proof.files.get_mut(key) else {
+                return Ok(None);
+            };
+            if global
+                && (sigs.identity != old.node_signature
+                    || proof
+                        .contributions
+                        .get(key)
+                        .is_some_and(|c| c.uses_global_callables))
+            {
+                return Ok(None);
+            }
+            if old.needs_extraction(self.files[key].1, sigs) {
+                reextract.insert(key.clone());
+            } else {
+                old.object_id.clone_from(&self.files[key].1.object_id);
+            }
+        }
+        for key in &delta.added {
+            self.load_object(key)?;
+            reextract.insert(key.clone());
+        }
+        Ok(Some(reextract))
+    }
+
+    fn update_globals(
+        &mut self,
+        proof: &mut InterstackProof,
+        reextract: &mut BTreeSet<String>,
+    ) -> Result<(), ScanExecutionError> {
+        let mut new_constants = HashMap::new();
+        let mut new_providers = HashMap::new();
+        for key in reextract.iter() {
+            if let Some((source, library)) = self.inputs(key)? {
+                let (constants, providers) = extract_file_providers(source, library);
+                if !constants.is_empty() {
+                    new_constants.insert(key.clone(), constants);
+                }
+                if !providers.is_empty() {
+                    new_providers.insert(key.clone(), providers);
+                }
+            }
+        }
+        let (constants, providers) = rebuild_globals(
+            &proof.contributions,
+            reextract,
+            &new_constants,
+            &new_providers,
+        );
+        let changed_constants = diff_map_keys(&proof.global_constants, &constants);
+        let changed_providers = diff_map_keys(&proof.global_http_providers, &providers);
+        proof.global_constants = constants;
+        proof.global_http_providers = providers;
+
+        if !changed_constants.is_empty() || !changed_providers.is_empty() {
+            for (key, contrib) in &proof.contributions {
+                if contrib
+                    .used_constants
+                    .iter()
+                    .any(|name| changed_constants.contains(name))
+                    || contrib
+                        .used_http_providers
+                        .iter()
+                        .any(|name| changed_providers.contains(name))
+                {
+                    reextract.insert(key.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn update_contributions(
+        &mut self,
+        proof: &mut InterstackProof,
+        reextract: &BTreeSet<String>,
+    ) -> Result<Option<bool>, ScanExecutionError> {
+        let global_constants_map: HashMap<String, HashSet<String>> = proof
+            .global_constants
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
+            .collect();
+        let global_providers_map: HashMap<String, Vec<HttpProducer>> = proof
+            .global_http_providers
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+
+        let mut changed = false;
+        for key in reextract {
+            let contribution = if let Some((source, library)) = self.inputs(key)? {
+                extract_file_contribution(
+                    source,
+                    library,
+                    &global_constants_map,
+                    &global_providers_map,
+                )
+            } else {
+                FileInterstackContribution::default()
+            };
+            if contribution.uses_global_callables {
+                return Ok(None);
+            }
+            let previous = proof.contributions.remove(key).unwrap_or_default();
+            changed |= contribution != previous;
+            let signals = contribution.has_signals();
+            if !contribution.is_empty() {
+                proof.contributions.insert(key.clone(), contribution);
+            }
+            let (_, file) = self.files[key];
+            let (_, sigs) = &self.objects[key];
+            proof.files.insert(
+                key.clone(),
+                FileContributionProof {
+                    object_id: file.object_id.clone(),
+                    content_id: file.content_id.clone(),
+                    has_interstack_signals: signals,
+                    node_signature: sigs.identity.clone(),
+                    callable_span_signature: if signals {
+                        sigs.callable_spans.clone()
+                    } else {
+                        String::new()
+                    },
+                },
+            );
+        }
+        Ok(Some(changed))
+    }
+}
+
+impl FileContributionProof {
+    fn needs_extraction(&self, file: &FileEntry, sigs: &FileNodeSignatures) -> bool {
+        self.content_id != file.content_id
+            || self.node_signature != sigs.identity
+            || (self.has_interstack_signals && self.callable_span_signature != sigs.callable_spans)
+    }
+}
+
 fn rebuild_globals(
     existing: &BTreeMap<String, FileInterstackContribution>,
-    removed: &HashSet<&str>,
     reextracted: &BTreeSet<String>,
     new_constants: &HashMap<String, BTreeMap<String, Vec<String>>>,
     new_providers: &HashMap<String, BTreeMap<String, Vec<HttpProducer>>>,
@@ -526,7 +564,7 @@ fn rebuild_globals(
     let mut providers_by_path: Vec<(&str, &BTreeMap<String, Vec<HttpProducer>>)> = Vec::new();
 
     for (key, contrib) in existing {
-        if removed.contains(key.as_str()) || reextracted.contains(key) {
+        if reextracted.contains(key) {
             continue;
         }
         for (name, values) in &contrib.constants {

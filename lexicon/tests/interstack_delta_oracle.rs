@@ -247,6 +247,33 @@ fn interstack_delta_oracle_covers_comments_constants_spans_add_remove_rename() {
         assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "remove-sig");
     assert_eq!(remove_id, span_id);
 
+    // Conflicting constants leave no resolved key. Keep an independent signal
+    // so that this intermediate snapshot still has a proof for the next scan.
+    fs::write(
+        repo.join("anchor.py"),
+        "import os\nmode = os.getenv('ANCHOR')\n",
+    )
+    .unwrap();
+    // Removing a provider and changing another in one scan invalidates the
+    // untouched consumer against the final set of constants.
+    fs::write(repo.join("alternate.py"), "ENV_KEY = 'ALTERNATE_MODE'\n").unwrap();
+    lex.scan().unwrap();
+    assert_interstack_matches_fresh_full(&lex, &repo, &adapters, &languages, "two-providers");
+    fs::remove_file(repo.join("alternate.py")).unwrap();
+    fs::write(repo.join("constants.py"), "ENV_KEY = 'FINAL_MODE'\n").unwrap();
+    lex.scan().unwrap();
+    let (_, records) = assert_interstack_matches_fresh_full(
+        &lex,
+        &repo,
+        &adapters,
+        &languages,
+        "replace-providers",
+    );
+    assert!(records.iter().any(|r| matches!(
+        r,
+        FactRecord::Node(n) if n.kind == "config-key" && n.name == "FINAL_MODE"
+    )));
+
     let _ = fs::remove_dir_all(root);
 }
 

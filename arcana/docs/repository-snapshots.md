@@ -98,11 +98,11 @@ The query protocol preserves `arcana.query.v1` ordering, filtering, pagination, 
 
 ## Metadata reader transfer
 
-A consumer that has finished graph projection calls `RepositoryQuerySnapshot::into_metadata_reader(self)`. This moves the already validated file-backed store and verified snapshot ID into `RepositoryMetadataReader`; the graph and preparation manifest are released. Transfer does not open files, rehash artifacts, compile graph facts, or reconstruct a catalogue.
+A consumer that has finished graph projection calls `RepositoryQuerySnapshot::into_metadata_reader(self)`. This moves the already validated file-backed store and verified snapshot ID into `RepositoryMetadataReader`; the graph and preparation manifest are released. Transfer reuses the open file handle and its page cache. It requires no further validation, compilation or catalogue reconstruction.
 
 `snapshot_id()` identifies the verified immutable generation. `lookup_by_key(NodeKey)` searches the existing stable-key index and returns only the selected owned `CatalogueEntry`, or no entry for a missing key. Mutable access requires consumer-owned synchronization. The handle retains only the store, necessary identity and the existing bounded 4 MiB page cache; `cached_bytes()` exposes resident cache payload for measurement. Drop closes the store file. In-place snapshot mutation is unsupported; validate a replacement generation through a new query opening.
 
-Extraction identity, no compiler/materialization calls, graph-file release, repeated lookup, missing keys and bounded cache payload are protected by `extracted_metadata_reader_keeps_identity_without_reopening_or_materializing`.
+The snapshot tests cover identity, graph release, repeated queries, missing keys and cache eviction. They also move the store before transfer to verify that queries keep using the original file handle.
 
 ## Code map
 

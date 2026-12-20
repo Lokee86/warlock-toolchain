@@ -285,3 +285,32 @@ fn extracted_metadata_reader_keeps_identity_without_reopening_or_materializing()
     drop(reader);
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn metadata_reader_uses_original_handle_after_cache_eviction() {
+    const CACHE_BYTES: usize = 4 * 1024 * 1024;
+    let directory = tempfile::tempdir().unwrap();
+    let mut facts = sample_facts();
+    // Unique strings occupy more pages than the reader can keep resident.
+    for key in 4..=70 {
+        let mut node = facts.nodes[1].clone();
+        node.key = NodeKey::from_u64(key);
+        node.name = format!("{key}-{}", "x".repeat(64 * 1024));
+        facts.nodes.push(node);
+    }
+    write_artifacts(directory.path(), &facts);
+    let path = directory.path().join(REPOSITORY_MANIFEST_FILE);
+    publish_repository_snapshot(&path, request()).unwrap();
+    let query = RepositoryQuerySnapshot::open(&path).unwrap();
+    fs::rename(
+        directory.path().join("repository.arcana"),
+        directory.path().join("moved.arcana"),
+    )
+    .unwrap();
+    let mut reader = query.into_metadata_reader();
+    for expected in facts.nodes.iter().chain([&facts.nodes[3]]) {
+        let entry = reader.lookup_by_key(expected.key).unwrap().unwrap();
+        assert_eq!(&entry.fact, expected);
+        assert!((1..=CACHE_BYTES).contains(&reader.cached_bytes()));
+    }
+}

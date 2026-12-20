@@ -11,10 +11,12 @@ pub struct RepositoryMetadataReader {
 }
 
 impl RepositoryMetadataReader {
+    /// The immutable snapshot verified when the query was opened.
     pub const fn snapshot_id(&self) -> u64 {
         self.snapshot_id
     }
 
+    /// Read one owned entry by stable key. Missing keys return `Ok(None)`.
     pub fn lookup_by_key(
         &mut self,
         key: NodeKey,

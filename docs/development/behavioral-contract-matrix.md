@@ -110,7 +110,7 @@ Interactive query opening performs no repository compiler invocation or fact rec
 
 ## Metadata reader invariant
 
-Transferring a query generation to `RepositoryMetadataReader` preserves the verified snapshot identity and file handle without reopening/revalidating, releases graph resources, and serves stable-key lookup with bounded caching and no compiler or fact reconstruction. Protected by `repository_snapshot_tests::extracted_metadata_reader_keeps_identity_without_reopening_or_materializing`.
+Transferring a query generation to `RepositoryMetadataReader` preserves the verified snapshot identity and file handle without reopening/revalidating, releases graph resources, and serves stable-key lookup with bounded caching and no compiler or fact reconstruction. The metadata reader tests in `arcana/src/repository/repository_snapshot_tests.rs` cover transfer and cache eviction.
 
 ## Code map
 

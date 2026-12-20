@@ -31,7 +31,7 @@ impl RepositoryStoreFile {
         })
     }
 
-    pub fn cached_bytes(&self) -> usize {
+    pub(crate) fn cached_bytes(&self) -> usize {
         self.pages.iter().map(|(_, page)| page.len()).sum()
     }
 

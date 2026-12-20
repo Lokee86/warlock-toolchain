@@ -57,6 +57,13 @@ impl From<serde_json::Error> for Error {
 
 /// Preserve decision evidence and artifact handles in bounded agent outputs.
 pub fn bounded_result(value: Value, limit: usize) -> Value {
+    // MCP 2025-11-25 only preserves objects in structuredContent. Use the same
+    // envelope for native host output, leaving the underlying operation intact.
+    let value = if value.is_object() {
+        value
+    } else {
+        json!({"result": value})
+    };
     let text = value.to_string();
     if text.len() <= limit {
         return value;

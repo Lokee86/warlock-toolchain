@@ -8,6 +8,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use warlock_operations::{TOOLSET_VERSION, catalog};
 
+mod parity;
+
 struct Wire {
     child: Child,
     input: ChildStdin,
@@ -17,7 +19,12 @@ struct Wire {
 
 impl Wire {
     fn start(checkout: &Path, data: &Path, bundle: &Path, forms: bool) -> Self {
+        Self::configured(checkout, data, bundle, forms, &[])
+    }
+
+    fn configured(checkout: &Path, data: &Path, bundle: &Path, forms: bool, args: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_warlock-mcp"))
+            .args(args)
             .env("ARCANA_STATE_DIR", data.join("unrelated-cli-store"))
             .arg("--repo")
             .arg(checkout)

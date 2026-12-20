@@ -28,6 +28,8 @@ Warlock exposes **67 typed tools** and **6 workflow skills**:
 
 Read-only tools run immediately. Effectful tools — indexing/scanning (`warlock_lexicon_init`, `warlock_lexicon_scan`, `warlock_arcana_sync`), saving policy/baseline files (`warlock_pitlord_save`), running Clippy (`warlock_pitlord_scan` with Clippy enabled), and modifying documentation (`warlock_archivist_sync`, `warlock_archivist_mv`, `warlock_archivist_undo`, `warlock_archivist_review` with `action: "clear"`) — present an explicit approval review and leave the checkout untouched if declined.
 
+MCP and native hosts using `bounded_result` expose a list under the `result` field. For example, read Archivist search hits from `result`. Direct Rust calls through `PreparedCall::execute` still return the original operation value.
+
 ## Investigating code and reviewing refactors
 
 1. Record the current Lexicon and Arcana snapshot IDs from `warlock_status`.
@@ -37,6 +39,8 @@ Read-only tools run immediately. Effectful tools — indexing/scanning (`warlock
 5. Compare before and after states with `warlock_arcana_diff` (`other_snapshot`) and `warlock_pitlord_diff` (both snapshot IDs plus the policy path).
 
 Important snapshot rules: omitting `snapshot` selects the current publication; passing a retained ID reproduces earlier evidence without refreshing. Arcana `node_id` values are local to the graph generation that produced them — always pass the matching `snapshot` ID.
+
+A running scan can stop after discovery or analysis. Once Lexicon begins finalizing the new snapshot it completes publication even if the request is cancelled. Check `warlock_status` after an interruption. When the graph trails the published facts, approve `warlock_arcana_sync` to recover without rescanning the checkout.
 
 ## Architecture policies, complexity, and baselines
 

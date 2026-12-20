@@ -54,12 +54,17 @@ pub(crate) fn lookup(workspace: &Workspace, name: &str, options: &Fields) -> Res
     Ok(json!({"snapshot": snapshot, "result": serde_json::from_str::<Value>(&output)?}))
 }
 
-pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result<Value> {
+pub(crate) fn run(
+    workspace: &Workspace,
+    name: &str,
+    options: &Fields,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
     match name {
         "warlock_lexicon_init"
         | "warlock_lexicon_scan"
         | "warlock_lexicon_rebuild"
-        | "warlock_lexicon_set_languages" => refresh(workspace, name, options),
+        | "warlock_lexicon_set_languages" => refresh(workspace, name, options, cancelled),
         "warlock_lexicon_export" => export(workspace, options),
         "warlock_lexicon_gc_preview" | "warlock_lexicon_gc_apply" => {
             gc(workspace, name.ends_with("_apply"), options)
@@ -81,7 +86,12 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
     }
 }
 
-fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
+fn refresh(
+    workspace: &Workspace,
+    name: &str,
+    args: &Fields,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
     let before = workspace.current("lexicon")?;
     let languages = languages(args)?;
     let report = match name {
@@ -94,7 +104,7 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
                 args.contains_key("languages")
                     .then_some(languages.as_slice()),
             )
-            .map(|(_, report)| report)
+            .map(|(_, report)| Some(report))
         }
         _ => {
             let mut lexicon = open(workspace)?;
@@ -108,14 +118,20 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
                 lexicon = open(workspace)?;
             }
             if name == "warlock_lexicon_rebuild" {
-                lexicon.rebuild(&languages)
+                lexicon.rebuild(&languages).map(Some)
             } else {
-                lexicon.scan()
+                lexicon.scan_with_cancel(cancelled)
             }
         }
     };
     let report = match report {
-        Ok(report) => report,
+        Ok(Some(report)) => report,
+        Ok(None) => {
+            return Err(Error::new(
+                "cancelled",
+                "Scan cancelled before publication.",
+            ));
+        }
         Err(error) if workspace.current("lexicon")? != before => {
             return Ok(json!({
                 "state": workspace.state()?, "lexicon_published": true, "error": failure(error).value()["error"]
@@ -123,6 +139,24 @@ fn refresh(workspace: &Workspace, name: &str, args: &Fields) -> Result<Value> {
         }
         Err(error) => return Err(failure(error)),
     };
+    finish_refresh(workspace, name, report, cancelled)
+}
+
+fn finish_refresh(
+    workspace: &Workspace,
+    name: &str,
+    report: ScanReport,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    if cancelled() {
+        return Err(Error::new(
+            "cancelled",
+            format!(
+                "Cancelled after Lexicon completed snapshot {}. Check warlock_status before resuming.",
+                report.snapshot_id
+            ),
+        ));
+    }
     let mut warnings = Vec::new();
     if name != "warlock_lexicon_init" {
         run_registered(workspace, &report.snapshot_id, &mut warnings);

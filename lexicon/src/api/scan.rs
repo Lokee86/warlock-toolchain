@@ -12,6 +12,20 @@ impl Lexicon {
         Ok(report)
     }
 
+    /// Like `scan`, but return `None` if cancelled after discovery or analysis.
+    /// Finalization and publication run to completion once started. The callback
+    /// runs under the store lock and must not re-enter the scanner.
+    pub fn scan_with_cancel(
+        &self,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<ScanReport>, LexiconError> {
+        let report = self.engine.direct_scan_with_cancel(None, cancelled)?;
+        if let Some(report) = &report {
+            self.notify_consumers(report, None)?;
+        }
+        Ok(report)
+    }
+
     /// Synchronizes repository state before a semantic query. Unlike `scan`,
     /// registered consumers are notified only when a new snapshot was published
     /// so unchanged queries incur zero consumer subprocess overhead.

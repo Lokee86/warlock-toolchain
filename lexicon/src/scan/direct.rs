@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     AnalysisPlan, RecoveryOutcome, SnapshotManifest, StorageError,
     interstack::{interstack_drifted, refresh_interstack},
-    repository::{SOURCE_STATE_FILE, SourceState},
+    repository::{SOURCE_STATE_FILE, SourceState, source_state::SourceScan},
 };
 
 use super::engine::ScanEngine;
@@ -11,26 +11,43 @@ use super::engine_support::adapter_fingerprints;
 use super::execute::execute_analysis_plans_with_state;
 use super::planner::prune_disabled_languages;
 use super::rebuild::deferred_paths;
-use super::{PlanningInput, ScanExecutionError, ScanReport, plan_scan};
+use super::{PlanningInput, ScanExecutionError, ScanPlan, ScanReport, plan_scan};
+
+struct DirectBase {
+    current_id: Option<String>,
+    manifest: SnapshotManifest,
+    verified_previous: Option<SourceState>,
+}
+
+fn reusable_snapshot(
+    current_id: Option<String>,
+    upgrading_state: bool,
+    plan: &ScanPlan,
+    scan: &SourceScan,
+    state_path: &Path,
+) -> Option<String> {
+    let id = current_id?;
+    if upgrading_state
+        || plan.needs_work()
+        || !scan.changes.is_empty()
+        || interstack_drifted(&plan.manifest)
+    {
+        return None;
+    }
+    if !scan.clean_against_previous {
+        // A failed stamp refresh only costs a rehash on the next scan.
+        let _ = scan.state.save(state_path);
+    }
+    Some(id)
+}
 
 impl ScanEngine {
-    pub(super) fn source_state_path(&self) -> PathBuf {
-        self.store.root().join(SOURCE_STATE_FILE)
-    }
-
-    pub(super) fn direct_scan(
+    fn direct_base(
         &self,
-        paths: Option<&[PathBuf]>,
-    ) -> Result<ScanReport, ScanExecutionError> {
-        let scan_started = crate::perf::start();
-        let lock_started = crate::perf::start();
-        let _guard = self.store.lock()?;
-        if let Some(lock_started) = lock_started {
-            crate::perf::emit("scan.lock_wait", lock_started.elapsed(), &[]);
-        }
-
-        let state_path = self.source_state_path();
-        let loaded_state = SourceState::load(&state_path);
+        state_path: &Path,
+        targeted: bool,
+    ) -> Result<DirectBase, ScanExecutionError> {
+        let loaded_state = SourceState::load(state_path);
         let current_head = loaded_state
             .as_ref()
             .map(|state| state.state_digest.as_str());
@@ -40,7 +57,7 @@ impl ScanEngine {
             | RecoveryOutcome::Published(_) => {}
         }
 
-        let (current_id, mut manifest) = match self.store.current() {
+        let (current_id, manifest) = match self.store.current() {
             Ok((id, manifest)) => (Some(id), manifest),
             Err(StorageError::NoCurrentSnapshot) => (
                 None,
@@ -56,7 +73,7 @@ impl ScanEngine {
         // An inventory saved with Rust disabled can collapse distinct native
         // manifest names. Rediscover them before first publishing Rust facts,
         // even if the watcher only reported an unrelated path.
-        let enabling_rust = paths.is_some()
+        let enabling_rust = targeted
             && manifest.language("rust").is_none()
             && crate::languages::language_enabled("rust", &self.enabled_languages);
         let verified_previous = loaded_state.filter(|state| {
@@ -66,6 +83,43 @@ impl ScanEngine {
                 && !(enabling_rust && state.entries.keys().any(|p| p.ends_with("/Cargo.toml")))
         });
 
+        Ok(DirectBase {
+            current_id,
+            manifest,
+            verified_previous,
+        })
+    }
+
+    pub(super) fn source_state_path(&self) -> PathBuf {
+        self.store.root().join(SOURCE_STATE_FILE)
+    }
+
+    pub(super) fn direct_scan(
+        &self,
+        paths: Option<&[PathBuf]>,
+    ) -> Result<ScanReport, ScanExecutionError> {
+        self.direct_scan_with_cancel(paths, &|| false)
+            .map(|report| report.expect("unconditional scan"))
+    }
+
+    pub(crate) fn direct_scan_with_cancel(
+        &self,
+        paths: Option<&[PathBuf]>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<ScanReport>, ScanExecutionError> {
+        let scan_started = crate::perf::start();
+        let lock_started = crate::perf::start();
+        let _guard = self.store.lock()?;
+        if let Some(lock_started) = lock_started {
+            crate::perf::emit("scan.lock_wait", lock_started.elapsed(), &[]);
+        }
+
+        let state_path = self.source_state_path();
+        let DirectBase {
+            current_id,
+            manifest,
+            verified_previous,
+        } = self.direct_base(&state_path, paths.is_some())?;
         let scan = match paths {
             Some(paths) => {
                 SourceState::scan_paths(&self.repository, verified_previous.as_ref(), paths)?
@@ -73,11 +127,78 @@ impl ScanEngine {
             None => SourceState::scan(&self.repository, verified_previous.as_ref())?,
         };
 
+        if cancelled() {
+            return Ok(None);
+        }
         scan.validate_manifests(&self.enabled_languages)?;
 
+        let upgrading_state = current_id.is_some() && verified_previous.is_none();
+        let plan = self.plan_direct_refresh(manifest, &scan, upgrading_state)?;
+        if let Some(id) = reusable_snapshot(current_id, upgrading_state, &plan, &scan, &state_path)
+        {
+            if let Some(scan_started) = scan_started {
+                crate::perf::emit(
+                    "scan.total",
+                    scan_started.elapsed(),
+                    &[("analysis_plans", 0), ("published", 0)],
+                );
+            }
+            return Ok(Some(ScanReport {
+                changed: Vec::new(),
+                languages: Vec::new(),
+                snapshot_id: id,
+            }));
+        }
+
+        let languages = plan.languages();
+        let analysis_plan_count = plan.analyses.len() as u64;
+        let temporary = self.store.root().join("tmp");
+        let analysis_started = crate::perf::start();
+        let (manifest, deferred_drops) = execute_analysis_plans_with_state(
+            &self.store,
+            &self.host,
+            &self.repository,
+            &temporary,
+            plan.manifest,
+            &plan.analyses,
+            Some(&scan.state),
+        )?;
+        if let Some(analysis_started) = analysis_started {
+            crate::perf::emit(
+                "scan.analysis",
+                analysis_started.elapsed(),
+                &[("analysis_plans", analysis_plan_count)],
+            );
+        }
+        // Staged objects are immutable. Stop before finalization, never between
+        // writing PENDING, saving the source state and publishing CURRENT.
+        if cancelled() {
+            return Ok(None);
+        }
+        let snapshot_id =
+            self.finalize_direct_manifest(manifest, &scan.state, &state_path, deferred_drops)?;
+        if let Some(scan_started) = scan_started {
+            crate::perf::emit(
+                "scan.total",
+                scan_started.elapsed(),
+                &[("analysis_plans", analysis_plan_count), ("published", 1)],
+            );
+        }
+        Ok(Some(ScanReport {
+            changed: scan.changes,
+            languages,
+            snapshot_id,
+        }))
+    }
+
+    fn plan_direct_refresh(
+        &self,
+        mut manifest: SnapshotManifest,
+        scan: &SourceScan,
+        upgrading_state: bool,
+    ) -> Result<ScanPlan, ScanExecutionError> {
         // If we had an existing snapshot (e.g., upgraded from legacy .lexicon/repo) without a
         // matching source-state-v1, trigger a clean baseline refresh so source-state-v1 is anchored.
-        let upgrading_state = current_id.is_some() && verified_previous.is_none();
         if upgrading_state && manifest.state_commit != scan.state.state_digest {
             // No trustworthy diff exists. Replan every present language from the fresh inventory.
             manifest.languages = Some(Vec::new());
@@ -108,64 +229,7 @@ impl ScanEngine {
             );
         }
 
-        let interstack_drift = interstack_drifted(&plan.manifest);
-        if !plan.needs_work()
-            && scan.changes.is_empty()
-            && !interstack_drift
-            && !upgrading_state
-            && let Some(id) = current_id
-        {
-            if !scan.clean_against_previous {
-                let _ = scan.state.save(&state_path);
-            }
-            if let Some(scan_started) = scan_started {
-                crate::perf::emit(
-                    "scan.total",
-                    scan_started.elapsed(),
-                    &[("analysis_plans", 0), ("published", 0)],
-                );
-            }
-            return Ok(ScanReport {
-                changed: Vec::new(),
-                languages: Vec::new(),
-                snapshot_id: id,
-            });
-        }
-
-        let languages = plan.languages();
-        let analysis_plan_count = plan.analyses.len() as u64;
-        let temporary = self.store.root().join("tmp");
-        let analysis_started = crate::perf::start();
-        let (manifest, deferred_drops) = execute_analysis_plans_with_state(
-            &self.store,
-            &self.host,
-            &self.repository,
-            &temporary,
-            plan.manifest,
-            &plan.analyses,
-            Some(&scan.state),
-        )?;
-        if let Some(analysis_started) = analysis_started {
-            crate::perf::emit(
-                "scan.analysis",
-                analysis_started.elapsed(),
-                &[("analysis_plans", analysis_plan_count)],
-            );
-        }
-        let snapshot_id =
-            self.finalize_direct_manifest(manifest, &scan.state, &state_path, deferred_drops)?;
-        if let Some(scan_started) = scan_started {
-            crate::perf::emit(
-                "scan.total",
-                scan_started.elapsed(),
-                &[("analysis_plans", analysis_plan_count), ("published", 1)],
-            );
-        }
-        Ok(ScanReport {
-            changed: scan.changes,
-            languages,
-            snapshot_id,
-        })
+        Ok(plan)
     }
 
     pub(super) fn direct_initialize_locked(&self) -> Result<ScanReport, ScanExecutionError> {

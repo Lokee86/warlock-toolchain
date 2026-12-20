@@ -10,7 +10,8 @@ use ::lexicon::consumer::{
     remove_consumer_definition, run_definition,
 };
 use ::lexicon::{
-    AdapterHost, GcOptions, Lexicon, ScanReport, Store, WatchNotice, WatchOptions, WatchStop,
+    AdapterHost, GcOptions, Lexicon, ScanOutcome, ScanReport, Store, WatchNotice, WatchOptions,
+    WatchStop,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -104,7 +105,7 @@ fn refresh(
                 args.contains_key("languages")
                     .then_some(languages.as_slice()),
             )
-            .map(|(_, report)| Some(report))
+            .map(|(_, report)| ScanOutcome::Completed(report))
         }
         _ => {
             let mut lexicon = open(workspace)?;
@@ -118,20 +119,15 @@ fn refresh(
                 lexicon = open(workspace)?;
             }
             if name == "warlock_lexicon_rebuild" {
-                lexicon.rebuild(&languages).map(Some)
+                lexicon.rebuild(&languages).map(ScanOutcome::Completed)
             } else {
                 lexicon.scan_with_cancel(cancelled)
             }
         }
     };
     let report = match report {
-        Ok(Some(report)) => report,
-        Ok(None) => {
-            return Err(Error::new(
-                "cancelled",
-                "Scan cancelled before publication.",
-            ));
-        }
+        Ok(ScanOutcome::Completed(report)) => report,
+        Ok(ScanOutcome::Cancelled { recovered }) => return Err(cancelled_scan(name, recovered)),
         Err(error) if workspace.current("lexicon")? != before => {
             return Ok(json!({
                 "state": workspace.state()?, "lexicon_published": true, "error": failure(error).value()["error"]
@@ -142,21 +138,40 @@ fn refresh(
     finish_refresh(workspace, name, report, cancelled)
 }
 
+fn cancelled_scan(name: &str, recovered: Option<String>) -> Error {
+    let mut message = match recovered {
+        Some(id) => {
+            format!("Scan cancelled after recovering Lexicon snapshot {id}. Check warlock_status.")
+        }
+        None => "Scan cancelled before publication.".to_owned(),
+    };
+    if name == "warlock_lexicon_set_languages" {
+        message.push_str(
+            " Language selection saved. Run warlock_lexicon_scan to apply it to the index.",
+        );
+    }
+    Error::new("cancelled", message)
+}
+
 fn finish_refresh(
     workspace: &Workspace,
     name: &str,
     report: ScanReport,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value> {
-    if cancelled() {
-        return Err(Error::new(
-            "cancelled",
-            format!(
-                "Cancelled after Lexicon completed snapshot {}. Check warlock_status before resuming.",
-                report.snapshot_id
-            ),
-        ));
-    }
+    let check_cancel = || {
+        if cancelled() {
+            return Err(Error::new(
+                "cancelled",
+                format!(
+                    "Cancelled after Lexicon completed snapshot {}. Check warlock_status before resuming.",
+                    report.snapshot_id
+                ),
+            ));
+        }
+        Ok(())
+    };
+    check_cancel()?;
     let mut warnings = Vec::new();
     if name != "warlock_lexicon_init" {
         run_registered(workspace, &report.snapshot_id, &mut warnings);
@@ -168,6 +183,7 @@ fn finish_refresh(
         report.languages.join(", ")
     );
     let mut result = json!({"summary": summary, "state": workspace.state()?});
+    check_cancel()?;
     match sync(workspace, false, &mut warnings) {
         Ok(synced) => {
             result["state"] = synced["state"].clone();

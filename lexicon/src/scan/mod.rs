@@ -32,3 +32,10 @@ pub use model::{
     AnalysisPlan, Change, LanguageResult, PlanningInput, PublicationTransaction, ScanPlan,
 };
 pub use planner::plan_scan;
+
+/// A cancelled refresh can still have completed a prior pending publication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanOutcome {
+    Completed(ScanReport),
+    Cancelled { recovered: Option<String> },
+}

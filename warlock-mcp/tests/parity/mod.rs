@@ -291,6 +291,24 @@ impl Session<'_> {
 
 const SOURCE: &str = "def respond():\n    return 200\n\ndef route():\n    return respond()\n";
 
+fn benchmark_fields(row: &str) -> Vec<&str> {
+    let (metric, measurements) = row.split_once(':').unwrap();
+    assert!(measurements.contains("file_size"));
+    let mut fields = vec![metric];
+    let mut words = measurements.split_whitespace();
+    while let Some(word) = words.next() {
+        match word {
+            "median" | "speedup" => {
+                fields.push(word);
+                words.next().unwrap();
+            }
+            _ if word.starts_with("throughput=") => fields.push("throughput"),
+            _ => fields.push(word),
+        }
+    }
+    fields
+}
+
 // Keep result shapes, handles and their relationships comparable across fresh runs.
 // Only artifact directory suffixes, measurements and undo stamps are run-specific.
 fn comparable(results: &mut [(String, Value)]) {
@@ -321,11 +339,7 @@ fn comparable(results: &mut [(String, Value)]) {
                     .as_str()
                     .unwrap()
                     .lines()
-                    .map(|row| {
-                        let (metric, measurements) = row.split_once(':').unwrap();
-                        assert!(measurements.contains("median"));
-                        metric.to_owned()
-                    })
+                    .map(benchmark_fields)
                     .collect::<Vec<_>>();
                 assert!(!rows.is_empty());
                 value["summary"] = json!(rows);
@@ -349,6 +363,30 @@ fn comparable(results: &mut [(String, Value)]) {
         }
         *value = serde_json::from_str(&text).unwrap();
     }
+}
+
+#[test]
+fn benchmark_parity_preserves_backends_and_file_sizes() {
+    let normalize = |row: &str| {
+        let mut rows = [(
+            "warlock_arcana_benchmark".to_owned(),
+            json!({"summary": row}),
+        )];
+        comparable(&mut rows);
+        rows
+    };
+    let row = "g/w/query: dense median 15ns speedup 2.50x file_size dense=42B dense throughput=99.0 ops/s";
+    let expected = normalize(row);
+    assert_eq!(
+        expected,
+        normalize(
+            &row.replace("15ns", "1ms")
+                .replace("2.50x", "3.12x")
+                .replace("99.0", "77.0")
+        )
+    );
+    assert_ne!(expected, normalize(&row.replace("dense", "packed")));
+    assert_ne!(expected, normalize(&row.replace("42B", "43B")));
 }
 
 #[test]

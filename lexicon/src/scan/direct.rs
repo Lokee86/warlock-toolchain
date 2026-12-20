@@ -11,9 +11,10 @@ use super::engine_support::adapter_fingerprints;
 use super::execute::execute_analysis_plans_with_state;
 use super::planner::prune_disabled_languages;
 use super::rebuild::deferred_paths;
-use super::{PlanningInput, ScanExecutionError, ScanPlan, ScanReport, plan_scan};
+use super::{PlanningInput, ScanExecutionError, ScanOutcome, ScanPlan, ScanReport, plan_scan};
 
 struct DirectBase {
+    recovered: Option<String>,
     current_id: Option<String>,
     manifest: SnapshotManifest,
     verified_previous: Option<SourceState>,
@@ -51,11 +52,10 @@ impl ScanEngine {
         let current_head = loaded_state
             .as_ref()
             .map(|state| state.state_digest.as_str());
-        match self.store.recover_pending(current_head)? {
-            RecoveryOutcome::NoPending
-            | RecoveryOutcome::Discarded
-            | RecoveryOutcome::Published(_) => {}
-        }
+        let recovered = match self.store.recover_pending(current_head)? {
+            RecoveryOutcome::Published(id) => Some(id),
+            RecoveryOutcome::NoPending | RecoveryOutcome::Discarded => None,
+        };
 
         let (current_id, manifest) = match self.store.current() {
             Ok((id, manifest)) => (Some(id), manifest),
@@ -84,6 +84,7 @@ impl ScanEngine {
         });
 
         Ok(DirectBase {
+            recovered,
             current_id,
             manifest,
             verified_previous,
@@ -98,15 +99,17 @@ impl ScanEngine {
         &self,
         paths: Option<&[PathBuf]>,
     ) -> Result<ScanReport, ScanExecutionError> {
-        self.direct_scan_with_cancel(paths, &|| false)
-            .map(|report| report.expect("unconditional scan"))
+        match self.direct_scan_with_cancel(paths, &|| false)? {
+            ScanOutcome::Completed(report) => Ok(report),
+            ScanOutcome::Cancelled { .. } => unreachable!("unconditional scan"),
+        }
     }
 
     pub(crate) fn direct_scan_with_cancel(
         &self,
         paths: Option<&[PathBuf]>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<ScanReport>, ScanExecutionError> {
+    ) -> Result<ScanOutcome, ScanExecutionError> {
         let scan_started = crate::perf::start();
         let lock_started = crate::perf::start();
         let _guard = self.store.lock()?;
@@ -116,6 +119,7 @@ impl ScanEngine {
 
         let state_path = self.source_state_path();
         let DirectBase {
+            recovered,
             current_id,
             manifest,
             verified_previous,
@@ -128,7 +132,7 @@ impl ScanEngine {
         };
 
         if cancelled() {
-            return Ok(None);
+            return Ok(ScanOutcome::Cancelled { recovered });
         }
         scan.validate_manifests(&self.enabled_languages)?;
 
@@ -143,14 +147,16 @@ impl ScanEngine {
                     &[("analysis_plans", 0), ("published", 0)],
                 );
             }
-            return Ok(Some(ScanReport {
+            return Ok(ScanOutcome::Completed(ScanReport {
                 changed: Vec::new(),
                 languages: Vec::new(),
                 snapshot_id: id,
             }));
         }
 
-        self.publish_direct_scan(plan, scan, &state_path, cancelled, scan_started)
+        Ok(self
+            .publish_direct_scan(plan, scan, &state_path, cancelled, scan_started)?
+            .map_or(ScanOutcome::Cancelled { recovered }, ScanOutcome::Completed))
     }
 
     fn publish_direct_scan(

@@ -181,7 +181,7 @@ Package and symbol identities remain module-qualified. Nested modules do not inh
 
 ## Publication and recovery
 
-`Lexicon::scan_with_cancel` polls the host after discovery and after analysis under the store lock. Cancellation at either checkpoint returns `Ok(None)` before a new publication starts. Staged immutable objects may remain for reuse or garbage collection. Once finalization begins, the scanner finishes the transaction without polling between writes. A host should check the published snapshot before starting downstream work after cancellation.
+`Lexicon::scan_with_cancel` polls the host after discovery and after analysis under the store lock. Cancellation at either checkpoint returns `ScanOutcome::Cancelled` before the new scan publishes. The `recovered` field carries the snapshot ID when startup recovery completed a previous publication, or `None` otherwise. Staged immutable objects may remain for reuse or garbage collection. Once finalization begins, the scanner finishes the transaction without polling between writes. A host should check the published snapshot before starting downstream work after cancellation.
 
 `PENDING` records the complete candidate manifest before mutable source-state advancement. Recovery distinguishes three cases:
 

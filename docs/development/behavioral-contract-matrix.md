@@ -90,7 +90,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | Historical Grimoire benchmark artifacts remain evidence, not current product contracts | ADR 0006 and documentation ownership rules |
 | Warlock MCP publishes all shared schemas and returns matching structured and text results. Declined, cancelled, and unsupported consent leave the checkout unapplied | [Stdio contract fixture](../../warlock-mcp/tests/stdio.rs) |
 | Every catalog operation has a successful native and stdio invocation with matching host results, approvals and checked effects | [Transport parity](../../warlock-mcp/tests/parity/mod.rs) |
-| Scan cancellation before finalization leaves both heads intact. After publication, cancellation or graph sync failure leaves the prior graph readable and allows a sync retry from the committed facts | [Publication and recovery](../../warlock-operations/tests/publication.rs) |
+| Cancellation before finalization reports any recovered snapshot or saved language selection. Warlock checks before consumers and graph sync. After publication, cancellation or sync failure leaves the prior graph readable and allows a retry from committed facts | [Publication and recovery](../../warlock-operations/tests/publication.rs) |
 | Warlock reports unreadable or malformed Lexicon state and offers initialization on a fresh checkout | `warlock-operations/tests/workflow.rs` |
 | A failed staged diff aborts legacy mirror publication before any amend | `lexicon/tests/private_state.rs` |
 | Warlock requires approval for effectful tools, keeps published graph queries snapshot-bound, and rechecks reviewed policy inputs before writing | [Native Warlock workflow fixture](../../warlock-operations/tests/workflow.rs) |

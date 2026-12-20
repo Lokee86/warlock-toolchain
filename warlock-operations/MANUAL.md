@@ -40,7 +40,9 @@ MCP and native hosts using `bounded_result` expose a list under the `result` fie
 
 Important snapshot rules: omitting `snapshot` selects the current publication; passing a retained ID reproduces earlier evidence without refreshing. Arcana `node_id` values are local to the graph generation that produced them — always pass the matching `snapshot` ID.
 
-A running scan can stop after discovery or analysis. Once Lexicon begins finalizing the new snapshot it completes publication even if the request is cancelled. Check `warlock_status` after an interruption. When the graph trails the published facts, approve `warlock_arcana_sync` to recover without rescanning the checkout.
+A running scan can stop after discovery or analysis. Once Lexicon begins finalizing the new snapshot it completes publication even if the request is cancelled. A cancellation message identifies any snapshot recovered at startup. Warlock checks again before dispatching consumers and before starting graph sync. Check `warlock_status` after an interruption. When the graph trails the published facts, approve `warlock_arcana_sync` to recover without rescanning the checkout.
+
+If `warlock_lexicon_set_languages` reports that the selection was saved before cancellation, run `warlock_lexicon_scan` to apply it. Even matching snapshot IDs can still reflect the previous selection.
 
 ## Architecture policies, complexity, and baselines
 

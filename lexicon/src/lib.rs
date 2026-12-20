@@ -52,7 +52,7 @@ pub use repository::{
 };
 pub use scan::{
     AnalysisPlan, Change, ExecutionBudget, ExecutionPlan, LanguageResult, PlanningInput,
-    PublicationTransaction, ScanEngine, ScanExecutionError, ScanPlan, ScanReport,
+    PublicationTransaction, ScanEngine, ScanExecutionError, ScanOutcome, ScanPlan, ScanReport,
     assemble_manifest, execute_analysis_plans, execution_plan, execution_plan_with_limits,
     logical_shard_count, plan_scan,
 };

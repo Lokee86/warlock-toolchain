@@ -15,7 +15,7 @@ Use the process exit code to decide whether a retry or a change to the invocatio
 | Exit code | `exit_class` | Meaning | Applies to |
 | --- | --- | --- | --- |
 | `0` | `ok` | Command succeeded cleanly with no blocking findings or errors. | `lexicon`, `arcana`, `pitlord` |
-| `1` | `findings` / `operational_error` | Pitlord reports a blocking result, including unmet expectations. Lexicon and Arcana report a general operational failure (e.g. ambiguous lookup). | `lexicon`, `arcana`, `pitlord` |
+| `1` | `findings` / `operational_error` | Pitlord reports a blocking result, including unmet expectations. Lexicon and Arcana report a general operational failure including missing or ambiguous node selectors, regardless of selector text. | `lexicon`, `arcana`, `pitlord` |
 | `2` | `usage_error` | Unknown command/flag, missing required argument, invalid flag value, or malformed command arguments. | `lexicon`, `arcana`, `pitlord` |
 | `3` | `state_error` | Uninitialized or corrupt repository state, snapshot, manifest, graph, malformed Arcana facts file or policy schema error. An unreadable or missing Arcana manifest file is I/O error 7. | `lexicon`, `arcana`, `pitlord` |
 | `4` | `lock_conflict` | Repository or store lock currently held by another process. | `lexicon`, `arcana` |

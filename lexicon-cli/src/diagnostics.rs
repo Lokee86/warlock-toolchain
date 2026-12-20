@@ -124,17 +124,29 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     json
 }
 
-pub fn classify_error(message: &str) -> ExitClass {
-    let lower = message.to_ascii_lowercase();
+fn fixed_error_class(lower: &str) -> Option<ExitClass> {
     // Repository paths can contain any text, including a diagnostic phrase.
     if lower.starts_with("resolve repository ")
         || lower.starts_with("find lexicon configuration:")
         || lower.starts_with("lexicon storage i/o error:")
     {
-        return ExitClass::IoError;
+        return Some(ExitClass::IoError);
     }
     if lower.starts_with("lexicon repository not found from ") {
-        return ExitClass::StateError;
+        return Some(ExitClass::StateError);
+    }
+    // The selector and candidate names are untrusted diagnostic text too.
+    if lower.starts_with("lexicon node not found: ") || lower.starts_with("lexicon node selector ")
+    {
+        return Some(ExitClass::OperationalError);
+    }
+    None
+}
+
+pub fn classify_error(message: &str) -> ExitClass {
+    let lower = message.to_ascii_lowercase();
+    if let Some(class) = fixed_error_class(&lower) {
+        return class;
     }
     // Check parser errors before matching runtime details. Flag names and
     // user-supplied values can themselves contain words such as "timeout".

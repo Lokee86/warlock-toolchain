@@ -9,6 +9,7 @@ import tempfile
 import os
 import platform
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -108,6 +109,108 @@ def prepare_executable(path: Path) -> None:
             raise ValueError(f"cannot execute {path}; choose a destination that permits execution")
 
 
+def stage_directory(destination: Path, stages: set[Path]) -> Path:
+    stage = Path(tempfile.mkdtemp(dir=destination.parent))
+    stages.add(stage)
+    return stage
+
+
+def publish_adapters(staged: Path, destination: Path) -> None:
+    empty = destination.is_dir()
+    if empty:
+        destination.rmdir()  # Only succeeds while still empty.
+    try:
+        staged.rename(destination)
+    except BaseException:
+        if empty:
+            destination.mkdir(exist_ok=True)
+        raise
+
+
+def rollback(installed: list[tuple[Path, Path | None]], stages: set[Path]) -> None:
+    failures = []
+    for dst, backup in reversed(installed):
+        try:
+            if backup is None:
+                dst.unlink(missing_ok=True)
+            else:
+                backup.replace(dst)
+        except OSError as error:
+            if backup is not None:
+                stages.discard(backup.parent)  # Leave a recovery copy.
+            recovery = f" (recovery copy at {backup})" if backup else ""
+            failures.append(f"{dst}: {error}{recovery}")
+    if failures:
+        raise OSError("incomplete installation rollback: " + "; ".join(failures))
+
+
+def lock_destination(dst: Path, stack: ExitStack) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    lock = dst.with_name(f".{dst.name}.warlock-install.lock")
+    try:
+        lock.mkdir()
+    except FileExistsError as error:
+        raise OSError(f"install lock already exists: {lock}") from error
+    stack.callback(lock.rmdir)
+
+
+def publish(files: list[tuple[Path, Path]], source_bin: Path,
+            payload: tuple[Path, Path, tuple[Path, ...]] | None) -> None:
+    # Hold every destination through rollback, including skills shared by
+    # installations in different bin directories. Never wait on another lock.
+    with ExitStack() as stack:
+        staged_adapters = None
+        for dst in dict.fromkeys(dst.resolve() for _, dst in files):
+            lock_destination(dst, stack)
+        if payload:
+            adapters, destination, helpers = payload
+            lock_destination(destination, stack)
+            stage = stack.enter_context(tempfile.TemporaryDirectory(dir=destination.parent))
+            tree = Path(stage) / "adapters"
+            shutil.copytree(adapters, tree)
+            for helper in helpers:
+                prepare_executable(tree / helper)
+            staged_adapters = (tree, destination)
+        publish_files(files, source_bin, staged_adapters)
+
+
+def publish_files(files: list[tuple[Path, Path]], source_bin: Path,
+                  adapters: tuple[Path, Path] | None) -> None:
+    stages: set[Path] = set()
+    pending = []
+    installed = []
+    try:
+        for src, dst in files:
+            stage = stage_directory(dst, stages)
+            staged = stage / dst.name
+            shutil.copy2(src, staged)
+            if src.parent == source_bin:
+                prepare_executable(staged)
+            backup = stage / "previous" if dst.exists() else None
+            if backup:
+                shutil.copy2(dst, backup)
+            pending.append((staged, dst, backup))
+
+        for staged, dst, backup in pending:
+            staged.replace(dst)
+            installed.append((dst, backup))
+        if adapters:
+            publish_adapters(*adapters)
+    except BaseException as original:
+        try:
+            rollback(installed, stages)
+        except OSError as recovery:
+            raise OSError(f"installation failed: {original}. {recovery}") from original
+        raise
+    finally:
+        for stage in stages:
+            for item in stage.iterdir():
+                if platform.system() == "Windows":
+                    item.chmod(0o600)
+                item.unlink()
+            stage.rmdir()
+
+
 def install(
     source: Path,
     bin_dir: Path,
@@ -135,6 +238,7 @@ def install(
         if any(not parent.is_dir() and (parent.exists() or redirected(parent)) for parent in dst.parents):
             raise ValueError(f"invalid installation directory for {dst}")
 
+    payload = None
     if "lexicon" in selected:
         helpers = (
             Path("go-semantic") / executable_name("lexicon-go-semantic"),
@@ -170,24 +274,11 @@ def install(
                     if not os.access(destination / helper, os.X_OK):
                         raise ValueError(f"helper is not executable: {destination / helper}; choose an empty --adapters-dir")
         else:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
-                staged = Path(stage) / "adapters"
-                shutil.copytree(adapters, staged)
-                for helper in helpers:
-                    prepare_executable(staged / helper)
-                if destination.is_dir():
-                    destination.rmdir()  # Only succeeds while still empty.
-                staged.rename(destination)
+            if destination.exists() and not destination.is_dir():
+                raise ValueError(f"adapter destination is not a directory: {target}")
+            payload = (adapters, destination, helpers)
 
-    for src, dst in files:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=dst.parent) as stage:
-            staged = Path(stage) / dst.name
-            shutil.copy2(src, staged)
-            if src.parent == source_bin:
-                prepare_executable(staged)
-            staged.replace(dst)
+    publish(files, source_bin, payload)
 
     if "lexicon" in selected:
         print(f"run lexicon init --adapters \"{destination}\" in each repository to select these adapters")

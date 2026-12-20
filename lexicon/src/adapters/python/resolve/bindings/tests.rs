@@ -51,6 +51,7 @@ fn reexport_resolution_requeues_only_affected_imports() {
 
 fn import(owner_id: &str, module_name: &str, target_module: &str, target_name: &str) -> ImportInfo {
     ImportInfo {
+        start: 0,
         module_name: module_name.into(),
         owner_id: owner_id.into(),
         expression: format!("from .{target_module} import {target_name}"),

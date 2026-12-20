@@ -176,6 +176,7 @@ impl Visitor<'_> {
         self.facts
             .add_edge(&owner, &id, "defines", record_span.clone(), None);
         self.facts.imports.push(ImportInfo {
+            start: super::super::source::offset(statement),
             module_name: self.file.module.clone(),
             owner_id: owner.clone(),
             expression,

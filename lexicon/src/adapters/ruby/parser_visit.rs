@@ -200,9 +200,11 @@ fn visit(
             }
         }
     }
-    if kind == "call" && (text.starts_with("require") || text.starts_with("require_relative")) {
-        let target = text.split('"').nth(1).or_else(|| text.split('\'').nth(1));
-        if let Some(target) = target {
+    if kind == "call" && let Some(method) = import_method(node, bytes) {
+        if let Some(target) = static_import(node, bytes) {
+            if method == "require_relative" {
+                lines.relative_imports.push(target.to_owned());
+            }
             let import_id = node_id("ruby", "import", &format!("{path}:{target}"));
             out.push(FactRecord::Node(NodeRecord {
                 attributes: Some(json!({"target": target})),
@@ -248,4 +250,30 @@ fn visit(
             pending_superclasses,
         );
     }
+}
+
+fn import_method<'a>(node: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+    let method = node.child_by_field_name("method")?.utf8_text(bytes).ok()?;
+    if let Some(receiver) = node.child_by_field_name("receiver")
+        && !matches!(receiver.utf8_text(bytes).ok()?, "Kernel" | "::Kernel")
+    {
+        return None;
+    }
+    matches!(method, "require" | "require_relative").then_some(method)
+}
+
+fn static_import<'a>(node: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+    let args = node.child_by_field_name("arguments")?;
+    let mut cursor = args.walk();
+    let mut values = args.named_children(&mut cursor).filter(|n| n.kind() != "comment");
+    let arg = values.next()?;
+    if values.next().is_some() || arg.kind() != "string" || arg.has_error() {
+        return None;
+    }
+    let literal = arg.utf8_text(bytes).ok()?;
+    let quote = literal.chars().next()?;
+    if !matches!(quote, '\'' | '"') || arg.named_children(&mut arg.walk()).any(|n| n.kind() != "string_content") {
+        return None;
+    }
+    literal.strip_prefix(quote)?.strip_suffix(quote).filter(|s| !s.is_empty())
 }

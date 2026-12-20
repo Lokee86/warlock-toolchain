@@ -36,6 +36,7 @@ pub struct SourceFile {
 
 #[derive(Debug, Clone)]
 pub struct ImportInfo {
+    pub start: u32,
     pub module_name: String,
     pub owner_id: String,
     pub expression: String,

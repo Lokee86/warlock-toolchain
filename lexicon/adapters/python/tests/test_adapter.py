@@ -607,6 +607,67 @@ class PythonAdapterTest(unittest.TestCase):
         self.assertIn(nodes["callable_forms.CallableThing.__call__"], targets)
         self.assertGreaterEqual(targets.count(nodes["callable_forms.CallableThing.run"]), 3)
 
+    def test_shadowed_helpers_and_dictionary_defaults(self) -> None:
+        self._write("special.py", """
+later = None
+from functools import partial as later
+from functools import partial as bind
+def wrong(): pass
+def right(): pass
+def partial(fn): return right
+def getattr(obj, name): return right
+class Service:
+    def serve(self): pass
+def local_partial():
+    partial(wrong)()
+def local_getattr():
+    getattr(Service(), 'serve')()
+def real_partial():
+    bind(right)()
+def imported_later():
+    later(right)()
+def enclosed():
+    from functools import partial as captured
+    def inner():
+        captured(right)()
+def local_name():
+    def getattr(obj, name): return wrong
+    getattr(None, 'example')()
+
+def rebound():
+    bind = partial
+    bind(wrong)()
+def empty():
+    {}.setdefault('a', right)()
+def duplicate():
+    {'a': wrong, 'a': right}.get('a', wrong)()
+def miss():
+    callbacks = {'a': wrong}
+    callbacks.get('b', right)()
+def hit():
+    callbacks = {'a': right, 'b': wrong}
+    callbacks.pop('a', wrong)()
+def unknown(key):
+    callbacks = {'a': wrong}
+    callbacks.get(key, right)()
+""")
+        records = self._run(self.repo / "facts.jsonl")
+        nodes = {r["qualified_name"]: r["id"] for r in records if r["record"] == "node"}
+        local = {r["target"] for r in records if r["record"] == "edge"
+                 and r["source"] == nodes["special.local_name"] and r["relation"] == "calls"}
+        self.assertIn(nodes["special.wrong"], local)
+        self.assertNotIn(nodes["special.right"], local)
+        for name in (
+            "local_partial", "local_getattr", "real_partial", "rebound",
+            "imported_later", "enclosed.inner",
+            "empty", "duplicate", "miss", "hit", "unknown",
+        ):
+            relation = "possible-calls" if name == "unknown" else "calls"
+            targets = {r["target"] for r in records if r["record"] == "edge"
+                       and r["source"] == nodes[f"special.{name}"] and r["relation"] == relation}
+            self.assertIn(nodes["special.right"], targets, name)
+            self.assertEqual(nodes["special.wrong"] in targets, name == "unknown", name)
+
     def test_nearest_module_and_package_reexports_resolve(self) -> None:
         self._write("suite/main.py", "def run():\n    return 1\n")
         self._write("other/main.py", "def run():\n    return 2\n")
@@ -775,6 +836,7 @@ class PythonAdapterTest(unittest.TestCase):
         self.assertIn((wrapper, target), calls)
 
     def test_runtime_builtin_namespace_is_classified(self) -> None:
+        self._write("sorted.py", "def unrelated(): pass\n")
         self._write(
             "builtins_usage.py",
             "def use(values):\n"

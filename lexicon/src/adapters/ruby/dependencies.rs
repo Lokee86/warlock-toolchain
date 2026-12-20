@@ -30,21 +30,25 @@ const EXCLUDED: &[&str] = &[
     "coverage",
 ];
 
-pub fn add(root: &Path, records: &mut Vec<FactRecord>) {
+pub(super) fn add(
+    root: &Path,
+    records: &mut Vec<FactRecord>,
+    parsed: &[(PathBuf, super::parser::SemanticLines)],
+) {
     let mut files = Vec::new();
     collect(root, root, &mut files);
     files.sort();
 
-    for path in files {
-        let Ok(source) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let relative = rel(root, &path);
-        let source_id = ensure_file(records, &path, &relative);
+    for path in &files {
+        let relative = rel(root, path);
+        let source_id = ensure_file(records, path, &relative);
 
         if path.file_name().is_some_and(|n| n == "Gemfile")
             || path.extension().is_some_and(|e| e == "gemspec")
         {
+            let Ok(source) = fs::read_to_string(path) else {
+                continue;
+            };
             for (name, constraint, category) in gems(&source, &relative) {
                 let normalized = name.replace('/', "::");
                 let target = dependency_node(records, &normalized);
@@ -60,25 +64,21 @@ pub fn add(root: &Path, records: &mut Vec<FactRecord>) {
             }
         }
 
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("rb"))
-        {
-            for target in require_relatives(&source) {
-                if let Some(local_path) = resolve_local(&relative, &target) {
-                    let absolute = root.join(&local_path);
-                    if absolute.exists() {
-                        let target_id = ensure_file(records, &absolute, &local_path);
-                        add_dependency(
-                            records,
-                            &source_id,
-                            &target_id,
-                            "",
-                            "local",
-                            &relative,
-                            Some(&local_path),
-                        );
-                    }
+        if let Ok(i) = parsed.binary_search_by(|(source, _)| source.cmp(path)) {
+            for target in &parsed[i].1.relative_imports {
+                if let Some(local_path) = resolve_local(&relative, target)
+                    && files.binary_search(&root.join(&local_path)).is_ok()
+                {
+                    let target_id = node_id("ruby", "file", &local_path);
+                    add_dependency(
+                        records,
+                        &source_id,
+                        &target_id,
+                        "",
+                        "local",
+                        &relative,
+                        Some(&local_path),
+                    );
                 }
             }
         }
@@ -201,21 +201,17 @@ fn gems(source: &str, path: &str) -> Vec<(String, String, String)> {
     result
 }
 
-fn require_relatives(source: &str) -> Vec<String> {
-    source
-        .lines()
-        .filter_map(|raw| {
-            let line = raw.trim();
-            let rest = line.strip_prefix("require_relative ")?;
-            let target = rest.trim().trim_matches(['"', '\'']);
-            (!target.is_empty()).then_some(target.to_string())
-        })
-        .collect()
-}
-
 fn resolve_local(source_path: &str, target: &str) -> Option<String> {
-    let parent = Path::new(source_path).parent().unwrap_or(Path::new(""));
-    let mut candidate = parent.join(target);
+    use std::path::Component;
+    let mut candidate = PathBuf::from(source_path).parent()?.to_owned();
+    for part in Path::new(target).components() {
+        match part {
+            Component::Normal(name) => candidate.push(name),
+            Component::CurDir => (),
+            Component::ParentDir if candidate.pop() => (),
+            _ => return None,
+        }
+    }
     if candidate.extension().is_none() {
         candidate.set_extension("rb");
     }

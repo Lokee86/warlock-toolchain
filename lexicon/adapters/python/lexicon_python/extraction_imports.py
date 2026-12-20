@@ -52,6 +52,7 @@ class ImportFlow:
                 module_name=self.context.module_name,
                 owner_id=self.owner_id,
                 node_id=identifier,
+                start=(statement.lineno, statement.col_offset),
                 expression=expression,
                 binding=binding,
                 target_module=target_module,

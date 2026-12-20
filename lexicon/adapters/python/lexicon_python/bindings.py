@@ -196,6 +196,14 @@ class BindingResolver:
         self._reference_cache[key] = result
         return result
 
+    def _visible_binding(self, module, owner, name):
+        while owner:
+            binding = self.facts.scope_bindings.get((owner, name))
+            if binding is not None:
+                return binding
+            owner = self.facts.scope_parents.get(owner)
+        return self.facts.module_bindings.get((module, name))
+
     def _resolve_reference_uncached(
         self,
         module_name: str,
@@ -205,18 +213,12 @@ class BindingResolver:
     ) -> tuple[str | None, str]:
         if not reference:
             return None, "unsupported-form"
-        if reference in BUILTINS:
-            return None, "builtin-target"
         parts = reference.split(".")
         if class_qname and parts[0] in {"self", "cls"} and len(parts) == 2:
             candidate = f"{class_qname}.{parts[1]}"
             if candidate in self.facts.symbols:
                 return self.facts.symbols[candidate], ""
-        binding = None
-        if scope_id:
-            binding = self.facts.scope_bindings.get((scope_id, parts[0]))
-        if binding is None:
-            binding = self.facts.module_bindings.get((module_name, parts[0]))
+        binding = self._visible_binding(module_name, scope_id, parts[0])
         if binding and binding[0]:
             base_qname = self.facts.node_qnames.get(binding[0])
             if base_qname:
@@ -227,16 +229,18 @@ class BindingResolver:
                     return self.facts.modules[candidate], ""
             if len(parts) == 1:
                 return binding[0], ""
-        candidates = [".".join([module_name, *parts]), reference]
-        if scope_id:
-            scope_qname = self.facts.node_qnames.get(scope_id)
-            while scope_qname and scope_qname.startswith(module_name):
-                candidates.insert(0, f"{scope_qname}.{reference}")
-                if scope_qname == module_name or "." not in scope_qname:
-                    break
-                scope_qname = scope_qname.rsplit(".", 1)[0]
+        candidates = []
+        scope_qname = self.facts.node_qnames.get(scope_id)
+        while scope_qname and scope_qname.startswith(module_name):
+            candidates.append(f"{scope_qname}.{reference}")
+            if scope_qname == module_name or "." not in scope_qname:
+                break
+            scope_qname = scope_qname.rsplit(".", 1)[0]
         if class_qname and len(parts) == 1:
-            candidates.insert(0, f"{class_qname}.{reference}")
+            candidates.append(f"{class_qname}.{reference}")
+        candidates.append(f"{module_name}.{reference}")
+        if reference not in BUILTINS:
+            candidates.append(reference)
         for candidate in candidates:
             if candidate in self.facts.symbols:
                 return self.facts.symbols[candidate], ""
@@ -244,4 +248,6 @@ class BindingResolver:
                 return self.facts.modules[candidate], ""
         if binding and binding[1] == "external-target":
             return None, "external-target"
+        if reference in BUILTINS:
+            return None, "builtin-target"
         return None, "missing-target"

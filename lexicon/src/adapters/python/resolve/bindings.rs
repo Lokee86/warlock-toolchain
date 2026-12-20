@@ -111,9 +111,6 @@ fn resolve_reference_uncached(
     let Some(reference) = reference.filter(|value| !value.is_empty()) else {
         return (None, "unsupported-form".into());
     };
-    if builtins::contains(reference) {
-        return (None, "builtin-target".into());
-    }
     let parts = reference.split('.').collect::<Vec<_>>();
     if let Some(class_qname) = class_qname
         && parts.len() == 2
@@ -169,7 +166,8 @@ fn resolve_reference_uncached(
         candidates.push(format!("{class_qname}.{reference}"));
     }
     candidates.push(format!("{module_name}.{reference}"));
-    candidates.push(reference.to_owned());
+    // An unrelated top-level module cannot hide an unqualified builtin.
+    candidates.extend((!builtins::contains(reference)).then(|| reference.to_owned()));
 
     for candidate in candidates {
         if let Some(id) = facts
@@ -182,6 +180,9 @@ fn resolve_reference_uncached(
     }
     if matches!(binding, Some((_, reason)) if reason == "external-target") {
         return (None, "external-target".into());
+    }
+    if builtins::contains(reference) {
+        return (None, "builtin-target".into());
     }
     (None, "missing-target".into())
 }

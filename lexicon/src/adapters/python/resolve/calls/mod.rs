@@ -259,7 +259,12 @@ impl<'a> Resolver<'a> {
             return (BTreeSet::new(), "dynamic-target".into());
         }
         if let ast::Expr::Call(callee) = &call.callee
-            && dotted(&callee.func).as_deref() == Some("getattr")
+            && self.special_call(
+                callee,
+                &call.module_name,
+                call.class_qname.as_deref(),
+                Some(&call.scope_id),
+            ) == Some("getattr")
             && !matches!(
                 callee.args.get(1),
                 Some(ast::Expr::Constant(value)) if matches!(value.value, ast::Constant::Str(_))

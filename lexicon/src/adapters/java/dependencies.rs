@@ -261,11 +261,7 @@ fn parse_maven_dependencies(path: &str, content: &[u8]) -> Vec<DependencyEvidenc
             if let (Some(dep), Some(field)) = (current.as_mut(), active_field.as_deref())
                 && stack.len() == field_depth
             {
-                let decoded = decode_xml_entities(&text[cursor..next_lt]);
-                dep.fields
-                    .entry(field.to_owned())
-                    .or_default()
-                    .push_str(&decoded);
+                dep.push_text(field, &text[cursor..next_lt]);
             }
             cursor = next_lt;
             continue;
@@ -413,7 +409,7 @@ fn parse_maven_dependencies(path: &str, content: &[u8]) -> Vec<DependencyEvidenc
         }
     }
 
-    if current.is_some()
+    if !stack.is_empty()
         && !dependencies
             .iter()
             .any(|d| d.expression.starts_with("malformed Maven XML:"))
@@ -460,16 +456,43 @@ fn xml_local_name(name: &str) -> &str {
     }
 }
 
-fn decode_xml_entities(input: &str) -> String {
-    if !input.contains('&') {
-        return input.to_owned();
+impl MavenDependency {
+    fn push_text(&mut self, field: &str, mut text: &str) {
+        let value = self.fields.entry(field.to_owned()).or_default();
+        while let Some((plain, tail)) = text.split_once('&') {
+            value.push_str(plain);
+            let Some((entity, rest)) = tail.split_once(';') else {
+                self.invalid = true;
+                return;
+            };
+            let Some(ch) = xml_entity(entity) else {
+                self.invalid = true;
+                return;
+            };
+            value.push(ch);
+            text = rest;
+        }
+        value.push_str(text);
     }
-    input
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+}
+
+fn xml_entity(entity: &str) -> Option<char> {
+    let number = match entity {
+        "lt" => return Some('<'),
+        "gt" => return Some('>'),
+        "quot" => return Some('"'),
+        "apos" => return Some('\''),
+        "amp" => return Some('&'),
+        _ => entity.strip_prefix('#')?,
+    };
+    let (digits, radix) = number
+        .strip_prefix('x')
+        .map_or((number, 10), |hex| (hex, 16));
+    if digits.starts_with('+') {
+        return None;
+    }
+    let ch = char::from_u32(u32::from_str_radix(digits, radix).ok()?)?;
+    matches!(ch, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..).then_some(ch)
 }
 
 fn is_maven_dependency_path(stack: &[String]) -> bool {

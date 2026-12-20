@@ -150,6 +150,17 @@ impl ScanEngine {
             }));
         }
 
+        self.publish_direct_scan(plan, scan, &state_path, cancelled, scan_started)
+    }
+
+    fn publish_direct_scan(
+        &self,
+        plan: ScanPlan,
+        scan: SourceScan,
+        state_path: &Path,
+        cancelled: &dyn Fn() -> bool,
+        scan_started: Option<std::time::Instant>,
+    ) -> Result<Option<ScanReport>, ScanExecutionError> {
         let languages = plan.languages();
         let analysis_plan_count = plan.analyses.len() as u64;
         let temporary = self.store.root().join("tmp");
@@ -176,7 +187,7 @@ impl ScanEngine {
             return Ok(None);
         }
         let snapshot_id =
-            self.finalize_direct_manifest(manifest, &scan.state, &state_path, deferred_drops)?;
+            self.finalize_direct_manifest(manifest, &scan.state, state_path, deferred_drops)?;
         if let Some(scan_started) = scan_started {
             crate::perf::emit(
                 "scan.total",

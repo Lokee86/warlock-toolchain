@@ -31,12 +31,12 @@ fn literal_key(dict: &ast::ExprDict, call: &ast::ExprCall) -> Option<Option<usiz
 impl Resolver<'_> {
     pub(super) fn special_call(
         &mut self,
-        callee: &ast::Expr,
+        call: &ast::ExprCall,
         module: &str,
         class: Option<&str>,
         scope: Option<&str>,
     ) -> Option<&'static str> {
-        let reference = dotted(callee)?;
+        let reference = dotted(&call.func)?;
         let (name, method) = reference.split_once('.').unwrap_or((&reference, ""));
         let (_, reason) = self.reference(module, class, Some(name), scope);
         let builtin = reference == "getattr" && reason == "builtin-target";
@@ -46,37 +46,56 @@ impl Resolver<'_> {
         let mut owner = scope.or_else(|| self.facts.modules.get(module).map(String::as_str));
         while let Some(id) = owner {
             let key = (id.to_owned(), name.to_owned());
-            if self.shadows_import(&key) {
+            let before = if Some(id) == scope {
+                offset(call)
+            } else {
+                u32::MAX
+            };
+            let import = self.indexes.imports.get(&key).and_then(|indices| {
+                indices
+                    .iter()
+                    .rev()
+                    .map(|&i| &self.facts.imports[i])
+                    .find(|info| info.start < before)
+            });
+            if self.shadows_import(&key, import.map(|info| info.start), before) {
                 return None;
             }
-            if let Some(imports) = self.indexes.imports.get(&key) {
-                return self.partial_import(imports, method).then_some("partial");
+            if let Some(info) = import {
+                return (info.relative_level == 0
+                    && info.target_module == "functools"
+                    && matches!(
+                        (info.target_name.as_deref(), method),
+                        (Some("partial"), "") | (None, "partial")
+                    ))
+                .then_some("partial");
             }
             owner = self.facts.scope_parents.get(id).map(String::as_str);
         }
         builtin.then_some("getattr")
     }
 
-    fn shadows_import(&self, key: &(String, String)) -> bool {
-        self.indexes.assignments.contains_key(key)
-            || self.indexes.loops.contains_key(key)
+    fn shadows_import(&self, key: &(String, String), imported: Option<u32>, before: u32) -> bool {
+        let shadows = |at: u32| imported.is_none_or(|start| start < at && at < before);
+        self.indexes
+            .assignments
+            .get(key)
+            .into_iter()
+            .flatten()
+            .any(|&i| shadows(self.facts.local_assignments[i].start))
             || self
-                .facts
-                .functions
-                .get(&key.0)
-                .is_some_and(|info| info.parameters.iter().any(|(name, _)| name == &key.1))
-    }
-
-    fn partial_import(&self, imports: &[usize], method: &str) -> bool {
-        imports.iter().all(|&i| {
-            let info = &self.facts.imports[i];
-            info.relative_level == 0
-                && info.target_module == "functools"
-                && matches!(
-                    (info.target_name.as_deref(), method),
-                    (Some("partial"), "") | (None, "partial")
-                )
-        })
+                .indexes
+                .loops
+                .get(key)
+                .into_iter()
+                .flatten()
+                .any(|&i| shadows(self.facts.loop_bindings[i].start))
+            || (imported.is_none()
+                && self
+                    .facts
+                    .functions
+                    .get(&key.0)
+                    .is_some_and(|info| info.parameters.iter().any(|(name, _)| name == &key.1)))
     }
 
     fn local_dict(
@@ -247,7 +266,7 @@ impl Resolver<'_> {
                 }
             }
             ast::Expr::Call(value) => {
-                let special = self.special_call(&value.func, module, class_qname, scope);
+                let special = self.special_call(value, module, class_qname, scope);
                 if special == Some("partial")
                     && let Some(target) = value.args.first()
                 {

@@ -9,6 +9,7 @@ import tempfile
 import os
 import platform
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -109,7 +110,6 @@ def prepare_executable(path: Path) -> None:
 
 
 def stage_directory(destination: Path, stages: set[Path]) -> Path:
-    destination.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(dir=destination.parent))
     stages.add(stage)
     return stage
@@ -144,19 +144,42 @@ def rollback(installed: list[tuple[Path, Path | None]], stages: set[Path]) -> No
         raise OSError("incomplete installation rollback: " + "; ".join(failures))
 
 
+def lock_destination(dst: Path, stack: ExitStack) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    lock = dst.with_name(f".{dst.name}.warlock-install.lock")
+    try:
+        lock.mkdir()
+    except FileExistsError as error:
+        raise OSError(f"install lock already exists: {lock}") from error
+    stack.callback(lock.rmdir)
+
+
 def publish(files: list[tuple[Path, Path]], source_bin: Path,
             payload: tuple[Path, Path, tuple[Path, ...]] | None) -> None:
+    # Hold every destination through rollback, including skills shared by
+    # installations in different bin directories. Never wait on another lock.
+    with ExitStack() as stack:
+        staged_adapters = None
+        for dst in dict.fromkeys(dst.resolve() for _, dst in files):
+            lock_destination(dst, stack)
+        if payload:
+            adapters, destination, helpers = payload
+            lock_destination(destination, stack)
+            stage = stack.enter_context(tempfile.TemporaryDirectory(dir=destination.parent))
+            tree = Path(stage) / "adapters"
+            shutil.copytree(adapters, tree)
+            for helper in helpers:
+                prepare_executable(tree / helper)
+            staged_adapters = (tree, destination)
+        publish_files(files, source_bin, staged_adapters)
+
+
+def publish_files(files: list[tuple[Path, Path]], source_bin: Path,
+                  adapters: tuple[Path, Path] | None) -> None:
     stages: set[Path] = set()
     pending = []
     installed = []
     try:
-        if payload:
-            adapters, destination, helpers = payload
-            tree = stage_directory(destination, stages) / "adapters"
-            shutil.copytree(adapters, tree)
-            for helper in helpers:
-                prepare_executable(tree / helper)
-
         for src, dst in files:
             stage = stage_directory(dst, stages)
             staged = stage / dst.name
@@ -171,14 +194,21 @@ def publish(files: list[tuple[Path, Path]], source_bin: Path,
         for staged, dst, backup in pending:
             staged.replace(dst)
             installed.append((dst, backup))
-        if payload:
-            publish_adapters(tree, destination)
-    except BaseException:
-        rollback(installed, stages)
+        if adapters:
+            publish_adapters(*adapters)
+    except BaseException as original:
+        try:
+            rollback(installed, stages)
+        except OSError as recovery:
+            raise OSError(f"installation failed: {original}. {recovery}") from original
         raise
     finally:
         for stage in stages:
-            shutil.rmtree(stage, ignore_errors=True)
+            for item in stage.iterdir():
+                if platform.system() == "Windows":
+                    item.chmod(0o600)
+                item.unlink()
+            stage.rmdir()
 
 
 def install(

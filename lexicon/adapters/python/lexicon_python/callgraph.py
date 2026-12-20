@@ -55,7 +55,7 @@ class CallGraphResolver(
         if reference in {"importlib.import_module", "import_module", "__import__"}:
             return (), "dynamic-target"
         if isinstance(call.callee, ast.Call) and self._special_call(
-            call.callee.func, call.module_name, call.class_qname, call.scope_id
+            call.callee, call.module_name, call.class_qname, call.scope_id
         ) == "getattr":
             attribute = call.callee.args[1] if len(call.callee.args) > 1 else None
             if not isinstance(attribute, ast.Constant) or not isinstance(attribute.value, str):

@@ -166,7 +166,8 @@ fn resolve_reference_uncached(
         candidates.push(format!("{class_qname}.{reference}"));
     }
     candidates.push(format!("{module_name}.{reference}"));
-    candidates.push(reference.to_owned());
+    // An unrelated top-level module cannot hide an unqualified builtin.
+    candidates.extend((!builtins::contains(reference)).then(|| reference.to_owned()));
 
     for candidate in candidates {
         if let Some(id) = facts

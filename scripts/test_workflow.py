@@ -312,12 +312,44 @@ class WorkflowSmokeTests(unittest.TestCase):
 
             adapters = out / "adapters"
             adapters.mkdir()
+            (source / "adapters" / "python").chmod(0o555)
             with mock.patch.object(Path, "rename", side_effect=PermissionError("busy")), self.assertRaises(PermissionError):
                 bundle_installer.install(source, out, selected, skill_roots=[])
             self.assertEqual(first.read_bytes(), b"old")
             self.assertEqual(locked.read_bytes(), b"old")
             self.assertEqual(set(out.iterdir()), {first, locked, adapters})
             self.assertEqual(list(adapters.iterdir()), [])
+
+    def test_install_excludes_other_publishers_and_preserves_recovery_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            (root / "bin").mkdir()
+            out = root / "out"
+            out.mkdir()
+            selected = ["arcana", "pitlord"]
+            first, second = [out / bundle_installer.executable_name(name) for name in selected]
+            for dst in (first, second):
+                (root / "bin" / dst.name).write_bytes(b"new")
+                dst.write_bytes(b"old")
+            replace = Path.replace
+
+            def overlap(staged, target):
+                if target == second:
+                    with self.assertRaisesRegex(OSError, "install lock"):
+                        bundle_installer.install(root, out, ["arcana"])
+                    raise PermissionError("publication blocked")
+                if staged.name == "previous":
+                    raise PermissionError("restore blocked")
+                return replace(staged, target)
+
+            with mock.patch.object(Path, "replace", overlap), self.assertRaisesRegex(
+                OSError, "publication blocked.*restore blocked.*recovery copy"
+            ):
+                bundle_installer.install(root, out, selected)
+            backup, = out.glob("*/previous")
+            self.assertEqual(backup.read_bytes(), b"old")
+            bundle_installer.install(root, out, selected)
+            self.assertEqual(second.read_bytes(), b"new")
 
     def test_install_preflights_sources_and_preserves_destinations(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

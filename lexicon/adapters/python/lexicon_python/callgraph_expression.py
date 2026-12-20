@@ -12,20 +12,35 @@ from .callgraph_shapes import (
     _elements_from_shapes,
     _merge_shapes,
     _precedes,
+    _position,
 )
 
 
+def _is_partial(info, method: str) -> bool:
+    return (
+        info.relative_level == 0 and info.target_module == "functools"
+        and (info.target_name, method) in {("partial", ""), (None, "partial")}
+    )
+
+
 class ExpressionFlow:
-    def _shadows_import(self, owner, name):
+    def _shadows_import(self, owner, name, imported, before):
         function = self.facts.functions.get(owner)
-        return (
-            (owner, name) in self._indexes.assignments_by_scope_name
-            or (owner, name) in self._indexes.loop_bindings_by_scope_name
-            or (function is not None and name in function.parameters)
+        if not imported and function and name in function.parameters:
+            return True
+        key = (owner, name)
+        assignments = self._indexes.assignments_by_scope_name.get(key, ())
+        loops = self._indexes.loop_bindings_by_scope_name.get(key, ())
+
+        def shadows(node):
+            return not imported or (imported.start < _position(node) < before)
+
+        return any(shadows(a.assignment_node) for a in assignments) or any(
+            shadows(binding.loop_node) for binding in loops
         )
 
-    def _special_call(self, callee, module, class_name, scope):
-        reference = dotted(callee)
+    def _special_call(self, call, module, class_name, scope):
+        reference = dotted(call.func)
         if not reference:
             return None
         name, _, method = reference.partition(".")
@@ -35,16 +50,13 @@ class ExpressionFlow:
             return None
         owner = scope or self.facts.modules.get(module)
         while owner:
-            key = (owner, name)
-            if self._shadows_import(owner, name):
+            before = _position(call) if owner == scope else (float("inf"), 0)
+            imports = self._indexes.imports_by_owner_binding.get((owner, name), ())
+            info = next((i for i in reversed(imports) if i.start < before), None)
+            if self._shadows_import(owner, name, info, before):
                 return None
-            imports = self._indexes.imports_by_owner_binding.get(key)
-            if imports:
-                return "partial" if all(
-                    info.relative_level == 0 and info.target_module == "functools"
-                    and (info.target_name, method) in {("partial", ""), (None, "partial")}
-                    for info in imports
-                ) else None
+            if info:
+                return "partial" if _is_partial(info, method) else None
             owner = self.facts.scope_parents.get(owner)
         return "getattr" if builtin else None
 
@@ -181,7 +193,7 @@ class ExpressionFlow:
                 return element
             return TypeShape(runtime_reasons=container.runtime_reasons)
         if isinstance(expression, ast.Call):
-            reference = self._special_call(expression.func, module_name, class_qname, scope_id)
+            reference = self._special_call(expression, module_name, class_qname, scope_id)
             if reference == "partial" and expression.args:
                 target_shape = self.expression_shape(
                     expression.args[0],

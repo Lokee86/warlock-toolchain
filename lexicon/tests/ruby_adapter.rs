@@ -1251,3 +1251,16 @@ require 'literal#{text}'
     assert_eq!(records.iter().filter(|r| matches!(r,FactRecord::Unresolved(u) if u.relation=="imports" && u.reason=="dynamic-target")).count(),3);
     assert!(records.iter().any(|r|matches!(r,FactRecord::Edge(e) if e.relation=="depends-on" && e.target==lexicon::node_id("ruby","file","lib/real.rb"))));
 }
+
+#[test]
+fn relative_dependency_keeps_non_utf8_discovered_target() {
+    let root = repository(&[("main.rb", "require_relative 'support'\n")]);
+    std::fs::write(
+        root.path.join("support.rb"),
+        b"# encoding: ISO-8859-1\n# \xe9\n",
+    )
+    .unwrap();
+    let records = analyze_root(&root.path);
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.relation=="depends-on" && e.target==lexicon::node_id("ruby","file","support.rb"))));
+}

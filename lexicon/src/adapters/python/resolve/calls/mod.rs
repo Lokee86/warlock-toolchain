@@ -260,7 +260,7 @@ impl<'a> Resolver<'a> {
         }
         if let ast::Expr::Call(callee) = &call.callee
             && self.special_call(
-                &callee.func,
+                callee,
                 &call.module_name,
                 call.class_qname.as_deref(),
                 Some(&call.scope_id),

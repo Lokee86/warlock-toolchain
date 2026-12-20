@@ -609,6 +609,8 @@ class PythonAdapterTest(unittest.TestCase):
 
     def test_shadowed_helpers_and_dictionary_defaults(self) -> None:
         self._write("special.py", """
+later = None
+from functools import partial as later
 from functools import partial as bind
 def wrong(): pass
 def right(): pass
@@ -622,6 +624,16 @@ def local_getattr():
     getattr(Service(), 'serve')()
 def real_partial():
     bind(right)()
+def imported_later():
+    later(right)()
+def enclosed():
+    from functools import partial as captured
+    def inner():
+        captured(right)()
+def local_name():
+    def getattr(obj, name): return wrong
+    getattr(None, 'example')()
+
 def rebound():
     bind = partial
     bind(wrong)()
@@ -641,8 +653,13 @@ def unknown(key):
 """)
         records = self._run(self.repo / "facts.jsonl")
         nodes = {r["qualified_name"]: r["id"] for r in records if r["record"] == "node"}
+        local = {r["target"] for r in records if r["record"] == "edge"
+                 and r["source"] == nodes["special.local_name"] and r["relation"] == "calls"}
+        self.assertIn(nodes["special.wrong"], local)
+        self.assertNotIn(nodes["special.right"], local)
         for name in (
             "local_partial", "local_getattr", "real_partial", "rebound",
+            "imported_later", "enclosed.inner",
             "empty", "duplicate", "miss", "hit", "unknown",
         ):
             relation = "possible-calls" if name == "unknown" else "calls"
@@ -819,6 +836,7 @@ def unknown(key):
         self.assertIn((wrapper, target), calls)
 
     def test_runtime_builtin_namespace_is_classified(self) -> None:
+        self._write("sorted.py", "def unrelated(): pass\n")
         self._write(
             "builtins_usage.py",
             "def use(values):\n"

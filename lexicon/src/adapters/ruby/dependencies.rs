@@ -39,14 +39,14 @@ pub(super) fn add(
     collect(root, root, &mut files);
     files.sort();
 
-    for path in files {
-        let relative = rel(root, &path);
-        let source_id = ensure_file(records, &path, &relative);
+    for path in &files {
+        let relative = rel(root, path);
+        let source_id = ensure_file(records, path, &relative);
 
         if path.file_name().is_some_and(|n| n == "Gemfile")
             || path.extension().is_some_and(|e| e == "gemspec")
         {
-            let Ok(source) = fs::read_to_string(&path) else {
+            let Ok(source) = fs::read_to_string(path) else {
                 continue;
             };
             for (name, constraint, category) in gems(&source, &relative) {
@@ -64,12 +64,10 @@ pub(super) fn add(
             }
         }
 
-        if let Ok(i) = parsed.binary_search_by_key(&&path, |(path, _)| path) {
+        if let Ok(i) = parsed.binary_search_by(|(source, _)| source.cmp(path)) {
             for target in &parsed[i].1.relative_imports {
                 if let Some(local_path) = resolve_local(&relative, target)
-                    && parsed
-                        .binary_search_by_key(&&root.join(&local_path), |(path, _)| path)
-                        .is_ok()
+                    && files.binary_search(&root.join(&local_path)).is_ok()
                 {
                     let target_id = node_id("ruby", "file", &local_path);
                     add_dependency(

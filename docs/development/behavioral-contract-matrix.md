@@ -72,6 +72,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | Default Pitlord graph selection checks available Lexicon identities and indexed source hashes. Explicit historical snapshots bypass freshness checks. | `pitlord/pitlord-arcana/src/snapshot.rs` |
 | Arcana publishes complete graph generations before replacing active state | repository/snapshot publication-failure tests |
 | Arcana overlays validate base identity and compact without changing graph meaning | overlay and compaction tests |
+| Arcana traversal preserves minimum distances and path edge kinds, respects depth and result limits, and excludes unselected nodes from components | `arcana/src/traversal_tests.rs` |
 | Exact graph traversal remains independent of optional semantic vectors | protocol/traversal tests and vector-disabled tests |
 | `arcana.query.v1` capabilities required by consumers are negotiated before a combined build is accepted | root workflow protocol verification |
 | Lexicon and Arcana remain independently installable | workflow packaging/install smoke tests |

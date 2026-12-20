@@ -55,6 +55,7 @@ Current coverage contains two independently usable analysis products plus shared
 | Ruby-language analysis, Tree-sitter declarations, line-based semantic enrichment, expression-closed block tracking, and its source-existence guard for edges and unresolved evidence | `lexicon/src/adapters/ruby/` | [Lexicon Rust migration](../../lexicon/docs/RUST_MIGRATION.md), [Behavioral contract matrix](behavioral-contract-matrix.md) |
 | Lexicon v1 snapshot ingestion, including the optional dependency index field | `arcana/src/lexicon/`, `scripts/workflow.py` | [Arcana ingestion contract](../../arcana/docs/LEXICON_CONTRACT.md), [Release workflow](release-workflow.md) |
 | `arcana.query.v1` | `arcana/src/protocol/` | [Arcana application](../../arcana/docs/APPLICATION.md), [Arcana architecture](../../arcana/docs/ARCHITECTURE.md) |
+| Arcana graph traversal APIs | `arcana/src/traversal.rs` | [Traversal API](../../arcana/docs/ARCHITECTURE.md#traversal-api) |
 | Arcana repository, binary repository-store, graph, snapshot, and overlay formats | `arcana/src/repository/`, `arcana/src/repository_store/`, `arcana/src/storage/`, `arcana/src/snapshot/` | [Repository snapshots](../../arcana/docs/repository-snapshots.md), [Arcana architecture](../../arcana/docs/ARCHITECTURE.md) |
 | Optional Arcana semantic graph index | `arcana/src/vector/` | [Arcana vector index](../../arcana/docs/vector-index.md) |
 

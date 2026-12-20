@@ -76,6 +76,7 @@ Cargo's test-name filter follows the module paths shown by `cargo test --all-tar
 | Library metadata and exports | `src/lib.rs` | `cargo test --locked --lib tests::exposes_stable_project_metadata` |
 | Synthetic specifications, topologies, sampling, and mutation invariants | `src/synthetic/` and its inline, `spec_tests.rs`, and `mutation/tests.rs` tests | `cargo test --locked --lib synthetic::` |
 | Packed graph format, validation, writing, reading, and oracle equivalence | `src/storage/`, including `tests.rs` and `corruption_tests.rs` | `cargo test --locked --lib storage::` |
+| Generic distances, paths, component membership and traversal errors | `src/traversal.rs` and `src/traversal_tests.rs` | `cargo test --locked --lib traversal_tests::` |
 | Graph manifests, overlays, visible reads, and compaction | `src/snapshot/`, including graph, overlay, manifest, and compaction tests | `cargo test --locked --lib snapshot::` |
 | Fact models, compilation, catalogue, ownership, incremental planning, and repository publication | `src/repository/` and its responsibility-named test files | `cargo test --locked --lib repository::` |
 | Lexicon snapshot/object verification and conversion | `src/lexicon/`, including format, binary, record, and snapshot tests | `cargo test --locked --lib lexicon::` |

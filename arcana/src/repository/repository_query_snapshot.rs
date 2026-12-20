@@ -108,7 +108,26 @@ impl RepositoryQuerySnapshot {
             store: RefCell::new(store),
         })
     }
-    /// Move the validated store without reopening it; the graph is dropped here.
+    /// Move the validated store into a reader and release the graph.
+    ///
+    /// Store the snapshot ID alongside projected nodes to check that later
+    /// lookups refer to the same generation.
+    ///
+    /// ```no_run
+    /// use arcana::repository::{NodeKey, RepositoryQuerySnapshot};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let query = RepositoryQuerySnapshot::open("repository.manifest")?;
+    /// let generation = query.manifest().snapshot_id;
+    /// // Finish graph traversal before consuming the query.
+    /// let mut reader = query.into_metadata_reader();
+    /// assert_eq!(reader.snapshot_id(), generation);
+    /// if let Some(entry) = reader.lookup_by_key(NodeKey::from_u64(42))? {
+    ///     println!("{}", entry.fact.name);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn into_metadata_reader(self) -> super::RepositoryMetadataReader {
         super::RepositoryMetadataReader {
             snapshot_id: self.manifest.snapshot_id,

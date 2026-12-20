@@ -263,7 +263,7 @@ Do not force a minimum number of Grimoire calls. For narrow work, a third call r
 
 See [Agent benchmark findings](../development/agent-benchmark-findings.md) for measured examples.
 
-## Code map
+## Historical code map
 
 | Surface | Primary implementation | Related tests |
 | --- | --- | --- |

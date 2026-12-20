@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::Analysis;
+use crate::{AdapterMode, Analysis, IgnorePolicy};
 
 use super::{
     ADAPTER_CONTRACT_VERSION, AdapterError, AdapterRequest, LanguageAdapter,
-    c_family::CFamilyAdapter, fingerprint, gdscript::GdscriptAdapter, generic::GenericAdapter,
-    go::GoAdapter, kotlin::KotlinAdapter, lotusscript::LotusScriptAdapter, python::PythonAdapter,
-    ruby::RubyAdapter, rust::RustAdapter, typescript::TypeScriptAdapter,
+    c_family::CFamilyAdapter, csharp::CSharpAdapter, fingerprint, gdscript::GdscriptAdapter,
+    generic::GenericAdapter, go::GoAdapter, java::JavaAdapter, kotlin::KotlinAdapter,
+    lotusscript::LotusScriptAdapter, python::PythonAdapter, ruby::RubyAdapter, rust::RustAdapter,
+    typescript::TypeScriptAdapter,
 };
 
 pub struct AdapterHost {
@@ -26,9 +27,11 @@ impl AdapterHost {
             generic: Arc::new(GenericAdapter),
         };
         host.register("c-family", Arc::new(CFamilyAdapter));
+        host.register("csharp", Arc::new(CSharpAdapter::new(&root)));
         host.register("python", Arc::new(PythonAdapter));
         host.register("gdscript", Arc::new(GdscriptAdapter));
         host.register("go", Arc::new(GoAdapter::new(&root)));
+        host.register("java", Arc::new(JavaAdapter));
         host.register("lotusscript", Arc::new(LotusScriptAdapter));
         host.register("kotlin", Arc::new(KotlinAdapter));
         host.register("rust", Arc::new(RustAdapter));
@@ -106,6 +109,12 @@ impl AdapterHost {
                 "{} adapter emitted language {:?}",
                 request.language, analysis.header.language
             )));
+        }
+        if request.mode == AdapterMode::Full {
+            // Full adapters can enumerate directories beyond the source inventory.
+            let root = std::env::current_dir()?.join(&request.repository);
+            let policy = IgnorePolicy::load(&root).map_err(|e| AdapterError::new(e.to_string()))?;
+            analysis.exclude_directories(|path| policy.ignored(&root.join(path), true));
         }
         Ok(analysis)
     }

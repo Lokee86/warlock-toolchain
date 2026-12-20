@@ -14,12 +14,16 @@ fn resolve_call(
     if expr == "yield" || expr.starts_with("send(") || expr.contains("@clock.call") {
         return;
     }
-    if expr.starts_with("require") || expr.starts_with("include ") || expr.contains(".include(") {
+    if matches!(expr.split(['(', ' ', '\t']).next(), Some("require" | "require_relative")) || expr.starts_with("include ") || expr.contains(".include(") {
         return;
     }
 
     if let Some((receiver, name)) = expr.rsplit_once('.') {
         if receiver.is_empty() {
+            // A masked control or block closer can leave a postfix call on this row.
+            if name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                add_unresolved(records, source_id, "calls", expr, "dynamic-target");
+            }
             return;
         }
         if receiver == "self" {
@@ -266,6 +270,11 @@ fn add_unresolved(
     expression: &str,
     reason: &str,
 ) {
+    // Like `add_edge`, never emit evidence for a source the semantic pass
+    // derived but the repository facts do not contain.
+    if !node_exists_id(records, source) {
+        return;
+    }
     if records.iter().any(|r| matches!(r, FactRecord::Unresolved(u) if u.source == source && u.relation == relation && u.expression == expression && u.reason == reason)) { return; }
     records.push(FactRecord::Unresolved(UnresolvedRecord {
         attributes: None,

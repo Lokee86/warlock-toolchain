@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 pub fn find_adapter_root(repository: &Path, explicit: Option<&Path>) -> Result<PathBuf, String> {
     let executable = std::env::current_exe().ok();
-    let current = std::env::current_dir().ok();
     find_adapter_root_from(
         repository,
         explicit,
@@ -10,51 +9,56 @@ pub fn find_adapter_root(repository: &Path, explicit: Option<&Path>) -> Result<P
             .map(PathBuf::from)
             .as_deref(),
         executable.as_deref(),
-        current.as_deref(),
+        None,
     )
 }
 
 pub fn find_adapter_root_from(
-    repository: &Path,
+    _repository: &Path,
     explicit: Option<&Path>,
     environment: Option<&Path>,
     executable: Option<&Path>,
-    current: Option<&Path>,
+    _current: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    let mut candidates = Vec::new();
-    push_candidate(&mut candidates, explicit);
-    push_candidate(&mut candidates, environment);
-    if let Some(executable) = executable.and_then(Path::parent) {
-        candidates.push(executable.join("adapters"));
-        candidates.push(executable.join("..").join("adapters"));
-    }
-    candidates.push(repository.join("adapters"));
-    if let Some(current) = current {
-        candidates.push(current.join("adapters"));
-    }
-
-    for candidate in candidates {
-        let absolute = absolute(&candidate)?;
-        if absolute.join("python").is_dir() {
-            return Ok(absolute);
-        }
-    }
-    Err("adapter root not found; use --adapters or LEXICON_ADAPTERS".into())
-}
-
-fn push_candidate(candidates: &mut Vec<PathBuf>, value: Option<&Path>) {
-    if let Some(value) = value
-        && !value.as_os_str().is_empty()
+    if let Some(path) = explicit.or_else(|| environment.filter(|path| !path.as_os_str().is_empty()))
     {
-        candidates.push(value.to_path_buf());
+        // Resolve native components before validating. A symlink followed by
+        // ".." need not identify the lexically cleaned directory.
+        if !path.as_os_str().is_empty()
+            && let Ok(resolved) = path.canonicalize()
+            && is_adapter_root(&resolved)
+        {
+            if resolved.to_str().is_none() {
+                return Err("adapter root cannot be stored as UTF-8".into());
+            }
+            return Ok(resolved);
+        }
+        return Err(format!(
+            "adapter root not found at {}; use --adapters or LEXICON_ADAPTERS",
+            path.display()
+        ));
     }
+    // Never authorize external helpers from the checkout or working directory.
+    let bin = executable
+        .filter(|path| path.is_absolute())
+        .and_then(Path::parent)
+        .ok_or_else(|| {
+            "cannot locate Lexicon executable; use --adapters or LEXICON_ADAPTERS".to_string()
+        })?;
+    let adjacent = bin.join("adapters");
+    let sibling = super::path::clean_path(&bin.join("../adapters"));
+    if !is_adapter_root(&adjacent) && is_adapter_root(&sibling) {
+        return Ok(sibling);
+    }
+    // Native analysis needs no payload. Keep the trusted install path for
+    // later scans, even if helpers have not been installed yet.
+    Ok(adjacent)
 }
 
-fn absolute(path: &Path) -> Result<PathBuf, String> {
-    if path.is_absolute() {
-        return Ok(super::path::clean_path(path));
-    }
-    std::env::current_dir()
-        .map(|current| super::path::clean_path(&current.join(path)))
-        .map_err(|error| error.to_string())
+fn is_adapter_root(path: &Path) -> bool {
+    path.is_dir()
+        && (path.join("python").is_dir()
+            || path.join("csharp").is_dir()
+            || path.join("go-semantic").is_dir()
+            || path.join("typescript").is_dir())
 }

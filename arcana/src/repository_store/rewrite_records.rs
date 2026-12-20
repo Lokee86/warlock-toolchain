@@ -19,6 +19,12 @@ use super::{
     CompactNodeRecord, CompactRepositoryDelta, RepositoryStoreFile, RepositoryStoreWriteError,
 };
 
+pub(super) struct StagedRecords {
+    pub(super) nodes: NodeStage,
+    pub(super) edges: RecordStage,
+    pub(super) unresolved: RecordStage,
+}
+
 pub(super) struct NodeStage {
     pub(super) path: PathBuf,
     pub(super) count: u64,

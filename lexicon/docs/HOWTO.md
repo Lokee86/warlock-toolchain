@@ -10,25 +10,23 @@ For the exact command and storage contracts, use [Application](APPLICATION.md). 
 
 ## Overview
 
-The normal lifecycle is: install Lexicon, initialize a repository once, inspect or query the published semantic snapshot, run `scan` after source changes, and optionally register Arcana as a post-publication consumer. `.lexicon/` is generated state; repository-owned exclusions belong in `.lexiconignore` instead.
+The normal lifecycle is: install Lexicon, initialize a repository once, inspect or query the published semantic snapshot, run `scan` after source changes, and optionally register Arcana as a post-publication consumer. `.warlock/lexicon/` is generated state; repository-owned exclusions belong in `.lexiconignore` instead.
 
 ## 1. Install and verify
 
-For normal use, install or build the last optimized Go Lexicon implementation. The Rust port remains a migration/development target and is not yet the recommended operator runtime because its optimization work is incomplete.
-
-The pinned Go reference revision is `758af9daf6e71fc0a7ebb837875efe366f6403fd`. Build it from the `lexicon/` directory:
+Build the Rust `lexicon` CLI from the repository root:
 
 ```text
-go build -o ../bin/lexicon ./cmd/lexicon
+cargo build --release --locked --manifest-path lexicon-cli/Cargo.toml
 ```
 
 Then verify:
 
 ```text
-../bin/lexicon version
+lexicon-cli/target/release/lexicon version
 ```
 
-The shared [installation guide](../../docs/reference/installation.md) documents the Go operator path and the separate Rust migration path.
+See the shared [installation guide](../../docs/reference/installation.md) for combined bundle installation and packaged external adapter runtimes (`go-semantic`, `csharp`, `typescript`).
 
 ## 2. Initialize a repository
 
@@ -38,13 +36,13 @@ From anywhere, point Lexicon at the repository root:
 lexicon init --repo /path/to/repository
 ```
 
-This creates generated repository state under:
+A fresh clone uses this directory by default. For existing stores or overrides, see [state selection](../../docs/reference/state-and-migration.md).
 
 ```text
-/path/to/repository/.lexicon/
+/path/to/repository/.warlock/lexicon/
 ```
 
-`.lexicon/` is generated analysis state. Do not commit it. Add it to the target repository's ignore rules if the repository does not already ignore it.
+`.warlock/lexicon/` is generated analysis state. Do not commit it. Add it to the target repository's ignore rules if the repository does not already ignore it.
 
 If only selected supported languages should be active:
 
@@ -65,11 +63,20 @@ Use `status` for the current snapshot, detected/enabled languages, and consumers
 
 ## 4. Inspect semantic structure
 
-The recommended Go runtime at `758af9d` does not include the newer Rust-migration-only `find`, `show`, `refs`, or `calls` commands.
+Query published semantic symbols and direct one-hop relationships directly with Lexicon:
 
-For normal operator work, publish the Lexicon snapshot and use Arcana for symbol resolution, relationships, traversal, reachability, impact, call chains, and architecture queries. See [Arcana operator how-to](../../arcana/docs/HOWTO.md).
+```text
+lexicon find <query> --repo /path/to/repository [--kind KIND] [--lang LANG] [--path PATH] [--all] [--limit N] [--json] [--no-refresh]
+lexicon show <selector> --repo /path/to/repository [--json] [--no-refresh]
+lexicon refs <selector> --repo /path/to/repository [--limit N] [--json] [--no-refresh]
+lexicon calls <selector> --repo /path/to/repository [--limit N] [--json] [--no-refresh]
+```
 
-When a consumer needs raw normalized facts instead of graph queries, use `lexicon export`.
+By default, lookup commands against `CURRENT` automatically run a fast pre-query refresh against working-tree edits (and notify registered consumers such as Arcana when a new snapshot is published). Pass `--no-refresh` to inspect the existing snapshot without scanning. `lexicon find` ranks primary declarations first and omits local variables/parameters unless `--all` or `--kind variable`/`--kind parameter` is passed.
+
+For multi-hop traversal, reachability, impact analysis, call chains, and architecture summaries, use Arcana. See [Arcana operator how-to](../../arcana/docs/HOWTO.md).
+
+When a consumer needs raw normalized facts instead of direct lookup or graph queries, use `lexicon export`.
 
 ## 5. Refresh after source changes
 
@@ -86,6 +93,8 @@ To force complete analysis of enabled languages:
 ```text
 lexicon rebuild --repo /path/to/repository
 ```
+
+Use `lexicon rebuild --languages rust` to refresh Rust alone. If you also edited Python, the published Python facts stay at their previous version until the next `lexicon scan` or automatic refresh. Run `lexicon scan` before relying on the combined graph.
 
 To change the enabled language set:
 
@@ -105,16 +114,17 @@ The watcher feeds changes into the same scan transaction used by `lexicon scan`.
 
 A repository-root `.lexiconignore` can exclude additional paths from analysis. It is repository configuration and may be committed when the exclusions are shared project policy.
 
+Full graphs omit ignored directory nodes and their relationships. After upgrading, an adapter fingerprint change triggers a one-time refresh. Warlock uses [repository rules](../../.lexiconignore) to exclude MSBuild output under the C# adapter while retaining fixture sources.
+
 ## 7. Connect Arcana
 
-After Lexicon has a valid snapshot:
+After Lexicon has a valid snapshot, run this command from the repository root. Arcana discovers the existing state, including a legacy `.lexicon/` store.
 
 ```text
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
-  --register
+arcana sync --register
 ```
+
+If both layouts exist or you keep state elsewhere, pass `--lexicon` with the directory containing the intended Lexicon `CURRENT` and `--state` with the corresponding Arcana directory. See [state selection](../../docs/reference/state-and-migration.md).
 
 `--register` installs Arcana as a Lexicon post-publication consumer. Later successful Lexicon scans can then synchronize Arcana automatically.
 
@@ -124,7 +134,7 @@ Verify the registration with:
 lexicon consumer list --repo /path/to/repository
 ```
 
-`.arcana/` is also generated state and should not be committed.
+`.warlock/arcana/` is also generated state and should not be committed.
 
 ## 8. Export facts when another tool needs them
 
@@ -165,6 +175,8 @@ Lexicon preserves the current snapshot, configured retention, and consumer-pinne
 
 ## Troubleshooting
 
+Set `WARLOCK_DIAGNOSTIC_FORMAT=json` for scripts that read [diagnostics and exit classes](../../docs/reference/diagnostics.md) from stderr. This leaves successful command output unchanged.
+
 If initialization or scans fail:
 
 1. run `lexicon doctor --repo <repo>`;
@@ -173,7 +185,7 @@ If initialization or scans fail:
 4. use `lexicon status` to confirm the last published snapshot remains valid;
 5. use a full `rebuild` when adapter or configuration changes require complete analysis.
 
-Do not manually edit `.lexicon/CURRENT`, snapshot manifests, objects, or the private mirror. They are Lexicon-owned generated state.
+Do not manually edit `.warlock/lexicon/CURRENT`, snapshot manifests, objects, or the private mirror. They are Lexicon-owned generated state.
 
 ## Related docs
 

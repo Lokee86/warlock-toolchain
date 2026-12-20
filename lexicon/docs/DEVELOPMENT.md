@@ -8,47 +8,41 @@ Define the current source-build, focused-test, migration-parity, documentation, 
 
 ## Overview
 
-The Rust `lexicon` library plus the separate Rust `lexicon-cli` host are the active replacement implementation under migration. The recommended operator runtime remains the last optimized Go Lexicon revision, `758af9daf6e71fc0a7ebb837875efe366f6403fd`, because Rust optimization is not yet complete.
+As of `0.2.0`, the Rust `lexicon` library plus the separate Rust `lexicon-cli` host are the production Lexicon implementation. Legacy Go engine code (`cmd/`, `internal/`, `go.mod`) and legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`) have been retired; only the private Go semantic helper (`adapters/go-semantic/`) remains in Go for analyzing Go repositories.
 
-The root `scripts/workflow.py` command remains the canonical composition point for testing migration work and the current Lexicon + Arcana checkout.
+The root `scripts/workflow.py` command remains the canonical composition point for building, testing, and releasing Lexicon + Arcana.
 
 ## Prerequisites
 
-The complete shared build currently requires:
+The complete shared build requires:
 
 - Python 3.12 or newer for the root workflow and validation tooling;
 - Rust 1.90 or newer for the Lexicon library/CLI and Arcana;
-- Go 1.26.5 for remaining parity/runtime adapters and their tests;
+- Go 1.22 or newer for the `adapters/go-semantic/` helper binary and its tests;
 - Node.js 22 for the TypeScript adapter;
-- JDK 21 or newer for Java analysis/release packaging;
-- a compatible .NET SDK for the C# adapter;
-- Ruby when exercising the Ruby oracle/runtime paths.
+- a compatible .NET SDK for the C# adapter.
 
-A focused change only needs the runtimes used by the affected component.
+A focused change only needs the runtimes used by the affected component. Java analysis runs in pure Rust and requires no JDK.
 
-## Build the recommended Go runtime
+## Build Lexicon
 
-For operator/performance validation, use the pinned Go reference revision `758af9daf6e71fc0a7ebb837875efe366f6403fd` and build from its `lexicon/` directory:
+From the shared repository root:
 
 ```text
-go build -o ../bin/lexicon ./cmd/lexicon
+python scripts/workflow.py build --version 0.2.0 --component lexicon
+```
+
+Or build only the Rust CLI directly:
+
+```text
+cargo build --release --locked --manifest-path lexicon-cli/Cargo.toml
 ```
 
 Verify it with:
 
 ```text
-../bin/lexicon version
+build/bin/lexicon version
 ```
-
-## Build the Rust migration target
-
-For migration development from the current shared repository root:
-
-```text
-python scripts/workflow.py build --version 0.1.0-dev --component lexicon
-```
-
-This produces the Rust migration executable under `build/bin/lexicon`. Use it for parity, optimization, and migration verification rather than as the default operator build until the optimization gap is closed.
 
 ## Focused Rust verification
 
@@ -57,18 +51,22 @@ Lexicon library:
 ```text
 cargo fmt --manifest-path lexicon/Cargo.toml -- --check
 cargo test --all-targets --locked --manifest-path lexicon/Cargo.toml
-cargo clippy --manifest-path lexicon/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path lexicon/Cargo.toml --all-targets --locked -- -D warnings
 ```
+
+Use `support::TestDirectory` for temporary repositories in parallel adapter tests. The helper uses the process ID and a sequence number to create a fresh directory. If a name is already in use, it tries the next number. The guard removes only the directory it created. Run `cargo test --locked -p lexicon --test ruby_adapter -- --test-threads=9` to exercise the Ruby fixtures together.
 
 Lexicon CLI:
 
 ```text
 cargo fmt --manifest-path lexicon-cli/Cargo.toml -- --check
 cargo test --all-targets --locked --manifest-path lexicon-cli/Cargo.toml
-cargo clippy --manifest-path lexicon-cli/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path lexicon-cli/Cargo.toml --all-targets --locked -- -D warnings
 ```
 
 Migration parity fixtures and the pinned Go oracle are documented in [Rust migration](RUST_MIGRATION.md). When changing a migrated language adapter, run its Rust parity tests. When changing a still-transitional runtime/oracle path, also run the owning legacy suite.
+
+For repository changes, check both Linux and Windows CI results. Windows uses the native hidden attribute for repository state. Other platforms skip that step. Keep platform-specific imports under the same conditions as their callers so both builds pass Clippy.
 
 ## Complete repository verification
 
@@ -78,7 +76,9 @@ The canonical bounded root suite is:
 python scripts/workflow.py test
 ```
 
-It validates Pitlord policy, documentation governance, the remaining Go/oracle suites, C#/Java/Kotlin integration paths, and the Rust Lexicon, Lexicon CLI, and Arcana crates.
+It checks the repository policy and documentation, then runs adapter and Rust workspace tests. The root workflow also tests every Archivist crate with the workspace lockfile. The standalone Rust adapter has its own lockfile. The root runner tests it explicitly with `cargo test --locked --all-targets --manifest-path lexicon/adapters/rust/Cargo.toml`.
+
+CI runs `test --components-only` on each release target. The separate [architecture job](../../docs/development/architecture-verification.md#rust-imports) checks that Lexicon and the standalone adapter remain independent of other internal packages. Only the CLI may depend on Lexicon within this component.
 
 Use `--jobs N` only when additional concurrency is intentional:
 
@@ -86,9 +86,11 @@ Use `--jobs N` only when additional concurrency is intentional:
 python scripts/workflow.py test --jobs 2
 ```
 
+The [required Rust checks](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) also run against the standalone adapter, which sits outside the root Cargo workspace.
+
 ## Adapter development
 
-For a new language adapter or a substantial semantic expansion, start with [Adapter authoring](ADAPTER_AUTHORING.md). New long-lived first-party adapter work targets the native Rust `LanguageAdapter` contract. If the adapter must also work in the currently recommended Go runtime, implement the legacy executable/facts-v1 compatibility boundary described there.
+For a new language adapter or a substantial semantic expansion, start with [Adapter authoring](ADAPTER_AUTHORING.md). All first-party adapter work targets the native Rust `LanguageAdapter` contract.
 
 ## Semantic acceptance
 
@@ -120,6 +122,8 @@ Do not add a compatibility bridge merely to preserve obsolete process/JSONL mech
 
 ## Repository smoke path
 
+Verify a new repository under `.warlock/lexicon` and an existing one under `.lexicon`. The release workflow checks the default paths with both state overrides unset. The historical smoke and incremental profiling fixtures request `LEXICON_STATE_DIR=.lexicon` explicitly.
+
 After a CLI, scan, storage, consumer, or adapter change, exercise a real repository:
 
 ```text
@@ -137,6 +141,14 @@ Use `LEXICON_PERF=1` to separate source inventory, Git metadata/skips, fallback 
 
 The Git source path compares the published private Git HEAD tree with source Git blob IDs and verifies clean worktree state, EOL equivalence and no checkout-transforming attributes. Ambiguous/untracked/filtered/non-Git paths retain byte-exact comparison. See the shared [Phase 0 baseline](../../docs/development/lexicon-incremental-phase0-2026-10-01.md), [Phase 1 source mirror evidence](../../docs/development/lexicon-incremental-phase1-2026-10-01.md) and [Phase 2 snapshot-bound dependency index](../../docs/development/lexicon-incremental-phase2-2026-10-01.md). Indexed lookups report loaded partitions and zero unrelated fact-object reads. Legacy indexes bootstrap only once for the exact immutable snapshot. New incremental generations rewrite only affected index partitions and retain a new generation-bound index root; use `scan.dependency_index_delta` counters and verify that successive edits do not generate bootstrap or dependency-rebuild events. See [Phase 3 verification](../../docs/development/lexicon-incremental-phase3-2026-10-01.md). For the [Phase 4 production gate](../../docs/development/lexicon-incremental-phase4-2026-10-01.md), run the disposable harness with `--git-source --assert-bounded --max-steps 4` at both small and large unrelated-file counts, then compare the two JSON reports with `evaluation/performance/incremental_phase4_gate.py`. An indexed one-file lookup reads zero stored facts; `scan.topology_safety_check` separately counts legitimate selected-prior-file reads. `scan.shared_merge` exposes the separate O(shared records + touched files) merge cost if complete shared replacement is requested. Planner `fallback_reason`: 0 scoped, 1 topology requires full, 2 invalid/verification failure, 3 other index or migration error. The [2026-10-01 Phase 5 pinned-Hermes attempt](../../docs/development/lexicon-incremental-phase5-2026-10-01.md) **did not pass production acceptance**: full cold publication timed out; pinned-package scoped shared-fact updates repeatedly retried full analysis and exported fact hashes diverged from the earlier implementation. `evaluation/performance/incremental_phase5_run.py` captures resource-capped scenarios and exported hashes, and `incremental_phase5_compare.py` rejects censored runs or mismatched facts. Do not use the passed synthetic bounded-work gate or package-only timings as full-Hermes release acceptance. This diagnostic runner does not replace semantic parity tests.
 
+
+The [December Phase 5 report](../../docs/development/lexicon-phase5-acceptance-2026-12-14.md) records the measured Hermes timings. Production acceptance still needs a paired ten-edit and RSS comparison, full-checkout semantic parity and recovery evidence. Run `cargo test --locked -p lexicon --test interstack_delta_oracle` to compare incremental facts with fresh scans and check proof recovery and garbage collection.
+
+### Incremental interstack refresh
+
+Run `cargo test --locked -p lexicon --lib interstack::proof` to verify the reuse path directly. The proof must match the repository, adapter, language set and shared objects. Unchanged files require no object reads. A different object ID with identical content, node identities and relevant callable spans only updates the proof. When a constant or HTTP provider changes, the refresh also checks the consumers recorded in the proof.
+
+The initial change limit is one quarter of current files, bounded to 16–128. Rechecking more than 128 files after consumer expansion requires a full scan. A missing or invalid proof, an untracked eligible source or unsafe global callable changes also trigger full resolution. Object and source read errors still propagate. All intermediate changes stay local until refresh succeeds.
 
 ## Documentation checks
 
@@ -192,3 +204,5 @@ See [Release packaging](RELEASE_PACKAGING.md) and the shared [installation guide
 ## Notes
 
 The presence of a legacy Go or external adapter source tree does not by itself make that path the current product owner. Use [Rust migration](RUST_MIGRATION.md) and the current source tree to determine ownership.
+
+`lexicon`, `lexicon-cli`, `arcana`, and the `pitlord/*` crates share the root Cargo workspace (`Cargo.toml` and `Cargo.lock`), emitting Cargo build artifacts under the repository root `target/` directory while `lexicon/adapters/rust` remains an excluded standalone adapter crate. `scripts/workflow.py` builds, tests, and packages `lexicon`, `arcana`, and `pitlord` together.

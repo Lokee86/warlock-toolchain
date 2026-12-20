@@ -1,3 +1,7 @@
 # Local combined installation output. The packaged adapters are runtime copies,
 # not a second source tree for this repository.
 /bin/
+
+# MSBuild outputs from the C# adapter and its project fixtures.
+/lexicon/adapters/csharp/**/bin/
+/lexicon/adapters/csharp/**/obj/

@@ -1,9 +1,7 @@
+use super::ast::{Ast, Span};
 use crate::adapters::rust::model::{Context, SourceFile};
 use crate::adapters::rust::paths::{span_start, span_value};
-use proc_macro2::Span;
-use std::collections::BTreeMap;
-use syn::spanned::Spanned;
-use syn::visit::{self, Visit};
+use std::collections::{BTreeMap, BTreeSet};
 
 const CAPABILITIES: &str = "control-flow,error-handling,calls,source-spans,outcome-obligations";
 const GENERATED_MARKERS: &[&str] = &[
@@ -17,21 +15,27 @@ const GENERATED_MARKERS: &[&str] = &[
 use crate::adapters::rust::semantic_actions::{ErrorAction, actions_for_block, actions_for_expr};
 
 struct Handler {
+    key: String,
     span: Span,
     actions: Vec<(ErrorAction, Span)>,
     flows: Vec<(&'static str, Span)>,
 }
 
-pub(crate) fn emit(context: &mut Context) {
-    let sources: Vec<SourceFile> = context.sources.values().cloned().collect();
+pub(crate) fn emit(context: &mut Context, emit_files: Option<&BTreeSet<String>>) {
+    let sources: Vec<SourceFile> = context
+        .sources
+        .values()
+        .filter(|source| emit_files.is_none_or(|allowed| allowed.contains(&source.relative)))
+        .cloned()
+        .collect();
     for source in sources {
         if is_generated_semantic_source(&source) {
             continue;
         }
         emit_capabilities(context, &source);
         let mut collector = HandlerCollector::default();
-        collector.visit_file(&source.syntax);
-        for flow in crate::adapters::rust::semantic_error_flow::collect(&source.syntax) {
+        collector.visit(source.syntax.root());
+        for flow in crate::adapters::rust::semantic_error_flow::collect(source.syntax.root()) {
             collector.attach_flow(flow.handler_span, flow.flow, flow.evidence_span);
         }
         for handler in collector.handlers {
@@ -41,8 +45,9 @@ pub(crate) fn emit(context: &mut Context) {
 }
 
 pub(crate) fn is_generated_semantic_source(source: &SourceFile) -> bool {
-    let limit = source.content.len().min(4096);
-    let head = String::from_utf8_lossy(&source.content[..limit]).to_lowercase();
+    let bytes = source.syntax.text().as_bytes();
+    let limit = bytes.len().min(4096);
+    let head = String::from_utf8_lossy(&bytes[..limit]).to_lowercase();
     GENERATED_MARKERS.iter().any(|marker| head.contains(marker))
 }
 
@@ -62,10 +67,9 @@ fn emit_capabilities(context: &mut Context, source: &SourceFile) {
 }
 
 fn emit_handler(context: &mut Context, source: &SourceFile, handler: Handler) {
-    let (line, column) = span_start(handler.span);
     let identity = format!(
-        "@semantic/error-handler/rust/{}:{line}:{column}",
-        source.relative
+        "@semantic/error-handler/rust/{}:{}",
+        source.relative, handler.key
     );
     let handler_id = context.facts.add_node(
         "rust",
@@ -125,33 +129,69 @@ fn emit_handler(context: &mut Context, source: &SourceFile, handler: Handler) {
 #[derive(Default)]
 struct HandlerCollector {
     handlers: Vec<Handler>,
+    occurrences: BTreeMap<String, usize>,
 }
 
-impl<'ast> Visit<'ast> for HandlerCollector {
-    fn visit_expr_match(&mut self, node: &'ast syn::ExprMatch) {
-        for arm in &node.arms {
-            if is_err_pattern(&arm.pat) {
-                self.handlers.push(Handler {
-                    span: arm.span(),
-                    actions: actions_for_expr(&arm.body),
-                    flows: Vec::new(),
-                });
+impl HandlerCollector {
+    // Source coordinates belong in spans. Only identical handlers in the same
+    // owner need an ordinal to keep their graph identities distinct.
+    fn key(&mut self, node: Ast<'_>, value: Option<Ast<'_>>, pattern: Ast<'_>) -> String {
+        let mut parts = Vec::new();
+        for owner in std::iter::successors(node.parent(), |n| n.parent()) {
+            if matches!(
+                owner.kind(),
+                "function_item" | "mod_item" | "trait_item" | "impl_item"
+            ) {
+                parts.push(owner.kind().to_owned());
+                for field in ["name", "type", "trait"] {
+                    parts.push(owner.field(field).map(Ast::normalized).unwrap_or_default());
+                }
             }
         }
-        visit::visit_expr_match(self, node);
+        parts.push(node.kind().to_owned());
+        parts.push(value.map(Ast::normalized).unwrap_or_default());
+        parts.push(pattern.normalized());
+        let key = super::contract::content_id(parts.join("\0").as_bytes());
+        let ordinal = self.occurrences.entry(key.clone()).or_default();
+        *ordinal += 1;
+        format!("{key}:{ordinal}")
     }
 
-    fn visit_expr_if(&mut self, node: &'ast syn::ExprIf) {
-        if let syn::Expr::Let(condition) = node.cond.as_ref()
-            && is_err_pattern(&condition.pat)
+    fn visit(&mut self, node: Ast<'_>) {
+        if node.kind() == "match_arm"
+            && let (Some(pattern), Some(body)) = (node.field("pattern"), node.field("value"))
+            && is_err_pattern(pattern)
         {
+            let owner = node.parent().and_then(Ast::parent);
+            let value = owner.and_then(|m| m.field("value"));
+            let key = self.key(node, value, pattern);
+            let mut actions = actions_for_expr(body);
+            if actions.is_empty() && owner.is_some_and(|m| explicit_recovery(m, pattern, body)) {
+                actions.push((ErrorAction::Recover, body.span()));
+            }
             self.handlers.push(Handler {
-                span: node.then_branch.span(),
-                actions: actions_for_block(&node.then_branch),
+                key,
+                span: node.span(),
+                actions,
+                flows: Vec::new(),
+            });
+        } else if node.kind() == "if_expression"
+            && let (Some(condition), Some(body)) =
+                (node.field("condition"), node.field("consequence"))
+            && condition.kind() == "let_condition"
+            && let Some(pattern) = condition.field("pattern").filter(|p| is_err_pattern(*p))
+        {
+            let key = self.key(node, condition.field("value"), pattern);
+            self.handlers.push(Handler {
+                key,
+                span: body.span(),
+                actions: actions_for_block(body),
                 flows: Vec::new(),
             });
         }
-        visit::visit_expr_if(self, node);
+        for child in node.children() {
+            self.visit(child);
+        }
     }
 }
 
@@ -168,22 +208,162 @@ impl HandlerCollector {
     }
 }
 
-fn is_err_pattern(pattern: &syn::Pat) -> bool {
-    match pattern {
-        syn::Pat::TupleStruct(value) => value
-            .path
-            .segments
-            .last()
-            .is_some_and(|part| part.ident == "Err"),
-        syn::Pat::Path(value) => value
-            .path
-            .segments
-            .last()
-            .is_some_and(|part| part.ident == "Err"),
-        syn::Pat::Or(value) => value.cases.iter().any(is_err_pattern),
-        syn::Pat::Paren(value) => is_err_pattern(&value.pat),
-        syn::Pat::Reference(value) => is_err_pattern(&value.pat),
-        syn::Pat::Type(value) => is_err_pattern(&value.pat),
+// A fallback must supply the match result. Empty arms need more specific evidence.
+fn explicit_recovery(owner: Ast<'_>, pattern: Ast<'_>, body: Ast<'_>) -> bool {
+    if matches!(body.kind(), "integer_literal" | "boolean_literal") || body.text() == "None" {
+        return uses_match_value(owner);
+    }
+    if body.kind() != "block" || body.children().next().is_some() {
+        return false;
+    }
+    let Some(call) = owner.field("value").and_then(|v| v.field("function")) else {
+        return false;
+    };
+    if call
+        .field("field")
+        .is_some_and(|f| f.text() == "recv_timeout")
+    {
+        return pattern.normalized() == "Err(RecvTimeoutError::Timeout)"
+            && returning_arms(owner)
+                .any(|(other, _)| other.normalized() == "Err(RecvTimeoutError::Disconnected)");
+    }
+    let name = call.normalized();
+    let Some((module, operation)) = name.rsplit_once("::") else {
+        return false;
+    };
+    match operation {
+        "remove_dir_all" | "remove_dir" | "remove_file" => {}
+        "metadata" | "symlink_metadata" | "read" | "read_to_string"
+            if returning_arms(owner).any(|(other, result)| {
+                is_err_pattern(other)
+                    && result
+                        .children()
+                        .next()
+                        .is_some_and(super::semantic_actions::is_err_expression)
+            }) => {}
+        _ => return false,
+    }
+    not_found_guard(pattern) && standard_fs(call, module)
+}
+
+// A guarded return does not cover the other errors.
+fn returning_arms(owner: Ast<'_>) -> impl Iterator<Item = (Ast<'_>, Ast<'_>)> {
+    owner
+        .field("body")
+        .into_iter()
+        .flat_map(Ast::children)
+        .filter_map(|arm| {
+            let pattern = arm.field("pattern")?;
+            if pattern.field("condition").is_some() {
+                return None;
+            }
+            let mut body = arm.field("value")?;
+            if body.kind() == "block" {
+                body = body.children().last()?;
+            }
+            if body.kind() == "expression_statement" {
+                body = body.children().next()?;
+            }
+            (body.kind() == "return_expression").then_some((pattern, body))
+        })
+}
+
+fn uses_match_value(owner: Ast<'_>) -> bool {
+    let Some(parent) = owner.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "let_declaration" => parent
+            .field("pattern")
+            .is_some_and(|p| p.kind() == "identifier" && !p.text().starts_with('_')),
+        "return_expression" => true,
+        "expression_statement" if !parent.text().ends_with(';') => parent
+            .parent()
+            .is_some_and(|block| tail_value(block, parent)),
+        "block" => tail_value(parent, owner),
+        _ => false,
+    }
+}
+
+fn tail_value(block: Ast<'_>, value: Ast<'_>) -> bool {
+    block
+        .children()
+        .last()
+        .is_some_and(|n| n.range() == value.range())
+        && block
+            .parent()
+            .is_some_and(|n| n.kind() == "function_item" && n.field("return_type").is_some())
+}
+
+fn not_found_guard(pattern: Ast<'_>) -> bool {
+    let (Some(guard), Some(pat)) = (pattern.field("condition"), pattern.children().next()) else {
+        return false;
+    };
+    let Some(binding) = pat.children().nth(1).filter(|n| n.kind() == "identifier") else {
+        return false;
+    };
+    let test = guard.normalized();
+    let prefix = format!("{}.kind()==", binding.text());
+    matches!(
+        test.strip_prefix(&prefix),
+        Some("std::io::ErrorKind::NotFound" | "io::ErrorKind::NotFound" | "ErrorKind::NotFound")
+    )
+}
+
+fn standard_fs(call: Ast<'_>, module: &str) -> bool {
+    if module == "::std::fs" {
+        return true;
+    }
+    // Walk from the innermost scope out. Once an explicit import resolves
+    // the module, outer aliases of the same name are hidden.
+    let mut imported = module == "std::fs";
+    let items = std::iter::successors(call.parent(), |node| node.parent())
+        .take_while(|node| node.kind() != "mod_item")
+        .filter(|node| matches!(node.kind(), "source_file" | "block" | "declaration_list"))
+        .flat_map(Ast::children);
+    for item in items {
+        if item.kind() == "use_declaration" {
+            let (aliases, glob) = super::imports::local_aliases(item);
+            if glob && !imported {
+                return false;
+            }
+            for (alias, path) in aliases {
+                if alias == "std" {
+                    return false;
+                }
+                if !imported && alias == module {
+                    if path.trim_start_matches("::") != "std::fs" {
+                        return false;
+                    }
+                    imported = true;
+                }
+            }
+        } else if item
+            .field("alias")
+            .or_else(|| item.field("name"))
+            .is_some_and(|name| {
+                let name = name.text().trim_start_matches("r#");
+                name == "std" || (!imported && name == module)
+            })
+        {
+            return false;
+        }
+    }
+    imported
+}
+
+pub(crate) fn is_err_pattern(pattern: Ast<'_>) -> bool {
+    match pattern.kind() {
+        "tuple_struct_pattern" => pattern
+            .field("type")
+            .or_else(|| pattern.children().next())
+            .is_some_and(|n| n.text().rsplit("::").next() == Some("Err")),
+        "identifier" | "scoped_identifier" => pattern.text().rsplit("::").next() == Some("Err"),
+        "match_pattern"
+        | "or_pattern"
+        | "reference_pattern"
+        | "parenthesized_pattern"
+        | "captured_pattern" => pattern.children().any(is_err_pattern),
         _ => false,
     }
 }

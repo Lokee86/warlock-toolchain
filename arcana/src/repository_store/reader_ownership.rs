@@ -44,7 +44,9 @@ impl<'a> OwnershipView<'a> {
         let fixed = file_count
             .checked_mul(FILE_OWNERSHIP_RECORD_LEN as usize)
             .ok_or(RepositoryStoreReadError::InvalidOwnership)?;
-        if fixed > bytes.len() || (bytes.len() - fixed) % CONTRIBUTION_RECORD_LEN as usize != 0 {
+        if fixed > bytes.len()
+            || !(bytes.len() - fixed).is_multiple_of(CONTRIBUTION_RECORD_LEN as usize)
+        {
             return Err(RepositoryStoreReadError::InvalidOwnership);
         }
         Ok(Self {

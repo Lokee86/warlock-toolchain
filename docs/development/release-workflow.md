@@ -8,23 +8,19 @@ Define the build, test, packaging, installation, verification, and GitHub releas
 
 ## Overview
 
-The root workflow currently composes the Rust Lexicon migration target and Arcana for integration/release testing:
+The shared workflow builds Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`) and Warlock MCP. All five executables report the requested bundle version.
 
-- Lexicon migration target: Rust library and CLI plus runtime language adapters;
-- Arcana: Rust application and `arcana.query.v1` protocol.
-
-For normal Lexicon operator use, the recommended runtime remains the last optimized Go implementation pinned at `758af9daf6e71fc0a7ebb837875efe366f6403fd`. The Rust Lexicon binary produced here is not yet the operator default because optimization work remains incomplete.
-
-Grimoire, its MCP/discovery runtime, its skill, and Lodestone are not active release inputs.
+Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legacy Go Lexicon engine/adapters are not active release inputs.
 
 ## Requirements
 
 A complete source build expects:
 
 - Python 3.12 or newer;
-- Go 1.26.5;
+- Go 1.26 or newer for `lexicon/adapters/go-semantic/`;
 - Rust 1.90 or newer;
-- Node.js 22 for the TypeScript adapter.
+- .NET 8 SDK (for `lexicon/adapters/csharp/`);
+- Node.js 22 (for `lexicon/adapters/typescript/`).
 
 Use `py -3` instead of `python` when that is the configured Windows launcher.
 
@@ -34,8 +30,8 @@ The root workflow defaults to one worker across Go and Cargo:
 
 ```bash
 python scripts/workflow.py test
-python scripts/workflow.py build --version 0.1.0-dev
-python scripts/workflow.py release --version 1.2.3 --output dist
+python scripts/workflow.py build --version 0.5.4-dev
+python scripts/workflow.py release --version 0.5.4 --output dist
 ```
 
 Increase concurrency only deliberately:
@@ -53,22 +49,11 @@ python scripts/workflow.py build --version dev --component arcana
 python scripts/workflow.py build --version dev --component lexicon --component arcana
 ```
 
-Only `lexicon` and `arcana` are valid active components.
+Select `lexicon`, `arcana`, `pitlord`, `scribe` or `warlock-mcp`. Omit selectors to build the full bundle.
 
 ## Tests
 
-`python scripts/workflow.py test` runs:
-
-1. the repository Pitlord policy;
-2. documentation validation;
-3. Lexicon Go parity-oracle tests;
-4. Java and Kotlin adapter Go tests;
-5. the C# adapter Python test;
-6. Lexicon Rust library tests;
-7. Lexicon Rust CLI tests;
-8. Arcana Rust tests.
-
-The retired root Grimoire Go module is no longer part of the active test matrix.
+`python scripts/workflow.py test` checks the repository Pitlord policy and documentation, then tests the Go semantic helper and the C# and TypeScript adapters. It runs locked Cargo tests for Lexicon, Lexicon CLI, the standalone Rust adapter, Arcana, Archivist, Pitlord, Warlock operations, and Warlock MCP. Build Pitlord first with `cargo build --locked -p pitlord-cli`.
 
 The deterministic packaging/install smoke suite is:
 
@@ -77,7 +62,22 @@ python scripts/workflow.py smoke
 python scripts/test_workflow.py
 ```
 
-It verifies component selection, archive layout, checksums, adapter installation, version validation, protocol capability checks, and concurrency bounds.
+It verifies component selection, archive layout, checksums, adapter installation, version validation, protocol capability checks, and concurrency bounds. The Windows bundle fixture uses Windows executable names for both packaging and installation on every runner.
+
+## Pull request checks
+
+[`ci.yml`](../../.github/workflows/ci.yml) runs four independent platform jobs on every pull request and push to `main`. Each job runs the packaging smoke tests and `test --components-only`. A separate Linux [self-review](warlock-self-review.md) builds one candidate bundle for both revisions. Documentation and [pinned architecture checks](architecture-verification.md#workflow-integration) run separately. Local `test` and `release` retain the repository policy and documentation checks. A failure on one platform leaves the other jobs running.
+
+Linux checks formatting with rustfmt. All four platform jobs run Clippy across all targets and fail on warnings. Both checks cover the root workspace and the standalone Rust adapter. See the [local verification commands](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request). On pull requests, dependency review checks newly introduced dependencies for high and critical vulnerabilities.
+
+| Platform | GitHub runner | Workers | Timeout |
+| --- | --- | ---: | ---: |
+| Linux x86-64 | `ubuntu-latest` | 4 | 25 min |
+| Windows x86-64 | `windows-latest` | 4 | 25 min |
+| macOS Apple Silicon | `macos-15` | 3 | 25 min |
+| macOS Intel | `macos-15-intel` | 4 | 40 min |
+
+See [Contributing](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) for the local commands. The [release workflow](#github-release-workflow) builds the actual bundles and tests the extracted macOS binaries on each architecture.
 
 ## Build layout
 
@@ -88,6 +88,9 @@ build/
   bin/
     lexicon(.exe)
     arcana(.exe)
+    pitlord(.exe)
+    warlock-mcp(.exe)
+    scribe(.exe)
   adapters/
     <Lexicon runtime adapters>
   skills/
@@ -95,15 +98,13 @@ build/
       SKILL.md
 ```
 
-Lexicon CLI receives the requested release version through `LEXICON_VERSION`. Arcana receives it through `ARCANA_RELEASE_VERSION`; standalone CLI builds report `dev` when no Lexicon release version is injected.
+The build sets `LEXICON_VERSION`, `ARCANA_RELEASE_VERSION`, `PITLORD_VERSION`, `SCRIBE_VERSION` and `WARLOCK_MCP_VERSION` for the corresponding binary. Each defaults to its Cargo package version. The MCP handshake reports the catalog version.
 
-After Arcana is built, the workflow creates a minimal temporary snapshot and requires compatible `arcana.query.v1` capability negotiation. A protocol-incompatible Arcana binary therefore fails the build.
+After Arcana is built, the workflow creates a minimal temporary snapshot and requires compatible `arcana.query.v1` capability negotiation. Combined builds also run the built Lexicon on a temporary Rust repository, require a snapshot with a dependency index, and require the built Arcana to sync that snapshot and publish the same snapshot ID.
 
-## Local migration installation
+## Local installation
 
-The following installs the Rust migration build, not the recommended Go Lexicon runtime.
-
-Install both migration products:
+Install the combined build from the repository root.
 
 ```bash
 python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH
@@ -116,7 +117,7 @@ python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH -
 python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH --component arcana
 ```
 
-Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The installer does not modify `PATH` and never installs a Grimoire skill or MCP server.
+Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The default install includes `scribe` and `warlock-mcp` when present. Configure the client with the executable path and an authorized checkout. [Warlock MCP setup](../reference/warlock-mcp.md)
 
 ## Rust migration release packaging
 
@@ -132,6 +133,7 @@ The release directory contains:
 dist/1.2.3/
   lexicon-1.2.3-<platform>-<arch>.zip
   arcana-1.2.3-<platform>-<arch>.zip
+  pitlord-1.2.3-<platform>-<arch>.zip
   lexicon-arcana-bundle-1.2.3-<platform>-<arch>.zip
   release-manifest.json
   SHA256SUMS.txt
@@ -156,9 +158,21 @@ Archives use sorted entries and fixed timestamps for deterministic packaging. Lo
 
 ## GitHub release workflow
 
-`.github/workflows/release.yml` builds Windows x86_64 and Linux x86_64 combined bundles on version tags or manual dispatch. It checks out only this repository, runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
+`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.5.4`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all five executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
 
-GitHub releases are titled `Lexicon + Arcana <version>`.
+Each release job runs the MCP stdio contract fixture, installs the combined ZIP in a temporary directory, checks all five executable versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
+
+Set the optional `artifact_tag` input to build from an existing version tag without publishing.
+
+```bash
+gh workflow run release.yml -f artifact_tag=v0.4.0
+```
+
+GitHub releases are titled `Warlock Toolchain <version>`.
+
+## Hermes plugin verification
+
+The `hermes-plugin.yml` workflow verifies the pinned Warlock v0.4.0 archive digest on Windows and Linux x86-64, Apple Silicon, and Intel Mac. The smoke suite exercises the bundled stdio server in stock Hermes and tests form approval. The catalogue validator runs on Linux. [Hermes Warlock plugin](hermes-plugin.md)
 
 ## Release verification
 
@@ -170,7 +184,8 @@ Before external publication:
 4. exercise `arcana --version`;
 5. run a representative Lexicon scan;
 6. synchronize Arcana from the resulting Lexicon snapshot and run a bounded protocol query;
-7. confirm `skills/lexicon-arcana/SKILL.md` is present in the combined bundle and is installed byte-identically to a selected skill root.
+7. exercise `pitlord version`, `scribe --version` and `warlock-mcp --version` from the combined bundle;
+8. confirm `skills/lexicon-arcana/SKILL.md` is present in the combined bundle and is installed byte-identically to a selected skill root.
 
 ## Code map
 
@@ -178,8 +193,9 @@ Before external publication:
 | --- | --- | --- |
 | Root workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Bundle installer | `scripts/install.py` | workflow smoke checks |
-| GitHub release | `.github/workflows/release.yml` | release job |
-| Repository policy/docs | `tools/pitlord/`, `scripts/check_docs.py` | root test workflow |
+| Pull request checks | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | Root smoke and component tests on all four release targets |
+| GitHub release | [.github/workflows/release.yml](../../.github/workflows/release.yml) | release job |
+| Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
 | Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |
 | Arcana artifact/protocol | `arcana/Cargo.toml`, `arcana/build.rs`, `arcana/src/` | Cargo tests and protocol capability check |
 

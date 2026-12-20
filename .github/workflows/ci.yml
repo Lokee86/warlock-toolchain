@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
+        with:
+          fail-on-severity: high
+          license-check: false
+
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout || 25 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: windows-latest
+          - os: macos-15
+            workers: 3
+          - os: macos-15-intel
+            timeout: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - &go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.26"
+          cache-dependency-path: lexicon/adapters/go-semantic/go.sum
+      - &dotnet
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: "8.0.x"
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: lexicon/adapters/typescript/package-lock.json
+      - &rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path lexicon/adapters/rust/Cargo.toml --all -- --check
+      - name: Test packaging and installation
+        run: python scripts/workflow.py smoke
+      - name: Test adapters and Rust workspace
+        # Windows dependency-index fixtures nest two 64-character hashes.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: python -u scripts/workflow.py test --components-only --jobs "${{ matrix.workers || 4 }}"
+      - name: Check Rust workspace with Clippy
+        run: cargo clippy --workspace --all-targets --locked --jobs ${{ matrix.workers || 4 }} -- -D warnings
+      - name: Check standalone Rust adapter with Clippy
+        run: cargo clippy --manifest-path lexicon/adapters/rust/Cargo.toml --all-targets --locked --jobs ${{ matrix.workers || 4 }} -- -D warnings
+
+  self-review:
+    name: Warlock self-review
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *python
+      - *go
+      - *dotnet
+      - *node
+      - *rust
+      - name: Test the review workflow
+        run: |
+          python -m unittest discover -s scripts -p test_self_review.py
+          python -m unittest discover -s scripts -p test_advisories.py
+      - name: Build the proposed Warlock bundle
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+        run: python scripts/workflow.py build --output "$RUNNER_TEMP/warlock" --jobs 4
+      - name: Compare both revisions with the same bundle
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            BASE_SHA=$(git rev-parse HEAD^1)
+          elif [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-write-fetch-head origin "$BASE_SHA"
+          fi
+          python -u scripts/self_review.py --bundle "$RUNNER_TEMP/warlock" --base "$BASE_SHA" --output "$RUNNER_TEMP/warlock-review"
+      - name: Summarize the review
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/warlock-review/report.md" ]]; then
+            cat "$RUNNER_TEMP/warlock-review/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: warlock-self-review
+          path: ${{ runner.temp }}/warlock-review/
+          if-no-files-found: warn

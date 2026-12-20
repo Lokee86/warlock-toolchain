@@ -1,16 +1,28 @@
 #!/usr/bin/env python3
-"""Install a combined Lexicon + Arcana bundle produced by scripts/workflow.py."""
+"""Install Warlock toolchain executables from a release bundle or Cargo workspace checkout."""
 
 from __future__ import annotations
 
 import argparse
+import filecmp
+import tempfile
+import os
 import platform
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
 
 
 def executable_name(name: str) -> str:
     return name + ".exe" if platform.system().lower() == "windows" else name
+
+
+def default_bin_dir() -> Path:
+    if platform.system().lower() == "windows":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        base = Path(local_app_data) if local_app_data else Path.home() / "AppData" / "Local"
+        return base / "warlock" / "bin"
+    return Path.home() / ".local" / "bin"
 
 
 def default_skill_roots() -> tuple[Path, ...]:
@@ -20,21 +32,183 @@ def default_skill_roots() -> tuple[Path, ...]:
     )
 
 
-def copy_file(source: Path, destination: Path) -> None:
-    if not source.is_file():
-        raise FileNotFoundError(source)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
+def resolve_layout(source: Path) -> tuple[Path, Path, Path, bool]:
+    """Return `(source_bin, adapters_dir, skill_file, is_workspace)` for a bundle or checkout."""
+    source = source.resolve()
+    if source.name == "scripts" and (source.parent / "Cargo.toml").is_file():
+        source = source.parent
+    workspace = (source / "Cargo.toml").is_file() and not (source / "bin").is_dir()
+    payload = source / "build" if workspace else source
+    binaries = payload / "bin"
+    if workspace and not binaries.is_dir():
+        binaries = source / "target" / "release"
+    return (
+        binaries,
+        payload / "adapters",
+        source / "skills" / "lexicon-arcana" / "SKILL.md",
+        workspace,
+    )
 
 
-def resolve_components(components: list[str]) -> list[str]:
+def redirected(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def same_payload(source: Path, destination: Path) -> bool:
+    if redirected(destination):
+        return False
+    if source.is_file():
+        return destination.is_file() and filecmp.cmp(source, destination, shallow=False)
+    if not source.is_dir() or not destination.is_dir():
+        return False
+    names = {item.name for item in source.iterdir()}
+    return names == {item.name for item in destination.iterdir()} and all(
+        same_payload(source / name, destination / name) for name in names
+    )
+
+
+def overlap(first: Path, second: Path) -> bool:
+    return first.is_relative_to(second) or second.is_relative_to(first)
+
+
+def resolve_components(components: list[str], source_bin: Path | None = None) -> list[str]:
     selected = list(dict.fromkeys(components))
     if not selected:
-        return ["lexicon", "arcana"]
-    allowed = {"lexicon", "arcana"}
+        defaults = ["lexicon", "arcana"]
+        if source_bin is not None:
+            defaults.extend(
+                name
+                for name in ("pitlord", "warlock-mcp", "scribe")
+                if (source_bin / executable_name(name)).is_file()
+            )
+        return defaults
+    allowed = {"lexicon", "arcana", "pitlord", "warlock-mcp", "scribe"}
     if any(component not in allowed for component in selected):
-        raise ValueError("components must contain only lexicon or arcana")
+        raise ValueError("components must contain only lexicon, arcana, pitlord, warlock-mcp, or scribe")
     return selected
+
+
+def is_on_path(directory: Path) -> bool:
+    target = os.path.normcase(str(directory.resolve()))
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            if os.path.normcase(str(Path(entry).resolve())) == target:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def prepare_executable(path: Path) -> None:
+    if platform.system() != "Windows":
+        # Some ZIP extractors discard executable mode bits.
+        path.chmod(path.stat().st_mode | 0o100)
+        if not os.access(path, os.X_OK):
+            raise ValueError(f"cannot execute {path}; choose a destination that permits execution")
+
+
+def stage_directory(destination: Path, stages: set[Path]) -> Path:
+    stage = Path(tempfile.mkdtemp(dir=destination.parent))
+    stages.add(stage)
+    return stage
+
+
+def publish_adapters(staged: Path, destination: Path) -> None:
+    empty = destination.is_dir()
+    if empty:
+        destination.rmdir()  # Only succeeds while still empty.
+    try:
+        staged.rename(destination)
+    except BaseException:
+        if empty:
+            destination.mkdir(exist_ok=True)
+        raise
+
+
+def rollback(installed: list[tuple[Path, Path | None]], stages: set[Path]) -> None:
+    failures = []
+    for dst, backup in reversed(installed):
+        try:
+            if backup is None:
+                dst.unlink(missing_ok=True)
+            else:
+                backup.replace(dst)
+        except OSError as error:
+            if backup is not None:
+                stages.discard(backup.parent)  # Leave a recovery copy.
+            recovery = f" (recovery copy at {backup})" if backup else ""
+            failures.append(f"{dst}: {error}{recovery}")
+    if failures:
+        raise OSError("incomplete installation rollback: " + "; ".join(failures))
+
+
+def lock_destination(dst: Path, stack: ExitStack) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    lock = dst.with_name(f".{dst.name}.warlock-install.lock")
+    try:
+        lock.mkdir()
+    except FileExistsError as error:
+        raise OSError(f"install lock already exists: {lock}") from error
+    stack.callback(lock.rmdir)
+
+
+def publish(files: list[tuple[Path, Path]], source_bin: Path,
+            payload: tuple[Path, Path, tuple[Path, ...]] | None) -> None:
+    # Hold every destination through rollback, including skills shared by
+    # installations in different bin directories. Never wait on another lock.
+    with ExitStack() as stack:
+        staged_adapters = None
+        for dst in dict.fromkeys(dst.resolve() for _, dst in files):
+            lock_destination(dst, stack)
+        if payload:
+            adapters, destination, helpers = payload
+            lock_destination(destination, stack)
+            stage = stack.enter_context(tempfile.TemporaryDirectory(dir=destination.parent))
+            tree = Path(stage) / "adapters"
+            shutil.copytree(adapters, tree)
+            for helper in helpers:
+                prepare_executable(tree / helper)
+            staged_adapters = (tree, destination)
+        publish_files(files, source_bin, staged_adapters)
+
+
+def publish_files(files: list[tuple[Path, Path]], source_bin: Path,
+                  adapters: tuple[Path, Path] | None) -> None:
+    stages: set[Path] = set()
+    pending = []
+    installed = []
+    try:
+        for src, dst in files:
+            stage = stage_directory(dst, stages)
+            staged = stage / dst.name
+            shutil.copy2(src, staged)
+            if src.parent == source_bin:
+                prepare_executable(staged)
+            backup = stage / "previous" if dst.exists() else None
+            if backup:
+                shutil.copy2(dst, backup)
+            pending.append((staged, dst, backup))
+
+        for staged, dst, backup in pending:
+            staged.replace(dst)
+            installed.append((dst, backup))
+        if adapters:
+            publish_adapters(*adapters)
+    except BaseException as original:
+        try:
+            rollback(installed, stages)
+        except OSError as recovery:
+            raise OSError(f"installation failed: {original}. {recovery}") from original
+        raise
+    finally:
+        for stage in stages:
+            for item in stage.iterdir():
+                if platform.system() == "Windows":
+                    item.chmod(0o600)
+                item.unlink()
+            stage.rmdir()
 
 
 def install(
@@ -42,37 +216,77 @@ def install(
     bin_dir: Path,
     components: list[str],
     skill_roots: list[Path] | tuple[Path, ...] | None = None,
+    adapters_dir: Path | None = None,
 ) -> None:
-    source = source.resolve()
+    source_bin, adapters, skill, is_workspace = resolve_layout(source)
     bin_dir = bin_dir.resolve()
-    source_bin = source / "bin"
-    selected = resolve_components(components)
-    names = [executable_name(name) for name in selected]
-    for name in names:
-        if not (source_bin / name).is_file():
-            raise FileNotFoundError(f"combined bundle is missing {source_bin / name}")
+    selected = resolve_components(components, source_bin)
+    files = [(source_bin / executable_name(name), bin_dir / executable_name(name)) for name in selected]
+    if {"lexicon", "arcana"}.issubset(selected):
+        roots = default_skill_roots() if skill_roots is None else skill_roots
+        files.extend((skill, root / "lexicon-arcana" / "SKILL.md") for root in roots)
+    hint = " (run python scripts/workflow.py build first)" if is_workspace else ""
+    for src, dst in files:
+        if not src.is_file():
+            raise FileNotFoundError(f"missing install input {src}{hint}")
+        if redirected(dst) or (dst.exists() and not dst.is_file()):
+            raise ValueError(f"refusing to overwrite a link or non-file: {dst}")
+        if is_workspace and dst.resolve().is_relative_to(adapters.parent.resolve()):
+            raise ValueError(f"installation would be removed on the next build: {dst}")
+        if dst.resolve() == src.resolve():
+            raise ValueError(f"source and destination are identical: {dst}")
+        if any(not parent.is_dir() and (parent.exists() or redirected(parent)) for parent in dst.parents):
+            raise ValueError(f"invalid installation directory for {dst}")
 
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        copy_file(source_bin / name, bin_dir / name)
+    payload = None
+    if "lexicon" in selected:
+        helpers = (
+            Path("go-semantic") / executable_name("lexicon-go-semantic"),
+            Path("csharp") / executable_name("lexicon-csharp"),
+        )
+        for entry in (
+            *helpers,
+            Path("typescript/dist/cli.js"),
+            Path("typescript/node_modules/typescript/lib/typescript.js"),
+        ):
+            if not (adapters / entry).is_file():
+                raise FileNotFoundError(f"missing packaged adapter {adapters / entry}{hint}")
+        if not (adapters / "python").is_dir():
+            raise FileNotFoundError(f"missing adapter directory {adapters / 'python'}{hint}")
+
+        target = adapters_dir if adapters_dir is not None else bin_dir / "adapters"
+        if redirected(target):
+            raise ValueError(f"refusing to replace an adapter link: {target}")
+        destination = target.resolve()
+        protected = [adapters, source_bin, skill, *(dst for _, dst in files)]
+        if is_workspace:
+            protected.extend([adapters.parent, adapters.parents[1] / "lexicon" / "adapters"])
+        if any(overlap(destination, path.resolve()) for path in protected) or any(
+            dst.resolve().is_relative_to(adapters.resolve()) for _, dst in files
+        ):
+            raise ValueError(f"adapter destination overlaps source or installation files: {target}")
+        # Never remove a user-provided tree. An identical payload can be reused.
+        if destination.is_dir() and any(destination.iterdir()):
+            if not same_payload(adapters, destination):
+                raise ValueError(f"choose an empty --adapters-dir to preserve {target}")
+            if platform.system() != "Windows":
+                for helper in helpers:
+                    if not os.access(destination / helper, os.X_OK):
+                        raise ValueError(f"helper is not executable: {destination / helper}; choose an empty --adapters-dir")
+        else:
+            if destination.exists() and not destination.is_dir():
+                raise ValueError(f"adapter destination is not a directory: {target}")
+            payload = (adapters, destination, helpers)
+
+    publish(files, source_bin, payload)
 
     if "lexicon" in selected:
-        adapters = source / "adapters"
-        if not adapters.is_dir():
-            raise FileNotFoundError(f"combined bundle is missing {adapters}")
-        destination = bin_dir / "adapters"
-        if destination.exists():
-            shutil.rmtree(destination)
-        shutil.copytree(adapters, destination)
-
-    if set(selected) == {"lexicon", "arcana"}:
-        skill = source / "skills" / "lexicon-arcana" / "SKILL.md"
-        if not skill.is_file():
-            raise FileNotFoundError(f"combined bundle is missing {skill}")
-        for skills_dir in default_skill_roots() if skill_roots is None else skill_roots:
-            copy_file(skill, Path(skills_dir) / "lexicon-arcana" / "SKILL.md")
-
+        print(f"run lexicon init --adapters \"{destination}\" in each repository to select these adapters")
+        print("LEXICON_ADAPTERS also applies at init. Existing scans use the saved adapter path.")
+        print("Before upgrading, back up config.json. A failed init can still change the saved path.")
     print(f"installed {', '.join(selected)} to {bin_dir}")
+    if not is_on_path(bin_dir):
+        print(f"note: add {bin_dir} to your PATH to run commands directly")
 
 
 def main() -> int:
@@ -81,15 +295,26 @@ def main() -> int:
         "--source",
         type=Path,
         default=Path(__file__).resolve().parent,
-        help="combined build or extracted bundle; defaults to this bundle",
+        help="release bundle or repository checkout; defaults to current bundle/checkout",
     )
-    parser.add_argument("--bin-dir", type=Path, required=True, help="directory receiving the commands")
+    parser.add_argument(
+        "--bin-dir",
+        type=Path,
+        default=None,
+        help=f"directory receiving executables (default: {default_bin_dir()})",
+    )
+    parser.add_argument(
+        "--adapters-dir",
+        type=Path,
+        default=None,
+        help="directory receiving Lexicon external adapters (default: <bin-dir>/adapters)",
+    )
     parser.add_argument(
         "--component",
         action="append",
-        choices=("lexicon", "arcana"),
+        choices=("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe"),
         dest="components",
-        help="component to install; repeatable; defaults to Lexicon + Arcana",
+        help="component to install; repeatable; defaults to bundled/built components",
     )
     parser.add_argument(
         "--skills-dir",
@@ -105,8 +330,15 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
+        bin_dir = args.bin_dir if args.bin_dir is not None else default_bin_dir()
         skill_roots = () if args.skip_skills else args.skills_dirs
-        install(args.source, args.bin_dir, args.components or [], skill_roots)
+        install(
+            args.source,
+            bin_dir,
+            args.components or [],
+            skill_roots,
+            adapters_dir=args.adapters_dir,
+        )
     except (OSError, ValueError) as error:
         parser.error(str(error))
     return 0

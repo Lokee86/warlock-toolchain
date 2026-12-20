@@ -53,8 +53,8 @@ impl Parser {
 
     pub fn matching_delimiter(&self, open: usize, opening: &str, closing: &str) -> Option<usize> {
         let mut depth = 0_i32;
-        for index in open..self.tokens.len() {
-            match self.tokens[index].text.as_str() {
+        for (index, token) in self.tokens.iter().enumerate().skip(open) {
+            match token.text.as_str() {
                 value if value == opening => depth += 1,
                 value if value == closing => {
                     depth -= 1;
@@ -70,8 +70,7 @@ impl Parser {
 
     pub fn find_header_token(&self, wanted: &str) -> Option<usize> {
         let mut angle = 0_i32;
-        for index in self.index..self.tokens.len() {
-            let current = &self.tokens[index];
+        for (index, current) in self.tokens.iter().enumerate().skip(self.index) {
             if current.kind == TokenKind::Eof
                 || matches!(current.text.as_str(), "{" | "=" | ";")
                 || (current.kind == TokenKind::Newline && angle == 0)
@@ -90,8 +89,7 @@ impl Parser {
 
     pub fn find_type_end(&self) -> usize {
         let mut depth = DelimiterDepth::default();
-        for index in self.index..self.tokens.len() {
-            let current = &self.tokens[index];
+        for (index, current) in self.tokens.iter().enumerate().skip(self.index) {
             if depth.zero()
                 && (matches!(current.kind, TokenKind::Eof | TokenKind::Newline)
                     || matches!(current.text.as_str(), "{" | "=" | ";" | "where"))
@@ -105,8 +103,7 @@ impl Parser {
 
     pub fn find_property_header_end(&self) -> usize {
         let mut depth = DelimiterDepth::default();
-        for index in self.index..self.tokens.len() {
-            let current = &self.tokens[index];
+        for (index, current) in self.tokens.iter().enumerate().skip(self.index) {
             if depth.zero()
                 && (matches!(current.kind, TokenKind::Eof | TokenKind::Newline)
                     || matches!(current.text.as_str(), ";" | "{"))

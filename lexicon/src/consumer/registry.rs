@@ -9,7 +9,9 @@ use super::ConsumerDefinition;
 use super::atomic::write_atomic;
 
 pub fn list_consumer_paths(root: &Path) -> Result<Vec<PathBuf>, LexiconError> {
-    let entries = match fs::read_dir(root.join("consumers")) {
+    let directory = root.join("consumers");
+    crate::config::reject_symlink_path(&directory)?;
+    let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => {
@@ -33,6 +35,7 @@ pub fn list_consumer_paths(root: &Path) -> Result<Vec<PathBuf>, LexiconError> {
 }
 
 pub fn load_consumer_definition(path: &Path) -> Result<ConsumerDefinition, LexiconError> {
+    crate::config::reject_symlink_path(path)?;
     let data = fs::read(path).map_err(|error| {
         LexiconError::new(format!("read Lexicon consumer {}: {error}", path.display()))
     })?;
@@ -72,10 +75,14 @@ pub fn add_consumer_definition(
 pub fn remove_consumer_definition(state_root: &Path, name: &str) -> Result<(), LexiconError> {
     let name = validate_consumer_name(name)?;
     let mut failures = Vec::new();
-    for path in [
+    let paths = [
         state_root.join("consumers").join(&name),
         state_root.join("consumer-state").join(&name),
-    ] {
+    ];
+    for path in &paths {
+        super::atomic::validate_target(path)?;
+    }
+    for path in paths {
         if let Err(error) = fs::remove_file(&path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -93,6 +100,7 @@ pub fn validate_consumer_name(name: &str) -> Result<String, LexiconError> {
     let path = Path::new(name);
     let plain = !name.is_empty()
         && path.components().count() == 1
+        && !(cfg!(windows) && name.contains(':'))
         && !name.contains('/')
         && !name.contains('\\')
         && path.extension().and_then(|value| value.to_str()) == Some("json")

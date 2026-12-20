@@ -74,6 +74,7 @@ export type FileContext = {
 };
 
 export class FactStore {
+  readonly semanticOccurrences = new Map<string, number>();
   readonly nodes = new Map<string, Fact>();
   readonly edges = new Map<string, Fact>();
   readonly unresolved = new Map<string, Fact>();

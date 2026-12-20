@@ -1,27 +1,27 @@
 mod builtins;
-mod imports;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::super::facts::Facts;
-
-pub use imports::{resolve_imports, resolve_relative_module};
 
 type ReferenceKey = (String, Option<String>, Option<String>, Option<String>);
 type Resolution = (Option<String>, String);
 
 pub struct BindingResolver {
-    modules_by_suffix: BTreeMap<String, Vec<String>>,
-    module_resolution_cache: BTreeMap<(String, String), Option<String>>,
-    reference_cache: BTreeMap<ReferenceKey, Resolution>,
+    modules_by_suffix: Arc<HashMap<String, Vec<String>>>,
+    module_resolution_cache: HashMap<(String, String), Option<String>>,
+    reference_cache: HashMap<ReferenceKey, Resolution>,
 }
 
 impl BindingResolver {
     pub fn new(facts: &Facts) -> Self {
-        let mut modules_by_suffix: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for name in facts.modules.keys() {
+        let mut module_names = facts.modules.keys().cloned().collect::<Vec<_>>();
+        module_names.sort();
+        let mut modules_by_suffix: HashMap<String, Vec<String>> = HashMap::new();
+        for name in module_names {
             let parts = name.split('.').collect::<Vec<_>>();
             for index in 0..parts.len() {
                 let suffix = parts[index..].join(".");
@@ -31,11 +31,19 @@ impl BindingResolver {
                     .push(name.clone());
             }
         }
+        Self::from_shared(Arc::new(modules_by_suffix))
+    }
+
+    pub fn from_shared(modules_by_suffix: Arc<HashMap<String, Vec<String>>>) -> Self {
         Self {
             modules_by_suffix,
-            module_resolution_cache: BTreeMap::new(),
-            reference_cache: BTreeMap::new(),
+            module_resolution_cache: HashMap::new(),
+            reference_cache: HashMap::new(),
         }
+    }
+
+    pub fn shared_modules(&self) -> Arc<HashMap<String, Vec<String>>> {
+        Arc::clone(&self.modules_by_suffix)
     }
 
     pub fn resolve_reference(
@@ -103,9 +111,6 @@ fn resolve_reference_uncached(
     let Some(reference) = reference.filter(|value| !value.is_empty()) else {
         return (None, "unsupported-form".into());
     };
-    if builtins::contains(reference) {
-        return (None, "builtin-target".into());
-    }
     let parts = reference.split('.').collect::<Vec<_>>();
     if let Some(class_qname) = class_qname
         && parts.len() == 2
@@ -161,7 +166,8 @@ fn resolve_reference_uncached(
         candidates.push(format!("{class_qname}.{reference}"));
     }
     candidates.push(format!("{module_name}.{reference}"));
-    candidates.push(reference.to_owned());
+    // An unrelated top-level module cannot hide an unqualified builtin.
+    candidates.extend((!builtins::contains(reference)).then(|| reference.to_owned()));
 
     for candidate in candidates {
         if let Some(id) = facts
@@ -174,6 +180,9 @@ fn resolve_reference_uncached(
     }
     if matches!(binding, Some((_, reason)) if reason == "external-target") {
         return (None, "external-target".into());
+    }
+    if builtins::contains(reference) {
+        return (None, "builtin-target".into());
     }
     (None, "missing-target".into())
 }

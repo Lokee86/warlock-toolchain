@@ -57,7 +57,7 @@ impl RepositoryStoreFile {
             let value = self
                 .optional_string(record.unknown_reason)?
                 .ok_or(StoreFormatError::MissingUnknownReason)?;
-            UnresolvedReason::Unknown(value)
+            UnresolvedReason::from_label(&value)
         } else {
             if record.unknown_reason != StringId::ABSENT {
                 return Err(StoreFormatError::UnexpectedUnknownReason.into());

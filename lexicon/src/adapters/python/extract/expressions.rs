@@ -36,6 +36,8 @@ impl Visitor<'_> {
                     span: span(expression, self.file),
                     bare_expression: self.bare_call == Some(start),
                     outcome_eligible: self.semantic_outcomes_enabled,
+                    spawns_task: self.asyncio_value(&value.func)
+                        == Some(super::imports::AsyncioBinding::Spawn),
                 });
                 self.visit_expression(&value.func);
                 for argument in &value.args {

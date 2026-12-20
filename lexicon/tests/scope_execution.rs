@@ -32,6 +32,66 @@ fn scope_copies_selected_source_and_language_configuration() {
 }
 
 #[test]
+fn scope_never_copies_its_own_output_inside_the_checkout() {
+    for (language, config) in [
+        ("rust", "Cargo.toml"),
+        ("go", "go.mod"),
+        ("python", "pyproject.toml"),
+        ("typescript", "package.json"),
+        ("csharp", "Project.csproj"),
+        ("ruby", "Gemfile"),
+    ] {
+        let source = TestDirectory::new("scope-local-output");
+        fs::create_dir_all(source.path.join("scratch/scopes")).unwrap();
+        write(&source.path, config, "");
+        let repository = build_analysis_scope(
+            &source.path,
+            &source.path.join("scratch/scopes"),
+            language,
+            &[],
+        )
+        .unwrap();
+        assert!(repository.join(config).is_file(), "{language}");
+        assert!(!repository.join("scratch").exists(), "{language}");
+    }
+}
+
+#[test]
+fn scope_uses_repository_ignores_for_manifests_and_rust_targets() {
+    let source = TestDirectory::new("scope-ignores");
+    let temporary = TestDirectory::new("scope-ignores-temp");
+    write(
+        &source.path,
+        ".lexiconignore",
+        "fixtures/\npartial/Cargo.toml\n",
+    );
+    for dir in ["fixtures", "vendor", ".warlock/tools", "partial", "sibling"] {
+        write(
+            &source.path,
+            &format!("{dir}/Cargo.toml"),
+            "[lib]\npath = 'custom.rs'\n",
+        );
+        write(&source.path, &format!("{dir}/custom.rs"), "");
+    }
+    write(&source.path, "partial/leaf.rs", "");
+    let repository = build_analysis_scope(
+        &source.path,
+        &temporary.path,
+        "rust",
+        &["partial/leaf.rs".into(), "fixtures/custom.rs".into()],
+    )
+    .unwrap();
+    for dir in ["fixtures", "vendor", ".warlock"] {
+        assert!(!repository.join(dir).exists(), "{dir}");
+    }
+    assert!(repository.join("partial/leaf.rs").is_file());
+    assert!(!repository.join("partial/Cargo.toml").exists());
+    assert!(!repository.join("partial/custom.rs").exists());
+    assert!(repository.join("sibling/Cargo.toml").is_file());
+    assert!(repository.join("sibling/custom.rs").is_file());
+}
+
+#[test]
 fn scope_expands_go_packages_and_rust_crates() {
     let go = TestDirectory::new("scope-go-source");
     let temporary = TestDirectory::new("scope-go-temp");
@@ -56,15 +116,155 @@ fn scope_expands_go_packages_and_rust_crates() {
 
     let rust = TestDirectory::new("scope-rust-source");
     write(&rust.path, "Cargo.toml", "[package]\nname='root'\n");
-    write(&rust.path, "src/lib.rs", "mod child;\n");
-    write(&rust.path, "src/child.rs", "pub fn child() {}\n");
+    write(&rust.path, "src/lib.rs", "mod nested;\nmod sibling;\n");
+    write(&rust.path, "src/nested/mod.rs", "pub mod leaf;\n");
+    write(&rust.path, "src/nested/leaf.rs", "pub fn leaf() {}\n");
+    write(&rust.path, "src/sibling.rs", "pub fn sibling() {}\n");
     write(&rust.path, "other.rs", "pub fn outside() {}\n");
-    let repository =
-        build_analysis_scope(&rust.path, &temporary.path, "rust", &["src/lib.rs".into()]).unwrap();
+    let repository = build_analysis_scope(
+        &rust.path,
+        &temporary.path,
+        "rust",
+        &["src/nested/leaf.rs".into()],
+    )
+    .unwrap();
+    assert!(repository.join("src/nested/leaf.rs").is_file());
+    assert!(repository.join("src/nested/mod.rs").is_file());
     assert!(repository.join("src/lib.rs").is_file());
-    assert!(repository.join("src/child.rs").is_file());
-    assert!(repository.join("other.rs").is_file());
     assert!(repository.join("Cargo.toml").is_file());
+    assert!(!repository.join("src/sibling.rs").exists());
+    assert!(!repository.join("other.rs").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn backslash_in_rust_filename_yields_a_valid_fact_path() {
+    use lexicon::{AdapterHost, AdapterRequest};
+    let repo = TestDirectory::new("rust-literal-backslash");
+    write(
+        &repo.path,
+        "Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n",
+    );
+    write(&repo.path, "src/lib.rs", "pub fn app() {}");
+    write(&repo.path, r"src/other\name.rs", "pub fn other() {}");
+    write(&repo.path, r"fixture\bad/Cargo.toml", "invalid");
+    write(&repo.path, "fixture/bad/Cargo.toml", "invalid");
+    let host = AdapterHost::new(repo.path.join("adapters"));
+    let analysis = host
+        .analyze(&AdapterRequest {
+            language: "rust".into(),
+            repository: repo.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    for path in [r"fixture\bad/Cargo.toml", "fixture/bad/Cargo.toml"] {
+        assert!(analysis.records.iter().any(|record| matches!(record,
+            lexicon::FactRecord::Unresolved(issue) if issue.reason == "compiler-analysis-failed" && issue.expression == path
+        )));
+    }
+    assert!(analysis.records.iter().any(|record| matches!(record,
+        lexicon::FactRecord::Node(node) if node.path == "src/other/name.rs"
+    )));
+}
+
+#[test]
+fn incremental_scan_rejects_a_planned_file_ignored_during_staging() {
+    use lexicon::{AdapterHost, Change, Lexicon, PlanningInput, execute_analysis_plans, plan_scan};
+
+    let repo = TestDirectory::new("scope-ignore-change");
+    let adapters = TestDirectory::new("scope-ignore-adapters");
+    let host = || AdapterHost::new(&adapters.path);
+    write(
+        &repo.path,
+        "Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\n",
+    );
+    write(&repo.path, "src/lib.rs", "pub mod leaf;");
+    write(&repo.path, "src/leaf.rs", "pub fn before() {}");
+    let (lex, _) =
+        Lexicon::initialize_with_host_and_languages(&repo.path, host(), &["rust".into()]).unwrap();
+    let (before, manifest) = lex.store().current().unwrap();
+    write(&repo.path, "src/leaf.rs", "pub fn after() {}");
+    let plan = plan_scan(
+        lex.store(),
+        &manifest,
+        &PlanningInput {
+            changes: vec![Change {
+                status: "M".into(),
+                old: String::new(),
+                new: "src/leaf.rs".into(),
+            }],
+            present_languages: vec!["rust".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!plan.analyses[0].full);
+    assert!(
+        plan.analyses[0]
+            .changed_files
+            .iter()
+            .any(|path| path == "src/leaf.rs")
+    );
+
+    write(&repo.path, ".lexiconignore", "src/leaf.rs\n");
+    let err = execute_analysis_plans(
+        lex.store(),
+        &host(),
+        &repo.path,
+        &lex.store().root().join("tmp"),
+        plan.manifest,
+        &plan.analyses,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("src/leaf.rs"), "{err}");
+    assert_eq!(lex.store().current().unwrap().0, before);
+    write(&repo.path, ".lexiconignore", "");
+    lex.scan().unwrap();
+    assert_ne!(lex.store().current().unwrap().0, before);
+}
+
+#[test]
+fn rust_scoped_missing_implicit_bin_retries_against_the_full_tree() {
+    use lexicon::{AdapterHost, FactRecord, Lexicon};
+
+    let repo = TestDirectory::new("rust-bin-retry");
+    let adapters = TestDirectory::new("rust-bin-adapters");
+    write(
+        &repo.path,
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    write(&repo.path, "src/lib.rs", "pub fn app() {}");
+    write(
+        &repo.path,
+        "helper/Cargo.toml",
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n[workspace]\n",
+    );
+    write(&repo.path, "helper/src/bin/tool.rs", "fn main() {}");
+    let (lex, _) = Lexicon::initialize_with_host_and_languages(
+        &repo.path,
+        AdapterHost::new(&adapters.path),
+        &["rust".to_owned()],
+    )
+    .unwrap();
+    write(&repo.path, "src/lib.rs", "pub fn app() { let _ = 42; }");
+    lex.scan().unwrap();
+    let (_, manifest) = lex.store().current().unwrap();
+    let entry = manifest.language("rust").unwrap();
+    let shared = lex.store().load_object(&entry.shared_object_id).unwrap();
+    assert!(!shared.records.iter().any(|record| matches!(record,
+        FactRecord::Unresolved(item) if item.reason == "compiler-analysis-failed" && item.expression == "helper/Cargo.toml"
+    )));
+    assert!(
+        entry
+            .files
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|f| f.path == "helper/src/bin/tool.rs")
+    );
 }
 
 #[test]

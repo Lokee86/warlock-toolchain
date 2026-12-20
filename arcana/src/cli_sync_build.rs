@@ -3,14 +3,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use arcana::lexicon::{
+use crate::lexicon::{
     CompactLexiconSnapshot, LexiconSnapshotMetadata, load_compact, load_compact_delta,
 };
-use arcana::repository::{
-    IncrementalError, RepositorySnapshot, RepositorySnapshotError, RepositoryUpdateBase,
-    plan_compact_delta_edge_changes_from_store, repository_artifact_file_checksum,
+use crate::repository::{
+    IncrementalError, RepositoryCompileError, RepositoryQuerySnapshot, RepositorySnapshotError,
+    RepositoryUpdateBase, plan_compact_delta_edge_changes_from_store,
+    repository_artifact_file_checksum,
 };
-use arcana::repository_store::rewrite_repository_store;
+use crate::repository_store::rewrite_repository_store;
 
 use crate::cli_commands::CliCommandError;
 use crate::cli_compile::{REPOSITORY_STORE_FILE, publish_incremental_graph_with_identity};
@@ -37,6 +38,8 @@ pub(super) enum RebuildReason {
     UnsupportedPreviousManifestVersion(u64),
     PreviousGenerationInvalid,
     ChangedNodeSet,
+    DanglingEdgeEndpoint,
+    PreviousCompatibilityWarnings,
 }
 
 impl RebuildReason {
@@ -58,6 +61,8 @@ impl RebuildReason {
             }
             Self::PreviousGenerationInvalid => "previous-generation-invalid".to_owned(),
             Self::ChangedNodeSet => "changed-node-set".to_owned(),
+            Self::DanglingEdgeEndpoint => "dangling-edge-endpoint".to_owned(),
+            Self::PreviousCompatibilityWarnings => "previous-compatibility-warnings".to_owned(),
         }
     }
 }
@@ -105,10 +110,24 @@ pub(super) fn plan_snapshot(
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
     }
 
-    let previous_directory = snapshot_directory(state, previous_id)?;
+    let previous_directory = match snapshot_directory(state, previous_id) {
+        // A rejected prior generation is optional. Never reuse its contents.
+        Err(SyncError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput => {
+            return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
+        }
+        result => result?,
+    };
     let previous_manifest = previous_directory.join("repository.manifest");
     if !previous_manifest.try_exists()? {
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
+    }
+
+    // Deltas inspect only changed objects. Re-evaluate earlier omissions even
+    // when the file owning a skipped edge did not change.
+    if !read_compatibility_warnings(&previous_directory)?.is_empty() {
+        return Ok(SyncPlan::Rebuild(
+            RebuildReason::PreviousCompatibilityWarnings,
+        ));
     }
 
     let previous_lexicon = match LexiconSnapshotMetadata::load(lexicon_root, previous_id) {
@@ -197,7 +216,7 @@ fn plan_existing_output(output: &Path, current_id: &str) -> Result<SyncPlan, Syn
         return Ok(SyncPlan::Rebuild(RebuildReason::CurrentGenerationInvalid));
     }
 
-    match RepositorySnapshot::open(output.join("repository.manifest")) {
+    match RepositoryQuerySnapshot::open(output.join("repository.manifest")) {
         Ok(_) => Ok(SyncPlan::Existing),
         Err(error) => Ok(SyncPlan::Rebuild(classify_repository_error(error, true)?)),
     }
@@ -252,7 +271,19 @@ fn write_incremental_snapshot(
         }
     };
 
-    let delta = load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store)?;
+    let delta =
+        match load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store) {
+            Ok(delta) => delta,
+            Err(crate::lexicon::LexiconSnapshotError::Malformed("unknown relationship node")) => {
+                return rebuild_snapshot(
+                    lexicon_root,
+                    output,
+                    current,
+                    RebuildReason::DanglingEdgeEndpoint,
+                );
+            }
+            Err(error) => return Err(error.into()),
+        };
     let changes = match plan_compact_delta_edge_changes_from_store(
         &mut base_store,
         &delta.repository,
@@ -261,6 +292,17 @@ fn write_incremental_snapshot(
         Ok(changes) => changes,
         Err(IncrementalError::NodeSetChanged { .. }) => {
             return rebuild_snapshot(lexicon_root, output, current, RebuildReason::ChangedNodeSet);
+        }
+        Err(IncrementalError::Compile(
+            RepositoryCompileError::MissingEdgeEndpoint { .. }
+            | RepositoryCompileError::MissingUnresolvedSource { .. },
+        )) => {
+            return rebuild_snapshot(
+                lexicon_root,
+                output,
+                current,
+                RebuildReason::DanglingEdgeEndpoint,
+            );
         }
         Err(IncrementalError::Store(error)) if !has_unexpected_io(&error) => {
             return rebuild_snapshot(

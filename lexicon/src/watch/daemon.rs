@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use notify::{RecursiveMode, Watcher};
+use notify::event::{AccessKind, AccessMode};
+use notify::{EventKind, RecursiveMode, Watcher};
 
-use crate::{IgnorePolicy, Lexicon, LexiconError};
+use crate::{IgnorePolicy, Lexicon, LexiconError, ScanReport};
 
 use super::event::{ignored, is_ignore_file, relevant};
 use super::{WatchNotice, WatchOptions, WatchSource, WatchStop};
@@ -15,6 +16,25 @@ impl Lexicon {
         &self,
         options: WatchOptions,
         stop: &WatchStop,
+        notice: impl FnMut(WatchNotice),
+    ) -> Result<(), LexiconError> {
+        self.watch_with_scan(
+            options,
+            stop,
+            |paths| match paths {
+                Some(paths) => self.scan_paths(paths),
+                None => self.scan(),
+            },
+            notice,
+        )
+    }
+
+    /// Watches the repository while the host controls each scan and its follow-up actions.
+    pub fn watch_with_scan(
+        &self,
+        options: WatchOptions,
+        stop: &WatchStop,
+        mut scan: impl FnMut(Option<&[PathBuf]>) -> Result<ScanReport, LexiconError>,
         mut notice: impl FnMut(WatchNotice),
     ) -> Result<(), LexiconError> {
         let options = normalized(options);
@@ -28,10 +48,16 @@ impl Lexicon {
             .map_err(watch_error)?;
 
         let mut policy = IgnorePolicy::load(self.repository())?;
-        let startup = self.scan()?;
+        if stop.is_stopped() {
+            return Ok(());
+        }
+        let startup = scan(None);
+        if stop.is_stopped() {
+            return Ok(());
+        }
         notice(WatchNotice::Scan {
             source: WatchSource::Startup,
-            report: startup,
+            report: startup?,
         });
 
         let mut pending = BTreeSet::<PathBuf>::new();
@@ -42,16 +68,24 @@ impl Lexicon {
         while !stop.is_stopped() {
             let timeout = wait_duration(debounce_at, reconcile_at);
             match receiver.recv_timeout(timeout) {
+                // Reading the ignore policy can itself emit an open event on Linux.
+                Ok(Ok(event))
+                    if matches!(
+                        event.kind,
+                        EventKind::Access(
+                            AccessKind::Open(_)
+                                | AccessKind::Read
+                                | AccessKind::Close(AccessMode::Read)
+                        )
+                    ) => {}
                 Ok(Ok(event)) => {
                     for path in &event.paths {
                         if is_ignore_file(self.repository(), path) {
                             policy = IgnorePolicy::load(self.repository())?;
-                            pending.clear();
-                            full_scan = true;
-                            debounce_at = Some(Instant::now() + options.debounce);
-                            continue;
-                        }
-                        if ignored(&policy, path) || !relevant(&event, path) {
+                            // Direct scans need the ignore file and its sibling events together
+                            // to rediscover the tree and force hashes for notified files.
+                            full_scan = self.state_repository().is_some();
+                        } else if ignored(&policy, path) || !relevant(&event, path) {
                             continue;
                         }
                         pending.insert(path.clone());
@@ -62,7 +96,7 @@ impl Lexicon {
                     notice(WatchNotice::WatcherError {
                         error: error.to_string(),
                     });
-                    reconcile(self, WatchSource::Reconcile, &mut notice);
+                    scan_and_notify(&mut scan, None, WatchSource::Reconcile, &mut notice);
                     reconcile_at = Instant::now() + options.reconcile;
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -76,13 +110,13 @@ impl Lexicon {
                 pending.clear();
                 if full_scan {
                     full_scan = false;
-                    reconcile(self, WatchSource::Watch, &mut notice);
+                    scan_and_notify(&mut scan, None, WatchSource::Watch, &mut notice);
                 } else if !paths.is_empty() {
-                    scan_paths(self, paths, &mut notice);
+                    scan_and_notify(&mut scan, Some(&paths), WatchSource::Watch, &mut notice);
                 }
             }
             if now >= reconcile_at {
-                reconcile(self, WatchSource::Reconcile, &mut notice);
+                scan_and_notify(&mut scan, None, WatchSource::Reconcile, &mut notice);
                 reconcile_at = now + options.reconcile;
             }
         }
@@ -90,21 +124,13 @@ impl Lexicon {
     }
 }
 
-fn scan_paths(lexicon: &Lexicon, paths: Vec<PathBuf>, notice: &mut impl FnMut(WatchNotice)) {
-    match lexicon.scan_paths(&paths) {
-        Ok(report) => notice(WatchNotice::Scan {
-            source: WatchSource::Watch,
-            report,
-        }),
-        Err(error) => notice(WatchNotice::ScanError {
-            source: WatchSource::Watch,
-            error: error.to_string(),
-        }),
-    }
-}
-
-fn reconcile(lexicon: &Lexicon, source: WatchSource, notice: &mut impl FnMut(WatchNotice)) {
-    match lexicon.scan() {
+fn scan_and_notify(
+    scan: &mut impl FnMut(Option<&[PathBuf]>) -> Result<ScanReport, LexiconError>,
+    paths: Option<&[PathBuf]>,
+    source: WatchSource,
+    notice: &mut impl FnMut(WatchNotice),
+) {
+    match scan(paths) {
         Ok(report) => notice(WatchNotice::Scan { source, report }),
         Err(error) => notice(WatchNotice::ScanError {
             source,

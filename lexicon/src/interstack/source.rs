@@ -25,6 +25,59 @@ pub(crate) fn collect_source_files(
     load_sources(&descriptors)
 }
 
+/// The checkout can contain eligible sources omitted by the language adapters
+/// (for example, a newly created file matched by .lexiconignore).
+pub(crate) fn has_untracked_sources(
+    root: &Path,
+    allowed_languages: &HashSet<String>,
+    tracked: &HashSet<String>,
+) -> Result<bool, ScanExecutionError> {
+    let mut descriptors = Vec::new();
+    walk(root, root, allowed_languages, &mut descriptors)?;
+    Ok(descriptors
+        .iter()
+        .any(|file| !tracked.contains(&file.relative)))
+}
+
+pub(crate) fn load_single_source(
+    root: &Path,
+    relative_path: &str,
+    expected_content_id: &str,
+    allowed_languages: &HashSet<String>,
+) -> Result<Option<SourceFile>, ScanExecutionError> {
+    let relative = normalize_source_path(relative_path);
+    if ignored_source_path(&relative) {
+        return Ok(None);
+    }
+    if relative.split('/').rev().skip(1).any(ignored_directory) {
+        return Ok(None);
+    }
+    let path = root.join(&relative);
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!(".{}", value.to_ascii_lowercase()))
+        .unwrap_or_default();
+    let Some(language) = source_language(&extension) else {
+        return Ok(None);
+    };
+    if !allowed_languages.contains(language) {
+        return Ok(None);
+    }
+    let metadata = fs::metadata(&path)?;
+    if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
+        return Ok(None);
+    }
+    load_source(
+        &SourceDescriptor {
+            path,
+            relative,
+            extension,
+        },
+        Some(expected_content_id),
+    )
+}
+
 fn walk(
     root: &Path,
     directory: &Path,
@@ -91,8 +144,7 @@ fn load_sources(descriptors: &[SourceDescriptor]) -> Result<Vec<SourceFile>, Sca
                 .map(usize::from)
                 .unwrap_or(1),
         )
-        .min(MAX_SOURCE_LOAD_WORKERS)
-        .max(1);
+        .clamp(1, MAX_SOURCE_LOAD_WORKERS);
     let chunk_size = descriptors.len().div_ceil(workers);
 
     thread::scope(|scope| {
@@ -102,7 +154,7 @@ fn load_sources(descriptors: &[SourceDescriptor]) -> Result<Vec<SourceFile>, Sca
                 scope.spawn(move || {
                     chunk
                         .iter()
-                        .map(load_source)
+                        .map(|descriptor| load_source(descriptor, None))
                         .collect::<Result<Vec<_>, ScanExecutionError>>()
                 })
             })
@@ -110,21 +162,26 @@ fn load_sources(descriptors: &[SourceDescriptor]) -> Result<Vec<SourceFile>, Sca
 
         let mut result = Vec::with_capacity(descriptors.len());
         for handle in handles {
-            for file in handle
+            let loaded = handle
                 .join()
-                .map_err(|_| ScanExecutionError::new("Interstack source loader panicked"))??
-            {
-                if let Some(file) = file {
-                    result.push(file);
-                }
-            }
+                .map_err(|_| ScanExecutionError::new("Interstack source loader panicked"))??;
+            result.extend(loaded.into_iter().flatten());
         }
         Ok(result)
     })
 }
 
-fn load_source(descriptor: &SourceDescriptor) -> Result<Option<SourceFile>, ScanExecutionError> {
+fn load_source(
+    descriptor: &SourceDescriptor,
+    expected_content_id: Option<&str>,
+) -> Result<Option<SourceFile>, ScanExecutionError> {
     let data = fs::read(&descriptor.path)?;
+    if expected_content_id.is_some_and(|expected| expected != crate::content_id(&data)) {
+        return Err(ScanExecutionError::new(format!(
+            "interstack source changed during scan: {}",
+            descriptor.relative
+        )));
+    }
     if data.contains(&0) {
         return Ok(None);
     }
@@ -177,4 +234,19 @@ fn source_language(extension: &str) -> Option<&'static str> {
         ".rs" => Some("rust"),
         _ => None,
     }
+}
+
+#[test]
+fn changed_source_cannot_be_cached_under_a_previous_digest() {
+    let dir = std::env::temp_dir().join(format!("interstack-digest-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("example.py");
+    fs::write(&file, b"answer = 42").unwrap();
+    let allowed = HashSet::from(["python".to_string()]);
+    let read = |bytes| load_single_source(&dir, "example.py", &crate::content_id(bytes), &allowed);
+    assert!(read(b"answer = 42").unwrap().is_some());
+    assert!(read(b"answer = 1").is_err());
+    fs::remove_file(file).unwrap();
+    assert!(read(b"answer = 42").is_err());
+    fs::remove_dir(dir).unwrap();
 }

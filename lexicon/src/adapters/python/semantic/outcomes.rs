@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use super::super::facts::Facts;
 use super::super::model::CallInfo;
@@ -10,22 +10,22 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
         .values()
         .filter(|info| info.is_async)
         .map(|info| info.node_id.clone())
-        .collect::<BTreeSet<_>>();
-    if async_ids.is_empty() {
-        return;
-    }
+        .collect::<HashSet<_>>();
 
-    let proven_spans = facts
-        .edges
-        .values()
-        .filter(|edge| edge.relation == "calls" && async_ids.contains(&edge.target))
-        .filter_map(|edge| edge.span.as_ref())
-        .map(span_key)
-        .collect::<BTreeSet<_>>();
-    if proven_spans.is_empty() {
-        return;
-    }
+    let proven_spans = if async_ids.is_empty() {
+        HashSet::new()
+    } else {
+        facts
+            .edges
+            .iter()
+            .map(|entry| &entry.0)
+            .filter(|edge| edge.relation == "calls" && async_ids.contains(&edge.target))
+            .filter_map(|edge| edge.span.as_ref())
+            .map(span_key)
+            .collect::<HashSet<_>>()
+    };
 
+    let stdlib_asyncio = !facts.modules.contains_key("asyncio");
     for call in calls {
         if !call.outcome_eligible {
             continue;
@@ -33,7 +33,9 @@ pub fn emit(calls: &[CallInfo], facts: &mut Facts) {
         let Some(record_span) = call.span.clone() else {
             continue;
         };
-        if !proven_spans.contains(&span_key(&record_span)) {
+        let is_async_call =
+            proven_spans.contains(&span_key(&record_span)) || (stdlib_asyncio && call.spawns_task);
+        if !is_async_call {
             continue;
         }
 

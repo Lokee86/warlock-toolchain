@@ -1,7 +1,7 @@
 import * as ts from "typescript";
 import { spanFor } from "./contract";
 import type { FactStore, FileContext } from "./model";
-import { isGeneratedSemanticSource, semanticLanguage } from "./semantic-facts";
+import { isGeneratedSemanticSource, semanticKey, semanticLanguage } from "./semantic-facts";
 
 export function emitOutcomeFacts(contexts: FileContext[], facts: FactStore, checker: ts.TypeChecker): void {
   for (const context of contexts) {
@@ -30,8 +30,9 @@ function emitOperation(
   facts: FactStore,
 ): void {
   const language = semanticLanguage(context);
-  const start = call.getStart(context.sourceFile);
-  const identity = `@semantic/outcome-operation/${language}/${context.relativePath}:${start}`;
+  const consumed = isConsumed(call, parent);
+  const key = semanticKey(call, consumed ? "consumed" : "pending", context, facts);
+  const identity = `@semantic/outcome-operation/${language}/${context.relativePath}:${key}`;
   const operationSpan = spanFor(call, context.sourceFile, context.relativePath);
   const operationId = facts.addNode(
     "protocol",
@@ -41,8 +42,8 @@ function emitOperation(
     identity,
     operationSpan,
   );
-  if (!isConsumed(call, parent)) return;
-  const actionIdentity = `${identity}/consume:${start}`;
+  if (!consumed) return;
+  const actionIdentity = `${identity}/consume:1`;
   const actionId = facts.addNode(
     "protocol",
     "outcome-action:consume",

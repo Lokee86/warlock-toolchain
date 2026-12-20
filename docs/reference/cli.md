@@ -337,7 +337,7 @@ Provider and embedding configuration is documented with the owning component. Co
 - Missing or stale documentation vectors fall back to BM25.
 - A repository that cannot produce current source state fails discovery instead of returning stale implementation evidence.
 
-## Code map
+## Historical code map
 
 | Command family | Primary implementation | Related tests |
 | --- | --- | --- |

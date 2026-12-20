@@ -2,17 +2,22 @@ use crate::adapters::rust::call_builtins::node_callable;
 use crate::adapters::rust::call_model::CallResolution;
 use crate::adapters::rust::model::{Context, FunctionInfo, ValueSet};
 use crate::adapters::rust::resolve;
-use crate::adapters::rust::syntax::normalized_tokens;
-use std::collections::BTreeSet;
-use syn::Path;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashSet};
 
-pub(crate) fn macro_call(
-    context: &Context,
-    function: &FunctionInfo,
-    path: &Path,
-) -> CallResolution {
-    let text = normalized_tokens(path);
-    let targets: BTreeSet<_> = resolve::resolve_qns(context, &text, function)
+thread_local! {
+    static READ_RETURN_TARGETS: RefCell<Option<HashSet<String>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn with_return_target_tracking<T>(f: impl FnOnce() -> T) -> (T, HashSet<String>) {
+    READ_RETURN_TARGETS.with(|slot| *slot.borrow_mut() = Some(HashSet::new()));
+    let value = f();
+    let targets = READ_RETURN_TARGETS.with(|slot| slot.borrow_mut().take().unwrap_or_default());
+    (value, targets)
+}
+
+pub(crate) fn macro_call(context: &Context, function: &FunctionInfo, text: &str) -> CallResolution {
+    let targets: BTreeSet<_> = resolve::resolve_qns(context, text, function)
         .into_iter()
         .filter_map(|qn| context.macros.get(&qn).cloned())
         .collect();
@@ -26,7 +31,7 @@ pub(crate) fn macro_call(
     let name = text.split("::").last().unwrap_or_default();
     let reason = if crate::adapters::rust::call_builtins::builtin_macro(name) {
         "builtin-target"
-    } else if resolve::is_external_path(context, &text, function) || text.contains("::") {
+    } else if resolve::is_external_path(context, text, function) || text.contains("::") {
         "external-target"
     } else {
         "generated-target"
@@ -56,10 +61,13 @@ pub(crate) fn propagate_arguments(
     output: &mut std::collections::BTreeMap<(String, usize), ValueSet>,
 ) {
     for target in targets {
-        let Some(info) = context.functions.get(target) else {
+        let Some(open) = context.open_parameters.get(target) else {
             continue;
         };
-        for (index, value) in arguments.iter().enumerate().take(info.parameters.len()) {
+        for (index, value) in arguments.iter().enumerate().take(open.len()) {
+            if !open[index] || value.is_empty() {
+                continue;
+            }
             output
                 .entry((target.clone(), index))
                 .or_default()
@@ -69,6 +77,13 @@ pub(crate) fn propagate_arguments(
 }
 
 pub(crate) fn returns_for_targets(context: &Context, targets: &BTreeSet<String>) -> ValueSet {
+    READ_RETURN_TARGETS.with(|slot| {
+        if let Some(recorded) = slot.borrow_mut().as_mut() {
+            for target in targets {
+                recorded.insert(target.clone());
+            }
+        }
+    });
     let mut result = ValueSet::default();
     for target in targets {
         if let Some(type_qn) = context.constructor_types.get(target)
@@ -88,7 +103,13 @@ pub(crate) fn callable_targets(
     function: &FunctionInfo,
     text: &str,
 ) -> BTreeSet<String> {
-    let qns = resolve::resolve_qns(context, text, function);
+    let qns = resolve::resolve_value_qns(
+        context,
+        text,
+        &function.module_qn,
+        &function.crate_qn,
+        function.self_type.as_deref(),
+    );
     let mut targets = BTreeSet::new();
     for qn in qns {
         if let Some(id) = context.symbols.get(&qn)

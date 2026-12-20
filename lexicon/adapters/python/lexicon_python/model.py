@@ -23,6 +23,7 @@ class ImportInfo:
     relative_level: int = 0
     star: bool = False
     is_package: bool = False
+    start: tuple[int, int] = (0, 0)
 
 
 @dataclass(slots=True)

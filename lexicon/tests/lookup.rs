@@ -85,6 +85,28 @@ fn finds_resolves_and_reports_direct_snapshot_evidence() {
 }
 
 #[test]
+fn grep_requires_relationships_and_uses_manifest_file_identity() {
+    let root = TestDirectory::new("grep");
+    let store = Store::new(root.path.join("state"));
+    let file = write_object(&store, "a.py", vec![]);
+    publish(&store, vec![file]);
+    std::fs::write(root.path.join("a.py"), "a.py").unwrap();
+    let options = lexicon::GrepOptions {
+        pattern: "a".into(),
+        ..Default::default()
+    };
+    let nodes = SnapshotLookup::load_nodes(&store, "CURRENT").unwrap();
+    assert_eq!(
+        nodes.grep(&root.path, &options).unwrap_err(),
+        LookupError::RelationshipsNotLoaded.to_string()
+    );
+    let lookup = SnapshotLookup::load(&store, "CURRENT").unwrap();
+    let result = lookup.grep(&root.path, &options).unwrap();
+    assert_eq!(result.total_hits, 1);
+    assert!(result.groups[0].symbol.is_none());
+}
+
+#[test]
 fn find_is_ranked_case_insensitively_and_bounded() {
     let root = TestDirectory::new("lookup-find");
     let store = Store::new(root.path.join("state"));

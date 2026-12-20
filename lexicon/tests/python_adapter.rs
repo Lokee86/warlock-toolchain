@@ -49,6 +49,49 @@ fn python_declarations_imports_inheritance_and_nested_suffixes_resolve() {
 }
 
 #[test]
+fn full_graph_excludes_ignored_directories_and_their_edges() {
+    let root = TestDirectory::new("python-ignored-directories");
+    let repo = root.path.join("fixture");
+    write(&repo, ".lexiconignore", "/app/obj/\n");
+    write(&repo, "app/obj/Debug/generated.cs", "");
+    write(&repo, "app/src/main.py", "value = 1\n");
+    let analysis = analyze(&repo);
+    analysis.validate().unwrap();
+    let directories: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.kind == "directory" => Some(node.path.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(directories.contains(&"app/src"));
+    assert!(!directories.iter().any(|path| path.starts_with("app/obj")));
+    for path in ["app/obj", "app/obj/Debug"] {
+        let id = lexicon::node_id("python", "directory", path);
+        assert!(!analysis.records.iter().any(|record| matches!(
+            record, FactRecord::Edge(edge) if edge.source == id || edge.target == id
+        )));
+    }
+}
+
+#[test]
+fn python_large_integer_literals_preserve_call_edges() {
+    let root = TestDirectory::new("python-large-integers");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "numbers_large.py",
+        "def scale(n): return n * 0x100000000000000000000000000000000\n\ndef compute():\n    return scale(-340282366920938463463374607431768211457)\n",
+    );
+
+    let analysis = analyze(&repo);
+    let compute = node(&analysis.records, "numbers_large.compute");
+    let scale = node(&analysis.records, "numbers_large.scale");
+    assert!(edge(&analysis.records, &compute, &scale, "calls"));
+}
+
+#[test]
 fn python_assignment_flow_branch_union_and_mro_resolve_calls() {
     let root = TestDirectory::new("python-flow");
     let repo = root.path.join("fixture");
@@ -447,6 +490,11 @@ fn python_callable_values_getattr_partial_and_parametrize_match_oracle() {
 #[test]
 fn python_runtime_target_classification_matches_oracle() {
     let root = TestDirectory::new("python-runtime-targets");
+    write(
+        &root.path.join("fixture"),
+        "sorted.py",
+        "def unrelated(): pass\n",
+    );
     let repo = root.path.join("fixture");
     write(
         &repo,
@@ -730,6 +778,101 @@ fn python_analysis_is_deterministic() {
     assert_eq!(first, second);
 }
 
+#[test]
+fn python_parameter_nodes_are_file_owned_and_keep_shared_object_stable() {
+    let root = TestDirectory::new("python-param-ownership");
+    let repo = root.path.join("repo");
+    let adapters = root.path.join("adapters");
+    fs::create_dir_all(&adapters).unwrap();
+    write(
+        &repo,
+        "helper.py",
+        "def compute(value):\n    return value + 1\n",
+    );
+    write(
+        &repo,
+        "caller.py",
+        "from helper import compute\n\ndef run(x):\n    return compute(x)\n",
+    );
+
+    let analysis = analyze(&repo);
+    for record in &analysis.records {
+        if let FactRecord::Node(node) = record
+            && node.kind == "parameter"
+        {
+            assert_eq!(
+                node.owner.as_deref(),
+                Some(node.path.as_str()),
+                "parameter node {} must be file-owned",
+                node.qualified_name
+            );
+        }
+    }
+
+    let languages = vec!["python".to_owned()];
+    let (lex, _) = lexicon::Lexicon::initialize_with_host_and_languages(
+        &repo,
+        AdapterHost::new(&adapters),
+        &languages,
+    )
+    .unwrap();
+    let (_, before) = lex.store().current().unwrap();
+    let before_shared = before.language("python").unwrap().shared_object_id.clone();
+
+    write(
+        &repo,
+        "helper.py",
+        "def compute(value):\n    return value + 1\n\ndef extra(a, b):\n    return a + b\n",
+    );
+    lex.scan().unwrap();
+    let (_, after) = lex.store().current().unwrap();
+    assert_eq!(
+        after.language("python").unwrap().shared_object_id,
+        before_shared,
+        "adding a parameterized function must not mutate the shared CAS object"
+    );
+}
+
+#[test]
+fn python_non_callable_attribute_call_emits_non_empty_unresolved_reason() {
+    let root = TestDirectory::new("python-non-callable-attr");
+    let repo = root.path.join("fixture");
+    write(&repo, "pkg/__init__.py", "");
+    write(&repo, "pkg/cfg.py", "HANDLER = None\n");
+    write(
+        &repo,
+        "pkg/caller.py",
+        "from pkg import cfg\n\ndef invoke():\n    return cfg.HANDLER()\n",
+    );
+
+    let analysis = analyze(&repo);
+    let unresolved = analysis
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Unresolved(item) if item.relation == "calls" => Some(item),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !unresolved.is_empty(),
+        "expected unresolved call for non-callable module attribute"
+    );
+    for item in unresolved {
+        assert!(
+            !item.reason.is_empty(),
+            "unresolved call {} must never emit an empty reason",
+            item.expression
+        );
+    }
+    assert!(analysis.records.iter().any(|record| match record {
+        FactRecord::Unresolved(item) => {
+            item.expression.contains("cfg.HANDLER") && item.reason == "dynamic-target"
+        }
+        _ => false,
+    }));
+}
+
 fn analyze(repository: &Path) -> lexicon::Analysis {
     let adapter_root = repository.parent().unwrap().join("adapters");
     fs::create_dir_all(&adapter_root).unwrap();
@@ -775,4 +918,383 @@ fn write(root: &Path, relative: &str, content: &str) {
     let path = root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
+}
+
+#[test]
+fn python_semantic_tracks_discarded_create_task_assert_handlers_and_commented_pass() {
+    let root = TestDirectory::new("python-semantic-wave-b");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        concat!(
+            "import asyncio\n",
+            "from asyncio import create_task\n",
+            "\n",
+            "async def worker():\n",
+            "    return 1\n",
+            "\n",
+            "async def spawn_cases():\n",
+            "    asyncio.create_task(worker())\n",
+            "    create_task(worker())\n",
+            "    kept = asyncio.create_task(worker())\n",
+            "    return kept\n",
+            "\n",
+            "def handler_cases():\n",
+            "    try:\n",
+            "        raise AssertionError('boom')\n",
+            "    except AssertionError as exc:\n",
+            "        assert 'boom' in str(exc)\n",
+            "\n",
+            "    try:\n",
+            "        int('x')\n",
+            "    except ValueError:\n",
+            "        pass  # intentionally ignored\n",
+            "\n",
+            "    try:\n",
+            "        int('y')\n",
+            "    except ValueError:\n",
+            "        pass\n",
+        ),
+    );
+
+    let analysis = analyze(&repo);
+
+    // Collect outcome-operation nodes and which ones have a consume child.
+    let outcome_ops: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n)
+                if n.kind == "protocol" && n.name == "outcome-operation:python:async" =>
+            {
+                Some(n)
+            }
+            _ => None,
+        })
+        .collect();
+    let consumed_ops: std::collections::HashSet<&str> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Edge(e) if e.relation == "contains" => Some(e.source.as_str()),
+            _ => None,
+        })
+        .collect();
+
+    // Line 8, col 5: bare `asyncio.create_task(worker())` -> unobserved.
+    let line8 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 8 && s.start_column == 5)
+        })
+        .expect("missing outcome-operation for bare asyncio.create_task on line 8");
+    assert!(
+        !consumed_ops.contains(line8.id.as_str()),
+        "bare asyncio.create_task must not be marked consumed"
+    );
+
+    // Line 9, col 5: bare `create_task(worker())` -> unobserved.
+    let line9 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 9 && s.start_column == 5)
+        })
+        .expect("missing outcome-operation for bare create_task on line 9");
+    assert!(
+        !consumed_ops.contains(line9.id.as_str()),
+        "bare create_task must not be marked consumed"
+    );
+
+    // Line 10, col 12: `kept = asyncio.create_task(worker())` -> consumed.
+    let line10 = outcome_ops
+        .iter()
+        .find(|n| {
+            n.span
+                .as_ref()
+                .is_some_and(|s| s.start_line == 10 && s.start_column == 12)
+        })
+        .expect("missing outcome-operation for assigned asyncio.create_task on line 10");
+    assert!(
+        consumed_ops.contains(line10.id.as_str()),
+        "assigned asyncio.create_task must be marked consumed"
+    );
+
+    // Error handlers: line 16 (assert), line 21 (commented pass), line 26 (bare pass).
+    let handlers: Vec<_> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n) if n.kind == "protocol" && n.name == "error-handler:python" => {
+                Some(n)
+            }
+            _ => None,
+        })
+        .collect();
+    let node_names: std::collections::HashMap<&str, &str> = analysis
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            FactRecord::Node(n) => Some((n.id.as_str(), n.name.as_str())),
+            _ => None,
+        })
+        .collect();
+    let child_names = |handler_id: &str| -> Vec<&str> {
+        analysis
+            .records
+            .iter()
+            .filter_map(|r| match r {
+                FactRecord::Edge(e) if e.relation == "contains" && e.source == handler_id => {
+                    node_names.get(e.target.as_str()).copied()
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let assert_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 16))
+        .expect("missing except AssertionError handler on line 16");
+    assert!(
+        !child_names(&assert_handler.id)
+            .iter()
+            .any(|name| name.starts_with("error-action:")),
+        "an assertion alone does not dispose of the caught error"
+    );
+
+    let commented_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 21))
+        .expect("missing commented pass handler on line 21");
+    assert!(
+        child_names(&commented_handler.id).contains(&"error-flow:intentional-suppression"),
+        "commented pass must emit error-flow:intentional-suppression"
+    );
+
+    let bare_pass_handler = handlers
+        .iter()
+        .find(|h| h.span.as_ref().is_some_and(|s| s.start_line == 26))
+        .expect("missing bare pass handler on line 26");
+    assert!(
+        !child_names(&bare_pass_handler.id)
+            .iter()
+            .any(|name| *name == "error-flow:intentional-suppression"
+                || name.starts_with("error-action:")),
+        "bare pass without comment must remain flagged"
+    );
+}
+
+#[test]
+fn python_task_outcomes_require_visible_asyncio_bindings() {
+    let root = TestDirectory::new("python-task-bindings");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r#"import asyncio as aio
+from asyncio import ensure_future as spawn
+from asyncio import get_running_loop as current
+def use(job):
+    aio.create_task(job)
+    spawn(job)
+    current().create_task(job)
+    aio.get_event_loop().create_task(job)
+    from asyncio import create_task as start
+    start(job)
+def other(asyncio, spawn, client, job):
+    asyncio.create_task(job)
+    spawn(job)
+    client.get_running_loop().create_task(job)
+    start(job)
+    aio = client
+    aio.ensure_future(job)
+"#,
+    );
+    let mut lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "outcome-operation:python:async" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 6, 7, 8, 10]);
+}
+
+#[test]
+fn python_pass_requires_an_intentional_suppression_comment() {
+    let root = TestDirectory::new("python-pass-comments");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r##"try: work()
+except errors["#"]: pass
+try: work()
+except ValueError: pass  # TODO log this
+try: work()
+except ValueError: pass  # noqa
+try: work()
+except ValueError: pass  # pitlord: ignore unobserved-outcome
+try: work()
+except ValueError:
+    # pitlord: ignore swallowed-error
+    pass
+try: work()
+except ValueError: pass  # expected to log this later
+try: work()
+except ValueError: pass  # intentionally left for later
+"##,
+    );
+    let lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "error-flow:intentional-suppression" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, [10]);
+}
+
+#[test]
+fn python_task_bindings_follow_reassignments_and_skip_class_names_in_methods() {
+    let root = TestDirectory::new("python-task-order");
+    let repo = root.path.join("fixture");
+    write(
+        &repo,
+        "app.py",
+        r#"import client as aio
+aio.create_task(job)
+import asyncio as aio
+aio.create_task(job)
+import client as aio
+aio.create_task(job)
+aio = client
+import asyncio as aio
+aio.ensure_future(job)
+class Worker:
+    aio = client
+    from asyncio import create_task as local
+    local(job)
+    def spawn(self, job):
+        local(job)
+        aio.create_task(job)
+from asyncio import create_task as spawn
+spawn(job)
+def spawn(job): return job
+spawn(job)
+def nested(job):
+    def spawn(job): return job
+    spawn(job)
+import asyncio
+class asyncio: pass
+asyncio.create_task(job)
+def use_loop(job):
+    loop = aio.get_running_loop()
+    loop.create_task(job)
+    loop = client
+    loop.create_task(job)
+"#,
+    );
+    let mut lines: Vec<_> = analyze(&repo)
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(n) if n.name == "outcome-operation:python:async" => {
+                Some(n.span.as_ref().unwrap().start_line)
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [4, 9, 13, 16, 18, 29]);
+}
+
+#[test]
+fn python_special_calls_respect_local_definitions_and_dictionary_defaults() {
+    let root = TestDirectory::new("python-special-calls");
+    write(
+        &root.path,
+        "special.py",
+        r#"
+later = None
+from functools import partial as later
+from functools import partial as bind
+def wrong(): pass
+def right(): pass
+def partial(fn): return right
+def getattr(obj, name): return right
+class Service:
+    def serve(self): pass
+def local_partial():
+    partial(wrong)()
+def local_getattr():
+    getattr(Service(), 'serve')()
+def real_partial():
+    bind(right)()
+def imported_later():
+    later(right)()
+def enclosed():
+    from functools import partial as captured
+    def inner():
+        captured(right)()
+def local_name():
+    def getattr(obj, name): return wrong
+    getattr(None, 'example')()
+
+def rebound():
+    bind = partial
+    bind(wrong)()
+def empty():
+    {}.setdefault('a', right)()
+def duplicate():
+    {'a': wrong, 'a': right}.get('a', wrong)()
+def miss():
+    callbacks = {'a': wrong}
+    callbacks.get('b', right)()
+def hit():
+    callbacks = {'a': right, 'b': wrong}
+    callbacks.pop('a', wrong)()
+def unknown(key):
+    callbacks = {'a': wrong}
+    callbacks.get(key, right)()
+"#,
+    );
+    let records = analyze(&root.path).records;
+    let right = node(&records, "special.right");
+    let wrong = node(&records, "special.wrong");
+    for name in [
+        "local_partial",
+        "local_getattr",
+        "real_partial",
+        "imported_later",
+        "enclosed.inner",
+        "rebound",
+        "empty",
+        "duplicate",
+        "miss",
+        "hit",
+    ] {
+        let source = node(&records, &format!("special.{name}"));
+        assert!(edge(&records, &source, &right, "calls"), "{name}");
+        assert!(!edge(&records, &source, &wrong, "calls"), "{name}");
+    }
+    let local = node(&records, "special.local_name");
+    assert!(edge(&records, &local, &wrong, "calls"));
+    assert!(!edge(&records, &local, &right, "calls"));
+    let unknown = node(&records, "special.unknown");
+    for target in [right, wrong] {
+        assert!(edge(&records, &unknown, &target, "possible-calls"));
+    }
 }

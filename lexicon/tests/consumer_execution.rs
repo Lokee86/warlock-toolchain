@@ -73,6 +73,43 @@ fn consumer_receives_repository_state_snapshot_and_working_directory() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_definition_and_publication_pointer_are_refused_before_side_effects() {
+    let root = TestDirectory::new("consumer-link");
+    let repo = root.path.join("repo");
+    let state = repo.join(".lexicon");
+    add(&state, "original.json", "helper_scan", 0);
+    std::os::unix::fs::symlink("original.json", state.join("consumers/linked.json")).unwrap();
+    let error = run_consumer(&repo, &state, "linked.json", SNAPSHOT, None).unwrap_err();
+    assert!(error.to_string().contains("symlink"));
+    assert!(!repo.join("scan-consumer").exists());
+    fs::create_dir(state.join("consumer-state")).unwrap();
+    std::os::unix::fs::symlink("../old-pin", state.join("consumer-state/original.json")).unwrap();
+    assert!(run_consumer(&repo, &state, "original.json", SNAPSHOT, None).is_err());
+    assert!(!repo.join("scan-consumer").exists());
+    assert!(lexicon::remove_consumer_definition(&state, "original.json").is_err());
+    assert!(state.join("consumers/original.json").is_file());
+    std::os::unix::fs::symlink("../other", state.join("snapshots")).unwrap();
+    assert!(lexicon::Store::new(&state).lock().is_err());
+    assert!(!state.join("LOCK").exists());
+    fs::remove_file(state.join("snapshots")).unwrap();
+    fs::write(state.join("old-current"), SNAPSHOT).unwrap();
+    std::os::unix::fs::symlink("old-current", state.join("CURRENT")).unwrap();
+    assert!(lexicon::Store::new(&state).lock().is_err());
+    assert!(!state.join("LOCK").exists());
+    assert_eq!(
+        fs::read_to_string(state.join("old-current")).unwrap(),
+        SNAPSHOT
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn consumer_rejects_alternate_stream_names_before_creating_state() {
+    assert!(validate_consumer_name("victim.json:stream.json").is_err());
+}
+
 #[test]
 fn timeout_is_bounded_and_does_not_persist_success_state() {
     let root = TestDirectory::new("consumer-timeout");
@@ -115,6 +152,43 @@ fn validates_names_and_registry_json_compatibility() {
     ] {
         assert!(validate_consumer_name(name).is_err(), "accepted {name:?}");
     }
+}
+
+#[test]
+fn competing_default_stores_require_explicit_selection_before_scanning() {
+    let root = TestDirectory::new("competing-consumers");
+    let repo = root.path.join("repository");
+    let adapters = root.path.join("adapters");
+    write(&repo, "a.py", "value = 1\n");
+    write(&adapters, "python/adapter.py", "version = 1\n");
+    let host = || {
+        let mut host = AdapterHost::new(&adapters);
+        host.register("python", Arc::new(FixtureAdapter::new(false)));
+        host
+    };
+    let legacy = repo.join(".lexicon");
+    let preferred = repo.join(".warlock/lexicon");
+    Lexicon::initialize_at(&repo, &legacy, host(), None).unwrap();
+    Lexicon::initialize_at(&repo, &preferred, host(), None).unwrap();
+    add(&preferred, "scan.json", "helper_scan", 0);
+    let before = fs::read(preferred.join("CURRENT")).unwrap();
+    write(&repo, "a.py", "value = 2\n");
+    let err = Lexicon::open_with_host(&repo, host()).err().unwrap();
+    assert!(err.to_string().contains("LEXICON_STATE_DIR"));
+    assert!(Lexicon::initialize_with_host(&repo, host()).is_err());
+    assert_eq!(fs::read(preferred.join("CURRENT")).unwrap(), before);
+    assert!(!repo.join("scan-consumer").exists());
+    assert_eq!(state_root(&repo), preferred);
+    Lexicon::open_at(&repo, &legacy, Some(host()))
+        .unwrap()
+        .scan()
+        .unwrap();
+    assert!(!repo.join("scan-consumer").exists());
+    Lexicon::open_at(&repo, &preferred, Some(host()))
+        .unwrap()
+        .scan()
+        .unwrap();
+    assert!(repo.join("scan-consumer").exists());
 }
 
 #[test]

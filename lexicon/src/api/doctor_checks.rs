@@ -7,6 +7,18 @@ use crate::{
 use super::DoctorReport;
 use super::doctor_runtime::check_command;
 
+pub(super) fn verify_source_state(path: &Path, manifest: &SnapshotManifest) -> Result<(), String> {
+    let state = crate::repository::SourceState::load(path)
+        .ok_or_else(|| format!("source state index is corrupt: {}", path.display()))?;
+    if !manifest.state_commit.is_empty() && state.state_digest != manifest.state_commit {
+        return Err(format!(
+            "source state digest {} does not match CURRENT snapshot state {}",
+            state.state_digest, manifest.state_commit
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn verify_state_repository(path: &Path) -> Result<(), String> {
     let repository = StateRepository::open(path).map_err(|error| error.to_string())?;
     repository
@@ -46,9 +58,8 @@ pub(super) fn manifest_languages(manifest: &SnapshotManifest) -> Vec<String> {
     languages.into_iter().collect()
 }
 
-pub(super) fn inspect_consumers(repository: &Path, report: &mut DoctorReport) {
-    let root = repository.join(".lexicon");
-    let paths = match list_consumer_paths(&root) {
+pub(super) fn inspect_consumers(root: &Path, report: &mut DoctorReport) {
+    let paths = match list_consumer_paths(root) {
         Ok(paths) => paths,
         Err(error) => {
             report.fail("registered consumer definitions", error.to_string());

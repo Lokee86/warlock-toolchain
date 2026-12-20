@@ -140,7 +140,7 @@ impl Resolver<'_> {
         };
 
         for role in roles {
-            let Some(owner) = self.index.callable_by_name(role.callable, &file.path) else {
+            let Some(owner) = self.lookup_callable_by_name(role.callable, &file.path) else {
                 continue;
             };
             let node = self.add_state_path(role.path);
@@ -162,8 +162,8 @@ impl Resolver<'_> {
     fn add_state_path(&mut self, path: &str) -> Node {
         let identity = format!("state-path\0{path}");
         let id = crate::node_id(super::LANGUAGE, "state-path", &identity);
-        if let Some(node) = self.nodes.get(&id) {
-            return node.clone();
+        if let Some(node) = self.get_existing_node(&id) {
+            return node;
         }
         let mut node_attributes = Attributes::new();
         node_attributes.insert("path".into(), json!(path));

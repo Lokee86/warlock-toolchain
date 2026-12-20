@@ -8,54 +8,72 @@ Define installation and source-build behavior for the active Lexicon + Arcana pr
 
 ## Overview
 
-For normal Lexicon use, use the last optimized Go implementation pinned at `758af9daf6e71fc0a7ebb837875efe366f6403fd`. The Rust Lexicon port is still under active migration and is not yet the recommended operator runtime because its optimization work is incomplete.
-
-Arcana remains the current Rust graph component. Grimoire itself is retired and is not required at runtime.
+Both **Lexicon** (`lexicon-cli` + `lexicon`) and **Arcana** (`arcana`) build and run as native Rust binaries from a single Cargo toolchain, covering every supported language (with packaged external runtimes for `go-semantic`, Roslyn `csharp`, and `typescript`). Grimoire itself is retired and is not required at runtime.
 
 ## Prerequisites
 
-The recommended Go Lexicon source build requires Go 1.26.5 plus the language runtimes needed by its adapters. Arcana requires Rust 1.90 or newer. Node.js 22 is required for the TypeScript adapter, with the other adapter-specific runtimes documented by Lexicon.
+Building Lexicon and Arcana from source requires Rust 1.90 or newer (plus any language-native runtimes needed to build external frontend helpers: Go 1.26 for `lexicon-go-semantic`, .NET 8 SDK for self-contained `lexicon-csharp`, and Node.js 22 for the TypeScript adapter).
 
-The shared root packaging workflow currently produces the Rust Lexicon migration binary; do not treat that bundle as the preferred Lexicon runtime until the optimization gap is closed.
+## Recommended installation
 
-## Recommended Lexicon installation
-
-Check out the pinned optimized Go revision:
-
-```text
-758af9daf6e71fc0a7ebb837875efe366f6403fd
-```
-
-From that checkout, build Lexicon from `lexicon/`:
+From a checkout, build the packaged runtimes and install from the repository root. Each build replaces `build/`. Keep all installation destinations outside that directory.
 
 ```bash
-go build -o ../bin/lexicon ./cmd/lexicon
+python scripts/workflow.py build
+python scripts/install.py
 ```
 
-Build Arcana separately from the repository root:
+The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it looks for Cargo binaries in `target/release`. Lexicon requires the packaged Go and C# helpers, Python adapter directory, compiled TypeScript entrypoint and TypeScript runtime dependency. A Cargo build alone does not package them.
 
-```bash
-cargo build --release --locked --manifest-path arcana/Cargo.toml
-```
+Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`.
 
-Place the resulting `lexicon` and `arcana` executables on `PATH` or invoke them by explicit path. Keep the Lexicon adapter tree available through the checkout, an adjacent packaged layout, `--adapters`, or `LEXICON_ADAPTERS`.
+Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters`. For CLI-managed repositories, use the resolved absolute path printed by the installer with `lexicon init --repo /path/to/repository --adapters /path/to/adapters` or set `LEXICON_ADAPTERS` before initialization. Scans and watchers use the saved path.
 
-## Rust migration bundle
+The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
-The current shared `scripts/workflow.py` build/release path packages the Rust Lexicon migration binary together with Arcana. It remains useful for migration testing and integration work, but it is not the recommended Lexicon runtime until its optimization work is complete.
+The installer takes a lock beside each destination before staging commands, skills and any new adapters. Overlapping installs fail immediately. After an interrupted install, confirm no installer is still running before removing a leftover `.<name>.warlock-install.lock` directory. It publishes adapters last. If a replacement fails, it restores earlier files and removes newly installed ones. If restoration itself fails, check the reported recovery paths before retrying. Keep a separate backup for power loss or process termination.
+
+For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli` produces executables in `target/release/`. Select a trusted runtime tree at initialization before analyzing languages with external helpers.
+
+### Upgrade an existing installation
+
+Stop watchers, record the current executable and adapter paths, and back up both state directories, including Lexicon's `config.json`. Keep the previous release for rollback.
+
+#### CLI-managed repositories
+
+Stage the new release in a **fresh binary directory** with its own adapters. Use `--bin-dir /path/to/new/bin --skip-skills` for the trial. If using `--adapters-dir`, also choose a fresh adapter directory.
+
+In a separate test shell, unset `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`. Put the staged binary directory first on `PATH` and verify the executable versions. Run `lexicon init --repo /path/to/trial --adapters /path/to/new/bin/adapters` on a disposable checkout using the actual adapter path printed by the installer. Check the saved `adapter_root` and verify synchronization there. Close the trial shell.
+
+Return to the production shell, confirm the original state overrides and switch to the staged commands. In each target checkout, run `lexicon init --repo . --adapters /path/to/new/bin/adapters` with the actual adapter path. Review the saved consumers and run `arcana sync --register` with the matching CLI. Change a source file and run `lexicon scan --repo .`. Check scan warnings, both stores and each custom consumer before restarting watchers. Install the matching skill if needed.
+
+#### Gateway-managed repositories
+
+Select the newly approved [combined bundle](warlock-mcp.md) in the operator profile. Reopen the gateway using the matching executable and extracted bundle. Run `warlock_lexicon_init` to save the bundle's adapter path, then `warlock_arcana_sync` with `{"register_consumer": true}`. Change a source file and run `warlock_lexicon_scan` through the gateway. Verify both `CURRENT` files advance to the same identity. Check the response for `warnings` and `sync_error` and verify each approved custom consumer before restarting watchers. Keep scans and registration inside the gateway so its consumer approval rules apply.
+
+#### Rollback
+
+A failed initialization can already have saved new settings. To roll back, stop writers, restore the earlier binaries, adapters, configuration and stores together, then follow the [layout and registration rollback steps](state-and-migration.md#moving-an-existing-repository) for your CLI or gateway.
+
+## Combined bundle
+
+The shared `scripts/workflow.py` build and release path packages Lexicon, Arcana, Pitlord, Archivist (`scribe`) and Warlock MCP with the adapters and production skill. [Warlock MCP setup](warlock-mcp.md)
+
+[GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) provides macOS bundles for Apple Silicon (`darwin-aarch64`) and Intel (`darwin-x86_64`), plus Windows and Linux x86-64 bundles.
+
+From an extracted combined bundle, run `python install.py` in the bundle directory. The same destination and component options apply.
 
 ## Component selection
 
-Arcana may be built and installed independently of Lexicon. For Lexicon, prefer the pinned Go runtime above rather than the current Rust bundle.
-
-The shared migration installer still supports component selection for development/testing:
+Use `--component` to install individual tools. From a checkout, run the packaged build first. Inside an extracted bundle use `python install.py` with the same options.
 
 ```bash
-python install.py --bin-dir /path/on/your/PATH --component lexicon
-python install.py --bin-dir /path/on/your/PATH --component arcana
+python scripts/install.py --bin-dir /path/on/your/PATH --component lexicon
+python scripts/install.py --bin-dir /path/on/your/PATH --component arcana
+python scripts/install.py --bin-dir /path/on/your/PATH --component scribe
 ```
 
-A `lexicon` installed this way is the Rust migration binary, not the current operator recommendation. `grimoire` is not a valid component and no Grimoire runtime is installed.
+`grimoire` is not a valid component and no Grimoire runtime is installed.
 
 ## Verify the installation
 
@@ -64,57 +82,52 @@ Run:
 ```bash
 lexicon version
 arcana --version
+pitlord version
+scribe --version
+warlock-mcp --version
 ```
 
 ## Expected result
 
-A successful installation reports the requested Lexicon and Arcana versions, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
+A complete installation reports the requested version for all five executables, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
-Then verify the deterministic repository-analysis path against a repository:
+For gateway-managed checkouts, use the [approved bundle procedure](#gateway-managed-repositories) above.
+
+The following commands apply to CLI-managed checkouts. If you installed a separate tree, include `--adapters /path/to/adapters` on the following `lexicon init` command or set `LEXICON_ADAPTERS` to that absolute path first. Omitting both can select a different tree and save it in the repository configuration. Check the saved `adapter_root` before running `arcana sync`.
 
 ```bash
-lexicon init --repo /path/to/repository
-arcana sync \
-  --lexicon /path/to/repository/.lexicon \
-  --state /path/to/repository/.arcana \
-  --register
+cd /path/to/repository
+lexicon init --repo .
+arcana sync --register
 ```
 
-Later repository changes use the normal Lexicon lifecycle:
+By default, state is stored under the hidden `.warlock/` directory (`<repo>/.warlock/lexicon` and `<repo>/.warlock/arcana`), with automatic fallback to existing legacy `.lexicon/` and `.arcana/` directories. See [state layout and migration](state-and-migration.md) for overrides and moving existing stores.
+
+For later changes in CLI-managed repositories, run the normal Lexicon scan.
 
 ```bash
-lexicon scan --repo /path/to/repository
+lexicon scan
 ```
 
 Arcana can also be synchronized explicitly when needed.
 
 ## Source build
 
-Recommended Lexicon runtime:
+Lexicon and Arcana:
 
 ```bash
-git checkout 758af9daf6e71fc0a7ebb837875efe366f6403fd
-cd lexicon
-go build -o ../bin/lexicon ./cmd/lexicon
-```
-
-Arcana:
-
-```bash
-cd ..
+cargo build --release --locked --manifest-path lexicon-cli/Cargo.toml
 cargo build --release --locked --manifest-path arcana/Cargo.toml
+cargo test --all-targets --locked --manifest-path lexicon/Cargo.toml
+cargo test --all-targets --locked --manifest-path lexicon-cli/Cargo.toml
 cargo test --all-targets --locked --manifest-path arcana/Cargo.toml
 ```
 
-For Rust Lexicon migration development, use the current branch and run:
+Or via the combined workflow:
 
 ```bash
-python scripts/workflow.py build --version 0.1.0-dev --component lexicon
-cargo test --all-targets --locked --manifest-path lexicon/Cargo.toml
-cargo test --all-targets --locked --manifest-path lexicon-cli/Cargo.toml
+python scripts/workflow.py build --version 0.5.4-dev
 ```
-
-The migration workflow defaults to one worker across Go and Cargo. Use `--jobs N` only when additional concurrency is intentional.
 
 ## Agent integration
 
@@ -124,7 +137,7 @@ The retired Grimoire MCP/skill surface is not installed. Agents and higher-level
 - Lexicon semantic facts/snapshots when language-semantic ownership is useful;
 - Arcana protocol queries for bounded graph questions.
 
-The production skill is `skills/lexicon-arcana/SKILL.md`. It discovers normal repository-owned `.lexicon/` and `.arcana/` state through the public component commands, uses Lexicon for semantic facts and Arcana for bounded graph questions, and keeps direct source inspection authoritative. The separate skill under `evaluation/skills/` remains a frozen benchmark condition and may use benchmark-only environment variables; it is not installed.
+The production skill is `skills/lexicon-arcana/SKILL.md`. It discovers repository-owned Lexicon and Arcana state through the public component commands, uses Lexicon for semantic facts and Arcana for bounded graph questions, and keeps direct source inspection authoritative. The separate skill under `evaluation/skills/` remains a frozen benchmark condition and may use benchmark-only environment variables; it is not installed.
 
 ## Optional Arcana semantic vectors
 

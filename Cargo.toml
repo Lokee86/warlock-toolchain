@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+    "lexicon",
+    "lexicon-cli",
+    "arcana",
+    "warlock-operations",
+    "warlock-mcp",
+    "pitlord/pitlord-core",
+    "pitlord/pitlord-arcana",
+    "pitlord/pitlord-policy",
+    "pitlord/pitlord-scan",
+    "pitlord/pitlord-docguard",
+    "pitlord/pitlord-calibrate",
+    "pitlord/pitlord-report",
+    "pitlord/pitlord-cli",
+    "archivist/archivist-core",
+    "archivist/archivist-policy",
+    "archivist/archivist-links",
+    "archivist/archivist-codemap",
+    "archivist/archivist-search",
+    "archivist/archivist-watch",
+    "archivist/archivist-cli",
+]
+# Standalone rust adapter has its own edition-2021 manifest and lockfile for adapter packaging.
+exclude = [
+    "lexicon/adapters/rust",
+]
+
+[workspace.package]
+version = "0.5.4"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Lokee86/warlock-toolchain"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

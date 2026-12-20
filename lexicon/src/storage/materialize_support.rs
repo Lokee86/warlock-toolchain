@@ -6,9 +6,7 @@ use super::analysis::normalized_paths;
 use super::binary::{ObjectView, RecordSelection};
 use super::{Analysis, FileEntry, LanguageEntry, SourceFile, StorageError, Store};
 
-pub(crate) fn source_map<'a>(
-    sources: &'a [SourceFile],
-) -> Result<BTreeMap<&'a str, &'a [u8]>, StorageError> {
+pub(crate) fn source_map(sources: &[SourceFile]) -> Result<BTreeMap<&str, &[u8]>, StorageError> {
     let started = crate::perf::start();
     let source_bytes = sources
         .iter()
@@ -106,6 +104,16 @@ impl Store {
         records: &[&FactRecord],
     ) -> Result<FileEntry, StorageError> {
         let source_content_id = content_id(source);
+        self.write_language_file_object_with_hash(entry, path, source_content_id, records)
+    }
+
+    pub(crate) fn write_language_file_object_with_hash(
+        &self,
+        entry: &LanguageEntry,
+        path: &str,
+        source_content_id: String,
+        records: &[&FactRecord],
+    ) -> Result<FileEntry, StorageError> {
         let object_id = self.write_object_view(&ObjectView {
             language: &entry.language,
             owner: path,

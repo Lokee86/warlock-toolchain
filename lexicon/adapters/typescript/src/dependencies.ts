@@ -27,11 +27,18 @@ function target(facts: FactStore, name: string, localPath = ""): string {
   });
 }
 
+function readPackageJson(facts: FactStore, root: string, repositoryId: string): unknown {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if (!(error instanceof SyntaxError)) throw error;
+    facts.addUnresolved(repositoryId, "depends-on", "package.json", "unsupported-form", undefined, "invalid-package-json");
+  }
+}
+
 function addPackageJson(facts: FactStore, root: string, repositoryId: string): void {
-  const filename = path.join(root, "package.json");
-  if (!fs.existsSync(filename)) return;
-  let data: unknown;
-  try { data = JSON.parse(fs.readFileSync(filename, "utf8")); } catch { return; }
+  const data = readPackageJson(facts, root, repositoryId);
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
   const object = data as Record<string, unknown>;
   const sections: Array<[string, string, boolean]> = [

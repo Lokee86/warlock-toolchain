@@ -55,7 +55,7 @@ Generated source, Lexicon, Arcana, and vector state are reconstructable from rep
 
 Operators recover by inspecting status, removing only the affected generated state root when necessary, rebuilding that owner, and rerunning the request. Private state roots are never user-authored authorities.
 
-## Code map
+## Historical code map
 
 | Boundary | Primary implementation | Protecting tests or gates |
 | --- | --- | --- |

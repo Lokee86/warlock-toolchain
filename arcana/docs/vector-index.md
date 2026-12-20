@@ -54,6 +54,8 @@ The command first validates an exact existing snapshot, including its semantic-e
 
 Build output reports indexed-document and unique-vector counts, embedded and reused vectors, exact-snapshot reuse, embedding request count, snapshot bytes, elapsed milliseconds, and the published directory. The exact-snapshot path makes no embedding request. Cross-snapshot reuse occurs only when rendered graph-document bytes and the complete embedding contract are identical.
 
+Arcana waits for every worker in a batch wave before returning the first error in submission order. A worker panic counts as a build error. A failed wave stops the build before index publication. Completed cache entries remain available for a retry.
+
 Build validation covers the manifest, semantic-eligibility policy, fixed data filenames, vector byte length, finite values, indexed-document record count and identities, and data checksums. Incomplete, corrupt, or policy-incompatible snapshots are rebuilt. Publication is serialized per snapshot and embedding identity, preserves the prior index if replacement fails, and aborts with a retry message rather than publishing under the wrong snapshot if `.arcana/CURRENT` changes during embedding.
 
 ## Indexed objects
@@ -93,6 +95,8 @@ Reusable vector objects are stored independently from indexes, which remain keye
 ```
 
 The cache key is SHA-256 over a domain separator, rendered graph-document bytes, model reference, stable embedding identity, and dimensions. Node keys are intentionally absent from rendered documents, so a node-key rename can reuse an object; a changed name, path, span, relationship neighborhood, unresolved reference, model, identity, or dimension cannot. Objects contain their content key, dimensions, vector checksum, and normalized little-endian `f32` values. Invalid objects are re-embedded and atomically repaired. Cache objects are immutable once valid.
+
+Each dimension occupies exactly four bytes. The cache reader verifies the full object length before decoding. Search reads exactly one vector at a time. Both paths reject non-finite values, so a truncated vector or a NaN cannot silently affect the ranking.
 
 `manifest.json` binds the index to:
 

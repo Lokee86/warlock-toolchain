@@ -1,5 +1,6 @@
 pub mod c_family;
 mod contract;
+pub mod csharp;
 mod error;
 mod fingerprint;
 mod frontend;
@@ -7,6 +8,7 @@ pub mod gdscript;
 pub mod generic;
 pub mod go;
 mod host;
+pub mod java;
 pub mod kotlin;
 pub mod lotusscript;
 mod model;

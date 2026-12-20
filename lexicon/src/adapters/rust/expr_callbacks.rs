@@ -55,16 +55,12 @@ fn propagate_callback(
     let Some(callback) = callback else {
         return;
     };
-    for target in &callback.callables {
-        for (index, input) in inputs.iter().enumerate() {
-            analyzer
-                .result
-                .parameter_updates
-                .entry((target.clone(), index))
-                .or_default()
-                .merge(input);
-        }
-    }
+    call_resolution::propagate_arguments(
+        analyzer.context,
+        &callback.callables,
+        inputs,
+        &mut analyzer.result.parameter_updates,
+    );
 }
 
 pub(crate) fn merge_callback_return(

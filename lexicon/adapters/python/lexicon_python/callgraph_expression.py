@@ -11,10 +11,89 @@ from .callgraph_shapes import (
     TypeShape,
     _elements_from_shapes,
     _merge_shapes,
+    _precedes,
+    _position,
 )
 
 
+def _is_partial(info, method: str) -> bool:
+    return (
+        info.relative_level == 0 and info.target_module == "functools"
+        and (info.target_name, method) in {("partial", ""), (None, "partial")}
+    )
+
+
 class ExpressionFlow:
+    def _shadows_import(self, owner, name, imported, before):
+        function = self.facts.functions.get(owner)
+        if not imported and function and name in function.parameters:
+            return True
+        key = (owner, name)
+        assignments = self._indexes.assignments_by_scope_name.get(key, ())
+        loops = self._indexes.loop_bindings_by_scope_name.get(key, ())
+
+        def shadows(node):
+            return not imported or (imported.start < _position(node) < before)
+
+        return any(shadows(a.assignment_node) for a in assignments) or any(
+            shadows(binding.loop_node) for binding in loops
+        )
+
+    def _special_call(self, call, module, class_name, scope):
+        reference = dotted(call.func)
+        if not reference:
+            return None
+        name, _, method = reference.partition(".")
+        _, reason = self.bindings.resolve_reference(module, class_name, name, scope)
+        builtin = reference == "getattr" and reason == "builtin-target"
+        if not builtin and reason != "external-target":
+            return None
+        owner = scope or self.facts.modules.get(module)
+        while owner:
+            before = _position(call) if owner == scope else (float("inf"), 0)
+            imports = self._indexes.imports_by_owner_binding.get((owner, name), ())
+            info = next((i for i in reversed(imports) if i.start < before), None)
+            if self._shadows_import(owner, name, info, before):
+                return None
+            if info:
+                return "partial" if _is_partial(info, method) else None
+            owner = self.facts.scope_parents.get(owner)
+        return "getattr" if builtin else None
+
+    def _literal_dict(self, receiver, scope, before):
+        if isinstance(receiver, ast.Dict):
+            return receiver, before
+        if isinstance(receiver, ast.Name):
+            assignments = self._indexes.assignments_by_scope_name.get((scope, receiver.id), ())
+            for assignment in reversed(assignments):
+                if _precedes(assignment.assignment_node, before):
+                    if not assignment.branch_dependent and isinstance(assignment.value, ast.Dict):
+                        return assignment.value, assignment.assignment_node
+                    break
+        return None, before
+
+    def _accessor_shape(self, call, module, class_name, scope, seen):
+        receiver = call.func.value
+        literal, at = self._literal_dict(receiver, scope, call)
+        key = call.args[0] if call.args else None
+        if literal and isinstance(key, ast.Constant) and isinstance(key.value, str) and all(
+            isinstance(k, ast.Constant) and isinstance(k.value, str) for k in literal.keys
+        ):
+            values = dict(zip((k.value for k in literal.keys), literal.values))
+            if key.value in values:
+                return self.expression_shape(values[key.value], module, class_name, scope, at, seen)
+            element = _EMPTY
+        else:
+            container = self.expression_shape(receiver, module, class_name, scope, call, seen)
+            element = container.element_shape()
+            if not literal and element == _EMPTY:
+                return _EMPTY
+        if len(call.args) > 1:
+            element = element.merge(
+                self.expression_shape(call.args[1], module, class_name, scope, call, seen)
+            )
+        return element
+
     def expression_shape(
         self,
         expression: ast.expr | None,
@@ -114,8 +193,8 @@ class ExpressionFlow:
                 return element
             return TypeShape(runtime_reasons=container.runtime_reasons)
         if isinstance(expression, ast.Call):
-            reference = dotted(expression.func)
-            if reference in {"functools.partial", "partial"} and expression.args:
+            reference = self._special_call(expression, module_name, class_qname, scope_id)
+            if reference == "partial" and expression.args:
                 target_shape = self.expression_shape(
                     expression.args[0],
                     module_name,
@@ -155,27 +234,8 @@ class ExpressionFlow:
                     if result != _EMPTY:
                         return result
             if isinstance(expression.func, ast.Attribute) and expression.func.attr in _CONTAINER_ACCESSORS:
-                container = self.expression_shape(
-                    expression.func.value,
-                    module_name,
-                    class_qname,
-                    scope_id,
-                    expression,
-                    seen,
-                )
-                element = container.element_shape()
+                element = self._accessor_shape(expression, module_name, class_qname, scope_id, seen)
                 if element != _EMPTY:
-                    if expression.func.attr == "setdefault" and len(expression.args) >= 2:
-                        element = element.merge(
-                            self.expression_shape(
-                                expression.args[1],
-                                module_name,
-                                class_qname,
-                                scope_id,
-                                expression,
-                                seen,
-                            )
-                        )
                     return element
             targets, reason = self._callable_targets(
                 expression.func,

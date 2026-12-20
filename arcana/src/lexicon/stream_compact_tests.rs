@@ -1,25 +1,25 @@
 use super::{CompactPass, RecordCounts};
 use crate::lexicon::identity::LexiconIdentity;
 use crate::lexicon::object::NodeReference;
-use crate::repository_store::{Sha256Identity, TempStringId};
+use crate::repository_store::{Sha256Identity, TempNodeRecord, TempStringId};
 
 #[test]
 fn identity_resolution_uses_canonical_staging() {
     let mut pass = CompactPass::new();
     let identity = LexiconIdentity::from_digest([7; 32]);
     let key = identity.node_key();
-    pass.assembler.push_node(
+    pass.assembler.push_node(TempNodeRecord {
         key,
-        Sha256Identity(identity.digest()),
-        [9; 32],
-        None,
-        None,
-        1,
-        TempStringId(0),
-        TempStringId(0),
-        TempStringId(0),
-        None,
-    );
+        external_identity: Sha256Identity(identity.digest()),
+        signature_digest: [9; 32],
+        content_id: None,
+        owner: None,
+        kind_code: 1,
+        path: TempStringId(0),
+        name: TempStringId(0),
+        qualified_name: TempStringId(0),
+        span: None,
+    });
     pass.assembler.canonicalize_nodes().unwrap();
 
     assert_eq!(
@@ -28,12 +28,12 @@ fn identity_resolution_uses_canonical_staging() {
     );
 
     let unknown = LexiconIdentity::from_digest([8; 32]);
-    assert!(matches!(
-        pass.resolve(NodeReference::Identity(unknown)),
-        Err(super::LexiconSnapshotError::Malformed(
-            "unknown relationship node"
-        ))
-    ));
+    assert!(pass.resolve(NodeReference::Identity(unknown)).is_none());
+    assert!(
+        pass.resolve(NodeReference::Key(unknown.node_key()))
+            .is_none()
+    );
+    assert_eq!(pass.resolve(NodeReference::Key(key)), Some(key));
 }
 
 #[test]

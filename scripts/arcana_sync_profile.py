@@ -9,30 +9,10 @@ import subprocess
 import time
 from pathlib import Path
 
-import psutil
-
-
-def sample_tree(process: subprocess.Popen[str]) -> int:
-    peak = 0
-    root = psutil.Process(process.pid)
-    while process.poll() is None:
-        try:
-            members = [root, *root.children(recursive=True)]
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            members = []
-        total = 0
-        seen: set[int] = set()
-        for member in members:
-            if member.pid in seen:
-                continue
-            seen.add(member.pid)
-            try:
-                total += member.memory_info().rss
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-        peak = max(peak, total)
-        time.sleep(0.02)
-    return peak
+if __package__:
+    from .process_rss import sample_tree_rss
+else:
+    from process_rss import sample_tree_rss
 
 
 def manifest_fields(path: Path) -> dict[str, str]:
@@ -85,7 +65,7 @@ def main() -> int:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    peak_rss = sample_tree(process)
+    peak_rss, complete, _ = sample_tree_rss(process, interval=0.02)
     stdout, stderr = process.communicate()
     wall_s = time.perf_counter() - started
     if process.returncode != 0:
@@ -97,6 +77,7 @@ def main() -> int:
         "command": command,
         "wall_seconds": wall_s,
         "peak_process_tree_rss_bytes": peak_rss,
+        "process_tree_rss_complete": complete,
         "stdout": stdout,
         "stderr": stderr,
         "snapshot": snapshot_summary(args.state),

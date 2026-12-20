@@ -9,9 +9,9 @@ use super::request::QueryDirection;
 use super::response::node_value;
 use super::session::{ProtocolSnapshot, RequestFailure};
 use super::traversal::{
-    bfs_distances, bounded_depth, bounded_result_limit, call_relations, graph_neighbors,
-    impact_relations, parse_relations, path_value, related_values, require_entries, require_node,
-    shortest_path,
+    bfs_distances, bfs_distances_with_certainty, bounded_depth, bounded_result_limit,
+    call_relations, graph_neighbors, impact_relations, parse_relations, path_value, related_values,
+    require_entries, require_node, shortest_path,
 };
 
 impl ProtocolSnapshot {
@@ -26,31 +26,35 @@ impl ProtocolSnapshot {
         let max_depth = bounded_depth(max_depth);
         let limit = bounded_result_limit(limit);
         let allowed = call_relations(include_possible);
-        let distances = bfs_distances(
+        let hits = bfs_distances_with_certainty(
             self,
             &entries,
             QueryDirection::Outgoing,
             Some(allowed),
             max_depth,
         )?;
-        let mut reachable = distances
+        let mut reachable = hits
             .into_iter()
             .enumerate()
-            .filter_map(|(node, depth)| depth.map(|depth| (NodeId(node as u32), depth)))
+            .filter_map(|(node, hit)| hit.map(|hit| (NodeId(node as u32), hit)))
             .collect::<Vec<_>>();
-        reachable.sort_unstable_by_key(|(node, depth)| (*depth, *node));
+        reachable.sort_unstable_by_key(|(node, hit)| (hit.depth, *node));
         let total = reachable.len();
         let nodes = reachable
             .into_iter()
             .take(limit)
-            .map(|(node, depth)| {
+            .map(|(node, hit)| {
                 let entry = self.entry(node)?.ok_or_else(|| {
                     RequestFailure::new(
                         "invalid_snapshot",
                         format!("missing catalogue node {}", node.0),
                     )
                 })?;
-                Ok(json!({"depth": depth, "node": node_value(&entry)}))
+                Ok(json!({
+                    "depth": hit.depth,
+                    "inferred": hit.inferred,
+                    "node": node_value(&entry),
+                }))
             })
             .collect::<Result<Vec<_>, RequestFailure>>()?;
         Ok(json!({
@@ -77,38 +81,63 @@ impl ProtocolSnapshot {
         let parsed = parse_relations(relations)?;
         let defaults = impact_relations();
         let allowed = parsed.unwrap_or(defaults);
-        let distances = bfs_distances(
+
+        // When targeting a file node, aggregate seeds across the file node and
+        // every symbol defined in that file so callers targeting symbols inside
+        // the file are not silently dropped.
+        let mut seeds = vec![source];
+        if let Some(entry) = self.entry(source)?
+            && entry.fact.kind == NodeKind::File
+            && !entry.fact.path.is_empty()
+        {
+            for symbol_id in self.query.node_ids_by_path(&entry.fact.path)? {
+                if symbol_id != source {
+                    seeds.push(symbol_id);
+                }
+            }
+            seeds.sort_unstable();
+            seeds.dedup();
+        }
+        let seed_set: BTreeSet<NodeId> = seeds.iter().copied().collect();
+
+        let hits = bfs_distances_with_certainty(
             self,
-            &[source],
+            &seeds,
             QueryDirection::Incoming,
             Some(allowed),
             max_depth,
         )?;
-        let mut impacted = distances
+        let mut impacted = hits
             .into_iter()
             .enumerate()
-            .filter_map(|(node, depth)| {
+            .filter_map(|(node, hit)| {
                 let node = NodeId(node as u32);
-                depth.filter(|_| node != source).map(|depth| (node, depth))
+                hit.filter(|_| !seed_set.contains(&node))
+                    .map(|hit| (node, hit))
             })
             .collect::<Vec<_>>();
-        impacted.sort_unstable_by_key(|(node, depth)| (*depth, *node));
+        impacted.sort_unstable_by_key(|(node, hit)| (hit.depth, *node));
         let total = impacted.len();
         let nodes = impacted
             .into_iter()
             .take(limit)
-            .map(|(node, depth)| {
+            .map(|(node, hit)| {
                 let entry = self.entry(node)?.ok_or_else(|| {
                     RequestFailure::new(
                         "invalid_snapshot",
                         format!("missing catalogue node {}", node.0),
                     )
                 })?;
-                Ok(json!({"depth": depth, "node": node_value(&entry)}))
+                Ok(json!({
+                    "depth": hit.depth,
+                    "inferred": hit.inferred,
+                    "node": node_value(&entry),
+                }))
             })
             .collect::<Result<Vec<_>, RequestFailure>>()?;
         Ok(json!({
             "node_id": node_id,
+            "seed_count": seeds.len(),
             "max_depth": max_depth,
             "relations": allowed.relation_names(),
             "count": total,

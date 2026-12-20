@@ -15,7 +15,7 @@ use super::rewrite_io::{FixedSectionReader, RewriteWorkspace};
 use super::rewrite_ownership_contributions::{
     add, decode_map, merge_owner_contributions, write_delta_contributions, write_owner_record,
 };
-use super::rewrite_records::{NodeStage, RecordStage};
+use super::rewrite_records::{NodeStage, RecordStage, StagedRecords};
 use super::rewrite_strings::RewriteStrings;
 use super::{CompactRepositoryDelta, RepositoryStoreFile, RepositoryStoreWriteError, StringId};
 
@@ -30,11 +30,14 @@ pub(super) fn stage_ownership(
     delta: &CompactRepositoryDelta,
     changed: &ChangedRecords,
     strings: &mut RewriteStrings,
-    nodes: &NodeStage,
-    edges: &mut RecordStage,
-    unresolved: &mut RecordStage,
+    records: &mut StagedRecords,
     work: &RewriteWorkspace,
 ) -> Result<OwnershipStage, RepositoryStoreWriteError> {
+    let StagedRecords {
+        nodes,
+        edges,
+        unresolved,
+    } = records;
     let mut delta_ownership = build_delta_ownership(base, delta, nodes, edges, unresolved)?;
 
     let records_path = work.path("ownership-records.bin");

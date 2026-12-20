@@ -9,6 +9,7 @@ use super::StorageError;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn write_immutable(path: &Path, data: &[u8]) -> Result<(), StorageError> {
+    crate::config::reject_symlink_path(path)?;
     match fs::read(path) {
         Ok(existing) if existing == data => return Ok(()),
         Ok(_) => return Err(StorageError::Collision(path.display().to_string())),
@@ -28,6 +29,7 @@ pub(crate) fn write_immutable(path: &Path, data: &[u8]) -> Result<(), StorageErr
 }
 
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), StorageError> {
+    crate::config::reject_symlink_path(path)?;
     let temporary = write_temporary(path, data)?;
     if let Err(error) = replace_atomic(&temporary, path) {
         let _ = fs::remove_file(&temporary);
@@ -97,4 +99,24 @@ fn sync_parent(path: &Path) -> Result<(), StorageError> {
 #[cfg(not(unix))]
 fn sync_parent(_path: &Path) -> Result<(), StorageError> {
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn storage_refuses_redirected_shards_before_creating_directories() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("lexicon-shards-{}-{nonce}", std::process::id()));
+    fs::create_dir(&base).unwrap();
+    let outside = base.join("other");
+    fs::create_dir(&outside).unwrap();
+    let link = base.join("objects");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let destination = link.join("ab/cd/object");
+    assert!(write_atomic(&destination, b"new").is_err());
+    assert!(write_immutable(&destination, b"new").is_err());
+    assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+    fs::remove_dir_all(base).unwrap();
 }

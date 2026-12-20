@@ -52,11 +52,11 @@ This is NOT the full delta-proportional scan repair yet. Until Phase 3, `build_i
 
 | Boundary | Files |
 | --- | --- |
-| Content-addressed schema and generation binding | `lexicon/src/storage/dependency_index_model.rs`, `dependency_index_store.rs` |
-| Full build from existing owned/shared records and legacy bootstrap writer | `dependency_index_build.rs` |
-| Narrow visited-partition query | `dependency_index_read.rs` |
-| Manifest lifecycle | `model.rs`, `materialize.rs`, `store.rs` |
-| Legacy once-only bootstrap | `dependency.rs` |
+| Content-addressed schema and generation binding | `lexicon/src/storage/dependency_index_model.rs`, `lexicon/src/storage/dependency_index_store.rs` |
+| Full build from existing owned/shared records and legacy bootstrap writer | `lexicon/src/storage/dependency_index_build.rs` |
+| Narrow visited-partition query | `lexicon/src/storage/dependency_index_read.rs` |
+| Manifest lifecycle | `lexicon/src/storage/model.rs`, `lexicon/src/storage/materialize.rs`, `lexicon/src/storage/store.rs` |
+| Legacy once-only bootstrap | `lexicon/src/storage/dependency.rs` |
 | End-to-end parity, corruption and no-fact-read tests | `lexicon/tests/dependency_index.rs` |
 
 ## Related docs

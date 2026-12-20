@@ -1,6 +1,7 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::Change;
 
@@ -31,12 +32,19 @@ impl StateRepository {
 
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, RepositoryError> {
         let repository = Self { root: root.into() };
+        if repository.root.join(".git").join("HEAD").is_file() {
+            return Ok(repository);
+        }
         repository
             .output(&["rev-parse", "--git-dir"])
             .map_err(|error| {
                 RepositoryError::new(format!("open Lexicon state repository: {error}"))
             })?;
         Ok(repository)
+    }
+
+    pub(crate) fn git_index_path(&self) -> PathBuf {
+        self.root.join(".git").join("index")
     }
 
     pub fn root(&self) -> &Path {
@@ -58,22 +66,60 @@ impl StateRepository {
         self.run(&["add", "-A"])
     }
 
+    pub(crate) fn unstage_sources(&self, paths: &[&str]) -> Result<(), RepositoryError> {
+        // Keep the mirror files intact. Only the private index must retain the old versions.
+        let args = [
+            "--literal-pathspecs",
+            "restore",
+            "--staged",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ];
+        let mut git = Command::new("git")
+            .args(args)
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let mut input = git.stdin.take().expect("piped Git stdin");
+        let written = paths
+            .iter()
+            .try_for_each(|path| write!(input, "source/{path}\0"));
+        drop(input);
+        let status = git.wait()?;
+        written?;
+        if !status.success() {
+            return Err(RepositoryError::new(format!(
+                "unstage deferred sources: {status}"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn has_head(&self) -> bool {
-        self.output(&["rev-parse", "--verify", "HEAD"]).is_ok()
+        self.head_option().ok().flatten().is_some()
     }
 
     pub fn head(&self) -> Result<String, RepositoryError> {
-        if !self.has_head() {
-            return Err(RepositoryError::new(
-                "Lexicon state repository has no commit",
-            ));
-        }
-        self.output(&["rev-parse", "HEAD"])
+        self.head_option()?
+            .ok_or_else(|| RepositoryError::new("Lexicon state repository has no commit"))
     }
 
     pub fn head_option(&self) -> Result<Option<String>, RepositoryError> {
-        if self.has_head() {
-            self.head().map(Some)
+        if let Some(resolved) = resolve_head_fast(&self.root) {
+            return Ok(resolved);
+        }
+        let output = Command::new("git")
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+            .current_dir(&self.root)
+            .output()
+            .map_err(RepositoryError::from)?;
+        if output.status.success() {
+            let oid = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            if oid.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(oid))
+            }
         } else {
             Ok(None)
         }
@@ -90,14 +136,21 @@ impl StateRepository {
         self.output_bytes(&["show", &spec])
     }
 
+    /// Conservative compatibility probe. Publication must use the fallible check.
     pub fn has_staged_changes(&self) -> bool {
-        match Command::new("git")
-            .args(["diff", "--cached", "--quiet"])
+        self.try_has_staged_changes().unwrap_or(true)
+    }
+
+    pub fn try_has_staged_changes(&self) -> Result<bool, RepositoryError> {
+        let arguments = ["diff", "--cached", "--quiet"];
+        let output = Command::new("git")
+            .args(arguments)
             .current_dir(&self.root)
-            .status()
-        {
-            Ok(status) => !status.success(),
-            Err(_) => true,
+            .output()?;
+        match output.status.code() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err(git_error(&arguments, output)),
         }
     }
 
@@ -105,7 +158,7 @@ impl StateRepository {
         if !self.has_head() {
             return self.run(&["commit", "--quiet", "--allow-empty", "-m", "Lexicon state"]);
         }
-        if !self.has_staged_changes() {
+        if !self.try_has_staged_changes()? {
             return Ok(());
         }
         self.run(&["commit", "--quiet", "--amend", "--no-edit"])?;
@@ -148,17 +201,18 @@ impl StateRepository {
         if output.status.success() {
             return Ok(output.stdout);
         }
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if detail.is_empty() {
-            output.status.to_string()
-        } else {
-            detail
-        };
-        Err(RepositoryError::new(format!(
-            "git {}: {detail}",
-            arguments.join(" ")
-        )))
+        Err(git_error(arguments, output))
     }
+}
+
+fn git_error(arguments: &[&str], output: std::process::Output) -> RepositoryError {
+    let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let detail = if detail.is_empty() {
+        output.status.to_string()
+    } else {
+        detail
+    };
+    RepositoryError::new(format!("git {}: {detail}", arguments.join(" ")))
 }
 
 pub(crate) fn parse_changes(data: &[u8]) -> Vec<Change> {
@@ -191,7 +245,50 @@ pub(crate) fn parse_changes(data: &[u8]) -> Vec<Change> {
 }
 
 fn source_relative(value: &[u8]) -> String {
-    String::from_utf8_lossy(value)
-        .trim_start_matches("source/")
-        .replace('\\', "/")
+    String::from_utf8_lossy(value.strip_prefix(b"source/").unwrap_or(value)).replace('\\', "/")
+}
+
+fn resolve_head_fast(root: &Path) -> Option<Option<String>> {
+    let git_dir = root.join(".git");
+    if !git_dir.is_dir() {
+        return None;
+    }
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let trimmed = head.trim();
+    if is_hex_oid(trimmed) {
+        return Some(Some(trimmed.to_owned()));
+    }
+    let reference = trimmed.strip_prefix("ref:")?.trim();
+    if reference.is_empty() || reference.contains("..") || reference.starts_with('/') {
+        return None;
+    }
+    let ref_path = git_dir.join(reference);
+    if let Ok(content) = fs::read_to_string(&ref_path) {
+        let oid = content.trim();
+        if is_hex_oid(oid) {
+            return Some(Some(oid.to_owned()));
+        }
+        return None;
+    }
+    // Check packed-refs before concluding unborn HEAD.
+    let packed = git_dir.join("packed-refs");
+    if let Ok(content) = fs::read_to_string(&packed) {
+        for line in content.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
+                continue;
+            }
+            if let Some((oid, name)) = line.split_once(' ')
+                && name == reference
+                && is_hex_oid(oid)
+            {
+                return Some(Some(oid.to_owned()));
+            }
+        }
+    }
+    Some(None)
+}
+
+fn is_hex_oid(value: &str) -> bool {
+    (value.len() == 40 || value.len() == 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

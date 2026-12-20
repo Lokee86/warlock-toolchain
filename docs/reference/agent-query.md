@@ -118,7 +118,7 @@ All responses include `schema`, `mode`, and `snapshot`. Depending on mode they m
 
 Provider degradation is reported in `warnings`; remaining lanes still return when possible.
 
-## Code map
+## Historical code map
 
 | Contract area | Primary implementation | Related tests |
 | --- | --- | --- |

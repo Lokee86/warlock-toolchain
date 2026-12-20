@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def run(binary: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [str(binary), *arguments],
+        env=dict(os.environ, LEXICON_STATE_DIR=".lexicon"),
         check=False,
         capture_output=True,
         text=True,
@@ -22,17 +24,17 @@ def run(binary: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def build_binary(directory: Path) -> Path:
-    binary = directory / "lexicon.exe"
+    cli_root = ROOT.parent / "lexicon-cli"
     result = subprocess.run(
-        ["go", "build", "-o", str(binary), "./cmd/lexicon"],
-        cwd=ROOT,
+        ["cargo", "build", "--locked", "--manifest-path", str(cli_root / "Cargo.toml")],
+        cwd=ROOT.parent,
         check=False,
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
         raise RuntimeError(result.stdout + result.stderr)
-    return binary
+    return cli_root / "target" / "debug" / "lexicon.exe"
 
 
 def wait_for_change(path: Path, previous: bytes, timeout: float = 10.0) -> None:

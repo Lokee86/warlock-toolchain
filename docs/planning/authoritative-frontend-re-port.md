@@ -10,6 +10,33 @@ The primary objective is **semantic authority**: Lexicon should not maintain ano
 
 The secondary objective is **performance**: leverage the mature frontend's optimized parser, binder, type system, project model, caches, incremental machinery, and concurrency instead of reproducing those costs in Lexicon.
 
+## Overview
+
+This plan separates current frontend inventory, cancelled C/C++ work, and independently gated future migrations.
+
+## Status
+
+The mandatory Clang cutover was cancelled on 2026-10-03 and CPython restoration on 2026-12-14. C/C++ retains Tree-sitter and Python retains RustPython. These decisions take precedence over general frontend removal goals. Other proposals remain separately gated.
+
+## Frontend inventory at cancellation
+
+Compared with optimized Go reference `758af9daf6e71fc0a7ebb837875efe366f6403fd`:
+
+| Language | Go-era frontend | Current Rust-host path |
+| --- | --- | --- |
+| C/C++ | Tree-sitter | Tree-sitter; Clang cutover cancelled |
+| Python | CPython standard-library `ast` | RustPython parser retained |
+| Ruby | Ruby standard-library `Ripper` | Tree-sitter Ruby |
+| Rust | `syn` and Cargo metadata | Tree-sitter and Cargo metadata |
+| Go | Go parser/types/packages/SSA/VTA | Go semantic helper with Rust normalization |
+| TypeScript/JavaScript/Svelte | TypeScript Compiler API | Same compiler frontend through Node bridge |
+| C# | Roslyn/MSBuild | Adapter retained in repository, not registered in Rust host |
+| Java | Custom source model plus javac attribution | Adapter retained in repository, not registered in Rust host |
+| Kotlin | Bespoke lexer/parser | Bespoke Rust lexer/parser |
+| GDScript | Bespoke lexer/parser | Bespoke Rust lexer/parser |
+
+Tree-sitter covers C/C++, Ruby, and Rust. Python and Ruby native syntax frontends were replaced during the Rust port. C# and Java require Rust-host integration. The Kotlin and GDScript proposals would add compiler authority absent from their Go-era paths. Frontend choices and Rust implementation ownership are separate decisions.
+
 ## Target architecture
 
 ```text
@@ -114,26 +141,17 @@ The Phase 1 ownership boundary is frozen in [ADR 0007](../decisions/0007-authori
 
 **Gate:** the seam is sufficient for multiple languages without adding a second facts contract or a universal AST schema.
 
-## Phase 2 — C/C++ pilot: Tree-sitter to Clang
+## Phase 2 — C/C++: Clang cutover cancelled
 
-Replace Tree-sitter and compiler-like reconstruction with Clang frontend / LibTooling evidence.
+Decision recorded 2026-10-03: retain the current Tree-sitter-backed C/C++ adapter. The discarded Clang experiment is not an active implementation phase or prerequisite for other language work.
 
-Delete or substantially reduce custom ownership of:
+Retained historical reports measured CBM at 21.05 seconds with Tree-sitter, 112.16 seconds with an earlier Clang implementation, and a 241.4-second failed final experiment. Reducing synthetic translation units from 331 to 38 did not materially reduce reported frontend time. One final-run aggregate-source result required 40.5 seconds to encode 116.8 MB. These are historical reports from differing experimental workloads, not a controlled current comparison or proof of inherent Clang cost.
 
-- C/C++ parsing;
-- preprocessing and macro interpretation where Clang provides truth;
-- include semantics;
-- overload/type resolution;
-- receiver resolution;
-- callable candidate reconstruction.
+Repeated translation-unit/header analysis, visitor work, oversized observation export, and scheduling/serialization overhead were implicated. No accepted quantitative semantic-benefit comparison justifies the regression. Compiler-native performance advantages are not established by this experiment.
 
-Use compilation-database/build context when available.
+Future reconsideration requires a separately authorized, bounded experiment comparing identical selected translation units in frontend-only, visitor-without-export, and full-export modes, plus a measured useful semantic delta. Do not resume full CBM scans or revive the discarded branch by default.
 
-Retain Lexicon-specific fact normalization, repository ownership, uncertainty policy, graph-oriented value flow, and unresolved representation.
-
-There is no Clang-to-Tree-sitter production fallback after cutover.
-
-**Gate:** representative C and C++ corpora show equal-or-better semantic quality, measured wall/RSS results, deterministic facts, and only the Clang-backed production path remains.
+Lexicon retains conservative C/C++ normalization, repository ownership, resolution, uncertainty, and graph-specific analysis. C/C++ is an explicit exception to this plan's proposed sole-authoritative-frontend rule.
 
 ## Phase 3 — Kotlin: bespoke lexer/parser to K2
 
@@ -155,25 +173,21 @@ Isolate Godot internals behind a private helper if direct embedding would leak e
 
 **Gate:** Lexicon owns no GDScript grammar.
 
-## Phase 5 — Rust: syn reconstruction to rustc-backed analysis
+## Phase 5 — Rust Tree-sitter adapter
 
-Use a pinned Rust toolchain and private compiler helper.
+The Rust-language adapter uses a pinned Tree-sitter grammar and the Lexicon scan planner's worker, shard, and fan-in settings. Workers parse repository files independently. The adapter merges those file results in path order and links declarations, imports, and traits. Function inference uses the shared index and merges worker results in stable order. Cargo metadata supplies workspace and target information.
 
-Keep unstable `rustc_private` / compiler internals outside the Lexicon core interface.
+The native fixtures cover deterministic output across worker counts, module ownership and incomplete-file recovery, call and trait relationships, dependency and dataflow records, and error and outcome facts. Compiler-dependent behavior such as procedural macro expansion remains outside the adapter's static analysis boundary. See [Lexicon Rust migration](../../lexicon/docs/RUST_MIGRATION.md).
 
-Replace syntax, type, trait, call, and compiler-semantic reconstruction that rustc can answer; preserve graph-oriented analysis that rustc does not directly provide in Lexicon's required form.
+## Phase 6 — Python: CPython restoration cancelled (RustPython retained)
 
-**Gate:** one rustc-backed production path, with explicit toolchain incompatibility rather than silent semantic degradation.
+Decision (2026-12-14): CPython `ast` restoration is **cancelled**. The October 3 restoration proposal was motivated by an early September 26 Rust checkpoint (462.842 s on 7,114 Hermes files) versus the pre-port optimized CPython benchmark (134.574 s on 6,694 files), and explicitly gated cutover on demonstrating a material performance benefit without unexplained wall-time or RSS regressions.
 
-## Phase 6 — Python: RustPython to CPython frontend
+The [December Phase 5 measurements](../development/lexicon-phase5-acceptance-2026-12-14.md) recorded **20.136 s** in the RustPython adapter and **54.957 s** for cold initialization on the pinned 7,114-file Hermes checkout (`7798df0a83721df7ff44b9ba023d56b85b351d1e`). The unchanged scan took **0.206 s** and one edit took **1.210 s**. These measurements predate the interstack review fixes. The historical CPython and Rust runs used different inputs and measured different stages, so they cannot establish a speedup ratio. Phase 5 production acceptance remains open.
 
-Replace RustPython as syntax authority with CPython parser/symbol-table evidence.
+Keep RustPython to avoid a separate Python runtime and IPC. Reconsider the frontend if a concrete syntax or semantic gap warrants it. Compare the candidates on identical inputs and verify semantic quality, wall time and peak RSS before switching.
 
-Retain Lexicon's repository-local binding, cross-file call inference, callback/value propagation, protocol handling, higher-order relationships, and error/outcome analysis where these are graph-analysis concerns rather than duplicated CPython semantics.
-
-Batch source aggressively enough that process/runtime crossing does not dominate small-file parsing.
-
-**Gate:** CPython is the syntax authority and RustPython parser dependency is removed from the production adapter.
+Earlier evidence includes [wide performance restoration](../development/lexicon-wide-performance-restoration.md), [cold-path repairs](../development/lexicon-incremental-phase5-repairs-2026-10-01.md), and [scaling/publication checkpoint](../development/lexicon-phase5-scaling-publication-2026-10-01.md).
 
 ## Phase 7 — Ruby: Tree-sitter to Prism
 
@@ -284,7 +298,7 @@ Semantic differences from the old implementation must be adjudicated. They are n
 
 The re-port is complete when:
 
-- no independently maintained programming-language grammar remains except documented exceptions;
+- no independently maintained programming-language grammar remains except documented exceptions, including Tree-sitter C/C++ and Rust;
 - compiler semantics are not redundantly reconstructed where the authoritative frontend exposes them;
 - each migrated language has one canonical production frontend path;
 - old parser/resolver implementations and migration-only scaffolding are deleted;
@@ -299,15 +313,25 @@ The re-port is complete when:
 Planned migration order:
 
 1. baseline and shared seam;
-2. C/C++;
-3. Kotlin;
-4. GDScript;
-5. Rust;
-6. Python;
+2. C/C++: cancelled Clang cutover; retain Tree-sitter;
+3. Python retains RustPython. CPython restoration is cancelled.
+4. Kotlin;
+5. GDScript;
+6. Rust Tree-sitter adapter implemented.
 7. Ruby;
 8. Java;
 9. audit C#, Go, and TypeScript/JavaScript;
 10. confirm/document LotusScript exception;
 11. family-wide performance deepening.
 
-C/C++ is the pilot because it combines substantial duplicated compiler machinery with the strongest opportunity to gain both semantic authority and performance from an established compiler frontend.
+C/C++ is no longer the pilot or a prerequisite. Preserve already-native frontend integrations and evaluate remaining proposals independently. Implementing Lexicon in Rust does not require replacing language-native frontends with Rust parsers.
+
+## Related docs
+
+- [Roadmap](roadmap.md)
+- [Frontend ownership decision](../decisions/0007-authoritative-frontends-emit-observations.md)
+- [Rust migration](../../lexicon/docs/RUST_MIGRATION.md)
+
+## Notes
+
+Cancellation changes planning only; existing facts and production adapter behavior are unchanged.

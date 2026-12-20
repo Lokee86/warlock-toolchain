@@ -147,6 +147,8 @@ fn collect_statement(
         ast::Stmt::Raise(value) => {
             record(file, value, "propagate", actions);
         }
+        // Assertions may pass or be optimized away, including calls in their operands.
+        ast::Stmt::Assert(_) => {}
         ast::Stmt::Return(value) => {
             record(file, value, "recover", actions);
             if let Some(expression) = value.value.as_deref() {

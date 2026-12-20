@@ -1,0 +1,5269 @@
+{
+  "role": "after",
+  "source_revision": "7798df0a83721df7ff44b9ba023d56b85b351d1e",
+  "binary": "C:\\!bin\\workspace\\lexicon-arcana\\target\\release\\lexicon.exe",
+  "provenance": {
+    "machine": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 16,
+    "binary_sha256": "c6d1f9cbad2b55b4839e01f1d494041cc461aabbddf360cf3b35b40d9b112bd5",
+    "binary_bytes": 24978432,
+    "psutil_available": false
+  },
+  "run_status": "completed",
+  "steps": {
+    "init_full": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 5.287,
+      "peak_sampled_rss_bytes": 631214080,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "initialized Lexicon: \\\\?\\C:\\Users\\otstr\\AppData\\Local\\Temp\\lexicon-phase5-after-lloyx4mc\\source\nlibraries: python\nsnapshot: sha256:4931107e236e994288d230e31a31d9c2bf87dfb2716702d56ccde7e2574d2baf\n",
+      "stderr_tail": "sed_ms=155.576 files=544\n[lexicon-perf] stage=interstack.consumers elapsed_ms=103.255 files=544\n[lexicon-perf] stage=interstack.http_providers elapsed_ms=60.843 files=544\n[lexicon-perf] stage=interstack.http_producers elapsed_ms=118.565 files=544\n[lexicon-perf] stage=interstack.message_producers elapsed_ms=107.032 files=544\n[lexicon-perf] stage=interstack.config_reads elapsed_ms=29.059 files=544\n[lexicon-perf] stage=interstack.boundary_config elapsed_ms=15.284 files=544\n[lexicon-perf] stage=interstack.process_contracts elapsed_ms=65.545 files=544\n[lexicon-perf] stage=interstack.state_contracts elapsed_ms=0.316 files=544\n[lexicon-perf] stage=interstack.contract_detection elapsed_ms=660.316 files=544\n[lexicon-perf] stage=interstack.linking elapsed_ms=3.101 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.resolution elapsed_ms=822.622 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.materialization elapsed_ms=12.549 facts=887\n[lexicon-perf] stage=interstack.total elapsed_ms=889.708 objects=545 nodes=93463 reused=0\n[lexicon-perf] stage=scan.publication elapsed_ms=33.205\n[lexicon-perf] stage=scan.total elapsed_ms=5166.246 analysis_plans=1 published=1\n",
+      "metrics": [
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 7.09,
+          "discovered_files": 544
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 728.583,
+          "hashed_files": 544,
+          "stat_skips": 0
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 738.901,
+          "discovered_files": 544,
+          "stat_skips": 0,
+          "hashed_files": 544,
+          "changed_files": 0
+        },
+        {
+          "stage": "scan.execution_plan",
+          "elapsed_ms": 9.41,
+          "plans": 1
+        },
+        {
+          "stage": "scan.scope_construction",
+          "elapsed_ms": 0.001,
+          "full": 1,
+          "context_files": 0
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 8,
+          "logical_shards": 16,
+          "merge_fan_in": 4
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 35.445,
+          "discovered_files": 544,
+          "source_bytes": 11125548,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 544
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630457
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 90,
+          "source_bytes": 208103
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 55,
+          "source_bytes": 149346
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 211,
+          "source_bytes": 151407
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 33,
+          "source_bytes": 741962
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 18.943,
+          "file_index": 90,
+          "source_bytes": 208103,
+          "parse_ms": 15,
+          "extract_ms": 3,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 34.929,
+          "file_index": 211,
+          "source_bytes": 151407,
+          "parse_ms": 19,
+          "extract_ms": 14,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 48.796,
+          "file_index": 55,
+          "source_bytes": 149346,
+          "parse_ms": 29,
+          "extract_ms": 18,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 172,
+          "source_bytes": 200739
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 187.409,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630457,
+          "slowest_file_index": 20,
+          "slowest_file_ms": 29,
+          "nodes": 5495,
+          "edges": 14296
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 52.633,
+          "file_index": 172,
+          "source_bytes": 200739,
+          "parse_ms": 24,
+          "extract_ms": 27,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 193.175,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166,
+          "slowest_file_index": 96,
+          "slowest_file_ms": 27,
+          "nodes": 4577,
+          "edges": 12615
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 202.287,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894,
+          "slowest_file_index": 172,
+          "slowest_file_ms": 52,
+          "nodes": 5422,
+          "edges": 15911
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 174,
+          "source_bytes": 133484
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 202.41,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349,
+          "slowest_file_index": 211,
+          "slowest_file_ms": 34,
+          "nodes": 6154,
+          "edges": 16498
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 208.301,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920,
+          "slowest_file_index": 55,
+          "slowest_file_ms": 48,
+          "nodes": 6365,
+          "edges": 17534
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 213.415,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 33,
+          "source_bytes": 741962,
+          "slowest_file_index": 291,
+          "slowest_file_ms": 36,
+          "nodes": 6856,
+          "edges": 19452
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 215.505,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353,
+          "slowest_file_index": 508,
+          "slowest_file_ms": 20,
+          "nodes": 6914,
+          "edges": 18227
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 226.047,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418,
+          "slowest_file_index": 352,
+          "slowest_file_ms": 20,
+          "nodes": 6242,
+          "edges": 17034
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 24.641,
+          "file_index": 174,
+          "source_bytes": 133484,
+          "parse_ms": 14,
+          "extract_ms": 9,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 144,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 250,
+          "source_bytes": 134297
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 88,
+          "source_bytes": 193939
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 33.835,
+          "file_index": 250,
+          "source_bytes": 134297,
+          "parse_ms": 18,
+          "extract_ms": 14,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 55.041,
+          "file_index": 144,
+          "source_bytes": 240436,
+          "parse_ms": 27,
+          "extract_ms": 25,
+          "semantic_ms": 1
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 163.009,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109,
+          "slowest_file_index": 144,
+          "slowest_file_ms": 55,
+          "nodes": 9942,
+          "edges": 26225
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 180.329,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422,
+          "slowest_file_index": 54,
+          "slowest_file_ms": 28,
+          "nodes": 10901,
+          "edges": 29136
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 66.886,
+          "file_index": 88,
+          "source_bytes": 193939,
+          "parse_ms": 28,
+          "extract_ms": 37,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 165.986,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993,
+          "slowest_file_index": 209,
+          "slowest_file_ms": 28,
+          "nodes": 10242,
+          "edges": 29598
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 161.192,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362,
+          "slowest_file_index": 88,
+          "slowest_file_ms": 66,
+          "nodes": 10734,
+          "edges": 30397
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 184.281,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607,
+          "slowest_file_index": 322,
+          "slowest_file_ms": 19,
+          "nodes": 13409,
+          "edges": 37127
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 197.976,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540,
+          "slowest_file_index": 250,
+          "slowest_file_ms": 33,
+          "nodes": 12662,
+          "edges": 34947
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 175.547,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013,
+          "slowest_file_index": 472,
+          "slowest_file_ms": 31,
+          "nodes": 11581,
+          "edges": 30636
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 197.959,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983,
+          "slowest_file_index": 525,
+          "slowest_file_ms": 21,
+          "nodes": 13578,
+          "edges": 35732
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 554.849,
+          "logical_shards": 16,
+          "nodes": 93059,
+          "edges": 253807
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 969.104,
+          "fact_count": 346866,
+          "extraction_state_cardinality": 343841,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "peak_retained_source_bytes": 1281178,
+          "peak_retained_files": 8,
+          "peak_retained_ast_files": 8,
+          "extraction_workers": 8,
+          "extraction_shards": 16
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 82.16,
+          "imports": 14140,
+          "scope_bindings": 14091,
+          "module_bindings": 6984
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 1.094,
+          "classes": 513
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 3.64,
+          "functions": 11710
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 464.661,
+          "calls": 82270
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 552.565,
+          "fact_count": 444228,
+          "extraction_state_cardinality": 343601,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "facts_before_resolution": 346866,
+          "facts_after_resolution": 444228
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 140.799,
+          "final_fact_count": 446783,
+          "record_clones": 0,
+          "released_calls": 82270
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 10.252,
+          "fact_count": 446783
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 62.088,
+          "fact_count": 446783
+        },
+        {
+          "stage": "scan.adapter.python.full",
+          "elapsed_ms": 2140.207,
+          "requested_changed_files": 0,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 144.054,
+          "fact_count": 446783,
+          "ownership_partitions": 544,
+          "owned_records": 443183,
+          "shared_records": 3600,
+          "record_clones": 0,
+          "record_references": 446783
+        },
+        {
+          "stage": "python.object_construction_cas",
+          "elapsed_ms": 601.398,
+          "file_objects": 544,
+          "shared_objects": 1,
+          "owned_records": 443183,
+          "shared_records": 3600,
+          "record_clones": 0,
+          "record_references": 446783,
+          "source_bytes": 11125548
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 61.491,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 66.858,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 58.713,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 66.306,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 62.974,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_build",
+          "elapsed_ms": 525.347,
+          "files": 544,
+          "cross_file_edges": 2045,
+          "partitions": 320,
+          "fact_object_reads": 0
+        },
+        {
+          "stage": "scan.materialize_full",
+          "elapsed_ms": 1275.077,
+          "source_files": 544,
+          "fact_records": 446783,
+          "failed": 0
+        },
+        {
+          "stage": "interstack.node_loading",
+          "elapsed_ms": 53.82,
+          "languages": 1,
+          "objects": 545,
+          "nodes": 93463
+        },
+        {
+          "stage": "interstack.source_loading",
+          "elapsed_ms": 17.561,
+          "files": 544
+        },
+        {
+          "stage": "interstack.source_index",
+          "elapsed_ms": 86.312,
+          "libraries": 1,
+          "nodes": 93463
+        },
+        {
+          "stage": "scan.drop_analysis",
+          "elapsed_ms": 290.962,
+          "records": 446783
+        },
+        {
+          "stage": "interstack.constants",
+          "elapsed_ms": 155.576,
+          "files": 544
+        },
+        {
+          "stage": "interstack.consumers",
+          "elapsed_ms": 103.255,
+          "files": 544
+        },
+        {
+          "stage": "interstack.http_providers",
+          "elapsed_ms": 60.843,
+          "files": 544
+        },
+        {
+          "stage": "interstack.http_producers",
+          "elapsed_ms": 118.565,
+          "files": 544
+        },
+        {
+          "stage": "interstack.message_producers",
+          "elapsed_ms": 107.032,
+          "files": 544
+        },
+        {
+          "stage": "interstack.config_reads",
+          "elapsed_ms": 29.059,
+          "files": 544
+        },
+        {
+          "stage": "interstack.boundary_config",
+          "elapsed_ms": 15.284,
+          "files": 544
+        },
+        {
+          "stage": "interstack.process_contracts",
+          "elapsed_ms": 65.545,
+          "files": 544
+        },
+        {
+          "stage": "interstack.state_contracts",
+          "elapsed_ms": 0.316,
+          "files": 544
+        },
+        {
+          "stage": "interstack.contract_detection",
+          "elapsed_ms": 660.316,
+          "files": 544
+        },
+        {
+          "stage": "interstack.linking",
+          "elapsed_ms": 3.101,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.resolution",
+          "elapsed_ms": 822.622,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.materialization",
+          "elapsed_ms": 12.549,
+          "facts": 887
+        },
+        {
+          "stage": "interstack.total",
+          "elapsed_ms": 889.708,
+          "objects": 545,
+          "nodes": 93463,
+          "reused": 0
+        },
+        {
+          "stage": "scan.publication",
+          "elapsed_ms": 33.205
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 5166.246,
+          "analysis_plans": 1,
+          "published": 1
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.init_full.log",
+      "snapshot_id": "sha256:4931107e236e994288d230e31a31d9c2bf87dfb2716702d56ccde7e2574d2baf",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "e096a168260d0bc3f6531aa5a9e9078d46f4be738749fd53cc699a4dce94e6a1",
+        "fact_record_count": 446783,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    },
+    "unchanged": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 0.109,
+      "peak_sampled_rss_bytes": 2228224,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "Lexicon is current: sha256:4931107e236e994288d230e31a31d9c2bf87dfb2716702d56ccde7e2574d2baf\n",
+      "stderr_tail": "[lexicon-perf] stage=scan.lock_wait elapsed_ms=0.449\n[lexicon-perf] stage=scan.source_discovery elapsed_ms=8.706 discovered_files=544\n[lexicon-perf] stage=scan.source_hash elapsed_ms=0.000 hashed_files=0 stat_skips=544\n[lexicon-perf] stage=scan.source_inventory elapsed_ms=15.983 discovered_files=544 stat_skips=544 hashed_files=0 changed_files=0\n[lexicon-perf] stage=scan.planning elapsed_ms=0.421 present_languages=1 analysis_plans=0 full_analysis_plans=0\n[lexicon-perf] stage=scan.total elapsed_ms=18.261 analysis_plans=0 published=0\n",
+      "metrics": [
+        {
+          "stage": "scan.lock_wait",
+          "elapsed_ms": 0.449
+        },
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 8.706,
+          "discovered_files": 544
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 0.0,
+          "hashed_files": 0,
+          "stat_skips": 544
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 15.983,
+          "discovered_files": 544,
+          "stat_skips": 544,
+          "hashed_files": 0,
+          "changed_files": 0
+        },
+        {
+          "stage": "scan.planning",
+          "elapsed_ms": 0.421,
+          "present_languages": 1,
+          "analysis_plans": 0,
+          "full_analysis_plans": 0
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 18.261,
+          "analysis_plans": 0,
+          "published": 0
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.unchanged.log",
+      "snapshot_id": "sha256:4931107e236e994288d230e31a31d9c2bf87dfb2716702d56ccde7e2574d2baf",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "e096a168260d0bc3f6531aa5a9e9078d46f4be738749fd53cc699a4dce94e6a1",
+        "fact_record_count": 446783,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    },
+    "edit_once": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 0.307,
+      "peak_sampled_rss_bytes": 22175744,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "updated 1 files: python\nsnapshot: sha256:b7eebbd757578b5740f5ea623b7ea97a3e0744a90ab4a932a26058ad739a9d74\n",
+      "stderr_tail": "topology_safety_check elapsed_ms=2.384 selected_files=2 fact_object_reads=2 full_required=0\n[lexicon-perf] stage=python.ownership_partitioning elapsed_ms=0.320 fact_count=1066 ownership_partitions=2 owned_records=1050 shared_records=16 record_clones=0 record_references=1066\n[lexicon-perf] stage=storage.source_copy elapsed_ms=0.012 source_files=2 source_bytes=33109 cloned_source_bytes=0\n[lexicon-perf] stage=scan.shared_merge elapsed_ms=8.870 previous_shared_records=3600 changed_file_objects_decoded=2 fact_object_reads=3 reused_shared_object=1\n[lexicon-perf] stage=scan.dependency_index_delta elapsed_ms=7.595 changed_files=2 affected_files=2 loaded_partitions=4 rewritten_partitions=0 fact_object_reads=0\n[lexicon-perf] stage=scan.materialize_incremental elapsed_ms=23.519 changed_files=2 removed_files=0 shared_replacement=1 failed=0\n[lexicon-perf] stage=scan.analysis elapsed_ms=177.862 analysis_plans=1\n[lexicon-perf] stage=scan.drop_analysis elapsed_ms=0.783 records=1066\n[lexicon-perf] stage=interstack.total elapsed_ms=12.732 objects=1 nodes=0 reused=1\n[lexicon-perf] stage=scan.publication elapsed_ms=34.006\n[lexicon-perf] stage=scan.total elapsed_ms=251.257 analysis_plans=1 published=1\n",
+      "metrics": [
+        {
+          "stage": "scan.lock_wait",
+          "elapsed_ms": 0.189
+        },
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 8.306,
+          "discovered_files": 544
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 6.187,
+          "hashed_files": 1,
+          "stat_skips": 543
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 18.561,
+          "discovered_files": 544,
+          "stat_skips": 543,
+          "hashed_files": 1,
+          "changed_files": 1
+        },
+        {
+          "stage": "scan.dependency_index_query",
+          "elapsed_ms": 2.726,
+          "roots": 1,
+          "emit_files": 2,
+          "context_files": 3,
+          "loaded_partitions": 2,
+          "fact_object_reads": 0,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.dependency_scope",
+          "elapsed_ms": 4.425,
+          "roots": 1,
+          "emit_files": 2,
+          "context_files": 3,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.planner_dependency_lookup",
+          "elapsed_ms": 4.979,
+          "roots": 1,
+          "additions": 0,
+          "full_fallback": 0,
+          "fallback_reason": 0
+        },
+        {
+          "stage": "scan.planning",
+          "elapsed_ms": 5.493,
+          "present_languages": 1,
+          "analysis_plans": 1,
+          "full_analysis_plans": 0
+        },
+        {
+          "stage": "scan.execution_plan",
+          "elapsed_ms": 0.139,
+          "plans": 1
+        },
+        {
+          "stage": "scan.scope_construction",
+          "elapsed_ms": 61.112,
+          "full": 0,
+          "context_files": 3
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 1,
+          "logical_shards": 1,
+          "merge_fan_in": 2
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 0.538,
+          "discovered_files": 3,
+          "source_bytes": 273545,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 3
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 3,
+          "source_bytes": 273545
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 1,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 37.186,
+          "file_index": 1,
+          "source_bytes": 240436,
+          "parse_ms": 18,
+          "extract_ms": 17,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 44.35,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 3,
+          "source_bytes": 273545,
+          "slowest_file_index": 1,
+          "slowest_file_ms": 37,
+          "nodes": 1980,
+          "edges": 4645
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 3.444,
+          "logical_shards": 1,
+          "nodes": 1982,
+          "edges": 4646
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 47.904,
+          "fact_count": 6628,
+          "extraction_state_cardinality": 7498,
+          "calls_retained": 2020,
+          "imports_retained": 329,
+          "functions_retained": 297,
+          "classes_retained": 14,
+          "bindings_retained": 2219,
+          "peak_retained_source_bytes": 546408,
+          "peak_retained_files": 1,
+          "peak_retained_ast_files": 1,
+          "extraction_workers": 1,
+          "extraction_shards": 1
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 0.881,
+          "imports": 329,
+          "scope_bindings": 329,
+          "module_bindings": 155
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 0.035,
+          "classes": 14
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 0.052,
+          "functions": 297
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 18.588,
+          "calls": 2020
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 19.631,
+          "fact_count": 9000,
+          "extraction_state_cardinality": 7489,
+          "calls_retained": 2020,
+          "imports_retained": 329,
+          "functions_retained": 297,
+          "classes_retained": 14,
+          "bindings_retained": 2219,
+          "facts_before_resolution": 6628,
+          "facts_after_resolution": 9000
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 1.737,
+          "final_fact_count": 9004,
+          "record_clones": 0,
+          "released_calls": 2020
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 0.207,
+          "fact_count": 1066
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 0.533,
+          "fact_count": 1066
+        },
+        {
+          "stage": "scan.adapter.python.incremental",
+          "elapsed_ms": 82.753,
+          "requested_changed_files": 2,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.159,
+          "fact_count": 1066,
+          "ownership_partitions": 2,
+          "owned_records": 1050,
+          "shared_records": 16,
+          "record_clones": 0,
+          "record_references": 1066
+        },
+        {
+          "stage": "scan.topology_safety_check",
+          "elapsed_ms": 2.384,
+          "selected_files": 2,
+          "fact_object_reads": 2,
+          "full_required": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.32,
+          "fact_count": 1066,
+          "ownership_partitions": 2,
+          "owned_records": 1050,
+          "shared_records": 16,
+          "record_clones": 0,
+          "record_references": 1066
+        },
+        {
+          "stage": "storage.source_copy",
+          "elapsed_ms": 0.012,
+          "source_files": 2,
+          "source_bytes": 33109,
+          "cloned_source_bytes": 0
+        },
+        {
+          "stage": "scan.shared_merge",
+          "elapsed_ms": 8.87,
+          "previous_shared_records": 3600,
+          "changed_file_objects_decoded": 2,
+          "fact_object_reads": 3,
+          "reused_shared_object": 1
+        },
+        {
+          "stage": "scan.dependency_index_delta",
+          "elapsed_ms": 7.595,
+          "changed_files": 2,
+          "affected_files": 2,
+          "loaded_partitions": 4,
+          "rewritten_partitions": 0,
+          "fact_object_reads": 0
+        },
+        {
+          "stage": "scan.materialize_incremental",
+          "elapsed_ms": 23.519,
+          "changed_files": 2,
+          "removed_files": 0,
+          "shared_replacement": 1,
+          "failed": 0
+        },
+        {
+          "stage": "scan.analysis",
+          "elapsed_ms": 177.862,
+          "analysis_plans": 1
+        },
+        {
+          "stage": "scan.drop_analysis",
+          "elapsed_ms": 0.783,
+          "records": 1066
+        },
+        {
+          "stage": "interstack.total",
+          "elapsed_ms": 12.732,
+          "objects": 1,
+          "nodes": 0,
+          "reused": 1
+        },
+        {
+          "stage": "scan.publication",
+          "elapsed_ms": 34.006
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 251.257,
+          "analysis_plans": 1,
+          "published": 1
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.edit_once.log",
+      "snapshot_id": "sha256:b7eebbd757578b5740f5ea623b7ea97a3e0744a90ab4a932a26058ad739a9d74",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "3cb8855ad6c17ccef4057803114f1d8f905505b3ac12a797c6b97e8c1a64ab33",
+        "fact_record_count": 446783,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    },
+    "edit_twice": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 0.306,
+      "peak_sampled_rss_bytes": 22081536,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "updated 1 files: python\nsnapshot: sha256:2cd8323e4294a95aa7ce16a5252d53b5135a48e9bcbae9bb9c0fcdf5990cc0c1\n",
+      "stderr_tail": "topology_safety_check elapsed_ms=2.304 selected_files=2 fact_object_reads=2 full_required=0\n[lexicon-perf] stage=python.ownership_partitioning elapsed_ms=0.191 fact_count=1066 ownership_partitions=2 owned_records=1050 shared_records=16 record_clones=0 record_references=1066\n[lexicon-perf] stage=storage.source_copy elapsed_ms=0.006 source_files=2 source_bytes=33132 cloned_source_bytes=0\n[lexicon-perf] stage=scan.shared_merge elapsed_ms=7.369 previous_shared_records=3600 changed_file_objects_decoded=2 fact_object_reads=3 reused_shared_object=1\n[lexicon-perf] stage=scan.dependency_index_delta elapsed_ms=8.194 changed_files=2 affected_files=2 loaded_partitions=4 rewritten_partitions=0 fact_object_reads=0\n[lexicon-perf] stage=scan.materialize_incremental elapsed_ms=21.969 changed_files=2 removed_files=0 shared_replacement=1 failed=0\n[lexicon-perf] stage=scan.analysis elapsed_ms=156.471 analysis_plans=1\n[lexicon-perf] stage=scan.drop_analysis elapsed_ms=1.015 records=1066\n[lexicon-perf] stage=interstack.total elapsed_ms=13.495 objects=1 nodes=0 reused=1\n[lexicon-perf] stage=scan.publication elapsed_ms=32.969\n[lexicon-perf] stage=scan.total elapsed_ms=229.500 analysis_plans=1 published=1\n",
+      "metrics": [
+        {
+          "stage": "scan.lock_wait",
+          "elapsed_ms": 0.216
+        },
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 6.306,
+          "discovered_files": 544
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 8.04,
+          "hashed_files": 1,
+          "stat_skips": 543
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 18.614,
+          "discovered_files": 544,
+          "stat_skips": 543,
+          "hashed_files": 1,
+          "changed_files": 1
+        },
+        {
+          "stage": "scan.dependency_index_query",
+          "elapsed_ms": 2.49,
+          "roots": 1,
+          "emit_files": 2,
+          "context_files": 3,
+          "loaded_partitions": 2,
+          "fact_object_reads": 0,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.dependency_scope",
+          "elapsed_ms": 4.163,
+          "roots": 1,
+          "emit_files": 2,
+          "context_files": 3,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.planner_dependency_lookup",
+          "elapsed_ms": 4.794,
+          "roots": 1,
+          "additions": 0,
+          "full_fallback": 0,
+          "fallback_reason": 0
+        },
+        {
+          "stage": "scan.planning",
+          "elapsed_ms": 5.234,
+          "present_languages": 1,
+          "analysis_plans": 1,
+          "full_analysis_plans": 0
+        },
+        {
+          "stage": "scan.execution_plan",
+          "elapsed_ms": 0.166,
+          "plans": 1
+        },
+        {
+          "stage": "scan.scope_construction",
+          "elapsed_ms": 56.444,
+          "full": 0,
+          "context_files": 3
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 1,
+          "logical_shards": 1,
+          "merge_fan_in": 2
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 0.615,
+          "discovered_files": 3,
+          "source_bytes": 273568,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 3
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 3,
+          "source_bytes": 273568
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 1,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 30.724,
+          "file_index": 1,
+          "source_bytes": 240436,
+          "parse_ms": 15,
+          "extract_ms": 14,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 39.371,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 3,
+          "source_bytes": 273568,
+          "slowest_file_index": 1,
+          "slowest_file_ms": 30,
+          "nodes": 1980,
+          "edges": 4645
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 3.628,
+          "logical_shards": 1,
+          "nodes": 1982,
+          "edges": 4646
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 43.11,
+          "fact_count": 6628,
+          "extraction_state_cardinality": 7498,
+          "calls_retained": 2020,
+          "imports_retained": 329,
+          "functions_retained": 297,
+          "classes_retained": 14,
+          "bindings_retained": 2219,
+          "peak_retained_source_bytes": 546408,
+          "peak_retained_files": 1,
+          "peak_retained_ast_files": 1,
+          "extraction_workers": 1,
+          "extraction_shards": 1
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 0.668,
+          "imports": 329,
+          "scope_bindings": 329,
+          "module_bindings": 155
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 0.031,
+          "classes": 14
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 0.053,
+          "functions": 297
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 12.167,
+          "calls": 2020
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 12.962,
+          "fact_count": 9000,
+          "extraction_state_cardinality": 7489,
+          "calls_retained": 2020,
+          "imports_retained": 329,
+          "functions_retained": 297,
+          "classes_retained": 14,
+          "bindings_retained": 2219,
+          "facts_before_resolution": 6628,
+          "facts_after_resolution": 9000
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 1.335,
+          "final_fact_count": 9004,
+          "record_clones": 0,
+          "released_calls": 2020
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 0.042,
+          "fact_count": 1066
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 0.408,
+          "fact_count": 1066
+        },
+        {
+          "stage": "scan.adapter.python.incremental",
+          "elapsed_ms": 66.147,
+          "requested_changed_files": 2,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.295,
+          "fact_count": 1066,
+          "ownership_partitions": 2,
+          "owned_records": 1050,
+          "shared_records": 16,
+          "record_clones": 0,
+          "record_references": 1066
+        },
+        {
+          "stage": "scan.topology_safety_check",
+          "elapsed_ms": 2.304,
+          "selected_files": 2,
+          "fact_object_reads": 2,
+          "full_required": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.191,
+          "fact_count": 1066,
+          "ownership_partitions": 2,
+          "owned_records": 1050,
+          "shared_records": 16,
+          "record_clones": 0,
+          "record_references": 1066
+        },
+        {
+          "stage": "storage.source_copy",
+          "elapsed_ms": 0.006,
+          "source_files": 2,
+          "source_bytes": 33132,
+          "cloned_source_bytes": 0
+        },
+        {
+          "stage": "scan.shared_merge",
+          "elapsed_ms": 7.369,
+          "previous_shared_records": 3600,
+          "changed_file_objects_decoded": 2,
+          "fact_object_reads": 3,
+          "reused_shared_object": 1
+        },
+        {
+          "stage": "scan.dependency_index_delta",
+          "elapsed_ms": 8.194,
+          "changed_files": 2,
+          "affected_files": 2,
+          "loaded_partitions": 4,
+          "rewritten_partitions": 0,
+          "fact_object_reads": 0
+        },
+        {
+          "stage": "scan.materialize_incremental",
+          "elapsed_ms": 21.969,
+          "changed_files": 2,
+          "removed_files": 0,
+          "shared_replacement": 1,
+          "failed": 0
+        },
+        {
+          "stage": "scan.analysis",
+          "elapsed_ms": 156.471,
+          "analysis_plans": 1
+        },
+        {
+          "stage": "scan.drop_analysis",
+          "elapsed_ms": 1.015,
+          "records": 1066
+        },
+        {
+          "stage": "interstack.total",
+          "elapsed_ms": 13.495,
+          "objects": 1,
+          "nodes": 0,
+          "reused": 1
+        },
+        {
+          "stage": "scan.publication",
+          "elapsed_ms": 32.969
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 229.5,
+          "analysis_plans": 1,
+          "published": 1
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.edit_twice.log",
+      "snapshot_id": "sha256:2cd8323e4294a95aa7ce16a5252d53b5135a48e9bcbae9bb9c0fcdf5990cc0c1",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "6cf5d8702ae4b0e39e595fafa7fcfc1720b2c9966e2574bb0246751b174e60d4",
+        "fact_record_count": 446783,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    },
+    "edit_ten": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 5.336,
+      "peak_sampled_rss_bytes": 624029696,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "updated 10 files: python\nsnapshot: sha256:27065deb6ce01a140e63eadb20f8d8e9fc2c39726364582c513c8deb4ae0146d\n",
+      "stderr_tail": "objects=544 shared_objects=1 owned_records=443183 shared_records=3600 record_clones=0 record_references=446783 source_bytes=11125793\n[lexicon-perf] stage=scan.dependency_index_shards elapsed_ms=10.338 partitions=64 workers=8\n[lexicon-perf] stage=scan.dependency_index_shards elapsed_ms=10.977 partitions=64 workers=8\n[lexicon-perf] stage=scan.dependency_index_shards elapsed_ms=3.241 partitions=64 workers=8\n[lexicon-perf] stage=scan.dependency_index_shards elapsed_ms=9.742 partitions=64 workers=8\n[lexicon-perf] stage=scan.dependency_index_shards elapsed_ms=1.875 partitions=64 workers=8\n[lexicon-perf] stage=scan.dependency_index_build elapsed_ms=211.105 files=544 cross_file_edges=2045 partitions=320 fact_object_reads=0\n[lexicon-perf] stage=scan.materialize_full elapsed_ms=514.843 source_files=544 fact_records=446783 failed=0\n[lexicon-perf] stage=scan.analysis elapsed_ms=4856.528 analysis_plans=1\n[lexicon-perf] stage=interstack.total elapsed_ms=43.394 objects=10 nodes=0 reused=1\n[lexicon-perf] stage=scan.publication elapsed_ms=32.468\n[lexicon-perf] stage=scan.drop_analysis elapsed_ms=263.055 records=446783\n[lexicon-perf] stage=scan.total elapsed_ms=5292.160 analysis_plans=1 published=1\n",
+      "metrics": [
+        {
+          "stage": "scan.lock_wait",
+          "elapsed_ms": 0.229
+        },
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 9.862,
+          "discovered_files": 544
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 103.864,
+          "hashed_files": 11,
+          "stat_skips": 533
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 118.758,
+          "discovered_files": 544,
+          "stat_skips": 533,
+          "hashed_files": 11,
+          "changed_files": 10
+        },
+        {
+          "stage": "scan.dependency_index_query",
+          "elapsed_ms": 43.103,
+          "roots": 10,
+          "emit_files": 45,
+          "context_files": 238,
+          "loaded_partitions": 35,
+          "fact_object_reads": 0,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.dependency_scope",
+          "elapsed_ms": 44.506,
+          "roots": 10,
+          "emit_files": 45,
+          "context_files": 238,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.planner_dependency_lookup",
+          "elapsed_ms": 51.471,
+          "roots": 10,
+          "additions": 0,
+          "full_fallback": 0,
+          "fallback_reason": 0
+        },
+        {
+          "stage": "scan.planning",
+          "elapsed_ms": 52.156,
+          "present_languages": 1,
+          "analysis_plans": 1,
+          "full_analysis_plans": 0
+        },
+        {
+          "stage": "scan.execution_plan",
+          "elapsed_ms": 6.636,
+          "plans": 1
+        },
+        {
+          "stage": "scan.scope_construction",
+          "elapsed_ms": 209.855,
+          "full": 0,
+          "context_files": 238
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 2,
+          "logical_shards": 4,
+          "merge_fan_in": 2
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 9.964,
+          "discovered_files": 246,
+          "source_bytes": 5616188,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 246
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 40,
+          "source_bytes": 1289245
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 2,
+          "first_file_index": 80,
+          "files": 52,
+          "source_bytes": 1412482
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 89,
+          "source_bytes": 134297
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 33.362,
+          "file_index": 89,
+          "source_bytes": 134297,
+          "parse_ms": 16,
+          "extract_ms": 15,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 29,
+          "source_bytes": 193939
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 39.414,
+          "file_index": 29,
+          "source_bytes": 193939,
+          "parse_ms": 18,
+          "extract_ms": 20,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 303.903,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 40,
+          "source_bytes": 1289245,
+          "slowest_file_index": 29,
+          "slowest_file_ms": 39,
+          "nodes": 10703,
+          "edges": 29837
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 1,
+          "first_file_index": 40,
+          "files": 40,
+          "source_bytes": 1424640
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 40,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 348.482,
+          "shard": 2,
+          "first_file_index": 80,
+          "files": 52,
+          "source_bytes": 1412482,
+          "slowest_file_index": 89,
+          "slowest_file_ms": 33,
+          "nodes": 12675,
+          "edges": 35553
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 3,
+          "first_file_index": 132,
+          "files": 114,
+          "source_bytes": 1489821
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 45.607,
+          "file_index": 40,
+          "source_bytes": 240436,
+          "parse_ms": 25,
+          "extract_ms": 19,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 63,
+          "source_bytes": 151407
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 27.795,
+          "file_index": 63,
+          "source_bytes": 151407,
+          "parse_ms": 14,
+          "extract_ms": 12,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 338.888,
+          "shard": 1,
+          "first_file_index": 40,
+          "files": 40,
+          "source_bytes": 1424640,
+          "slowest_file_index": 40,
+          "slowest_file_ms": 45,
+          "nodes": 21629,
+          "edges": 58962
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 330.281,
+          "shard": 3,
+          "first_file_index": 132,
+          "files": 114,
+          "source_bytes": 1489821,
+          "slowest_file_index": 234,
+          "slowest_file_ms": 29,
+          "nodes": 24292,
+          "edges": 64844
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 226.645,
+          "logical_shards": 4,
+          "nodes": 45927,
+          "edges": 123811
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 905.87,
+          "fact_count": 169738,
+          "extraction_state_cardinality": 171342,
+          "calls_retained": 42536,
+          "imports_retained": 6996,
+          "functions_retained": 5833,
+          "classes_retained": 269,
+          "bindings_retained": 56928,
+          "peak_retained_source_bytes": 660220,
+          "peak_retained_files": 2,
+          "peak_retained_ast_files": 2,
+          "extraction_workers": 2,
+          "extraction_shards": 4
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 28.019,
+          "imports": 6996,
+          "scope_bindings": 6975,
+          "module_bindings": 3502
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 0.373,
+          "classes": 269
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 0.633,
+          "functions": 5833
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 357.955,
+          "calls": 42536
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 387.312,
+          "fact_count": 219744,
+          "extraction_state_cardinality": 171185,
+          "calls_retained": 42536,
+          "imports_retained": 6996,
+          "functions_retained": 5833,
+          "classes_retained": 269,
+          "bindings_retained": 56928,
+          "facts_before_resolution": 169738,
+          "facts_after_resolution": 219744
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 59.401,
+          "final_fact_count": 220646,
+          "record_clones": 0,
+          "released_calls": 42536
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 2.246,
+          "fact_count": 75750
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 24.204,
+          "fact_count": 75750
+        },
+        {
+          "stage": "scan.adapter.python.incremental",
+          "elapsed_ms": 1664.439,
+          "requested_changed_files": 45,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 15.11,
+          "fact_count": 75750,
+          "ownership_partitions": 45,
+          "owned_records": 74201,
+          "shared_records": 1549,
+          "record_clones": 0,
+          "record_references": 75750
+        },
+        {
+          "stage": "scan.topology_safety_check",
+          "elapsed_ms": 129.2,
+          "selected_files": 45,
+          "fact_object_reads": 45,
+          "full_required": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 16.428,
+          "fact_count": 75750,
+          "ownership_partitions": 45,
+          "owned_records": 74201,
+          "shared_records": 1549,
+          "record_clones": 0,
+          "record_references": 75750
+        },
+        {
+          "stage": "storage.source_copy",
+          "elapsed_ms": 0.039,
+          "source_files": 45,
+          "source_bytes": 1920993,
+          "cloned_source_bytes": 0
+        },
+        {
+          "stage": "scan.shared_merge",
+          "elapsed_ms": 88.432,
+          "previous_shared_records": 3600,
+          "changed_file_objects_decoded": 45,
+          "fact_object_reads": 46,
+          "reused_shared_object": 0
+        },
+        {
+          "stage": "scan.materialize_incremental",
+          "elapsed_ms": 250.397,
+          "changed_files": 45,
+          "removed_files": 0,
+          "shared_replacement": 1,
+          "failed": 1
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 8,
+          "logical_shards": 16,
+          "merge_fan_in": 4
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 19.398,
+          "discovered_files": 544,
+          "source_bytes": 11125793,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 544
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630702
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 90,
+          "source_bytes": 208103
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 211,
+          "source_bytes": 151407
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 33,
+          "source_bytes": 741962
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 55,
+          "source_bytes": 149346
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 11.612,
+          "file_index": 90,
+          "source_bytes": 208103,
+          "parse_ms": 10,
+          "extract_ms": 1,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 30.868,
+          "file_index": 211,
+          "source_bytes": 151407,
+          "parse_ms": 17,
+          "extract_ms": 12,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 38.264,
+          "file_index": 55,
+          "source_bytes": 149346,
+          "parse_ms": 21,
+          "extract_ms": 16,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 172,
+          "source_bytes": 200739
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 155.753,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166,
+          "slowest_file_index": 101,
+          "slowest_file_ms": 15,
+          "nodes": 4577,
+          "edges": 12615
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 165.394,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630702,
+          "slowest_file_index": 20,
+          "slowest_file_ms": 29,
+          "nodes": 5495,
+          "edges": 14296
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 55.401,
+          "file_index": 172,
+          "source_bytes": 200739,
+          "parse_ms": 27,
+          "extract_ms": 27,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 186.806,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894,
+          "slowest_file_index": 172,
+          "slowest_file_ms": 55,
+          "nodes": 5422,
+          "edges": 15911
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 174,
+          "source_bytes": 133484
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 198.525,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920,
+          "slowest_file_index": 55,
+          "slowest_file_ms": 38,
+          "nodes": 6365,
+          "edges": 17534
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 203.21,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349,
+          "slowest_file_index": 211,
+          "slowest_file_ms": 30,
+          "nodes": 6154,
+          "edges": 16498
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 208.196,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353,
+          "slowest_file_index": 508,
+          "slowest_file_ms": 20,
+          "nodes": 6914,
+          "edges": 18227
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 26.445,
+          "file_index": 174,
+          "source_bytes": 133484,
+          "parse_ms": 15,
+          "extract_ms": 10,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 214.554,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 33,
+          "source_bytes": 741962,
+          "slowest_file_index": 291,
+          "slowest_file_ms": 42,
+          "nodes": 6856,
+          "edges": 19452
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 216.845,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418,
+          "slowest_file_index": 370,
+          "slowest_file_ms": 22,
+          "nodes": 6242,
+          "edges": 17034
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 144,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 250,
+          "source_bytes": 134297
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 88,
+          "source_bytes": 193939
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 52.803,
+          "file_index": 144,
+          "source_bytes": 240436,
+          "parse_ms": 26,
+          "extract_ms": 24,
+          "semantic_ms": 1
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 31.777,
+          "file_index": 250,
+          "source_bytes": 134297,
+          "parse_ms": 18,
+          "extract_ms": 13,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 179.06,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109,
+          "slowest_file_index": 144,
+          "slowest_file_ms": 52,
+          "nodes": 9942,
+          "edges": 26225
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 63.843,
+          "file_index": 88,
+          "source_bytes": 193939,
+          "parse_ms": 27,
+          "extract_ms": 35,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 157.727,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362,
+          "slowest_file_index": 88,
+          "slowest_file_ms": 63,
+          "nodes": 10734,
+          "edges": 30397
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 192.121,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422,
+          "slowest_file_index": 29,
+          "slowest_file_ms": 25,
+          "nodes": 10901,
+          "edges": 29136
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 171.751,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993,
+          "slowest_file_index": 174,
+          "slowest_file_ms": 26,
+          "nodes": 10242,
+          "edges": 29598
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 183.295,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013,
+          "slowest_file_index": 472,
+          "slowest_file_ms": 31,
+          "nodes": 11581,
+          "edges": 30636
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 208.547,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540,
+          "slowest_file_index": 250,
+          "slowest_file_ms": 31,
+          "nodes": 12662,
+          "edges": 34947
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 206.372,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983,
+          "slowest_file_index": 520,
+          "slowest_file_ms": 18,
+          "nodes": 13578,
+          "edges": 35732
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 207.536,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607,
+          "slowest_file_index": 307,
+          "slowest_file_ms": 24,
+          "nodes": 13409,
+          "edges": 37127
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 524.368,
+          "logical_shards": 16,
+          "nodes": 93059,
+          "edges": 253807
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 947.11,
+          "fact_count": 346866,
+          "extraction_state_cardinality": 343841,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "peak_retained_source_bytes": 1244506,
+          "peak_retained_files": 8,
+          "peak_retained_ast_files": 8,
+          "extraction_workers": 8,
+          "extraction_shards": 16
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 79.956,
+          "imports": 14140,
+          "scope_bindings": 14091,
+          "module_bindings": 6984
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 1.29,
+          "classes": 513
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 2.055,
+          "functions": 11710
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 442.237,
+          "calls": 82270
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 526.555,
+          "fact_count": 444228,
+          "extraction_state_cardinality": 343601,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "facts_before_resolution": 346866,
+          "facts_after_resolution": 444228
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 125.999,
+          "final_fact_count": 446783,
+          "record_clones": 0,
+          "released_calls": 82270
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 12.663,
+          "fact_count": 446783
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 63.323,
+          "fact_count": 446783
+        },
+        {
+          "stage": "scan.adapter.python.full",
+          "elapsed_ms": 2008.885,
+          "requested_changed_files": 0,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 186.387,
+          "fact_count": 446783,
+          "ownership_partitions": 544,
+          "owned_records": 443183,
+          "shared_records": 3600,
+          "record_clones": 0,
+          "record_references": 446783
+        },
+        {
+          "stage": "python.object_construction_cas",
+          "elapsed_ms": 113.918,
+          "file_objects": 544,
+          "shared_objects": 1,
+          "owned_records": 443183,
+          "shared_records": 3600,
+          "record_clones": 0,
+          "record_references": 446783,
+          "source_bytes": 11125793
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 10.338,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 10.977,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 3.241,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 9.742,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 1.875,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_build",
+          "elapsed_ms": 211.105,
+          "files": 544,
+          "cross_file_edges": 2045,
+          "partitions": 320,
+          "fact_object_reads": 0
+        },
+        {
+          "stage": "scan.materialize_full",
+          "elapsed_ms": 514.843,
+          "source_files": 544,
+          "fact_records": 446783,
+          "failed": 0
+        },
+        {
+          "stage": "scan.analysis",
+          "elapsed_ms": 4856.528,
+          "analysis_plans": 1
+        },
+        {
+          "stage": "interstack.total",
+          "elapsed_ms": 43.394,
+          "objects": 10,
+          "nodes": 0,
+          "reused": 1
+        },
+        {
+          "stage": "scan.publication",
+          "elapsed_ms": 32.468
+        },
+        {
+          "stage": "scan.drop_analysis",
+          "elapsed_ms": 263.055,
+          "records": 446783
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 5292.16,
+          "analysis_plans": 1,
+          "published": 1
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.edit_ten.log",
+      "snapshot_id": "sha256:27065deb6ce01a140e63eadb20f8d8e9fc2c39726364582c513c8deb4ae0146d",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "a96b9ea6aa9f1cc3c5dca6d815fc05e4fc198f48d40fcd0142f84f7661cd1187",
+        "fact_record_count": 446783,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    },
+    "add_file": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 3.638,
+      "peak_sampled_rss_bytes": 617500672,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "updated 1 files: python\nsnapshot: sha256:223537b0cc1ad3200a1088960d7d36c3ea207eb73b05345eeef4b1ec21d2b367\n",
+      "stderr_tail": "lapsed_ms=122.430 files=545\n[lexicon-perf] stage=interstack.consumers elapsed_ms=72.026 files=545\n[lexicon-perf] stage=interstack.http_providers elapsed_ms=51.199 files=545\n[lexicon-perf] stage=interstack.http_producers elapsed_ms=102.336 files=545\n[lexicon-perf] stage=interstack.message_producers elapsed_ms=85.477 files=545\n[lexicon-perf] stage=interstack.config_reads elapsed_ms=22.155 files=545\n[lexicon-perf] stage=interstack.boundary_config elapsed_ms=13.029 files=545\n[lexicon-perf] stage=interstack.process_contracts elapsed_ms=50.077 files=545\n[lexicon-perf] stage=interstack.state_contracts elapsed_ms=0.263 files=545\n[lexicon-perf] stage=interstack.contract_detection elapsed_ms=523.143 files=545\n[lexicon-perf] stage=interstack.linking elapsed_ms=2.485 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.resolution elapsed_ms=652.375 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.materialization elapsed_ms=8.562 facts=887\n[lexicon-perf] stage=interstack.total elapsed_ms=709.875 objects=546 nodes=93467 reused=0\n[lexicon-perf] stage=scan.publication elapsed_ms=33.518\n[lexicon-perf] stage=scan.total elapsed_ms=3532.473 analysis_plans=1 published=1\n",
+      "metrics": [
+        {
+          "stage": "scan.lock_wait",
+          "elapsed_ms": 0.297
+        },
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 8.602,
+          "discovered_files": 545
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 9.039,
+          "hashed_files": 11,
+          "stat_skips": 534
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 23.583,
+          "discovered_files": 545,
+          "stat_skips": 534,
+          "hashed_files": 11,
+          "changed_files": 1
+        },
+        {
+          "stage": "scan.dependency_index_query",
+          "elapsed_ms": 0.149,
+          "roots": 0,
+          "emit_files": 0,
+          "context_files": 0,
+          "loaded_partitions": 1,
+          "fact_object_reads": 0,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.dependency_scope",
+          "elapsed_ms": 1.466,
+          "roots": 0,
+          "emit_files": 0,
+          "context_files": 0,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.planner_dependency_lookup",
+          "elapsed_ms": 1.606,
+          "roots": 0,
+          "additions": 1,
+          "full_fallback": 0,
+          "fallback_reason": 0
+        },
+        {
+          "stage": "scan.planning",
+          "elapsed_ms": 2.144,
+          "present_languages": 1,
+          "analysis_plans": 1,
+          "full_analysis_plans": 0
+        },
+        {
+          "stage": "scan.execution_plan",
+          "elapsed_ms": 0.056,
+          "plans": 1
+        },
+        {
+          "stage": "scan.scope_construction",
+          "elapsed_ms": 80.721,
+          "full": 0,
+          "context_files": 1
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 1,
+          "logical_shards": 1,
+          "merge_fan_in": 2
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 0.874,
+          "discovered_files": 2,
+          "source_bytes": 1909,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 2
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 2,
+          "source_bytes": 1909
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 1.558,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 2,
+          "source_bytes": 1909,
+          "slowest_file_index": 0,
+          "slowest_file_ms": 1,
+          "nodes": 18,
+          "edges": 34
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 0.053,
+          "logical_shards": 1,
+          "nodes": 20,
+          "edges": 35
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 1.753,
+          "fact_count": 55,
+          "extraction_state_cardinality": 63,
+          "calls_retained": 13,
+          "imports_retained": 2,
+          "functions_retained": 1,
+          "classes_retained": 0,
+          "bindings_retained": 21,
+          "peak_retained_source_bytes": 4288,
+          "peak_retained_files": 1,
+          "peak_retained_ast_files": 1,
+          "extraction_workers": 1,
+          "extraction_shards": 1
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 0.067,
+          "imports": 2,
+          "scope_bindings": 2,
+          "module_bindings": 2
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 0.002,
+          "classes": 0
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 0.009,
+          "functions": 1
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 0.329,
+          "calls": 13
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 0.449,
+          "fact_count": 70,
+          "extraction_state_cardinality": 63,
+          "calls_retained": 13,
+          "imports_retained": 2,
+          "functions_retained": 1,
+          "classes_retained": 0,
+          "bindings_retained": 21,
+          "facts_before_resolution": 55,
+          "facts_after_resolution": 70
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 0.244,
+          "final_fact_count": 70,
+          "record_clones": 0,
+          "released_calls": 13
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 0.003,
+          "fact_count": 14
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 0.033,
+          "fact_count": 14
+        },
+        {
+          "stage": "scan.adapter.python.incremental",
+          "elapsed_ms": 3.849,
+          "requested_changed_files": 1,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.011,
+          "fact_count": 14,
+          "ownership_partitions": 1,
+          "owned_records": 5,
+          "shared_records": 9,
+          "record_clones": 0,
+          "record_references": 14
+        },
+        {
+          "stage": "scan.topology_safety_check",
+          "elapsed_ms": 0.037,
+          "selected_files": 1,
+          "fact_object_reads": 0,
+          "full_required": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.004,
+          "fact_count": 14,
+          "ownership_partitions": 1,
+          "owned_records": 5,
+          "shared_records": 9,
+          "record_clones": 0,
+          "record_references": 14
+        },
+        {
+          "stage": "storage.source_copy",
+          "elapsed_ms": 0.001,
+          "source_files": 1,
+          "source_bytes": 21,
+          "cloned_source_bytes": 0
+        },
+        {
+          "stage": "scan.shared_merge",
+          "elapsed_ms": 14.317,
+          "previous_shared_records": 3600,
+          "changed_file_objects_decoded": 0,
+          "fact_object_reads": 1,
+          "reused_shared_object": 0
+        },
+        {
+          "stage": "scan.materialize_incremental",
+          "elapsed_ms": 18.561,
+          "changed_files": 1,
+          "removed_files": 0,
+          "shared_replacement": 1,
+          "failed": 1
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 8,
+          "logical_shards": 16,
+          "merge_fan_in": 4
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 17.981,
+          "discovered_files": 545,
+          "source_bytes": 11125814,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 545
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630702
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 14,
+          "first_file_index": 477,
+          "files": 37,
+          "source_bytes": 733353
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 55,
+          "source_bytes": 149346
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 34,
+          "source_bytes": 741983
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 211,
+          "source_bytes": 151407
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 12,
+          "first_file_index": 348,
+          "files": 87,
+          "source_bytes": 749418
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 90,
+          "source_bytes": 208103
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 13.247,
+          "file_index": 90,
+          "source_bytes": 208103,
+          "parse_ms": 11,
+          "extract_ms": 1,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 33.062,
+          "file_index": 211,
+          "source_bytes": 151407,
+          "parse_ms": 15,
+          "extract_ms": 16,
+          "semantic_ms": 1
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 38.79,
+          "file_index": 55,
+          "source_bytes": 149346,
+          "parse_ms": 19,
+          "extract_ms": 19,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 172,
+          "source_bytes": 200739
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 156.433,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630702,
+          "slowest_file_index": 20,
+          "slowest_file_ms": 30,
+          "nodes": 5495,
+          "edges": 14296
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 156.541,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166,
+          "slowest_file_index": 101,
+          "slowest_file_ms": 14,
+          "nodes": 4577,
+          "edges": 12615
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 50.659,
+          "file_index": 172,
+          "source_bytes": 200739,
+          "parse_ms": 23,
+          "extract_ms": 26,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 181.571,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894,
+          "slowest_file_index": 172,
+          "slowest_file_ms": 50,
+          "nodes": 5422,
+          "edges": 15911
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 174,
+          "source_bytes": 133484
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 187.442,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920,
+          "slowest_file_index": 55,
+          "slowest_file_ms": 38,
+          "nodes": 6365,
+          "edges": 17534
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 201.239,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349,
+          "slowest_file_index": 211,
+          "slowest_file_ms": 33,
+          "nodes": 6154,
+          "edges": 16498
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 202.645,
+          "shard": 14,
+          "first_file_index": 477,
+          "files": 37,
+          "source_bytes": 733353,
+          "slowest_file_index": 509,
+          "slowest_file_ms": 20,
+          "nodes": 6914,
+          "edges": 18227
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 15,
+          "first_file_index": 514,
+          "files": 31,
+          "source_bytes": 768983
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 24.029,
+          "file_index": 174,
+          "source_bytes": 133484,
+          "parse_ms": 14,
+          "extract_ms": 9,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 205.695,
+          "shard": 12,
+          "first_file_index": 348,
+          "files": 87,
+          "source_bytes": 749418,
+          "slowest_file_index": 371,
+          "slowest_file_ms": 25,
+          "nodes": 6242,
+          "edges": 17034
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 13,
+          "first_file_index": 435,
+          "files": 42,
+          "source_bytes": 747013
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 212.281,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 34,
+          "source_bytes": 741983,
+          "slowest_file_index": 292,
+          "slowest_file_ms": 39,
+          "nodes": 6860,
+          "edges": 19456
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 11,
+          "first_file_index": 300,
+          "files": 48,
+          "source_bytes": 749607
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 144,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 88,
+          "source_bytes": 193939
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 250,
+          "source_bytes": 134297
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 56.584,
+          "file_index": 144,
+          "source_bytes": 240436,
+          "parse_ms": 30,
+          "extract_ms": 24,
+          "semantic_ms": 1
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 32.099,
+          "file_index": 250,
+          "source_bytes": 134297,
+          "parse_ms": 18,
+          "extract_ms": 13,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 168.344,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109,
+          "slowest_file_index": 144,
+          "slowest_file_ms": 56,
+          "nodes": 9942,
+          "edges": 26225
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 62.392,
+          "file_index": 88,
+          "source_bytes": 193939,
+          "parse_ms": 24,
+          "extract_ms": 37,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 146.342,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362,
+          "slowest_file_index": 88,
+          "slowest_file_ms": 62,
+          "nodes": 10734,
+          "edges": 30397
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 181.353,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422,
+          "slowest_file_index": 54,
+          "slowest_file_ms": 27,
+          "nodes": 10901,
+          "edges": 29136
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 164.569,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993,
+          "slowest_file_index": 174,
+          "slowest_file_ms": 24,
+          "nodes": 10242,
+          "edges": 29598
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 170.181,
+          "shard": 13,
+          "first_file_index": 435,
+          "files": 42,
+          "source_bytes": 747013,
+          "slowest_file_index": 473,
+          "slowest_file_ms": 30,
+          "nodes": 11581,
+          "edges": 30636
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 193.434,
+          "shard": 15,
+          "first_file_index": 514,
+          "files": 31,
+          "source_bytes": 768983,
+          "slowest_file_index": 526,
+          "slowest_file_ms": 18,
+          "nodes": 13578,
+          "edges": 35732
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 201.333,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540,
+          "slowest_file_index": 250,
+          "slowest_file_ms": 32,
+          "nodes": 12662,
+          "edges": 34947
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 198.056,
+          "shard": 11,
+          "first_file_index": 300,
+          "files": 48,
+          "source_bytes": 749607,
+          "slowest_file_index": 323,
+          "slowest_file_ms": 26,
+          "nodes": 13413,
+          "edges": 37131
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 532.845,
+          "logical_shards": 16,
+          "nodes": 93063,
+          "edges": 253811
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 943.912,
+          "fact_count": 346874,
+          "extraction_state_cardinality": 343849,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116377,
+          "peak_retained_source_bytes": 1233788,
+          "peak_retained_files": 8,
+          "peak_retained_ast_files": 8,
+          "extraction_workers": 8,
+          "extraction_shards": 16
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 84.132,
+          "imports": 14140,
+          "scope_bindings": 14091,
+          "module_bindings": 6984
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 1.019,
+          "classes": 513
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 2.688,
+          "functions": 11710
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 458.611,
+          "calls": 82270
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 547.311,
+          "fact_count": 444236,
+          "extraction_state_cardinality": 343609,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116377,
+          "facts_before_resolution": 346874,
+          "facts_after_resolution": 444236
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 133.538,
+          "final_fact_count": 446791,
+          "record_clones": 0,
+          "released_calls": 82270
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 12.181,
+          "fact_count": 446791
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 71.159,
+          "fact_count": 446791
+        },
+        {
+          "stage": "scan.adapter.python.full",
+          "elapsed_ms": 2077.822,
+          "requested_changed_files": 0,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 184.334,
+          "fact_count": 446791,
+          "ownership_partitions": 545,
+          "owned_records": 443188,
+          "shared_records": 3603,
+          "record_clones": 0,
+          "record_references": 446791
+        },
+        {
+          "stage": "python.object_construction_cas",
+          "elapsed_ms": 120.964,
+          "file_objects": 545,
+          "shared_objects": 1,
+          "owned_records": 443188,
+          "shared_records": 3603,
+          "record_clones": 0,
+          "record_references": 446791,
+          "source_bytes": 11125814
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 10.164,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 14.031,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 2.038,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 8.744,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 3.711,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_build",
+          "elapsed_ms": 199.967,
+          "files": 545,
+          "cross_file_edges": 2045,
+          "partitions": 320,
+          "fact_object_reads": 0
+        },
+        {
+          "stage": "scan.materialize_full",
+          "elapsed_ms": 508.379,
+          "source_files": 545,
+          "fact_records": 446791,
+          "failed": 0
+        },
+        {
+          "stage": "scan.analysis",
+          "elapsed_ms": 2703.365,
+          "analysis_plans": 1
+        },
+        {
+          "stage": "interstack.node_loading",
+          "elapsed_ms": 45.642,
+          "languages": 1,
+          "objects": 546,
+          "nodes": 93467
+        },
+        {
+          "stage": "interstack.source_loading",
+          "elapsed_ms": 16.155,
+          "files": 545
+        },
+        {
+          "stage": "interstack.source_index",
+          "elapsed_ms": 73.215,
+          "libraries": 1,
+          "nodes": 93467
+        },
+        {
+          "stage": "scan.drop_analysis",
+          "elapsed_ms": 210.976,
+          "records": 446791
+        },
+        {
+          "stage": "interstack.constants",
+          "elapsed_ms": 122.43,
+          "files": 545
+        },
+        {
+          "stage": "interstack.consumers",
+          "elapsed_ms": 72.026,
+          "files": 545
+        },
+        {
+          "stage": "interstack.http_providers",
+          "elapsed_ms": 51.199,
+          "files": 545
+        },
+        {
+          "stage": "interstack.http_producers",
+          "elapsed_ms": 102.336,
+          "files": 545
+        },
+        {
+          "stage": "interstack.message_producers",
+          "elapsed_ms": 85.477,
+          "files": 545
+        },
+        {
+          "stage": "interstack.config_reads",
+          "elapsed_ms": 22.155,
+          "files": 545
+        },
+        {
+          "stage": "interstack.boundary_config",
+          "elapsed_ms": 13.029,
+          "files": 545
+        },
+        {
+          "stage": "interstack.process_contracts",
+          "elapsed_ms": 50.077,
+          "files": 545
+        },
+        {
+          "stage": "interstack.state_contracts",
+          "elapsed_ms": 0.263,
+          "files": 545
+        },
+        {
+          "stage": "interstack.contract_detection",
+          "elapsed_ms": 523.143,
+          "files": 545
+        },
+        {
+          "stage": "interstack.linking",
+          "elapsed_ms": 2.485,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.resolution",
+          "elapsed_ms": 652.375,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.materialization",
+          "elapsed_ms": 8.562,
+          "facts": 887
+        },
+        {
+          "stage": "interstack.total",
+          "elapsed_ms": 709.875,
+          "objects": 546,
+          "nodes": 93467,
+          "reused": 0
+        },
+        {
+          "stage": "scan.publication",
+          "elapsed_ms": 33.518
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 3532.473,
+          "analysis_plans": 1,
+          "published": 1
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.add_file.log",
+      "snapshot_id": "sha256:223537b0cc1ad3200a1088960d7d36c3ea207eb73b05345eeef4b1ec21d2b367",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "814daef806ecebdd4873330354367fa3171145620a1ed9bc09a794141a6c2b81",
+        "fact_record_count": 446791,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    },
+    "remove_file": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 3.329,
+      "peak_sampled_rss_bytes": 617553920,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "updated 1 files: python\nsnapshot: sha256:27065deb6ce01a140e63eadb20f8d8e9fc2c39726364582c513c8deb4ae0146d\n",
+      "stderr_tail": "apsed_ms=141.934 files=544\n[lexicon-perf] stage=interstack.consumers elapsed_ms=70.542 files=544\n[lexicon-perf] stage=interstack.http_providers elapsed_ms=45.515 files=544\n[lexicon-perf] stage=interstack.http_producers elapsed_ms=104.113 files=544\n[lexicon-perf] stage=interstack.message_producers elapsed_ms=88.638 files=544\n[lexicon-perf] stage=interstack.config_reads elapsed_ms=23.671 files=544\n[lexicon-perf] stage=interstack.boundary_config elapsed_ms=12.990 files=544\n[lexicon-perf] stage=interstack.process_contracts elapsed_ms=53.489 files=544\n[lexicon-perf] stage=interstack.state_contracts elapsed_ms=0.312 files=544\n[lexicon-perf] stage=interstack.contract_detection elapsed_ms=545.343 files=544\n[lexicon-perf] stage=interstack.linking elapsed_ms=2.655 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.resolution elapsed_ms=676.367 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.materialization elapsed_ms=13.315 facts=887\n[lexicon-perf] stage=interstack.total elapsed_ms=742.873 objects=545 nodes=93463 reused=0\n[lexicon-perf] stage=scan.publication elapsed_ms=30.532\n[lexicon-perf] stage=scan.total elapsed_ms=3299.607 analysis_plans=1 published=1\n",
+      "metrics": [
+        {
+          "stage": "scan.lock_wait",
+          "elapsed_ms": 0.516
+        },
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 6.37,
+          "discovered_files": 544
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 0.0,
+          "hashed_files": 0,
+          "stat_skips": 544
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 9.872,
+          "discovered_files": 544,
+          "stat_skips": 544,
+          "hashed_files": 0,
+          "changed_files": 1
+        },
+        {
+          "stage": "scan.planning",
+          "elapsed_ms": 0.576,
+          "present_languages": 1,
+          "analysis_plans": 1,
+          "full_analysis_plans": 1
+        },
+        {
+          "stage": "scan.execution_plan",
+          "elapsed_ms": 5.132,
+          "plans": 1
+        },
+        {
+          "stage": "scan.scope_construction",
+          "elapsed_ms": 0.0,
+          "full": 1,
+          "context_files": 0
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 8,
+          "logical_shards": 16,
+          "merge_fan_in": 4
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 18.241,
+          "discovered_files": 544,
+          "source_bytes": 11125793,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 544
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630702
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 55,
+          "source_bytes": 149346
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 90,
+          "source_bytes": 208103
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 33,
+          "source_bytes": 741962
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 211,
+          "source_bytes": 151407
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 12.798,
+          "file_index": 90,
+          "source_bytes": 208103,
+          "parse_ms": 10,
+          "extract_ms": 2,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 33.549,
+          "file_index": 211,
+          "source_bytes": 151407,
+          "parse_ms": 18,
+          "extract_ms": 13,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 41.349,
+          "file_index": 55,
+          "source_bytes": 149346,
+          "parse_ms": 23,
+          "extract_ms": 17,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 172,
+          "source_bytes": 200739
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 140.174,
+          "shard": 4,
+          "first_file_index": 90,
+          "files": 37,
+          "source_bytes": 715166,
+          "slowest_file_index": 103,
+          "slowest_file_ms": 14,
+          "nodes": 4577,
+          "edges": 12615
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 44.375,
+          "file_index": 172,
+          "source_bytes": 200739,
+          "parse_ms": 21,
+          "extract_ms": 22,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 157.351,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 29,
+          "source_bytes": 630702,
+          "slowest_file_index": 20,
+          "slowest_file_ms": 26,
+          "nodes": 5495,
+          "edges": 14296
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 164.99,
+          "shard": 6,
+          "first_file_index": 153,
+          "files": 21,
+          "source_bytes": 685894,
+          "slowest_file_index": 172,
+          "slowest_file_ms": 44,
+          "nodes": 5422,
+          "edges": 15911
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 174,
+          "source_bytes": 133484
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 187.146,
+          "shard": 8,
+          "first_file_index": 211,
+          "files": 29,
+          "source_bytes": 737349,
+          "slowest_file_index": 211,
+          "slowest_file_ms": 33,
+          "nodes": 6154,
+          "edges": 16498
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 22.618,
+          "file_index": 174,
+          "source_bytes": 133484,
+          "parse_ms": 12,
+          "extract_ms": 9,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 191.171,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353,
+          "slowest_file_index": 508,
+          "slowest_file_ms": 20,
+          "nodes": 6914,
+          "edges": 18227
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 193.547,
+          "shard": 10,
+          "first_file_index": 266,
+          "files": 33,
+          "source_bytes": 741962,
+          "slowest_file_index": 291,
+          "slowest_file_ms": 35,
+          "nodes": 6856,
+          "edges": 19452
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 196.821,
+          "shard": 2,
+          "first_file_index": 55,
+          "files": 20,
+          "source_bytes": 687920,
+          "slowest_file_index": 55,
+          "slowest_file_ms": 41,
+          "nodes": 6365,
+          "edges": 17534
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 209.329,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418,
+          "slowest_file_index": 370,
+          "slowest_file_ms": 21,
+          "nodes": 6242,
+          "edges": 17034
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 144,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 250,
+          "source_bytes": 134297
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 51.934,
+          "file_index": 144,
+          "source_bytes": 240436,
+          "parse_ms": 29,
+          "extract_ms": 21,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 88,
+          "source_bytes": 193939
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 33.002,
+          "file_index": 250,
+          "source_bytes": 134297,
+          "parse_ms": 18,
+          "extract_ms": 13,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 175.508,
+          "shard": 5,
+          "first_file_index": 127,
+          "files": 26,
+          "source_bytes": 679109,
+          "slowest_file_index": 144,
+          "slowest_file_ms": 51,
+          "nodes": 9942,
+          "edges": 26225
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 153.945,
+          "shard": 7,
+          "first_file_index": 174,
+          "files": 37,
+          "source_bytes": 581993,
+          "slowest_file_index": 209,
+          "slowest_file_ms": 23,
+          "nodes": 10242,
+          "edges": 29598
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 176.334,
+          "shard": 1,
+          "first_file_index": 29,
+          "files": 26,
+          "source_bytes": 625422,
+          "slowest_file_index": 29,
+          "slowest_file_ms": 26,
+          "nodes": 10901,
+          "edges": 29136
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 57.89,
+          "file_index": 88,
+          "source_bytes": 193939,
+          "parse_ms": 24,
+          "extract_ms": 33,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 153.979,
+          "shard": 3,
+          "first_file_index": 75,
+          "files": 15,
+          "source_bytes": 547362,
+          "slowest_file_index": 88,
+          "slowest_file_ms": 57,
+          "nodes": 10734,
+          "edges": 30397
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 186.264,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013,
+          "slowest_file_index": 472,
+          "slowest_file_ms": 34,
+          "nodes": 11581,
+          "edges": 30636
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 202.618,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607,
+          "slowest_file_index": 307,
+          "slowest_file_ms": 22,
+          "nodes": 13409,
+          "edges": 37127
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 210.379,
+          "shard": 9,
+          "first_file_index": 240,
+          "files": 26,
+          "source_bytes": 744540,
+          "slowest_file_index": 250,
+          "slowest_file_ms": 33,
+          "nodes": 12662,
+          "edges": 34947
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 217.117,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983,
+          "slowest_file_index": 525,
+          "slowest_file_ms": 17,
+          "nodes": 13578,
+          "edges": 35732
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 482.587,
+          "logical_shards": 16,
+          "nodes": 93059,
+          "edges": 253807
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 891.804,
+          "fact_count": 346866,
+          "extraction_state_cardinality": 343841,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "peak_retained_source_bytes": 1331896,
+          "peak_retained_files": 8,
+          "peak_retained_ast_files": 8,
+          "extraction_workers": 8,
+          "extraction_shards": 16
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 65.448,
+          "imports": 14140,
+          "scope_bindings": 14091,
+          "module_bindings": 6984
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 0.644,
+          "classes": 513
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 1.752,
+          "functions": 11710
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 399.729,
+          "calls": 82270
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 468.247,
+          "fact_count": 444228,
+          "extraction_state_cardinality": 343601,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "facts_before_resolution": 346866,
+          "facts_after_resolution": 444228
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 123.683,
+          "final_fact_count": 446783,
+          "record_clones": 0,
+          "released_calls": 82270
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 13.366,
+          "fact_count": 446783
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 70.379,
+          "fact_count": 446783
+        },
+        {
+          "stage": "scan.adapter.python.full",
+          "elapsed_ms": 1928.668,
+          "requested_changed_files": 0,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 185.872,
+          "fact_count": 446783,
+          "ownership_partitions": 544,
+          "owned_records": 443183,
+          "shared_records": 3600,
+          "record_clones": 0,
+          "record_references": 446783
+        },
+        {
+          "stage": "python.object_construction_cas",
+          "elapsed_ms": 111.689,
+          "file_objects": 544,
+          "shared_objects": 1,
+          "owned_records": 443183,
+          "shared_records": 3600,
+          "record_clones": 0,
+          "record_references": 446783,
+          "source_bytes": 11125793
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 12.248,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 10.976,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 1.836,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 8.457,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 1.434,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_build",
+          "elapsed_ms": 195.555,
+          "files": 544,
+          "cross_file_edges": 2045,
+          "partitions": 320,
+          "fact_object_reads": 0
+        },
+        {
+          "stage": "scan.materialize_full",
+          "elapsed_ms": 499.191,
+          "source_files": 544,
+          "fact_records": 446783,
+          "failed": 0
+        },
+        {
+          "stage": "scan.analysis",
+          "elapsed_ms": 2450.28,
+          "analysis_plans": 1
+        },
+        {
+          "stage": "interstack.node_loading",
+          "elapsed_ms": 46.468,
+          "languages": 1,
+          "objects": 545,
+          "nodes": 93463
+        },
+        {
+          "stage": "interstack.source_loading",
+          "elapsed_ms": 14.33,
+          "files": 544
+        },
+        {
+          "stage": "interstack.source_index",
+          "elapsed_ms": 75.158,
+          "libraries": 1,
+          "nodes": 93463
+        },
+        {
+          "stage": "scan.drop_analysis",
+          "elapsed_ms": 234.404,
+          "records": 446783
+        },
+        {
+          "stage": "interstack.constants",
+          "elapsed_ms": 141.934,
+          "files": 544
+        },
+        {
+          "stage": "interstack.consumers",
+          "elapsed_ms": 70.542,
+          "files": 544
+        },
+        {
+          "stage": "interstack.http_providers",
+          "elapsed_ms": 45.515,
+          "files": 544
+        },
+        {
+          "stage": "interstack.http_producers",
+          "elapsed_ms": 104.113,
+          "files": 544
+        },
+        {
+          "stage": "interstack.message_producers",
+          "elapsed_ms": 88.638,
+          "files": 544
+        },
+        {
+          "stage": "interstack.config_reads",
+          "elapsed_ms": 23.671,
+          "files": 544
+        },
+        {
+          "stage": "interstack.boundary_config",
+          "elapsed_ms": 12.99,
+          "files": 544
+        },
+        {
+          "stage": "interstack.process_contracts",
+          "elapsed_ms": 53.489,
+          "files": 544
+        },
+        {
+          "stage": "interstack.state_contracts",
+          "elapsed_ms": 0.312,
+          "files": 544
+        },
+        {
+          "stage": "interstack.contract_detection",
+          "elapsed_ms": 545.343,
+          "files": 544
+        },
+        {
+          "stage": "interstack.linking",
+          "elapsed_ms": 2.655,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.resolution",
+          "elapsed_ms": 676.367,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.materialization",
+          "elapsed_ms": 13.315,
+          "facts": 887
+        },
+        {
+          "stage": "interstack.total",
+          "elapsed_ms": 742.873,
+          "objects": 545,
+          "nodes": 93463,
+          "reused": 0
+        },
+        {
+          "stage": "scan.publication",
+          "elapsed_ms": 30.532
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 3299.607,
+          "analysis_plans": 1,
+          "published": 1
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.remove_file.log",
+      "snapshot_id": "sha256:27065deb6ce01a140e63eadb20f8d8e9fc2c39726364582c513c8deb4ae0146d",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "a96b9ea6aa9f1cc3c5dca6d815fc05e4fc198f48d40fcd0142f84f7661cd1187",
+        "fact_record_count": 446783,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    },
+    "rename_file": {
+      "exit_code": 0,
+      "timed_out": false,
+      "rss_limit_exceeded": false,
+      "wall_seconds": 3.63,
+      "peak_sampled_rss_bytes": 616632320,
+      "rss_scope": "Windows parent only",
+      "stdout_tail": "updated 1 files: python\nsnapshot: sha256:1311027d9400b70f9e06f3b9eeb54373bf0e12fbd8f5dba35d6052e7eeef8a63\n",
+      "stderr_tail": "apsed_ms=128.468 files=544\n[lexicon-perf] stage=interstack.consumers elapsed_ms=66.075 files=544\n[lexicon-perf] stage=interstack.http_providers elapsed_ms=51.029 files=544\n[lexicon-perf] stage=interstack.http_producers elapsed_ms=103.852 files=544\n[lexicon-perf] stage=interstack.message_producers elapsed_ms=90.721 files=544\n[lexicon-perf] stage=interstack.config_reads elapsed_ms=24.609 files=544\n[lexicon-perf] stage=interstack.boundary_config elapsed_ms=13.442 files=544\n[lexicon-perf] stage=interstack.process_contracts elapsed_ms=56.331 files=544\n[lexicon-perf] stage=interstack.state_contracts elapsed_ms=0.257 files=544\n[lexicon-perf] stage=interstack.contract_detection elapsed_ms=538.250 files=544\n[lexicon-perf] stage=interstack.linking elapsed_ms=1.981 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.resolution elapsed_ms=686.586 nodes=184 edges=346 unresolved=357\n[lexicon-perf] stage=interstack.materialization elapsed_ms=11.768 facts=887\n[lexicon-perf] stage=interstack.total elapsed_ms=740.705 objects=545 nodes=93463 reused=0\n[lexicon-perf] stage=scan.publication elapsed_ms=33.039\n[lexicon-perf] stage=scan.total elapsed_ms=3590.028 analysis_plans=1 published=1\n",
+      "metrics": [
+        {
+          "stage": "scan.lock_wait",
+          "elapsed_ms": 0.195
+        },
+        {
+          "stage": "scan.source_discovery",
+          "elapsed_ms": 6.555,
+          "discovered_files": 544
+        },
+        {
+          "stage": "scan.source_hash",
+          "elapsed_ms": 0.18,
+          "hashed_files": 1,
+          "stat_skips": 543
+        },
+        {
+          "stage": "scan.source_inventory",
+          "elapsed_ms": 10.536,
+          "discovered_files": 544,
+          "stat_skips": 543,
+          "hashed_files": 1,
+          "changed_files": 1
+        },
+        {
+          "stage": "scan.dependency_index_query",
+          "elapsed_ms": 2.726,
+          "roots": 1,
+          "emit_files": 2,
+          "context_files": 3,
+          "loaded_partitions": 3,
+          "fact_object_reads": 0,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.dependency_scope",
+          "elapsed_ms": 4.121,
+          "roots": 1,
+          "emit_files": 2,
+          "context_files": 3,
+          "full_required": 0
+        },
+        {
+          "stage": "scan.planner_dependency_lookup",
+          "elapsed_ms": 5.311,
+          "roots": 1,
+          "additions": 1,
+          "full_fallback": 0,
+          "fallback_reason": 0
+        },
+        {
+          "stage": "scan.planning",
+          "elapsed_ms": 5.925,
+          "present_languages": 1,
+          "analysis_plans": 1,
+          "full_analysis_plans": 0
+        },
+        {
+          "stage": "scan.execution_plan",
+          "elapsed_ms": 0.138,
+          "plans": 1
+        },
+        {
+          "stage": "scan.scope_construction",
+          "elapsed_ms": 60.93,
+          "full": 0,
+          "context_files": 3
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 1,
+          "logical_shards": 1,
+          "merge_fan_in": 2
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 0.504,
+          "discovered_files": 3,
+          "source_bytes": 273568,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 3
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 3,
+          "source_bytes": 273568
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 0,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 40.737,
+          "file_index": 0,
+          "source_bytes": 240436,
+          "parse_ms": 23,
+          "extract_ms": 16,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 49.166,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 3,
+          "source_bytes": 273568,
+          "slowest_file_index": 0,
+          "slowest_file_ms": 40,
+          "nodes": 1980,
+          "edges": 4645
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 5.741,
+          "logical_shards": 1,
+          "nodes": 1982,
+          "edges": 4646
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 55.062,
+          "fact_count": 6628,
+          "extraction_state_cardinality": 7498,
+          "calls_retained": 2020,
+          "imports_retained": 329,
+          "functions_retained": 297,
+          "classes_retained": 14,
+          "bindings_retained": 2219,
+          "peak_retained_source_bytes": 546408,
+          "peak_retained_files": 1,
+          "peak_retained_ast_files": 1,
+          "extraction_workers": 1,
+          "extraction_shards": 1
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 0.805,
+          "imports": 329,
+          "scope_bindings": 329,
+          "module_bindings": 155
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 0.04,
+          "classes": 14
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 0.055,
+          "functions": 297
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 21.275,
+          "calls": 2020
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 22.243,
+          "fact_count": 9000,
+          "extraction_state_cardinality": 7489,
+          "calls_retained": 2020,
+          "imports_retained": 329,
+          "functions_retained": 297,
+          "classes_retained": 14,
+          "bindings_retained": 2219,
+          "facts_before_resolution": 6628,
+          "facts_after_resolution": 9000
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 1.965,
+          "final_fact_count": 9002,
+          "record_clones": 0,
+          "released_calls": 2020
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 0.08,
+          "fact_count": 1064
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 0.439,
+          "fact_count": 1064
+        },
+        {
+          "stage": "scan.adapter.python.incremental",
+          "elapsed_ms": 89.969,
+          "requested_changed_files": 2,
+          "requested_removed_files": 1,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.437,
+          "fact_count": 1064,
+          "ownership_partitions": 2,
+          "owned_records": 1050,
+          "shared_records": 14,
+          "record_clones": 0,
+          "record_references": 1064
+        },
+        {
+          "stage": "scan.topology_safety_check",
+          "elapsed_ms": 5.161,
+          "selected_files": 2,
+          "fact_object_reads": 1,
+          "full_required": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 0.64,
+          "fact_count": 1064,
+          "ownership_partitions": 2,
+          "owned_records": 1050,
+          "shared_records": 14,
+          "record_clones": 0,
+          "record_references": 1064
+        },
+        {
+          "stage": "storage.source_copy",
+          "elapsed_ms": 0.017,
+          "source_files": 2,
+          "source_bytes": 33132,
+          "cloned_source_bytes": 0
+        },
+        {
+          "stage": "scan.shared_merge",
+          "elapsed_ms": 18.207,
+          "previous_shared_records": 3600,
+          "changed_file_objects_decoded": 2,
+          "fact_object_reads": 3,
+          "reused_shared_object": 0
+        },
+        {
+          "stage": "scan.materialize_incremental",
+          "elapsed_ms": 30.279,
+          "changed_files": 2,
+          "removed_files": 1,
+          "shared_replacement": 1,
+          "failed": 1
+        },
+        {
+          "stage": "python.execution_plan",
+          "elapsed_ms": 0.0,
+          "workers": 8,
+          "logical_shards": 16,
+          "merge_fan_in": 4
+        },
+        {
+          "stage": "python.adapter_discovery",
+          "elapsed_ms": 17.744,
+          "discovered_files": 544,
+          "source_bytes": 11125793,
+          "retained_source_bytes": 0,
+          "retained_files": 0,
+          "retained_ast_files": 0,
+          "file_descriptors": 544
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 4,
+          "first_file_index": 89,
+          "files": 37,
+          "source_bytes": 715166
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 89,
+          "source_bytes": 208103
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 28,
+          "source_bytes": 628814
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 6,
+          "first_file_index": 152,
+          "files": 21,
+          "source_bytes": 685894
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 8,
+          "first_file_index": 210,
+          "files": 29,
+          "source_bytes": 737349
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 210,
+          "source_bytes": 151407
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 10,
+          "first_file_index": 265,
+          "files": 34,
+          "source_bytes": 743850
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 2,
+          "first_file_index": 54,
+          "files": 20,
+          "source_bytes": 687920
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 54,
+          "source_bytes": 149346
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 13.439,
+          "file_index": 89,
+          "source_bytes": 208103,
+          "parse_ms": 11,
+          "extract_ms": 1,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 28.085,
+          "file_index": 210,
+          "source_bytes": 151407,
+          "parse_ms": 17,
+          "extract_ms": 10,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 36.94,
+          "file_index": 54,
+          "source_bytes": 149346,
+          "parse_ms": 19,
+          "extract_ms": 16,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 171,
+          "source_bytes": 200739
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 149.263,
+          "shard": 0,
+          "first_file_index": 0,
+          "files": 28,
+          "source_bytes": 628814,
+          "slowest_file_index": 19,
+          "slowest_file_ms": 27,
+          "nodes": 5481,
+          "edges": 14266
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 1,
+          "first_file_index": 28,
+          "files": 26,
+          "source_bytes": 625422
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 150.866,
+          "shard": 4,
+          "first_file_index": 89,
+          "files": 37,
+          "source_bytes": 715166,
+          "slowest_file_index": 89,
+          "slowest_file_ms": 13,
+          "nodes": 4577,
+          "edges": 12615
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 5,
+          "first_file_index": 126,
+          "files": 26,
+          "source_bytes": 679109
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 54.85,
+          "file_index": 171,
+          "source_bytes": 200739,
+          "parse_ms": 26,
+          "extract_ms": 27,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 177.509,
+          "shard": 6,
+          "first_file_index": 152,
+          "files": 21,
+          "source_bytes": 685894,
+          "slowest_file_index": 171,
+          "slowest_file_ms": 54,
+          "nodes": 5422,
+          "edges": 15911
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 7,
+          "first_file_index": 173,
+          "files": 37,
+          "source_bytes": 581993
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 173,
+          "source_bytes": 133484
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 185.377,
+          "shard": 8,
+          "first_file_index": 210,
+          "files": 29,
+          "source_bytes": 737349,
+          "slowest_file_index": 210,
+          "slowest_file_ms": 28,
+          "nodes": 6154,
+          "edges": 16498
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 9,
+          "first_file_index": 239,
+          "files": 26,
+          "source_bytes": 744540
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 193.719,
+          "shard": 2,
+          "first_file_index": 54,
+          "files": 20,
+          "source_bytes": 687920,
+          "slowest_file_index": 54,
+          "slowest_file_ms": 36,
+          "nodes": 6365,
+          "edges": 17534
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 3,
+          "first_file_index": 74,
+          "files": 15,
+          "source_bytes": 547362
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 194.999,
+          "shard": 14,
+          "first_file_index": 476,
+          "files": 37,
+          "source_bytes": 733353,
+          "slowest_file_index": 508,
+          "slowest_file_ms": 21,
+          "nodes": 6914,
+          "edges": 18227
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 196.133,
+          "shard": 12,
+          "first_file_index": 347,
+          "files": 87,
+          "source_bytes": 749418,
+          "slowest_file_index": 370,
+          "slowest_file_ms": 22,
+          "nodes": 6242,
+          "edges": 17034
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 25.249,
+          "file_index": 173,
+          "source_bytes": 133484,
+          "parse_ms": 13,
+          "extract_ms": 10,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 202.621,
+          "shard": 10,
+          "first_file_index": 265,
+          "files": 34,
+          "source_bytes": 743850,
+          "slowest_file_index": 291,
+          "slowest_file_ms": 39,
+          "nodes": 6870,
+          "edges": 19482
+        },
+        {
+          "stage": "python.extract_shard_start",
+          "elapsed_ms": 0.0,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 143,
+          "source_bytes": 240436
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 249,
+          "source_bytes": 134297
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 52.052,
+          "file_index": 143,
+          "source_bytes": 240436,
+          "parse_ms": 25,
+          "extract_ms": 25,
+          "semantic_ms": 1
+        },
+        {
+          "stage": "python.extract_large_file_start",
+          "elapsed_ms": 0.0,
+          "file_index": 87,
+          "source_bytes": 193939
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 32.203,
+          "file_index": 249,
+          "source_bytes": 134297,
+          "parse_ms": 17,
+          "extract_ms": 13,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 162.9,
+          "shard": 5,
+          "first_file_index": 126,
+          "files": 26,
+          "source_bytes": 679109,
+          "slowest_file_index": 143,
+          "slowest_file_ms": 52,
+          "nodes": 9942,
+          "edges": 26225
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 187.199,
+          "shard": 1,
+          "first_file_index": 28,
+          "files": 26,
+          "source_bytes": 625422,
+          "slowest_file_index": 28,
+          "slowest_file_ms": 26,
+          "nodes": 10887,
+          "edges": 29106
+        },
+        {
+          "stage": "python.extract_slow_file",
+          "elapsed_ms": 56.401,
+          "file_index": 87,
+          "source_bytes": 193939,
+          "parse_ms": 22,
+          "extract_ms": 33,
+          "semantic_ms": 0
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 163.388,
+          "shard": 7,
+          "first_file_index": 173,
+          "files": 37,
+          "source_bytes": 581993,
+          "slowest_file_index": 173,
+          "slowest_file_ms": 25,
+          "nodes": 10242,
+          "edges": 29598
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 147.413,
+          "shard": 3,
+          "first_file_index": 74,
+          "files": 15,
+          "source_bytes": 547362,
+          "slowest_file_index": 87,
+          "slowest_file_ms": 56,
+          "nodes": 10734,
+          "edges": 30397
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 181.91,
+          "shard": 13,
+          "first_file_index": 434,
+          "files": 42,
+          "source_bytes": 747013,
+          "slowest_file_index": 472,
+          "slowest_file_ms": 35,
+          "nodes": 11581,
+          "edges": 30636
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 206.648,
+          "shard": 9,
+          "first_file_index": 239,
+          "files": 26,
+          "source_bytes": 744540,
+          "slowest_file_index": 249,
+          "slowest_file_ms": 32,
+          "nodes": 12662,
+          "edges": 34947
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 200.65,
+          "shard": 11,
+          "first_file_index": 299,
+          "files": 48,
+          "source_bytes": 749607,
+          "slowest_file_index": 322,
+          "slowest_file_ms": 22,
+          "nodes": 13423,
+          "edges": 37157
+        },
+        {
+          "stage": "python.extract_shard",
+          "elapsed_ms": 208.327,
+          "shard": 15,
+          "first_file_index": 513,
+          "files": 31,
+          "source_bytes": 768983,
+          "slowest_file_index": 525,
+          "slowest_file_ms": 19,
+          "nodes": 13578,
+          "edges": 35732
+        },
+        {
+          "stage": "python.extract_reduce",
+          "elapsed_ms": 501.765,
+          "logical_shards": 16,
+          "nodes": 93059,
+          "edges": 253807
+        },
+        {
+          "stage": "python.extraction",
+          "elapsed_ms": 905.955,
+          "fact_count": 346866,
+          "extraction_state_cardinality": 343841,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "peak_retained_source_bytes": 1262238,
+          "peak_retained_files": 8,
+          "peak_retained_ast_files": 8,
+          "extraction_workers": 8,
+          "extraction_shards": 16
+        },
+        {
+          "stage": "python.import_resolution",
+          "elapsed_ms": 83.069,
+          "imports": 14140,
+          "scope_bindings": 14091,
+          "module_bindings": 6984
+        },
+        {
+          "stage": "python.inheritance_resolution",
+          "elapsed_ms": 1.075,
+          "classes": 513
+        },
+        {
+          "stage": "python.override_resolution",
+          "elapsed_ms": 2.409,
+          "functions": 11710
+        },
+        {
+          "stage": "python.call_resolution",
+          "elapsed_ms": 462.686,
+          "calls": 82270
+        },
+        {
+          "stage": "python.repository_resolution",
+          "elapsed_ms": 550.148,
+          "fact_count": 444228,
+          "extraction_state_cardinality": 343601,
+          "calls_retained": 82270,
+          "imports_retained": 14140,
+          "functions_retained": 11710,
+          "classes_retained": 513,
+          "bindings_retained": 116375,
+          "facts_before_resolution": 346866,
+          "facts_after_resolution": 444228
+        },
+        {
+          "stage": "python.final_fact_emission",
+          "elapsed_ms": 131.058,
+          "final_fact_count": 446684,
+          "record_clones": 0,
+          "released_calls": 82270
+        },
+        {
+          "stage": "python.lexicon.canonicalization",
+          "elapsed_ms": 14.146,
+          "fact_count": 446684
+        },
+        {
+          "stage": "python.validation",
+          "elapsed_ms": 57.164,
+          "fact_count": 446684
+        },
+        {
+          "stage": "scan.adapter.python.full",
+          "elapsed_ms": 1999.607,
+          "requested_changed_files": 0,
+          "requested_removed_files": 0,
+          "failed": 0
+        },
+        {
+          "stage": "python.ownership_partitioning",
+          "elapsed_ms": 157.047,
+          "fact_count": 446684,
+          "ownership_partitions": 544,
+          "owned_records": 443183,
+          "shared_records": 3501,
+          "record_clones": 0,
+          "record_references": 446684
+        },
+        {
+          "stage": "python.object_construction_cas",
+          "elapsed_ms": 133.119,
+          "file_objects": 544,
+          "shared_objects": 1,
+          "owned_records": 443183,
+          "shared_records": 3501,
+          "record_clones": 0,
+          "record_references": 446684,
+          "source_bytes": 11125793
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 28.198,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 27.695,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 7.406,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 11.321,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_shards",
+          "elapsed_ms": 3.957,
+          "partitions": 64,
+          "workers": 8
+        },
+        {
+          "stage": "scan.dependency_index_build",
+          "elapsed_ms": 240.823,
+          "files": 544,
+          "cross_file_edges": 2044,
+          "partitions": 320,
+          "fact_object_reads": 0
+        },
+        {
+          "stage": "scan.materialize_full",
+          "elapsed_ms": 533.83,
+          "source_files": 544,
+          "fact_records": 446684,
+          "failed": 0
+        },
+        {
+          "stage": "scan.analysis",
+          "elapsed_ms": 2737.727,
+          "analysis_plans": 1
+        },
+        {
+          "stage": "interstack.node_loading",
+          "elapsed_ms": 37.499,
+          "languages": 1,
+          "objects": 545,
+          "nodes": 93463
+        },
+        {
+          "stage": "interstack.source_loading",
+          "elapsed_ms": 17.784,
+          "files": 544
+        },
+        {
+          "stage": "interstack.source_index",
+          "elapsed_ms": 88.508,
+          "libraries": 1,
+          "nodes": 93463
+        },
+        {
+          "stage": "scan.drop_analysis",
+          "elapsed_ms": 244.673,
+          "records": 446684
+        },
+        {
+          "stage": "interstack.constants",
+          "elapsed_ms": 128.468,
+          "files": 544
+        },
+        {
+          "stage": "interstack.consumers",
+          "elapsed_ms": 66.075,
+          "files": 544
+        },
+        {
+          "stage": "interstack.http_providers",
+          "elapsed_ms": 51.029,
+          "files": 544
+        },
+        {
+          "stage": "interstack.http_producers",
+          "elapsed_ms": 103.852,
+          "files": 544
+        },
+        {
+          "stage": "interstack.message_producers",
+          "elapsed_ms": 90.721,
+          "files": 544
+        },
+        {
+          "stage": "interstack.config_reads",
+          "elapsed_ms": 24.609,
+          "files": 544
+        },
+        {
+          "stage": "interstack.boundary_config",
+          "elapsed_ms": 13.442,
+          "files": 544
+        },
+        {
+          "stage": "interstack.process_contracts",
+          "elapsed_ms": 56.331,
+          "files": 544
+        },
+        {
+          "stage": "interstack.state_contracts",
+          "elapsed_ms": 0.257,
+          "files": 544
+        },
+        {
+          "stage": "interstack.contract_detection",
+          "elapsed_ms": 538.25,
+          "files": 544
+        },
+        {
+          "stage": "interstack.linking",
+          "elapsed_ms": 1.981,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.resolution",
+          "elapsed_ms": 686.586,
+          "nodes": 184,
+          "edges": 346,
+          "unresolved": 357
+        },
+        {
+          "stage": "interstack.materialization",
+          "elapsed_ms": 11.768,
+          "facts": 887
+        },
+        {
+          "stage": "interstack.total",
+          "elapsed_ms": 740.705,
+          "objects": 545,
+          "nodes": 93463,
+          "reused": 0
+        },
+        {
+          "stage": "scan.publication",
+          "elapsed_ms": 33.039
+        },
+        {
+          "stage": "scan.total",
+          "elapsed_ms": 3590.028,
+          "analysis_plans": 1,
+          "published": 1
+        }
+      ],
+      "log": "C:\\!bin\\workspace\\lexicon-arcana\\lexicon\\evaluation\\performance\\incremental-phase5-hermes-cli-interstack-2026-12-14.rename_file.log",
+      "snapshot_id": "sha256:1311027d9400b70f9e06f3b9eeb54373bf0e12fbd8f5dba35d6052e7eeef8a63",
+      "export_exit": 0,
+      "export_error": "",
+      "facts": {
+        "records_sha256": "c4662996dfd59183eaff90d4c11148882cc91d48b16ad8e7c466d0e541ff6014",
+        "fact_record_count": 446684,
+        "header": {
+          "adapter_version": "0.5.0",
+          "language": "python",
+          "mode": "full",
+          "schema_version": 1
+        }
+      }
+    }
+  },
+  "fixture": {
+    "pinned_revision": "7798df0a83721df7ff44b9ba023d56b85b351d1e",
+    "fixture": "pinned-hermes-path:hermes_cli",
+    "python_count": 544,
+    "original": "hermes_cli/__init__.py",
+    "ten_files": [
+      "hermes_cli/_early_recovery.py",
+      "hermes_cli/_install_repair.py",
+      "hermes_cli/_parser.py",
+      "hermes_cli/_scan_venv_blockers.py",
+      "hermes_cli/_secrets_common.py",
+      "hermes_cli/_startup_fast.py",
+      "hermes_cli/_subprocess_compat.py",
+      "hermes_cli/active_sessions.py",
+      "hermes_cli/agent_import.py",
+      "hermes_cli/agent_import_sync.py"
+    ]
+  },
+  "elapsed_seconds": 48.64
+}

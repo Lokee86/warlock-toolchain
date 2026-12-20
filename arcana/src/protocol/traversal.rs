@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 
 use crate::repository::{RelationKind, edge_kind_to_relation};
+pub(crate) use crate::repository::{RelationMask, bounded_result_limit};
 use crate::synthetic::NodeId;
 
 use super::request::QueryDirection;
@@ -11,79 +12,13 @@ use super::session::{ProtocolSnapshot, RequestFailure};
 
 pub(crate) const DEFAULT_DEPTH: usize = 12;
 pub(crate) const MAX_DEPTH: usize = 64;
-pub(crate) const DEFAULT_RESULT_LIMIT: usize = 1_000;
-pub(crate) const MAX_RESULT_LIMIT: usize = 10_000;
 pub(crate) const DEFAULT_PATH_LIMIT: usize = 100;
 pub(crate) const MAX_PATH_LIMIT: usize = 1_000;
 
 pub(crate) type GraphPath = (Vec<NodeId>, Vec<RelationKind>);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct RelationMask(u32);
-
-impl RelationMask {
-    const fn empty() -> Self {
-        Self(0)
-    }
-
-    fn insert(&mut self, relation: &RelationKind) {
-        self.0 |= relation_bit(relation);
-    }
-
-    pub(crate) fn contains(self, relation: &RelationKind) -> bool {
-        self.0 & relation_bit(relation) != 0
-    }
-
-    pub(crate) fn relation_names(self) -> Vec<&'static str> {
-        RELATION_ORDER
-            .iter()
-            .filter(|relation| self.contains(relation))
-            .map(RelationKind::as_str)
-            .collect()
-    }
-}
-
-const RELATION_ORDER: [RelationKind; 32] = [
-    RelationKind::Contains,
-    RelationKind::Defines,
-    RelationKind::References,
-    RelationKind::Imports,
-    RelationKind::Calls,
-    RelationKind::PossibleCalls,
-    RelationKind::PassesTo,
-    RelationKind::ObservedCalls,
-    RelationKind::ConvertsTo,
-    RelationKind::Implements,
-    RelationKind::Extends,
-    RelationKind::UsesTrait,
-    RelationKind::Overrides,
-    RelationKind::Reads,
-    RelationKind::Writes,
-    RelationKind::Annotates,
-    RelationKind::Includes,
-    RelationKind::DependsOn,
-    RelationKind::RoutesTo,
-    RelationKind::CommunicatesWith,
-    RelationKind::Tests,
-    RelationKind::Documents,
-    RelationKind::Generates,
-    RelationKind::SimilarTo,
-    RelationKind::CallsEndpoint,
-    RelationKind::HandledBy,
-    RelationKind::Publishes,
-    RelationKind::Consumes,
-    RelationKind::ReadsConfig,
-    RelationKind::InvokesProcess,
-    RelationKind::ProducesMessage,
-    RelationKind::ConsumesMessage,
-];
-
 pub(crate) fn bounded_depth(depth: Option<usize>) -> usize {
     depth.unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH)
-}
-
-pub(crate) fn bounded_result_limit(limit: Option<usize>) -> usize {
-    limit.unwrap_or(DEFAULT_RESULT_LIMIT).min(MAX_RESULT_LIMIT)
 }
 
 pub(crate) fn bounded_path_limit(limit: Option<usize>) -> usize {
@@ -171,35 +106,6 @@ pub(crate) fn impact_relations() -> RelationMask {
     relations
 }
 
-pub(crate) fn architecture_relations() -> RelationMask {
-    let mut relations = RelationMask::empty();
-    for relation in [
-        RelationKind::Imports,
-        RelationKind::Calls,
-        RelationKind::PossibleCalls,
-        RelationKind::ObservedCalls,
-        RelationKind::Implements,
-        RelationKind::Extends,
-        RelationKind::UsesTrait,
-        RelationKind::Overrides,
-        RelationKind::Includes,
-        RelationKind::DependsOn,
-        RelationKind::RoutesTo,
-        RelationKind::CommunicatesWith,
-        RelationKind::CallsEndpoint,
-        RelationKind::HandledBy,
-        RelationKind::Publishes,
-        RelationKind::Consumes,
-        RelationKind::ReadsConfig,
-        RelationKind::InvokesProcess,
-        RelationKind::ProducesMessage,
-        RelationKind::ConsumesMessage,
-    ] {
-        relations.insert(&relation);
-    }
-    relations
-}
-
 pub(crate) fn graph_neighbors(
     snapshot: &ProtocolSnapshot,
     node: NodeId,
@@ -228,6 +134,12 @@ pub(crate) fn graph_neighbors(
     Ok(result)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct BfsHit {
+    pub(crate) depth: usize,
+    pub(crate) inferred: bool,
+}
+
 pub(crate) fn bfs_distances(
     snapshot: &ProtocolSnapshot,
     starts: &[NodeId],
@@ -235,26 +147,70 @@ pub(crate) fn bfs_distances(
     allowed: Option<RelationMask>,
     max_depth: usize,
 ) -> Result<Vec<Option<usize>>, RequestFailure> {
-    let mut distances = vec![None; snapshot.query.graph().node_count() as usize];
-    let mut queue = VecDeque::new();
+    Ok(
+        bfs_distances_with_certainty(snapshot, starts, direction, allowed, max_depth)?
+            .into_iter()
+            .map(|hit| hit.map(|value| value.depth))
+            .collect(),
+    )
+}
+
+/// Level-by-level BFS that propagates edge certainty: a reached node is marked
+/// `inferred: true` iff every shortest path to it at its first-reached depth
+/// crosses an inferred (`PossibleCalls`) edge.
+pub(crate) fn bfs_distances_with_certainty(
+    snapshot: &ProtocolSnapshot,
+    starts: &[NodeId],
+    direction: QueryDirection,
+    allowed: Option<RelationMask>,
+    max_depth: usize,
+) -> Result<Vec<Option<BfsHit>>, RequestFailure> {
+    let mut reached: Vec<Option<BfsHit>> = vec![None; snapshot.query.graph().node_count() as usize];
+    let mut frontier = Vec::new();
     for start in starts {
-        distances[start.0 as usize] = Some(0);
-        queue.push_back(*start);
-    }
-    while let Some(node) = queue.pop_front() {
-        let depth = distances[node.0 as usize].expect("queued nodes always have a distance");
-        if depth >= max_depth {
-            continue;
+        let index = start.0 as usize;
+        if reached[index].is_none() {
+            reached[index] = Some(BfsHit {
+                depth: 0,
+                inferred: false,
+            });
+            frontier.push(*start);
         }
-        for (neighbor, _) in graph_neighbors(snapshot, node, direction, allowed)? {
-            let index = neighbor.0 as usize;
-            if distances[index].is_none() {
-                distances[index] = Some(depth + 1);
-                queue.push_back(neighbor);
+    }
+    for depth in 1..=max_depth {
+        if frontier.is_empty() {
+            break;
+        }
+        let mut next = Vec::new();
+        for node in frontier {
+            let path_inferred = reached[node.0 as usize]
+                .expect("frontier nodes always have a hit")
+                .inferred;
+            for (neighbor, relation) in graph_neighbors(snapshot, node, direction, allowed)? {
+                let index = neighbor.0 as usize;
+                let uncertain = path_inferred || matches!(relation, RelationKind::PossibleCalls);
+                match reached[index] {
+                    None => {
+                        reached[index] = Some(BfsHit {
+                            depth,
+                            inferred: uncertain,
+                        });
+                        next.push(neighbor);
+                    }
+                    Some(prev) if prev.depth == depth && prev.inferred && !uncertain => {
+                        // A definite path of the same shortest depth upgrades an inferred mark.
+                        reached[index] = Some(BfsHit {
+                            depth,
+                            inferred: false,
+                        });
+                    }
+                    Some(_) => {}
+                }
             }
         }
+        frontier = next;
     }
-    Ok(distances)
+    Ok(reached)
 }
 
 pub(crate) fn shortest_path(
@@ -357,42 +313,4 @@ pub(crate) fn related_values(
             Ok(json!({"relation": relation.as_str(), "node": node_value(&entry)}))
         })
         .collect()
-}
-
-#[inline]
-fn relation_bit(relation: &RelationKind) -> u32 {
-    match relation {
-        RelationKind::Contains => 1 << 0,
-        RelationKind::Defines => 1 << 1,
-        RelationKind::References => 1 << 2,
-        RelationKind::Imports => 1 << 3,
-        RelationKind::Calls => 1 << 4,
-        RelationKind::PossibleCalls => 1 << 5,
-        RelationKind::ConvertsTo => 1 << 6,
-        RelationKind::Implements => 1 << 7,
-        RelationKind::Extends => 1 << 8,
-        RelationKind::UsesTrait => 1 << 9,
-        RelationKind::Overrides => 1 << 10,
-        RelationKind::Reads => 1 << 11,
-        RelationKind::Writes => 1 << 12,
-        RelationKind::Annotates => 1 << 13,
-        RelationKind::Includes => 1 << 14,
-        RelationKind::DependsOn => 1 << 15,
-        RelationKind::Tests => 1 << 16,
-        RelationKind::Documents => 1 << 17,
-        RelationKind::Generates => 1 << 18,
-        RelationKind::PassesTo => 1 << 19,
-        RelationKind::ObservedCalls => 1 << 20,
-        RelationKind::RoutesTo => 1 << 21,
-        RelationKind::CommunicatesWith => 1 << 22,
-        RelationKind::SimilarTo => 1 << 23,
-        RelationKind::CallsEndpoint => 1 << 24,
-        RelationKind::HandledBy => 1 << 25,
-        RelationKind::Publishes => 1 << 26,
-        RelationKind::Consumes => 1 << 27,
-        RelationKind::ReadsConfig => 1 << 28,
-        RelationKind::InvokesProcess => 1 << 29,
-        RelationKind::ProducesMessage => 1 << 30,
-        RelationKind::ConsumesMessage => 1 << 31,
-    }
 }

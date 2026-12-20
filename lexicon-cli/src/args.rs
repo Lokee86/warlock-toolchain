@@ -20,6 +20,9 @@ impl<'a> Parser<'a> {
         let raw = self.arguments.get(self.index)?.as_str();
         self.index += 1;
         self.option = raw.starts_with('-') && raw != "-";
+        if !self.option {
+            return Some(raw);
+        }
         let option = raw
             .strip_prefix("--")
             .or_else(|| raw.strip_prefix('-'))

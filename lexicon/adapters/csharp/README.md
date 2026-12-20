@@ -15,6 +15,8 @@ The C# adapter uses Roslyn syntax trees, semantic models, and optional MSBuild p
 
 ## Project loading
 
+The file walker and MSBuild document filter exclude Warlock state directories (`.warlock/`, `.lexicon/`, `.arcana/`, `.archivist/` and `.pitlord/`). MSBuild removes state projects and documents from its solution before compiling. This prevents an explicit `Compile` inclusion from resolving calls to hidden code. A local bundle under `.warlock/tools/` must leave the source graph unchanged, even when it contains C# project files. [Discovery](Discovery.cs) applies the exclusions. The [adapter tests](tests/test_adapter.py) compare the emitted records with and without an installed bundle.
+
 `--project-loading auto` is the default. When the repository contains C# projects and a compatible .NET SDK is available, the adapter loads restored project state through `MSBuildWorkspace`. This supplies project references, package metadata references, target-framework configuration, generated compile inputs already present in project state, and per-project Roslyn compilations.
 
 The adapter does not invoke `restore`, a normal build, or analyzed application code. Project assets must already exist. Design-time compilations may include generated inputs already exposed by restored project state. If project loading is unavailable or fails completely, `auto` falls back to bounded file compilations grouped by the nearest project directory and capped at 512 files each. If only some source files are absent from loaded projects, only those files use the conservative sharded fallback while project-owned files retain project semantics. This prevents a failed project load from creating one repository-wide Roslyn compilation that retains semantic state for every source file.
@@ -43,6 +45,7 @@ Incremental scope uses repeated `--changed-file` and `--removed-file` arguments 
 | CLI and project-loading selection | `Program.cs`, `Discovery.cs`, `MsBuildDiscovery.cs` | `tests/test_adapter.py` |
 | Roslyn declarations and symbols | `Analysis.cs`, `AnalysisSymbols.cs`, `Facts.cs` | smoke and project-graph fixtures |
 | Calls, inheritance, overrides, reads, and writes | `AnalysisRelations.cs`, `AnalysisDataflow.cs` | relation and endpoint assertions |
+| Rust host bridge | `lexicon/src/adapters/csharp/` | `lexicon/tests/csharp_adapter.rs`, `lexicon/tests/doctor_report.rs` |
 | Packaged runtime | `Lexicon.CSharp.csproj`, `tools/package_release.py` | release workflow tests |
 
 ## Test

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 use super::super::relationships;
 use super::super::shapes::TypeShape;
@@ -94,20 +94,24 @@ impl Resolver<'_> {
         value
     }
 
-    fn descendants(&mut self, class_qname: &str) -> BTreeSet<String> {
-        if let Some(value) = self.descendant_cache.get(class_qname) {
-            return value.clone();
-        }
+    pub(super) fn ensure_children_by_base(&mut self) {
         if self.children_by_base.is_none() {
-            let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut children: HashMap<String, Vec<String>> = HashMap::new();
             let candidates = self.facts.classes.keys().cloned().collect::<Vec<_>>();
             for candidate in candidates {
                 for base in self.base_qnames(&candidate) {
                     children.entry(base).or_default().push(candidate.clone());
                 }
             }
-            self.children_by_base = Some(children);
+            self.children_by_base = Some(std::sync::Arc::new(children));
         }
+    }
+
+    fn descendants(&mut self, class_qname: &str) -> BTreeSet<String> {
+        if let Some(value) = self.descendant_cache.get(class_qname) {
+            return value.clone();
+        }
+        self.ensure_children_by_base();
 
         let children = self.children_by_base.as_ref().expect("children index");
         let mut result = BTreeSet::new();

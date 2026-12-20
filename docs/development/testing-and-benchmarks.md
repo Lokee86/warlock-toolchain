@@ -24,39 +24,16 @@ Historical Grimoire benchmark results, grounding reports, audit logs, and adapte
 
 ## Root verification
 
-Run the bounded active matrix with:
-
-```bash
-python scripts/workflow.py test
-```
-
-The root workflow runs:
-
-1. Pitlord policy validation and repository checks;
-2. root documentation governance;
-3. Lexicon Go tests;
-4. Java and Kotlin adapter Go tests;
-5. the C# adapter test harness;
-6. Arcana Cargo tests.
-
-The workflow defaults to one worker. Increase concurrency deliberately with `--jobs N`.
-
-Packaging/install behavior is covered by:
-
-```bash
-python scripts/workflow.py smoke
-python scripts/test_workflow.py
-```
-
-Those checks verify that active builds and bundles contain Lexicon, Arcana, and Lexicon adapters but no Grimoire executable, MCP surface, installed Grimoire skill, or Lodestone runtime.
+Follow [Contributing](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) to reproduce any of the [four platform jobs](release-workflow.md#pull-request-checks). These cover packaging and installation, the Go, C#, TypeScript and standalone Rust adapters, and the Rust workspace. CI runs [architecture verification](architecture-verification.md) and documentation checks separately.
 
 ## Direct component verification
 
 Lexicon:
 
 ```bash
-cd lexicon
-go test ./...
+cargo test --locked -p lexicon -p lexicon-cli --all-targets
+cargo test --locked --manifest-path lexicon/adapters/rust/Cargo.toml --all-targets
+go -C lexicon/adapters/go-semantic test ./...
 ```
 
 Arcana:
@@ -172,6 +149,8 @@ The revalidator reconstructs the pinned repository revision when needed and unde
 
 ## Benchmark controls
 
+The component comparison and incremental measurement scripts select the legacy `.lexicon` directory explicitly so older and newer binaries use the same fixture paths. The Arcana comparison likewise selects `.arcana`. Release verification separately exercises the default `.warlock` layout.
+
 A fair current comparison uses:
 
 - the same repository revision and task wording;
@@ -184,6 +163,12 @@ A fair current comparison uses:
 - no hidden prepared answer or free preassembled context package.
 
 Measure answer quality separately from grounding validity and efficiency. Prepared analysis is useful only if it improves the task outcome or reduces discovery cost without degrading correctness.
+
+## Benchmark results
+
+[Benchmark collection](../../evaluation/benchmark_collection.py) records `timed_out` separately from `termination_confirmed`. A timed-out run cannot score, even if it later exits successfully. An unconfirmed stop leaves `exit_code` null. [Revalidation](../../evaluation/revalidate_agent_benchmark.py) skips answer and audit files for timed-out or unconfirmed runs and preserves their exclusion from scoring. Check for a surviving process before reusing that checkout. A malformed usage file sets `usage_error` on its own run.
+
+The Arcana and Lexicon profilers share a [process-tree sampler](../../scripts/process_rss.py). Treat `peak_process_tree_rss_bytes` as a lower bound if `process_tree_rss_complete` is false. A null peak means no readable sample was obtained.
 
 ## Interpretation
 
@@ -198,13 +183,13 @@ Historical Grimoire results remain useful specifically as evidence for why the u
 | Verification surface | Primary implementation or artifact | Protecting checks |
 | --- | --- | --- |
 | Root active matrix | `scripts/workflow.py` | `scripts/test_workflow.py` and component suites |
-| Architecture policy | `tools/pitlord/policy.json`, `tools/pitlord/repository.json` | root workflow and standards CI |
+| Architecture policy | [tools/pitlord/policy.json](../../tools/pitlord/policy.json), [tools/pitlord/repository.json](../../tools/pitlord/repository.json) | root workflow and standards CI |
 | Documentation governance | `scripts/check_docs.py`, `.standards/docs_policy/` | root and component documentation checks |
 | Lexicon correctness | `lexicon/` | package, adapter, corpus, and publication tests |
-| Lexicon performance regression | `scripts/lexicon_perf_regression.py`, `scripts/lexicon_perf_multilang.py`, `scripts/lexicon_perf_baselines.json`, `lexicon/examples/fact_stream_perf.rs`, `lexicon/examples/multilang_perf.rs` | quick micro + nine-language semantic matrix + Go oracle gate, plus explicit pinned repository tier |
+| Lexicon performance regression | `scripts/lexicon_perf_regression.py`, `scripts/lexicon_perf_multilang.py`, [scripts/lexicon_perf_baselines.json](../../scripts/lexicon_perf_baselines.json), `lexicon/examples/fact_stream_perf.rs`, `lexicon/examples/multilang_perf.rs` | quick micro + nine-language semantic matrix + Go oracle gate, plus explicit pinned repository tier |
 | Arcana correctness | `arcana/` | Cargo storage, snapshot, ingestion, traversal, protocol, and vector tests |
-| Current agent benchmark | `evaluation/run_agent_benchmark.py`, `benchmark_runner.py`, `benchmark_component_ablation.py` | preflight/provenance and grounding validation |
-| Historical result compatibility | `evaluation/benchmark_grounding.py`, `revalidate_agent_benchmark.py`, `import_agent_benchmark_run.py` | frozen saved reports and pinned checkout reconstruction |
+| Current agent benchmark | `evaluation/run_agent_benchmark.py`, `evaluation/benchmark_runner.py`, `evaluation/benchmark_component_ablation.py` | preflight/provenance and grounding validation |
+| Historical result compatibility | `evaluation/benchmark_grounding.py`, `evaluation/revalidate_agent_benchmark.py`, `evaluation/import_agent_benchmark_run.py` | frozen saved reports and pinned checkout reconstruction |
 
 ## Related docs
 

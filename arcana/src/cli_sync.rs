@@ -1,28 +1,50 @@
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use arcana::lexicon::{LexiconSnapshotError, LexiconSnapshotMetadata};
-use arcana::repository::{IncrementalError, RepositorySnapshotError};
+use crate::lexicon::{LexiconSnapshotError, LexiconSnapshotMetadata};
+use crate::repository::{IncrementalError, RepositorySnapshotError};
 
 use crate::cli::SyncCommand;
 use crate::cli_commands::CliCommandError;
 use crate::cli_sync_build::{
     SnapshotWrite, SyncPlan, build_snapshot, plan_snapshot, read_compatibility_warnings,
 };
-use crate::cli_sync_state::{SyncLock, replace_file};
+use crate::cli_sync_state::{SyncLock, reject_symlink_path, replace_file};
 use crate::repository_state;
 
 pub fn run_sync(command: &SyncCommand) -> Result<String, SyncError> {
-    let lexicon_root = storage_root(&command.lexicon, ".lexicon");
+    let executable = command.register.then(std::env::current_exe).transpose()?;
+    run_sync_with_executable(command, executable.as_deref())
+}
+
+pub fn run_sync_with_executable(
+    command: &SyncCommand,
+    executable: Option<&Path>,
+) -> Result<String, SyncError> {
+    run_sync_with_warnings(command, executable).map(|(summary, _)| summary)
+}
+
+/// Return the warnings from this exact generation to in-process consumers.
+pub fn run_sync_with_warnings(
+    command: &SyncCommand,
+    executable: Option<&Path>,
+) -> Result<(String, Vec<String>), SyncError> {
+    if command.register && !executable.is_some_and(Path::is_absolute) {
+        return Err(SyncError::InvalidState(
+            "Registering Arcana requires an absolute Arcana executable".to_owned(),
+        ));
+    }
+    let lexicon_root = crate::lexicon::storage_root(&command.lexicon);
     repository_state::prepare(&command.state, &lexicon_root)?;
+    if command.register {
+        reject_symlink_path(&lexicon_root.join("consumers/arcana.json"))?;
+    }
     let _lock = SyncLock::acquire(&command.state)?;
     let current = LexiconSnapshotMetadata::current(&lexicon_root)?;
-    fs::create_dir_all(command.state.join("snapshots"))?;
-
     let output = snapshot_directory(&command.state, current.id())?;
+    fs::create_dir_all(command.state.join("snapshots"))?;
     let previous_id = read_current(&command.state)?;
     let plan = plan_snapshot(
         &lexicon_root,
@@ -47,34 +69,44 @@ pub fn run_sync(command: &SyncCommand) -> Result<String, SyncError> {
     for warning in &result.compatibility_warnings {
         eprintln!("arcana sync WARNING: {warning}");
     }
+    if command.fail_on_warnings && !result.compatibility_warnings.is_empty() {
+        return Err(SyncError::WarningsAsErrors(
+            result.compatibility_warnings.len(),
+        ));
+    }
     publish_current(&command.state, current.id())?;
-    if command.register {
-        register_consumer(&lexicon_root, &command.state)?;
+    if let Some(executable) = executable.filter(|_| command.register) {
+        register_consumer(&lexicon_root, &command.state, executable)?;
     }
     let reason = result
         .reason
         .as_deref()
         .map(|reason| format!(" reason={reason}"))
         .unwrap_or_default();
-    Ok(format!(
+    let summary = format!(
         "synced Lexicon snapshot {} mode={}{} registered={} compatibility_warnings={}\n",
         current.id(),
         result.mode,
         reason,
         command.register,
         result.compatibility_warnings.len()
-    ))
+    );
+    Ok((summary, result.compatibility_warnings))
 }
 
-fn register_consumer(lexicon_root: &Path, state: &Path) -> Result<(), SyncError> {
+fn register_consumer(
+    lexicon_root: &Path,
+    state: &Path,
+    executable: &Path,
+) -> Result<(), SyncError> {
     let consumer_root = lexicon_root.join("consumers");
+    reject_symlink_path(&consumer_root)?;
     fs::create_dir_all(&consumer_root)?;
-    let command = std::env::current_exe()?;
     let lexicon = absolute(lexicon_root)?;
     let state = absolute(state)?;
     let definition = serde_json::json!({
         "version": 1,
-        "command": command.to_string_lossy(),
+        "command": executable.to_string_lossy(),
         "args": [
             "sync",
             "--lexicon",
@@ -115,19 +147,9 @@ pub(crate) fn snapshot_directory(state: &Path, id: &str) -> Result<PathBuf, Sync
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         })
         .ok_or_else(|| SyncError::InvalidState(format!("invalid Lexicon snapshot ID {id}")))?;
-    Ok(state.join("snapshots").join(digest))
-}
-
-pub(crate) fn storage_root(path: &Path, directory: &str) -> PathBuf {
-    if path
-        .file_name()
-        .is_some_and(|name| name == OsStr::new(directory))
-        || (path.join("CURRENT").is_file() && path.join("snapshots").is_dir())
-    {
-        path.to_owned()
-    } else {
-        path.join(directory)
-    }
+    let output = state.join("snapshots").join(digest);
+    reject_symlink_path(&output)?;
+    Ok(output)
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, SyncError> {
@@ -147,6 +169,7 @@ pub enum SyncError {
     Incremental(IncrementalError),
     Command(CliCommandError),
     InvalidState(String),
+    WarningsAsErrors(usize),
 }
 
 impl fmt::Display for SyncError {
@@ -159,11 +182,27 @@ impl fmt::Display for SyncError {
             Self::Incremental(error) => error.fmt(formatter),
             Self::Command(error) => error.fmt(formatter),
             Self::InvalidState(message) => formatter.write_str(message),
+            Self::WarningsAsErrors(count) => write!(
+                formatter,
+                "arcana sync failed due to {count} warning(s) with --fail-on-warnings"
+            ),
         }
     }
 }
 
-impl std::error::Error for SyncError {}
+impl std::error::Error for SyncError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::Json(e) => Some(e),
+            Self::Lexicon(e) => Some(e),
+            Self::Repository(e) => Some(e),
+            Self::Incremental(e) => Some(e),
+            Self::Command(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl From<io::Error> for SyncError {
     fn from(error: io::Error) -> Self {
@@ -201,14 +240,14 @@ impl From<CliCommandError> for SyncError {
     }
 }
 
-impl From<arcana::storage::QueryError> for SyncError {
-    fn from(error: arcana::storage::QueryError) -> Self {
+impl From<crate::storage::QueryError> for SyncError {
+    fn from(error: crate::storage::QueryError) -> Self {
         Self::Command(error.into())
     }
 }
 
-impl From<arcana::repository::RepositoryCompileError> for SyncError {
-    fn from(error: arcana::repository::RepositoryCompileError) -> Self {
+impl From<crate::repository::RepositoryCompileError> for SyncError {
+    fn from(error: crate::repository::RepositoryCompileError) -> Self {
         Self::Command(error.into())
     }
 }

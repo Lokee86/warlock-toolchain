@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 
 use super::RepositoryError;
@@ -8,6 +9,7 @@ pub fn prepare_state_directory(
     repository_root: &Path,
     state_dir: &Path,
 ) -> Result<(), RepositoryError> {
+    crate::config::reject_symlink_path(&state_dir.join("config.json"))?;
     let state = absolute(state_dir)?;
     fs::create_dir_all(&state)
         .map_err(|error| RepositoryError::new(format!("create state directory: {error}")))?;
@@ -41,6 +43,7 @@ pub fn prepare_state_directory(
 fn ensure_ignored(root: &Path, relative: &Path) -> Result<(), RepositoryError> {
     let entry = ignore_entry(relative);
     let path = root.join(".gitignore");
+    crate::config::reject_symlink_path(&path)?;
     let data = match fs::read(&path) {
         Ok(data) => data,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -108,9 +111,13 @@ fn absolute(path: &Path) -> Result<PathBuf, RepositoryError> {
 
 #[cfg(windows)]
 fn mark_hidden(path: &Path) -> Result<(), RepositoryError> {
+    let raw = path.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
     let status = Command::new("attrib")
         .arg("+H")
-        .arg(path)
+        .arg(stripped)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .map_err(|error| RepositoryError::new(format!("hide state directory: {error}")))?;
     if status.success() {

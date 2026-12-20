@@ -132,11 +132,38 @@ def assert_project_reference_resolution(records: list[dict[str, object]]) -> Non
     assert {target["path"] for _, target in matching} == {"Lib/Worker.cs"}, matching
 
 
+def assert_hidden_compile_input_is_excluded(directory: Path) -> None:
+    repo = directory / "explicit-compile"
+    repo.mkdir()
+    project = repo / "Visible.csproj"
+    project.write_text(
+        """<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+        <ItemGroup><Compile Include=".warlock/tools/Hidden.cs" Condition="Exists('.warlock/tools/Hidden.cs')" /></ItemGroup>
+        </Project>""",
+        encoding="utf-8",
+    )
+    (repo / "Caller.cs").write_text("class Caller { void Call() => Hidden.Run(); }", encoding="utf-8")
+    subprocess.run([dotnet(), "restore", str(project), "--nologo"], cwd=repo, env=adapter_env(), check=True)
+    modes = ("files", "msbuild")
+    clean = {mode: run_adapter(repo, directory / f"{mode}-clean.jsonl", "--project-loading", mode)
+             for mode in modes}
+    hidden = repo / ".warlock" / "tools" / "Hidden.cs"
+    hidden.parent.mkdir(parents=True)
+    hidden.write_text("class Hidden { public static void Run() {} }", encoding="utf-8")
+    for mode in modes:
+        result = run_adapter(repo, directory / f"{mode}-hidden.jsonl", "--project-loading", mode)
+        assert_valid(result)
+        assert repository_node(result)["attributes"]["analysis_mode"] == mode
+        assert result == clean[mode], f"explicit bundle input changed {mode} graph"
+
+
 def main() -> int:
     prepare_adapter()
     prepare_project_fixture()
     with tempfile.TemporaryDirectory(prefix="lexicon-csharp-test-") as temporary:
         directory = Path(temporary)
+        assert_hidden_compile_input_is_excluded(directory)
         first_path = directory / "first.jsonl"
         second_path = directory / "second.jsonl"
         incremental_path = directory / "incremental.jsonl"
@@ -144,6 +171,15 @@ def main() -> int:
         project_second_path = directory / "project-second.jsonl"
         fallback_path = directory / "fallback.jsonl"
         sharded_path = directory / "sharded.jsonl"
+
+        checkout = directory / "checkout"
+        shutil.copytree(SMOKE_FIXTURE, checkout)
+        clean = run_adapter(checkout, directory / "clean.jsonl")
+        bundled = checkout / ".warlock" / "tools" / "adapters" / "csharp"
+        bundled.mkdir(parents=True)
+        (bundled / "Hidden.cs").write_text("class Hidden {}", encoding="utf-8")
+        (bundled / "Hidden.csproj").write_text("<Project />", encoding="utf-8")
+        assert run_adapter(checkout, directory / "bundled.jsonl") == clean
 
         first = run_adapter(SMOKE_FIXTURE, first_path)
         second = run_adapter(SMOKE_FIXTURE, second_path)

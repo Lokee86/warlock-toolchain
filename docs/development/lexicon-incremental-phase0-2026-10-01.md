@@ -133,11 +133,11 @@ An earlier production-path diagnostic on the active Phase 5.8 Hermes tree report
 | Boundary | Implementation and evidence |
 | --- | --- |
 | Timing/opt-in contract | `lexicon/src/perf.rs`, existing adapter/Interstack counters |
-| Source inventory/index/copy | `lexicon/src/repository/mirror.rs`, `mirror_index.rs` |
-| Dependency reconstruction/scope | `lexicon/src/storage/dependency.rs`, `scan/planner.rs` |
-| Adapter, materialization and publication | `lexicon/src/scan/analysis_run.rs`, `execute.rs`, `engine.rs` |
-| Reproducible production harness | `lexicon/evaluation/performance/incremental_phase0*.py`, baseline JSON |
-| Correctness guards | `lexicon/tests/source_mirror.rs`, `dependency_topology.rs`, `scan_planning.rs`, `scan_engine.rs` |
+| Source inventory/index/copy | `lexicon/src/repository/mirror.rs`, `lexicon/src/repository/mirror_index.rs` |
+| Dependency reconstruction/scope | `lexicon/src/storage/dependency.rs`, `lexicon/src/scan/planner.rs` |
+| Adapter, materialization and publication | `lexicon/src/scan/analysis_run.rs`, `lexicon/src/scan/execute.rs`, `lexicon/src/scan/engine.rs` |
+| Reproducible production harness | `lexicon/evaluation/performance/incremental_phase0.py`, `lexicon/evaluation/performance/incremental_phase0_support.py`, baseline JSON |
+| Correctness guards | `lexicon/tests/source_mirror.rs`, `lexicon/tests/dependency_topology.rs`, `lexicon/tests/scan_planning.rs`, `lexicon/tests/scan_engine.rs` |
 
 Next phases remain separate: Phase 1 repairs source detection; Phases 2–4 install and maintain the persistent snapshot-scoped dependency index and remove full-object planning.
 

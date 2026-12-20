@@ -36,6 +36,7 @@ pub struct SourceFile {
 
 #[derive(Debug, Clone)]
 pub struct ImportInfo {
+    pub start: u32,
     pub module_name: String,
     pub owner_id: String,
     pub expression: String,
@@ -91,6 +92,7 @@ pub struct CallInfo {
     pub span: Option<SourceSpan>,
     pub bare_expression: bool,
     pub outcome_eligible: bool,
+    pub spawns_task: bool,
 }
 
 #[derive(Debug, Clone)]

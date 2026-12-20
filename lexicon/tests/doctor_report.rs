@@ -51,7 +51,7 @@ fn doctor_maps_generic_libraries_and_skips_interstack() {
     fixture.create_go_runtime_helper();
 
     let report = doctor(&fixture.repository).unwrap();
-    assert!(passed(&report, "adapter directory: generic"));
+    assert!(passed(&report, "built-in adapter: generic"));
     assert!(passed(&report, "runtime helper: go"));
     assert!(!has_label(&report, "adapter directory: generic-sh"));
     assert!(!has_label(&report, "adapter directory: interstack"));
@@ -97,15 +97,30 @@ fn doctor_reports_missing_typescript_runtime_entrypoint() {
 }
 
 #[test]
-fn doctor_checks_adapter_directories_without_runtime_requirements() {
-    let fixture = DoctorFixture::new("doctor-native-adapters", &["java", "kotlin", "csharp"]);
-    for language in ["java", "kotlin", "csharp"] {
-        fixture.create_adapter_directory(language);
-    }
+fn doctor_reports_missing_csharp_runtime_executable() {
+    let fixture = DoctorFixture::new("doctor-csharp-helper-missing", &["csharp"]);
 
     let report = doctor(&fixture.repository).unwrap();
-    for language in ["java", "kotlin", "csharp"] {
-        assert!(passed(&report, &format!("adapter directory: {language}")));
+    assert!(failed(&report, "runtime helper: csharp"));
+    let error = report
+        .checks
+        .iter()
+        .find(|check| check.label == "runtime helper: csharp")
+        .and_then(|check| check.error.as_deref())
+        .unwrap();
+    assert!(error.contains("C# adapter executable not found"), "{error}");
+    assert!(error.contains("LEXICON_CSHARP_ADAPTER"), "{error}");
+}
+
+#[test]
+fn doctor_accepts_native_adapters_without_an_adapter_directory() {
+    let fixture = DoctorFixture::new("doctor-native-adapters", &["java", "kotlin"]);
+    fs::remove_dir(&fixture.adapters).unwrap();
+
+    let report = doctor(&fixture.repository).unwrap();
+    for language in ["java", "kotlin"] {
+        assert!(report.is_healthy());
+        assert!(passed(&report, &format!("built-in adapter: {language}")));
         assert!(!has_label(
             &report,
             &format!("runtime executable: {language}")
@@ -146,7 +161,7 @@ fn doctor_aggregates_snapshot_adapter_and_consumer_failures() {
             report.checks
         );
     }
-    assert!(passed(&report, "adapter directory: java"));
+    assert!(passed(&report, "built-in adapter: java"));
     assert!(passed(&report, "consumer definition: missing.json"));
 }
 
@@ -205,7 +220,7 @@ impl DoctorFixture {
     }
 
     fn write_consumer(&self, name: &str, value: serde_json::Value) {
-        let directory = self.repository.join(".lexicon").join("consumers");
+        let directory = state_root(&self.repository).join("consumers");
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
     }

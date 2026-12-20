@@ -1,0 +1,79 @@
+{
+  "lexicon": [],
+  "lexicon-cli": [
+    "lexicon"
+  ],
+  "lexicon-rust-adapter": [],
+  "arcana": [],
+  "pitlord-core": [],
+  "pitlord-arcana": [
+    "arcana",
+    "pitlord-core"
+  ],
+  "pitlord-docguard": [
+    "pitlord-core"
+  ],
+  "pitlord-scan": [
+    "pitlord-core"
+  ],
+  "pitlord-calibrate": [
+    "pitlord-core"
+  ],
+  "pitlord-policy": [
+    "pitlord-arcana",
+    "pitlord-core"
+  ],
+  "pitlord-report": [
+    "pitlord-core",
+    "pitlord-docguard",
+    "pitlord-policy"
+  ],
+  "pitlord-cli": [
+    "pitlord-arcana",
+    "pitlord-calibrate",
+    "pitlord-core",
+    "pitlord-docguard",
+    "pitlord-policy",
+    "pitlord-report",
+    "pitlord-scan"
+  ],
+  "warlock-operations": [
+    "arcana",
+    "archivist-cli",
+    "lexicon",
+    "lexicon-cli",
+    "pitlord-cli",
+    "pitlord-policy",
+    "pitlord-scan"
+  ],
+  "warlock-mcp": [
+    "warlock-operations"
+  ],
+  "archivist-core": [],
+  "archivist-policy": [
+    "archivist-core"
+  ],
+  "archivist-links": [
+    "archivist-core"
+  ],
+  "archivist-codemap": [
+    "arcana",
+    "archivist-core"
+  ],
+  "archivist-search": [
+    "archivist-core"
+  ],
+  "archivist-watch": [
+    "archivist-core",
+    "archivist-links",
+    "archivist-search"
+  ],
+  "archivist-cli": [
+    "archivist-codemap",
+    "archivist-core",
+    "archivist-links",
+    "archivist-policy",
+    "archivist-search",
+    "archivist-watch"
+  ]
+}

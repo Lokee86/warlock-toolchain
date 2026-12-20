@@ -13,21 +13,15 @@ Current source is implementation authority. Lexicon and Arcana are discovery and
 
 ## Prepare current state
 
-Run preparation once before the first structured query in an investigation. Do not repeat it unless repository source changes.
-
-For an initialized repository:
+If Lexicon has not been initialized and structured analysis is useful, initialize once and register Arcana:
 
 ```text
-lexicon scan --repo <repo>
-arcana sync --lexicon <repo> --state <repo>/.arcana --register
+cd <repo>
+lexicon init --repo .
+arcana sync --register
 ```
 
-If Lexicon has not been initialized and structured analysis is useful:
-
-```text
-lexicon init --repo <repo>
-arcana sync --lexicon <repo> --state <repo>/.arcana --register
-```
+For an already-initialized repository, `lexicon find`, `show`, `refs`, and `calls` automatically run a fast pre-query incremental refresh against the working tree (and trigger registered Arcana sync when files changed). Pass `--no-refresh` to query the existing snapshot without checking the working tree. Explicit `lexicon scan --repo <repo>` and `arcana sync` remain valid.
 
 `--register` makes later successful Lexicon publications invoke Arcana synchronization through Lexicon's deterministic consumer hook. Explicit `arcana sync` remains valid.
 
@@ -40,9 +34,20 @@ lexicon doctor --repo <repo>
 
 Do not force rebuilds merely to investigate. Use `lexicon rebuild` only for an actual state/adapter recovery need.
 
-## Lexicon semantic facts
+## Lexicon semantic lookup and facts
 
-When normalized semantic facts are useful, export the current immutable snapshot to a temporary directory:
+Prefer Lexicon's direct bounded lookup commands for symbol discovery and one-hop relationships (fast, declaration-ranked, and automatically refreshed against working-tree edits):
+
+```text
+lexicon find <query> --repo <repo> [--kind KIND] [--lang LANG] [--path PATH] [--all] [--limit N] [--json] [--no-refresh]
+lexicon show <selector> --repo <repo> [--json] [--no-refresh]
+lexicon refs <selector> --repo <repo> [--limit N] [--json] [--no-refresh]
+lexicon calls <selector> --repo <repo> [--limit N] [--json] [--no-refresh]
+```
+
+By default `lexicon find` ranks primary declarations first and hides local variables and parameters; pass `--all` or `--kind variable` / `--kind parameter` to include them.
+
+When raw normalized fact streams are needed, export the current immutable snapshot to a temporary directory:
 
 ```text
 lexicon export --repo <repo> --output <temporary-directory>
@@ -61,17 +66,22 @@ Prefer Lexicon for questions such as:
 
 Arcana's machine boundary is `arcana.query.v1`. The protocol opens one immutable repository-snapshot directory.
 
-Resolve the current managed snapshot from `<repo>/.arcana/CURRENT`. It contains a full `sha256:<digest>` Lexicon snapshot ID; the Arcana snapshot directory is:
+Use the configured Arcana state root, then `<repo>/.warlock/arcana`, falling back to `<repo>/.arcana` when the new directory is absent. Read `CURRENT` and remove the `sha256:` prefix to obtain the snapshot directory name.
 
 ```text
-<repo>/.arcana/snapshots/<digest>
+<state>/snapshots/<digest>
 ```
 
 For example, in PowerShell:
 
 ```powershell
-$id = (Get-Content '<repo>/.arcana/CURRENT' -Raw).Trim()
-$snapshot = Join-Path '<repo>/.arcana/snapshots' $id.Substring(7)
+$state = $env:ARCANA_STATE_DIR
+if (!$state) {
+    $state = '<repo>/.warlock/arcana'
+    if (!(Test-Path -LiteralPath $state)) { $state = '<repo>/.arcana' }
+}
+$id = (Get-Content -LiteralPath (Join-Path $state 'CURRENT') -Raw).Trim()
+$snapshot = Join-Path (Join-Path $state 'snapshots') $id.Substring(7)
 '{"id":1,"op":"search_nodes","query":"background compaction","limit":12}' |
   arcana protocol --snapshot $snapshot
 ```
@@ -79,8 +89,10 @@ $snapshot = Join-Path '<repo>/.arcana/snapshots' $id.Substring(7)
 In a POSIX shell:
 
 ```sh
-id="$(cat '<repo>/.arcana/CURRENT')"
-snapshot="<repo>/.arcana/snapshots/${id#sha256:}"
+state="${ARCANA_STATE_DIR:-<repo>/.warlock/arcana}"
+if [ -z "$ARCANA_STATE_DIR" ] && [ ! -d "$state" ]; then state='<repo>/.arcana'; fi
+id="$(cat "$state/CURRENT")"
+snapshot="$state/snapshots/${id#sha256:}"
 printf '%s\n' '{"id":1,"op":"search_nodes","query":"background compaction","limit":12}' |
   arcana protocol --snapshot "$snapshot"
 ```

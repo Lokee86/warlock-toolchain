@@ -136,6 +136,7 @@ pub(super) fn extract_file(file: &SourceFile, facts: &mut Facts) -> Result<(), A
         branch_depth: 0,
         direct_class_statement: false,
         import_index: 0,
+        asyncio: Default::default(),
         bare_call: None,
         semantic_outcomes_enabled: !generated(&file.source),
     };
@@ -152,6 +153,7 @@ struct Visitor<'a> {
     branch_depth: usize,
     direct_class_statement: bool,
     import_index: usize,
+    asyncio: imports::AsyncioBindings,
     bare_call: Option<u32>,
     semantic_outcomes_enabled: bool,
 }

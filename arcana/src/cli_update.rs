@@ -1,11 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use arcana::repository::{
-    IncrementalUpdate, RepositoryFacts, RepositorySnapshot, plan_file_update,
-};
-use arcana::snapshot::{publish_snapshot, write_overlay};
-use arcana::storage::PackedGraph;
+use crate::repository::{IncrementalUpdate, RepositoryFacts, RepositorySnapshot, plan_file_update};
+use crate::snapshot::{publish_snapshot, write_overlay};
+use crate::storage::PackedGraph;
 
 use crate::cli::UpdateFactsCommand;
 use crate::cli_commands::CliCommandError;
@@ -62,7 +60,7 @@ pub(crate) fn write_update(
 pub(crate) fn write_graph_update(
     output: &Path,
     base_graph_path: &Path,
-    changes: &arcana::snapshot::OverlayChanges,
+    changes: &crate::snapshot::OverlayChanges,
     changed_file_count: usize,
 ) -> Result<String, CliCommandError> {
     let added_edges = changes.added.len();

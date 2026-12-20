@@ -59,10 +59,7 @@ impl LanguageAdapter for PythonAdapter {
                     "resolve/bindings/builtins.rs",
                     include_bytes!("resolve/bindings/builtins.rs"),
                 ),
-                (
-                    "resolve/bindings/imports.rs",
-                    include_bytes!("resolve/bindings/imports.rs"),
-                ),
+                ("resolve/imports.rs", include_bytes!("resolve/imports.rs")),
                 (
                     "resolve/relationships.rs",
                     include_bytes!("resolve/relationships.rs"),
@@ -178,7 +175,7 @@ impl LanguageAdapter for PythonAdapter {
 
         let facts_before_resolution = emitted_fact_count(&facts);
         let resolution_started = crate::perf::start();
-        resolve(&mut facts);
+        resolve(&mut facts, request.workers);
         if let Some(resolution_started) = resolution_started {
             let mut counters = python_state_counters(&facts);
             counters.push(("facts_before_resolution", facts_before_resolution as u64));

@@ -4,11 +4,14 @@ Development documentation defines current L+A verification/release practice and 
 
 ## Current verification and release
 
+- [Warlock self-review](warlock-self-review.md) covers change impact, local graph checks, PR reports and measurements on this repository.
 - [Documentation coverage](documentation-coverage.md) — active component, contract, stateful-flow, release, and benchmark owners.
 - [Architecture verification](architecture-verification.md) — Pitlord and focused component/workflow gates.
 - [Behavioral contract matrix](behavioral-contract-matrix.md) — active L+A invariants and protecting tests.
 - [Release workflow](release-workflow.md) — root L+A build, install, packaging, protocol verification, and release artifacts.
+- [Hermes Warlock plugin](hermes-plugin.md) — package, verification, and catalogue submission.
 - [Testing and benchmarks](testing-and-benchmarks.md) — component/evaluation procedures and retained report artifacts.
+- [Arcana no-op sync scale validation](arcana-scale-validation-2026-12-14.md) covers the Hermes prototype and the limits of its measurements.
 - [Arcana Lexicon ingestion heap baseline](arcana-lexicon-ingestion-heap-baseline-2026-09-28.md) — frozen pre-refactor heap, allocation, fixture, and artifact-oracle measurements for the bounded-memory ingestion refactor.
 - [Arcana Lexicon ingestion final memory gate](../../arcana/evaluation/results/hermes-arcana-final-gate-2026-09-28/report.md) — bounded-memory refactor evidence for the frozen fixture; rerun verification after integration.
 - [Lexicon incremental scan Phase 0](lexicon-incremental-phase0-2026-10-01.md) — controlled production-path instrumentation and baseline evidence for bounded warm scans.
@@ -17,7 +20,8 @@ Development documentation defines current L+A verification/release practice and 
 - [Lexicon incremental scan Phase 3](lexicon-incremental-phase3-2026-10-01.md) — copy-on-write dependency-index updates, snapshot retention, interrupted publication recovery and repeated-edit CLI evidence.
 - [Lexicon incremental scan Phase 4](lexicon-incremental-phase4-2026-10-01.md) — hard-cut production dependency loader, isolated one-time legacy migration, full-path bounded-work assertions and fixture scaling.
 - [Lexicon incremental scan Phase 5](lexicon-incremental-phase5-2026-10-01.md) — original blocked pinned-Hermes acceptance and diagnostic oracle.
-- [Lexicon incremental scan Phase 5 repairs](lexicon-incremental-phase5-repairs-2026-10-01.md) — shared-fact delta correctness, indexed Python source locations, completed pinned-subset profiles; full acceptance remains open.
+- [Lexicon incremental scan Phase 5 repairs](lexicon-incremental-phase5-repairs-2026-10-01.md) — shared-fact delta correctness, indexed Python source locations and pinned-subset profiles.
+- [Lexicon Phase 5 measurements](lexicon-phase5-acceptance-2026-12-14.md) — full Hermes measurements and incremental scan checks.
 - [Lexicon Phase 5 cold index and interstack optimisation](lexicon-phase5-cold-partitions-interstack-2026-10-01.md) — paired pinned-subset cold measurements, bounded parallel immutable partition writes, interstack detector profile, and remaining full acceptance gates.
 - [Lexicon Phase 5 scaling and publication diagnosis](lexicon-phase5-scaling-publication-2026-10-01.md) — censored pinned 1,000-file scan, completed 544-file cold/warm measurements, exact Git/publication stage timing and interstack warm-path bottleneck.
 - [Lexicon-wide performance restoration](lexicon-wide-performance-restoration.md) — active Rust-wide restoration project; Phases 0, 1, 2, 4, 5, 6, 7, and 8 complete, with Phase 3 still pending.

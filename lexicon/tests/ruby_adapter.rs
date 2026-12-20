@@ -1,21 +1,13 @@
-use lexicon::{AdapterHost, AdapterRequest, FactRecord, NodeRecord};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
+mod support;
 
-fn repository(files: &[(&str, &str)]) -> PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("lexicon-ruby-{suffix}"));
+use lexicon::{AdapterHost, AdapterRequest, FactRecord, NodeRecord};
+use std::{collections::BTreeMap, path::Path};
+use support::{TestDirectory, scan_adapter::write};
+
+fn repository(files: &[(&str, &str)]) -> TestDirectory {
+    let root = TestDirectory::new("ruby");
     for (name, contents) in files {
-        let path = root.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
+        write(&root.path, name, contents);
     }
     root
 }
@@ -33,9 +25,7 @@ fn analyze_root(root: &Path) -> Vec<FactRecord> {
 
 fn analyze(files: &[(&str, &str)]) -> Vec<FactRecord> {
     let root = repository(files);
-    let records = analyze_root(&root);
-    let _ = fs::remove_dir_all(root);
-    records
+    analyze_root(&root.path)
 }
 
 fn nodes(records: &[FactRecord]) -> BTreeMap<String, NodeRecord> {
@@ -144,13 +134,29 @@ end
 }
 
 #[test]
+fn restarted_fixture_sequence_preserves_existing_repository() {
+    use std::sync::atomic::AtomicU64;
+
+    // A restarted process may reuse the same PID and start its counter at zero.
+    let start = || TestDirectory::with_sequence("ruby-restart", &AtomicU64::new(0));
+    let previous = start();
+    write(&previous.path, "old.rb", "class Old; end\n");
+
+    let current = start();
+    assert_ne!(current.path, previous.path);
+    assert!(!current.path.join("old.rb").exists());
+    drop(current);
+    assert!(previous.path.join("old.rb").is_file());
+}
+
+#[test]
 fn ids_and_output_are_deterministic() {
     let root = repository(&[
         ("lib/a.rb", "module A\n def x; end\nend\n"),
         ("lib/b.rb", "class B < A\nend\n"),
     ]);
-    let first = analyze_root(&root);
-    let second = analyze_root(&root);
+    let first = analyze_root(&root.path);
+    let second = analyze_root(&root.path);
     assert_eq!(first, second);
     let mut ids = first
         .iter()
@@ -167,7 +173,6 @@ fn ids_and_output_are_deterministic() {
         ids.iter()
             .all(|id| id.starts_with("sha256:") && id.len() == 71)
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -601,4 +606,661 @@ end
         !records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
         if u.relation == "reads" || u.relation == "writes"))
     );
+}
+
+#[test]
+fn blocks_closed_inside_expressions_preserve_frame_tracking_and_calls() {
+    let records = analyze(&[(
+        "closers.rb",
+        r##"class A
+  class B
+    def run; end
+    def helper; end
+  end
+
+  def one
+    assert([1].any? do |x|
+      x
+    end)
+    assert([1].any? do |x; scratch|
+      scratch = x
+    end ) # comment after spaced closer
+    ([1].map do |x|
+      x
+    end ).each do |y|
+      y
+    end.first
+    lines.grep(/#/).each do |line|
+      line
+    end; items.select { |x| x == "#{fmt("#")}" }.each do |x|
+      x
+    end; %w[# a].each do |w|
+      w
+    end
+    %w[don't can't].each do |w| # trailing comment after percent literal
+      [1].each do |inner|
+        inner
+      end; end
+    # Strings and hash keys containing `do` or `end:` must not drift frames.
+    msg = "repository does not exist"
+    meta = {
+      end: 1
+    }
+    msg
+    meta
+  end
+end
+
+class B
+  def run
+    helper
+    missing_call
+  end
+
+  def helper; end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    let b_run = id_for(&nodes, "B#run");
+    let ab_run = id_for(&nodes, "A::B#run");
+    assert_call(&records, &nodes, "B#run", "B#helper");
+    assert!(
+        records.iter().any(|r| matches!(
+            r,
+            FactRecord::Unresolved(u)
+                if u.source == b_run
+                    && u.relation == "calls"
+                    && u.expression == "missing_call"
+                    && u.reason == "missing-target"
+        )),
+        "expected B#run to own missing-target for missing_call\n{records:#?}"
+    );
+    assert!(
+        call_targets(&records, &nodes, &ab_run, "calls").is_empty(),
+        "nested A::B#run must not receive calls from top-level B#run"
+    );
+    assert!(
+        !records.iter().any(|r| matches!(
+            r,
+            FactRecord::Unresolved(u) if u.source == ab_run
+        )),
+        "nested A::B#run must not receive unresolved calls from top-level B#run"
+    );
+    assert!(
+        !records.iter().any(|r| matches!(
+            r,
+            FactRecord::Unresolved(u) if u.expression == "end)"
+        )),
+        "block closer `end)` must not be emitted as an unresolved call"
+    );
+    for record in &records {
+        let source = match record {
+            FactRecord::Edge(e) => &e.source,
+            FactRecord::Unresolved(u) => &u.source,
+            FactRecord::Node(_) => continue,
+        };
+        assert!(nodes.contains_key(source), "dangling source in {record:?}");
+    }
+}
+
+#[test]
+fn ruby_block_headers_preserve_explicit_calls_in_the_enclosing_method() {
+    for header in [
+        "items.each /#/ do |x|",
+        "items.each ?# do |x|",
+        "items.each %w[# a] do |x|",
+        r#"items.each do |x = "fallback"|"#,
+        "items.each do;",
+    ] {
+        let source = format!(
+            "class Host\n  def Helper; end\n  def run\n    {header}\n      inside\n    end\n    Helper()\n    after_block\n  end\n  def after_block; end\nend\n"
+        );
+        let records = analyze(&[("headers.rb", &source)]);
+        let nodes = nodes(&records);
+        assert_call(&records, &nodes, "Host#run", "Host#after_block");
+        assert_call(&records, &nodes, "Host#run", "Host#Helper");
+        let block = id_for(&nodes, "Host#run#block@4");
+        assert!(
+            records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+            if u.source == block && u.expression == "inside")),
+            "{header}"
+        );
+    }
+}
+
+#[test]
+fn control_flow_retains_method_ownership_for_calls_and_locals() {
+    for header in [
+        "while ready",
+        "while ready do",
+        "until ready do",
+        "for item in items do",
+        "if ready",
+        "unless ready",
+        "begin",
+    ] {
+        let source = format!(
+            "class Host\n  def run\n    x = 1\n    {header}\n      x\n      inside()\n    end # comment\n    \u{4f60}\u{597d}()\n  end\n  def inside; end\n  def \u{4f60}\u{597d}; end\nend\n"
+        );
+        let records = analyze(&[("control.rb", &source)]);
+        let nodes = nodes(&records);
+        assert_call(&records, &nodes, "Host#run", "Host#inside");
+        assert_call(&records, &nodes, "Host#run", "Host#\u{4f60}\u{597d}");
+        assert!(
+            !nodes
+                .values()
+                .any(|node| node.qualified_name.contains("#block@")),
+            "{header}"
+        );
+    }
+}
+
+#[test]
+fn nested_block_headers_and_multiline_literal_text_preserve_scope() {
+    let records = analyze(&[(
+        "nested.rb",
+        r#"
+class Host
+  def run
+    outer do inner do
+      inside()
+    end; end
+    helper()
+    message = "example
+end # comment
+def phantom
+"
+    after_literal()
+  end
+  def helper; end
+  def after_literal; end
+end
+"#,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    assert_call(&records, &nodes, "Host#run", "Host#after_literal");
+    assert_eq!(
+        nodes
+            .values()
+            .filter(|n| n.qualified_name.starts_with("Host#run#block@"))
+            .count(),
+        2
+    );
+    assert!(
+        !nodes
+            .values()
+            .any(|node| node.name == "phantom" || node.qualified_name == "helper")
+    );
+}
+
+#[test]
+fn control_closers_are_masked_by_token_even_when_the_row_is_shared() {
+    let records = analyze(&[(
+        "shared.rb",
+        r#"
+class Host
+  def run
+    if ready
+      if ready
+        1
+      end; end
+    helper()
+    if ready
+      endpoint = 1; end
+    endpoint
+  end
+  def helper; end
+end
+"#,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let run = id_for(&nodes, "Host#run");
+    for relation in ["writes", "reads"] {
+        assert!(
+            records
+                .iter()
+                .any(|record| matches!(record, FactRecord::Edge(edge)
+                    if edge.source == run && edge.relation == relation
+                    && nodes.get(&edge.target).is_some_and(|node| node.name == "endpoint")
+                )),
+            "{relation}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ruby_named_directory_link_is_not_a_source_file() {
+    let root = repository(&[("host.rb", "class Host; end")]);
+    std::os::unix::fs::symlink(&root.path, root.path.join("cache.rb")).unwrap();
+    let records = analyze_root(&root.path);
+    assert!(nodes(&records).values().any(|n| n.qualified_name == "Host"));
+}
+
+#[test]
+fn class_blocks_literal_fragments_and_inline_closers_keep_method_ownership() {
+    let records = analyze(&[(
+        "scopes.rb",
+        r##"class Host
+  items.each do |item|
+    item
+  end # iteration
+  def run
+    words = %w[example
+end # literal
+]
+    symbols = %i[example
+end # literal
+]
+    assert([1].any? do |x|
+      x; end)
+    missing_call
+    helper()
+  end
+  def helper; end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let run = id_for(&nodes, "Host#run");
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == run && u.expression == "missing_call")));
+    assert!(!nodes.values().any(|n| n.qualified_name == "run"));
+}
+
+#[test]
+fn multiline_regex_masks_the_options_and_keeps_interpolation() {
+    let records = analyze(&[(
+        "regex.rb",
+        r##"class Host
+  def im; end
+  def helper; end
+  def run
+    %r{
+      #{helper()}
+noise}im
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let run = id_for(&nodes, "Host#run");
+    assert!(
+        !call_targets(&records, &nodes, &run, "calls")
+            .iter()
+            .any(|target| target == "Host#im")
+    );
+}
+
+#[test]
+fn recovered_nested_heredoc_preserves_calls_and_marks_incomplete_analysis() {
+    let records = analyze(&[(
+        "nested.rb",
+        r##"class Host
+  def helper; end
+  def run
+    x = <<~OUTER
+      #{<<~INNER.strip}
+        inner
+      INNER
+    OUTER
+    helper()
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    let file = id_for(&nodes, "nested.rb");
+    assert!(records.iter().any(|record| matches!(record, FactRecord::Unresolved(item)
+        if item.source == file && item.reason == "incomplete-analysis" && item.expression == "nested.rb")));
+}
+
+#[test]
+fn shorthand_interpolation_reads_variables_without_reading_literal_text() {
+    let records = analyze(&[(
+        "shorthand.rb",
+        r##"class Host
+  def run
+    text = "
+@literal #@quoted
+"
+    other = <<~TEXT
+      @literal #@document #@@shared
+    TEXT
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    let run = id_for(&nodes, "Host#run");
+    let reads = |name: &str| {
+        records.iter().any(|record| {
+            matches!(record,
+        FactRecord::Edge(e) if e.source == run && e.relation == "reads"
+            && nodes.get(&e.target).is_some_and(|node| node.name == name))
+        })
+    };
+    for name in ["@quoted", "@document", "@@shared"] {
+        assert!(reads(name), "{name}");
+    }
+    assert!(!reads("@literal"));
+}
+
+#[test]
+fn postfix_calls_after_control_and_block_closers_keep_dynamic_evidence() {
+    let records = analyze(&[(
+        "postfix.rb",
+        r#"class Host
+  def run
+    value = begin
+      Object.new
+    end.foo()
+    items.map do |item|
+      item
+    end.bar()
+  end
+end
+"#,
+    )]);
+    let nodes = nodes(&records);
+    let run = id_for(&nodes, "Host#run");
+    for suffix in [".foo", ".bar"] {
+        assert!(
+            records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+            if u.source == run && u.relation == "calls" && u.reason == "dynamic-target"
+                && u.expression.ends_with(suffix))),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
+fn blocks_on_headers_and_multiline_interpolation_preserve_call_sources() {
+    let records = analyze(&[(
+        "headers.rb",
+        r##"class Host; items.each do
+    item
+  end # iteration
+  def run; items.each do
+    inside
+  end # iteration
+    text = "
+text #{ helper() }
+"
+    after_call()
+  end
+  def helper; end
+  def after_call; end
+end
+Result = Struct.new(:value) do; items.each do
+    item
+  end # iteration
+  def run
+    helper()
+  end
+  def helper; end
+end
+class Tail
+  def finish; end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert_call(&records, &nodes, "Host#run", "Host#helper");
+    assert_call(&records, &nodes, "Host#run", "Host#after_call");
+    assert_call(&records, &nodes, "Result#run", "Result#helper");
+    let block = id_for(&nodes, "Host#run#block@4");
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.source == block && u.expression == "inside")));
+    assert!(nodes.values().any(|n| n.qualified_name == "Tail#finish"));
+    assert!(!nodes.values().any(|n| n.qualified_name == "run"));
+}
+
+#[test]
+fn comments_and_interpolated_control_flow_keep_the_method_frame() {
+    let records = analyze(&[(
+        "comment.rb",
+        r##"class Host
+  def run
+=begin
+end # example
+=end
+    first()
+    doc = <<~TEXT
+      #{
+        if ready
+          helper()
+        end # branch
+      }
+    TEXT
+    after_call()
+  end
+  def first; end
+  def helper; end
+  def after_call; end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    for target in ["Host#first", "Host#helper", "Host#after_call"] {
+        assert_call(&records, &nodes, "Host#run", target);
+    }
+}
+
+#[test]
+fn bare_do_blocks_and_heredocs_preserve_namespace_and_valid_sources() {
+    let records = analyze(&[(
+        "parity_and_heredoc.rb",
+        r##"class Outer
+  def before_nested
+    [1].each do |item|
+      item
+    end # comment after bare end
+    doc = <<~RUBY
+      text #{inline_call()} and #{second_call()}
+      #{
+        interpolated_call()
+      }
+      class Fake
+        def phantom
+          missing_inside_heredoc
+        end
+    RUBY
+    doc
+  end
+
+  def inline_call; end
+  def second_call; end
+  def interpolated_call; end
+
+  class Nested
+    def work
+      nested_helper
+    end
+
+    def nested_helper; end
+  end
+end
+"##,
+    )]);
+    let nodes = nodes(&records);
+    assert!(!nodes.values().any(|n| n.qualified_name.contains("phantom")));
+    for target in [
+        "Outer#inline_call",
+        "Outer#second_call",
+        "Outer#interpolated_call",
+    ] {
+        assert_call(&records, &nodes, "Outer#before_nested", target);
+    }
+    assert!(
+        !nodes.values().any(|n| n.qualified_name == "Nested#work"),
+        "bare do...end must not pop Outer namespace in discovery pass"
+    );
+    assert_call(
+        &records,
+        &nodes,
+        "Outer::Nested#work",
+        "Outer::Nested#nested_helper",
+    );
+    for record in &records {
+        let source = match record {
+            FactRecord::Edge(e) => &e.source,
+            FactRecord::Unresolved(u) => &u.source,
+            FactRecord::Node(_) => continue,
+        };
+        assert!(nodes.contains_key(source), "dangling source in {record:?}");
+    }
+}
+
+#[test]
+fn external_superclasses_emit_unresolved_without_dangling_extends_edges() {
+    let records = analyze(&[
+        (
+            "lib/base.rb",
+            "module App\n  class Base\n  end\nend\nclass RootBase\nend\n",
+        ),
+        (
+            "lib/models.rb",
+            concat!(
+                "module App\n",
+                "  class Child < Base\n",
+                "  end\n",
+                "  class RootChild < ::RootBase\n",
+                "  end\n",
+                "  class ExternalError < StandardError\n",
+                "  end\n",
+                "  class ActiveModel < ActiveRecord::Base\n",
+                "  end\n",
+                "end\n",
+            ),
+        ),
+    ]);
+    let nodes = nodes(&records);
+
+    // Every emitted edge must have both endpoints present in nodes (no dangling edges).
+    for record in &records {
+        if let FactRecord::Edge(edge) = record {
+            assert!(
+                nodes.contains_key(&edge.source),
+                "dangling edge source in {edge:?}"
+            );
+            assert!(
+                nodes.contains_key(&edge.target),
+                "dangling edge target in {edge:?}"
+            );
+        }
+    }
+
+    let child = id_for(&nodes, "App::Child");
+    let base = id_for(&nodes, "App::Base");
+    let root_child = id_for(&nodes, "App::RootChild");
+    let root_base = id_for(&nodes, "RootBase");
+    let ext_err = id_for(&nodes, "App::ExternalError");
+    let active_model = id_for(&nodes, "App::ActiveModel");
+
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.relation == "extends" && e.source == child && e.target == base)));
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.relation == "extends" && e.source == root_child && e.target == root_base)));
+
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.relation == "extends"
+            && u.source == ext_err
+            && u.expression == "StandardError"
+            && u.reason == "missing-target"
+            && u.candidate_name.as_deref() == Some("StandardError")
+            && u.candidate_namespace.is_none())));
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Unresolved(u)
+        if u.relation == "extends"
+            && u.source == active_model
+            && u.expression == "ActiveRecord::Base"
+            && u.reason == "missing-target"
+            && u.candidate_name.as_deref() == Some("Base")
+            && u.candidate_namespace.as_deref() == Some("ActiveRecord"))));
+}
+
+#[test]
+fn absolute_superclasses_refresh_when_another_file_changes() {
+    let root = repository(&[
+        ("a.rb", "class Child < ::Base; end\n"),
+        ("z.rb", "# no base yet\n"),
+    ]);
+    let unresolved = |records: &[FactRecord]| {
+        records.iter().any(|r|
+        matches!(r, FactRecord::Unresolved(u) if u.relation == "extends" && u.expression == "::Base"))
+    };
+    assert!(unresolved(&analyze_root(&root.path)));
+    let incremental = || {
+        AdapterHost::new("adapters")
+            .analyze(&AdapterRequest {
+                language: "ruby".into(),
+                repository: root.path.clone(),
+                mode: lexicon::AdapterMode::Incremental,
+                changed_files: vec!["z.rb".into()],
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    write(&root.path, "z.rb", "class ::Base; end\n");
+    let full = analyze_root(&root.path);
+    let types = nodes(&full);
+    let child = id_for(&types, "Child");
+    let base = id_for(&types, "Base");
+    let extends = |records: &[FactRecord]| {
+        records.iter().any(|r|
+        matches!(r, FactRecord::Edge(e) if e.relation == "extends" && e.source == child && e.target == base))
+    };
+    assert!(extends(&full));
+    assert!(extends(&incremental().records));
+    write(&root.path, "z.rb", "# removed base\n");
+    assert!(unresolved(&incremental().records));
+}
+
+#[test]
+fn ruby_imports_require_exact_methods_and_static_targets() {
+    let records = analyze(&[
+        (
+            "main.rb",
+            r##"require "json"
+require_relative('lib/real')
+def require_feature(name)
+  name
+end
+require_feature('ghost')
+require File.join('lib', 'loader')
+require "plugins/#{name}"
+require_relative(path)
+require 'literal#{text}'
+"##,
+        ),
+        ("lib/real.rb", "class Real; end"),
+    ]);
+    let mut found = nodes(&records)
+        .values()
+        .filter(|n| n.kind == "import")
+        .map(|n| n.name.clone())
+        .collect::<Vec<_>>();
+    found.sort();
+    assert_eq!(found, ["json", "lib/real", "literal#{text}"]);
+    assert_eq!(records.iter().filter(|r| matches!(r,FactRecord::Unresolved(u) if u.relation=="imports" && u.reason=="dynamic-target")).count(),3);
+    assert!(records.iter().any(|r|matches!(r,FactRecord::Edge(e) if e.relation=="depends-on" && e.target==lexicon::node_id("ruby","file","lib/real.rb"))));
+}
+
+#[test]
+fn relative_dependency_keeps_non_utf8_discovered_target() {
+    let root = repository(&[("main.rb", "require_relative 'support'\n")]);
+    std::fs::write(
+        root.path.join("support.rb"),
+        b"# encoding: ISO-8859-1\n# \xe9\n",
+    )
+    .unwrap();
+    let records = analyze_root(&root.path);
+    assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
+        if e.relation=="depends-on" && e.target==lexicon::node_id("ruby","file","support.rb"))));
 }

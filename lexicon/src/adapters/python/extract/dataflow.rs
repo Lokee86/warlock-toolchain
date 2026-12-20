@@ -35,6 +35,11 @@ impl Visitor<'_> {
             None,
             None,
         );
+        if record_span.is_none()
+            && let Some(node) = self.facts.nodes.get_mut(&id)
+        {
+            node.owner = Some(self.file.relative.clone());
+        }
         self.facts.data_symbols.insert(key, id.clone());
         self.facts
             .add_edge(&owner, &id, "defines", record_span, None);
@@ -59,6 +64,10 @@ impl Visitor<'_> {
         } else {
             "variable"
         };
+        let binding = value
+            .filter(|_| self.branch_depth == 0)
+            .and_then(|expr| self.asyncio_value(expr));
+        self.bind_asyncio(&name, binding);
         self.declare_data(&name, kind, self.node_span(target));
         self.facts.local_assignments.push(LocalAssignmentInfo {
             module_name: self.file.module.clone(),
@@ -82,6 +91,7 @@ impl Visitor<'_> {
         node: &impl ast::Ranged,
     ) {
         for (name, element_index) in target_bindings(target) {
+            self.bind_asyncio(&name, None);
             self.facts.loop_bindings.push(LoopBindingInfo {
                 module_name: self.file.module.clone(),
                 scope_id: self.owner().to_owned(),

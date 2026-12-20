@@ -24,6 +24,7 @@ DEFAULT_DIST = ROOT / "dist"
 LEGAL_FILES = ("LICENSE.md", "LICENSING.md", "THIRD_PARTY_NOTICES.md")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
 ARCANA_PROTOCOL = "arcana.query.v1"
+BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe")
 ARCANA_PROTOCOL_VERSION = 1
 ARCANA_REQUIRED_OPERATIONS = {
     "stats", "export_graph", "search_nodes", "neighbors", "impact", "paths", "operational_role"
@@ -31,7 +32,6 @@ ARCANA_REQUIRED_OPERATIONS = {
 LEXICON_TOOLS = ROOT / "lexicon" / "tools"
 if str(LEXICON_TOOLS) not in sys.path:
     sys.path.insert(0, str(LEXICON_TOOLS))
-from java_release import build_java_adapter
 from package_release import build_csharp
 
 
@@ -43,6 +43,12 @@ def pitlord_command() -> str:
     configured = os.environ.get("PITLORD")
     if configured:
         return configured
+    for candidate in (
+        ROOT / "target" / "release" / executable_name("pitlord"),
+        ROOT / "target" / "debug" / executable_name("pitlord"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
     found = shutil.which("pitlord")
     if found:
         return found
@@ -50,8 +56,8 @@ def pitlord_command() -> str:
     if sibling.is_file():
         return str(sibling)
     raise FileNotFoundError(
-        f"Pitlord is required; install github.com/Lokee86/pitlord/cmd/pitlord@{PITLORD_VERSION} "
-        "or set PITLORD"
+        "Pitlord is required; build the workspace binary with "
+        "`cargo build --release --locked -p pitlord-cli` or set PITLORD"
     )
 
 
@@ -121,7 +127,7 @@ def build(
     version: str,
     output: Path,
     jobs: int = 1,
-    components: Sequence[str] = ("lexicon", "arcana"),
+    components: Sequence[str] = BUILD_COMPONENTS,
 ) -> Path:
     """Build selected owning components into one disposable, CPU-bounded layout."""
     validate_version(version)
@@ -142,6 +148,9 @@ def build(
     release_env = build_env.copy()
     release_env["LEXICON_VERSION"] = version
     release_env["ARCANA_RELEASE_VERSION"] = version
+    release_env["PITLORD_VERSION"] = version
+    release_env["WARLOCK_MCP_VERSION"] = version
+    release_env["SCRIBE_VERSION"] = version
 
     if "lexicon" in selected:
         run(
@@ -153,7 +162,7 @@ def build(
             release_env,
         )
         copy_file(
-            ROOT / "lexicon-cli" / "target" / "release" / executable_name("lexicon"),
+            ROOT / "target" / "release" / executable_name("lexicon"),
             bin_dir / executable_name("lexicon"),
         )
         package_lexicon_adapters(output, cargo, jobs, build_env)
@@ -163,10 +172,28 @@ def build(
             [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "--manifest-path", str(ROOT / "arcana" / "Cargo.toml")],
             ROOT, release_env,
         )
-        copy_file(ROOT / "arcana" / "target" / "release" / executable_name("arcana"), bin_dir / executable_name("arcana"))
+        copy_file(ROOT / "target" / "release" / executable_name("arcana"), bin_dir / executable_name("arcana"))
         verify_arcana_protocol(output)
 
-    if set(selected) == {"lexicon", "arcana"}:
+    if "pitlord" in selected:
+        run(
+            [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "-p", "pitlord-cli"],
+            ROOT, release_env,
+        )
+        copy_file(ROOT / "target" / "release" / executable_name("pitlord"), bin_dir / executable_name("pitlord"))
+
+    for name, package in (("warlock-mcp", "warlock-mcp"), ("scribe", "archivist-cli")):
+        if name not in selected:
+            continue
+        run(
+            [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "-p", package],
+            ROOT, release_env,
+        )
+        binary = executable_name(name)
+        copy_file(ROOT / "target" / "release" / binary, bin_dir / binary)
+
+    if {"lexicon", "arcana"}.issubset(selected):
+        verify_lexicon_snapshot_sync(output)
         copy_file(
             ROOT / "skills" / "lexicon-arcana" / "SKILL.md",
             output / "skills" / "lexicon-arcana" / "SKILL.md",
@@ -209,16 +236,6 @@ def package_lexicon_adapters(
     )
     verify_go_semantic_helper(semantic_helper)
 
-    for language in ("c-family", "gdscript", "kotlin", "generic"):
-        run(
-            [
-                "go", "build", "-p", str(jobs), "-trimpath", "-buildvcs=false",
-                "-o", str(destination / language / executable_name(f"lexicon-{language}")), ".",
-            ],
-            source / language,
-            environment,
-        )
-    build_java_adapter(ROOT / "lexicon", destination / "java")
     build_csharp(ROOT / "lexicon", destination / "csharp")
     rust_manifest = source / "rust" / "Cargo.toml"
     if rust_manifest.is_file():
@@ -267,11 +284,14 @@ def verify_go_semantic_helper(helper: Path) -> None:
         raise RuntimeError(f"{helper} reported {actual!r}; expected {expected!r}")
 
 
-def verify_versions(build_root: Path, version: str, components: Sequence[str] = ("lexicon", "arcana")) -> None:
+def verify_versions(build_root: Path, version: str, components: Sequence[str] = BUILD_COMPONENTS) -> None:
     """Exercise version commands for every selected build component."""
     expected = {
         "lexicon": ("version", f"lexicon version {version}"),
         "arcana": ("--version", f"Arcana {version}"),
+        "pitlord": ("version", f"pitlord {version}"),
+        "warlock-mcp": ("--version", f"warlock-mcp {version}"),
+        "scribe": ("--version", f"scribe {version}"),
     }
     commands = [
         ([build_root / "bin" / executable_name(name), argument], value)
@@ -333,20 +353,62 @@ def verify_arcana_protocol(build_root: Path) -> None:
         raise RuntimeError("Arcana protocol is missing required operations: " + ", ".join(missing))
 
 
-def test(jobs: int = 1) -> None:
+def verify_lexicon_snapshot_sync(build_root: Path) -> None:
+    """Verify that the built pair can publish and sync an indexed Lexicon snapshot."""
+    lexicon = build_root / "bin" / executable_name("lexicon")
+    arcana = build_root / "bin" / executable_name("arcana")
+    with tempfile.TemporaryDirectory(prefix="lexicon-arcana-sync-") as temporary:
+        repo = Path(temporary)
+        lexicon_state = repo / ".warlock" / "lexicon"
+        arcana_state = repo / ".warlock" / "arcana"
+        environment = os.environ.copy()
+        for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR"):
+            environment.pop(key, None)
+        write_utf8(
+            repo / "Cargo.toml",
+            '[package]\nname = "snapshot_smoke"\nversion = "0.1.0"\nedition = "2024"\n',
+        )
+        write_utf8(repo / "src" / "lib.rs", "pub fn answer() -> u32 { 42 }\n")
+        subprocess.run(
+            [lexicon, "init", "--repo", repo, "--adapters", build_root / "adapters", "--languages", "rust"],
+            cwd=repo,
+            env=environment,
+            check=True,
+            timeout=60,
+        )
+        snapshot_id = (lexicon_state / "CURRENT").read_text(encoding="utf-8").strip()
+        manifest_path = lexicon_state / "snapshots" / f"{snapshot_id.removeprefix('sha256:')}.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not any(
+            entry["language"] == "rust" and entry.get("dependency_index_id")
+            for entry in manifest["languages"]
+        ):
+            raise RuntimeError("Lexicon did not publish a Rust dependency index for the sync fixture")
+
+        subprocess.run(
+            [arcana, "sync"],
+            cwd=repo,
+            env=environment,
+            check=True,
+            timeout=60,
+        )
+        if (arcana_state / "CURRENT").read_text(encoding="utf-8").strip() != snapshot_id:
+            raise RuntimeError("Arcana did not publish the current Lexicon snapshot")
+
+
+def test(jobs: int = 1, *, components_only: bool = False) -> None:
     """Run policy, documentation, and component suites with bounded parallelism."""
     jobs = validate_jobs(jobs)
     environment = bounded_env(jobs)
     cargo = cargo_command()
-    pitlord = pitlord_command()
-    policy = "tools/pitlord/policy.json"
-    run([pitlord, "validate", "--policy", policy], ROOT, environment)
-    run([pitlord, "check", "--repo", ".", "--policy", policy, "--timeout", "2m"], ROOT, environment)
-    run([sys.executable, "scripts/check_docs.py"], ROOT, environment)
+    if not components_only:
+        pitlord = pitlord_command()
+        policy = "tools/pitlord/policy.json"
+        run([pitlord, "validate", "--policy", policy], ROOT, environment)
+        run([pitlord, "check", "--repo", ".", "--policy", policy, "--timeout", "2m"], ROOT, environment)
+        run([sys.executable, "scripts/check_docs.py"], ROOT, environment)
     go_test = ["go", "test", "-p", str(jobs), "-parallel", str(jobs), "./..."]
-    run(go_test, ROOT / "lexicon", environment)
-    for adapter in ("java", "kotlin"):
-        run(go_test, ROOT / "lexicon" / "adapters" / adapter, environment)
+    run(go_test, ROOT / "lexicon" / "adapters" / "go-semantic", environment)
     run(
         [sys.executable, "lexicon/adapters/csharp/tests/test_adapter.py"],
         ROOT,
@@ -362,32 +424,45 @@ def test(jobs: int = 1) -> None:
         ROOT / "lexicon" / "Cargo.toml",
         ROOT / "lexicon-cli" / "Cargo.toml",
         ROOT / "arcana" / "Cargo.toml",
+        ROOT / "lexicon" / "adapters" / "rust" / "Cargo.toml",
     ):
         run([
             cargo, "test", "--jobs", str(jobs), "--all-targets", "--locked",
             "--manifest-path", str(manifest),
             "--", "--test-threads", str(jobs),
         ], ROOT, environment)
+    run([
+        cargo, "test", "--jobs", str(jobs), "--all-targets", "--locked",
+        "-p", "archivist-*",
+        "-p", "pitlord-core", "-p", "pitlord-arcana", "-p", "pitlord-policy",
+        "-p", "pitlord-scan", "-p", "pitlord-docguard", "-p", "pitlord-calibrate",
+        "-p", "pitlord-report", "-p", "pitlord-cli", "-p", "warlock-operations", "-p", "warlock-mcp",
+        "--", "--test-threads", str(jobs),
+    ], ROOT, environment)
 
 
 def resolve_install_components(components: Sequence[str]) -> list[str]:
     selected = list(dict.fromkeys(components))
-    allowed = {"lexicon", "arcana"}
-    if not selected or any(component not in allowed for component in selected):
-        raise ValueError("components must contain one or more of: lexicon, arcana")
+    if not selected or any(component not in BUILD_COMPONENTS for component in selected):
+        raise ValueError(f"components must contain one or more of: {', '.join(BUILD_COMPONENTS)}")
     return selected
 
 
 def install(
     source: Path,
     bin_dir: Path,
-    components: Sequence[str] = ("lexicon", "arcana"),
+    components: Sequence[str] | None = None,
     skill_roots: Sequence[Path] | None = None,
 ) -> None:
     """Install selected Lexicon + Arcana components and their combined agent skill."""
     source = source.resolve()
     bin_dir = bin_dir.resolve()
     source_bin = source / "bin"
+    if components is None:
+        components = [
+            name for name in BUILD_COMPONENTS
+            if name not in ("warlock-mcp", "scribe") or (source_bin / executable_name(name)).is_file()
+        ]
     selected = resolve_install_components(components)
     required = [executable_name(name) for name in selected]
     for name in required:
@@ -405,7 +480,7 @@ def install(
         if destination.exists():
             shutil.rmtree(destination)
         shutil.copytree(adapters, destination)
-    if set(selected) == {"lexicon", "arcana"}:
+    if {"lexicon", "arcana"}.issubset(selected):
         skill = source / "skills" / "lexicon-arcana" / "SKILL.md"
         if not skill.is_file():
             raise FileNotFoundError(f"combined build is missing {skill}")
@@ -416,9 +491,7 @@ def install(
 
 def _fixed_zip(source: Path, archive: Path) -> None:
     archive.parent.mkdir(parents=True, exist_ok=True)
-    executable_names = {
-        "lexicon", "lexicon.exe", "arcana", "arcana.exe", "install.py",
-    }
+    executable_names = {*BUILD_COMPONENTS, "install.py"}
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
         for path in sorted(source.rglob("*")):
             if not path.is_file():
@@ -463,6 +536,8 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
             "lexicon": [(build_root / "bin" / exe("lexicon"), exe("lexicon")), *common_legal],
             "arcana": [(build_root / "bin" / exe("arcana"), exe("arcana")), *common_legal],
         }
+        if (build_root / "bin" / exe("pitlord")).is_file():
+            specs["pitlord"] = [(build_root / "bin" / exe("pitlord"), exe("pitlord")), *common_legal]
         for component, files in specs.items():
             component_stage = staging / component
             _stage_files(component_stage, files, version)
@@ -508,7 +583,22 @@ def release(version: str, output: Path, jobs: int = 1) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lexicon-arcana-release-build-") as temporary:
         build_root = build(version, Path(temporary) / "build", jobs)
-        return package_artifacts(build_root, output, version)
+        release_root = package_artifacts(build_root, output, version)
+        archive = release_root / f"lexicon-arcana-bundle-{version}-{target_label()}.zip"
+        unpacked = Path(temporary) / "unpacked"
+        installed = Path(temporary) / "installed"
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(unpacked)
+        subprocess.run(
+            [sys.executable, unpacked / "install.py", "--bin-dir", installed / "bin",
+             "--skills-dir", installed / "skills"],
+            check=True,
+        )
+        verify_versions(installed, version)
+        skill = Path("skills/lexicon-arcana/SKILL.md")
+        if (installed / skill).read_bytes() != (ROOT / skill).read_bytes():
+            raise RuntimeError("installed Lexicon + Arcana skill differs from the release source")
+        return release_root
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -519,15 +609,16 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     build_parser.add_argument("--version", default="dev")
     build_parser.add_argument("--output", type=Path, default=DEFAULT_BUILD)
     build_parser.add_argument("--jobs", type=int, default=1, help="maximum build workers; defaults to 1")
-    build_parser.add_argument("--component", action="append", choices=("lexicon", "arcana"), dest="components", help="component to build; repeatable; defaults to Lexicon + Arcana")
+    build_parser.add_argument("--component", action="append", choices=BUILD_COMPONENTS, dest="components", help="component to build; repeatable; defaults to all components")
 
     test_parser = subparsers.add_parser("test", help="run all component-owned test suites")
+    test_parser.add_argument("--components-only", action="store_true", help="run the component suites when CI checks policy and docs separately")
     test_parser.add_argument("--jobs", type=int, default=1, help="maximum package and test workers; defaults to 1")
 
     install_parser = subparsers.add_parser("install", help="install a combined build into a selected bin directory")
     install_parser.add_argument("--source", type=Path, default=DEFAULT_BUILD)
     install_parser.add_argument("--bin-dir", type=Path, required=True)
-    install_parser.add_argument("--component", action="append", choices=("lexicon", "arcana"), dest="components", help="component to install; repeatable; defaults to Lexicon + Arcana")
+    install_parser.add_argument("--component", action="append", choices=BUILD_COMPONENTS, dest="components", help="component to install; repeatable; includes MCP and scribe when bundled by default")
     install_parser.add_argument("--skills-dir", action="append", type=Path, dest="skills_dirs", help="agent skills root receiving lexicon-arcana/SKILL.md; repeatable; defaults to ~/.agents/skills and ~/.hermes/skills")
     install_parser.add_argument("--skip-skills", action="store_true", help="install binaries without installing the Lexicon + Arcana agent skill")
 
@@ -544,15 +635,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
     try:
         if args.command == "build":
-            build(args.version, args.output, args.jobs, args.components or ("lexicon", "arcana"))
+            build(args.version, args.output, args.jobs, args.components or BUILD_COMPONENTS)
         elif args.command == "test":
-            test(args.jobs)
+            test(args.jobs, components_only=args.components_only)
         elif args.command == "install":
             skill_roots = () if args.skip_skills else args.skills_dirs
             install(
                 args.source,
                 args.bin_dir,
-                args.components or ("lexicon", "arcana"),
+                args.components,
                 skill_roots,
             )
         elif args.command == "release":
@@ -561,7 +652,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "smoke":
             from test_workflow import run_smoke
             run_smoke()
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(f"workflow: {error}", file=sys.stderr)
         return 1
     return 0

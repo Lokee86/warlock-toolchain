@@ -1,6 +1,6 @@
 use std::fs;
 
-use arcana::repository::RepositorySnapshot;
+use crate::repository::RepositorySnapshot;
 use serde_json::json;
 
 use super::cli::SyncCommand;
@@ -66,6 +66,7 @@ fn managed_incremental_store_matches_clean_rebuild() {
         lexicon: lexicon.clone(),
         state: incremental_state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
 
@@ -101,6 +102,7 @@ fn managed_incremental_store_matches_clean_rebuild() {
         lexicon: lexicon.clone(),
         state: incremental_state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(
@@ -112,6 +114,7 @@ fn managed_incremental_store_matches_clean_rebuild() {
         lexicon,
         state: clean_state.clone(),
         register: false,
+        fail_on_warnings: false,
     })
     .unwrap();
     assert!(clean_summary.contains("mode=rebuild"), "{clean_summary}");

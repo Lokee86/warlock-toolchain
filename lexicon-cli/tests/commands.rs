@@ -100,7 +100,7 @@ fn gc_dry_run_and_required_option_errors_are_host_owned() {
     assert_eq!(stdout, "would delete 0 snapshots and 0 objects\n");
 
     let (code, _, stderr) = invoke(["export", "--repo", fixture.repository.to_str().unwrap()]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("export requires --output"));
 
     let (code, _, stderr) = invoke([
@@ -111,7 +111,7 @@ fn gc_dry_run_and_required_option_errors_are_host_owned() {
         "--name",
         "missing-command",
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(stderr.contains("consumer add requires --name and --command"));
 }
 
@@ -187,6 +187,95 @@ fn language(name: &str) -> LanguageEntry {
     }
 }
 
+#[test]
+fn bundled_tools_are_excluded_from_repeat_rust_scans() {
+    check_repeat_rust_scans(None, ".warlock/tools/adapters/rust");
+}
+
+#[test]
+fn custom_local_state_is_excluded_from_repeat_rust_scans() {
+    check_repeat_rust_scans(Some(".local-index"), ".local-index/zzz");
+}
+
+fn check_repeat_rust_scans(state: Option<&str>, tools: &str) {
+    let repo = TestDir::new("repeat-rust-scan");
+    let state_dir = repo.path().join(state.unwrap_or(".warlock/lexicon"));
+    let tools_dir = repo.path().join(tools);
+    fs::create_dir_all(&tools_dir).unwrap();
+    fs::write(tools_dir.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::create_dir_all(repo.path().join("src")).unwrap();
+    fs::write(
+        repo.path().join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let entry = repo.path().join("src/lib.rs");
+    fs::write(&entry, "pub fn first() {}").unwrap();
+    let run = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"));
+        command
+            .current_dir(repo.path())
+            .env_remove("LEXICON_ADAPTERS")
+            .env_remove("LEXICON_STATE_DIR");
+        if let Some(state) = state {
+            command.env("LEXICON_STATE_DIR", state);
+        }
+        let output = command.args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&["init", "--languages", "rust"]);
+    let current = state_dir.join("CURRENT");
+    let first = fs::read(&current).unwrap();
+    run(&["scan"]);
+    assert_eq!(first, fs::read(&current).unwrap());
+    fs::write(&entry, "pub fn after_change() {}").unwrap();
+    run(&["scan"]);
+    let after = fs::read(&current).unwrap();
+    assert_ne!(first, after);
+    let scope = state_dir.join("tmp/scopes/rust/source");
+    assert_eq!(
+        fs::read(scope.join("src/lib.rs")).unwrap(),
+        fs::read(entry).unwrap()
+    );
+    assert!(scope.join("Cargo.toml").is_file());
+    assert!(!scope.join(state.unwrap_or(".warlock")).exists());
+    run(&["scan"]);
+    assert_eq!(after, fs::read(current).unwrap());
+    run(&["doctor"]);
+}
+
+#[test]
+fn nested_configuration_requires_repo_before_implicit_execution() {
+    let dir = TestDir::new("competing-roots");
+    let outer = dir.path();
+    let inner = outer.join("src");
+    fs::create_dir_all(inner.join(".warlock/lexicon")).unwrap();
+    for state in [outer.join(".lexicon"), inner.join(".lexicon")] {
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("config.json"), "{}").unwrap();
+    }
+    for command in ["scan", "init", "demon", "rebuild"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"))
+            .current_dir(&inner)
+            .env_remove("LEXICON_STATE_DIR")
+            .env_remove("LEXICON_ADAPTERS")
+            .arg(command)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("multiple configured repository roots") && stderr.contains("--repo"),
+            "{command}: {stderr}"
+        );
+    }
+    assert!(!inner.join(".warlock/lexicon/LOCK").exists());
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -210,4 +299,39 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn diagnostic_flags_are_distinct_from_option_values() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_lexicon"))
+            .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let failure = run(&["status", "--repo", "--json"]);
+    assert_eq!(failure.status.code(), Some(7));
+    assert!(String::from_utf8_lossy(&failure.stderr).starts_with("resolve repository"));
+    for args in [
+        ["init", "repo", "--json", "--invalid"],
+        ["find", "term", "--json=false", "--invalid"],
+    ] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(!output.stderr.starts_with(b"{"));
+    }
+    for flag in ["--json=true", "-json=1", "--json=T"] {
+        let output = run(&["find", "term", flag, "--invalid"]);
+        assert_eq!(output.status.code(), Some(2));
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["exit_code"], 2);
+    }
+    let positional = run(&["find", "repo", "--json", "--invalid"]);
+    let error: serde_json::Value = serde_json::from_slice(&positional.stderr).unwrap();
+    assert_eq!(error["exit_code"], 2);
+    let leading = run(&["--json"]);
+    let diagnostic: serde_json::Value = serde_json::from_slice(&leading.stderr).unwrap();
+    assert_eq!(diagnostic["exit_code"], 2);
+    assert!(diagnostic.get("command").is_none());
 }

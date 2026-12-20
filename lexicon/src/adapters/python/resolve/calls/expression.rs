@@ -6,7 +6,162 @@ use super::super::super::source::{dotted, offset};
 use super::super::shapes::TypeShape;
 use super::Resolver;
 
+fn string_key(key: &ast::Expr) -> Option<&str> {
+    if let ast::Expr::Constant(value) = key
+        && let ast::Constant::Str(key) = &value.value
+    {
+        Some(key)
+    } else {
+        None
+    }
+}
+
+// A known miss differs from an unknown key. Later duplicate keys win.
+fn literal_key(dict: &ast::ExprDict, call: &ast::ExprCall) -> Option<Option<usize>> {
+    let key = string_key(call.args.first()?)?;
+    let mut found = None;
+    for (index, candidate) in dict.keys.iter().enumerate() {
+        if string_key(candidate.as_ref()?)? == key {
+            found = Some(index);
+        }
+    }
+    Some(found)
+}
+
 impl Resolver<'_> {
+    pub(super) fn special_call(
+        &mut self,
+        call: &ast::ExprCall,
+        module: &str,
+        class: Option<&str>,
+        scope: Option<&str>,
+    ) -> Option<&'static str> {
+        let reference = dotted(&call.func)?;
+        let (name, method) = reference.split_once('.').unwrap_or((&reference, ""));
+        let (_, reason) = self.reference(module, class, Some(name), scope);
+        let builtin = reference == "getattr" && reason == "builtin-target";
+        if !builtin && reason != "external-target" {
+            return None;
+        }
+        let mut owner = scope.or_else(|| self.facts.modules.get(module).map(String::as_str));
+        while let Some(id) = owner {
+            let key = (id.to_owned(), name.to_owned());
+            let before = if Some(id) == scope {
+                offset(call)
+            } else {
+                u32::MAX
+            };
+            let import = self.indexes.imports.get(&key).and_then(|indices| {
+                indices
+                    .iter()
+                    .rev()
+                    .map(|&i| &self.facts.imports[i])
+                    .find(|info| info.start < before)
+            });
+            if self.shadows_import(&key, import.map(|info| info.start), before) {
+                return None;
+            }
+            if let Some(info) = import {
+                return (info.relative_level == 0
+                    && info.target_module == "functools"
+                    && matches!(
+                        (info.target_name.as_deref(), method),
+                        (Some("partial"), "") | (None, "partial")
+                    ))
+                .then_some("partial");
+            }
+            owner = self.facts.scope_parents.get(id).map(String::as_str);
+        }
+        builtin.then_some("getattr")
+    }
+
+    fn shadows_import(&self, key: &(String, String), imported: Option<u32>, before: u32) -> bool {
+        let shadows = |at: u32| imported.is_none_or(|start| start < at && at < before);
+        self.indexes
+            .assignments
+            .get(key)
+            .into_iter()
+            .flatten()
+            .any(|&i| shadows(self.facts.local_assignments[i].start))
+            || self
+                .indexes
+                .loops
+                .get(key)
+                .into_iter()
+                .flatten()
+                .any(|&i| shadows(self.facts.loop_bindings[i].start))
+            || (imported.is_none()
+                && self
+                    .facts
+                    .functions
+                    .get(&key.0)
+                    .is_some_and(|info| info.parameters.iter().any(|(name, _)| name == &key.1)))
+    }
+
+    fn local_dict(
+        &self,
+        receiver: &ast::Expr,
+        scope: Option<&str>,
+        before: u32,
+    ) -> Option<(&ast::ExprDict, u32)> {
+        let ast::Expr::Name(name) = receiver else {
+            return None;
+        };
+        let indices = self
+            .indexes
+            .assignments
+            .get(&(scope?.to_owned(), name.id.to_string()))?;
+        let assignment = indices
+            .iter()
+            .rev()
+            .map(|&i| &self.facts.local_assignments[i])
+            .find(|a| a.end <= before)?;
+        if !assignment.branch_dependent
+            && let Some(ast::Expr::Dict(dict)) = assignment.value.as_ref()
+        {
+            return Some((dict, assignment.start));
+        }
+        None
+    }
+
+    fn accessor_shape(
+        &mut self,
+        call: &ast::ExprCall,
+        receiver: &ast::Expr,
+        module: &str,
+        class: Option<&str>,
+        scope: Option<&str>,
+        seen: &mut BTreeSet<(String, String)>,
+    ) -> TypeShape {
+        let before = offset(call);
+        let literal = match receiver {
+            ast::Expr::Dict(dict) => Some((dict, before)),
+            _ => self.local_dict(receiver, scope, before),
+        };
+        let mut element = if let Some((dict, at)) = literal
+            && let Some(index) = literal_key(dict, call)
+        {
+            if let Some(index) = index {
+                let value = dict.values[index].clone();
+                return self.expression_shape(&value, module, class, scope, at, seen);
+            }
+            TypeShape::default()
+        } else {
+            let has_literal = literal.is_some();
+            let container = self.expression_shape(receiver, module, class, scope, before, seen);
+            let shape = container.element_shape();
+            if !has_literal && shape == TypeShape::default() {
+                return shape;
+            }
+            shape
+        };
+        if let Some(default) = call.args.get(1) {
+            element =
+                element.merge(self.expression_shape(default, module, class, scope, before, seen));
+        }
+        element
+    }
+
     pub(super) fn expression_shape(
         &mut self,
         expression: &ast::Expr,
@@ -111,8 +266,8 @@ impl Resolver<'_> {
                 }
             }
             ast::Expr::Call(value) => {
-                let reference = dotted(&value.func);
-                if matches!(reference.as_deref(), Some("functools.partial" | "partial"))
+                let special = self.special_call(value, module, class_qname, scope);
+                if special == Some("partial")
                     && let Some(target) = value.args.first()
                 {
                     let shape = self.expression_shape(
@@ -131,7 +286,7 @@ impl Resolver<'_> {
                     }
                 }
 
-                if reference.as_deref() == Some("getattr")
+                if special == Some("getattr")
                     && value.args.len() >= 2
                     && let ast::Expr::Constant(attribute) = &value.args[1]
                     && let ast::Constant::Str(name) = &attribute.value
@@ -162,27 +317,14 @@ impl Resolver<'_> {
                 if let ast::Expr::Attribute(attribute) = value.func.as_ref()
                     && matches!(attribute.attr.as_str(), "get" | "pop" | "setdefault")
                 {
-                    let container = self.expression_shape(
+                    let element = self.accessor_shape(
+                        value,
                         &attribute.value,
                         module,
                         class_qname,
                         scope,
-                        offset(value),
                         seen,
                     );
-                    let mut element = container.element_shape();
-                    if attribute.attr.as_str() == "setdefault"
-                        && let Some(default) = value.args.get(1)
-                    {
-                        element = element.merge(self.expression_shape(
-                            default,
-                            module,
-                            class_qname,
-                            scope,
-                            offset(value),
-                            seen,
-                        ));
-                    }
                     if element != TypeShape::default() {
                         return element;
                     }

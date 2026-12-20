@@ -12,6 +12,17 @@ impl Lexicon {
         Ok(report)
     }
 
+    /// Synchronizes repository state before a semantic query. Unlike `scan`,
+    /// registered consumers are notified only when a new snapshot was published
+    /// so unchanged queries incur zero consumer subprocess overhead.
+    pub fn refresh_for_query(&self) -> Result<ScanReport, LexiconError> {
+        let report = self.engine.scan()?;
+        if !report.changed.is_empty() || !report.languages.is_empty() {
+            self.notify_consumers(&report, None)?;
+        }
+        Ok(report)
+    }
+
     pub fn scan_with_consumer_output(
         &self,
         output: &mut dyn Write,
@@ -58,6 +69,9 @@ impl Lexicon {
         report: &ScanReport,
         output: Option<&mut dyn Write>,
     ) -> Result<(), LexiconError> {
+        if !self.registered_consumers {
+            return Ok(());
+        }
         run_consumers(
             &self.repository,
             &self.state_root,

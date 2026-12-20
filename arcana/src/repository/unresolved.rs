@@ -1,7 +1,7 @@
 use super::model::{NodeKey, RelationKind, SourceSpan};
 
 /// Why an adapter could not resolve a symbolic relationship target.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum UnresolvedReason {
     MissingTarget,
     AmbiguousTarget,
@@ -18,57 +18,91 @@ pub enum UnresolvedReason {
     MacroExpansionDepth,
     CompilerAnalysisFailed,
     CompilerIdentityMismatch,
+    UnresolvedSymbol,
+    IncompleteAnalysis,
     Unknown(String),
 }
 
 impl UnresolvedReason {
-    pub(crate) fn as_str(&self) -> &str {
-        match self {
-            Self::MissingTarget => "missing-target",
-            Self::AmbiguousTarget => "ambiguous-target",
-            Self::UnsupportedForm => "unsupported-form",
-            Self::DynamicTarget => "dynamic-target",
-            Self::ExternalTarget => "external-target",
-            Self::BuiltinTarget => "builtin-target",
-            Self::GeneratedTarget => "generated-target",
-            Self::TypeConversion => "type-conversion",
-            Self::SelfTarget => "self-target",
-            Self::UnsupportedMacroExpansion => "unsupported-macro-expansion",
-            Self::MacroArgumentMismatch => "macro-argument-mismatch",
-            Self::MacroExpansionCycle => "macro-expansion-cycle",
-            Self::MacroExpansionDepth => "macro-expansion-depth",
-            Self::CompilerAnalysisFailed => "compiler-analysis-failed",
-            Self::CompilerIdentityMismatch => "compiler-identity-mismatch",
-            Self::Unknown(value) => value,
+    // The first 15 labels have stable one-based codes. Later labels are stored as text.
+    const KNOWN: &'static [(Self, &'static str)] = &[
+        (Self::MissingTarget, "missing-target"),
+        (Self::AmbiguousTarget, "ambiguous-target"),
+        (Self::UnsupportedForm, "unsupported-form"),
+        (Self::DynamicTarget, "dynamic-target"),
+        (Self::ExternalTarget, "external-target"),
+        (Self::BuiltinTarget, "builtin-target"),
+        (Self::GeneratedTarget, "generated-target"),
+        (Self::TypeConversion, "type-conversion"),
+        (Self::SelfTarget, "self-target"),
+        (
+            Self::UnsupportedMacroExpansion,
+            "unsupported-macro-expansion",
+        ),
+        (Self::MacroArgumentMismatch, "macro-argument-mismatch"),
+        (Self::MacroExpansionCycle, "macro-expansion-cycle"),
+        (Self::MacroExpansionDepth, "macro-expansion-depth"),
+        (Self::CompilerAnalysisFailed, "compiler-analysis-failed"),
+        (Self::CompilerIdentityMismatch, "compiler-identity-mismatch"),
+        (Self::UnresolvedSymbol, "unresolved-symbol"),
+        (Self::IncompleteAnalysis, "incomplete-analysis"),
+    ];
+
+    pub(crate) const PACKED: &'static [(Self, &'static str)] = Self::KNOWN.split_at(15).0;
+
+    pub(crate) fn packed_code(&self) -> Option<u16> {
+        Self::PACKED
+            .iter()
+            .position(|(known, _)| known == self)
+            .map(|i| i as u16 + 1)
+    }
+
+    // The compact store orders numeric reasons before text, then by label.
+    // Preserve a total order for callers constructing Unknown with a known label.
+    fn order_key(&self) -> (u16, &str, bool) {
+        match self.packed_code() {
+            Some(code) => (code, "", false),
+            None => (u16::MAX, self.as_str(), self.is_unknown()),
         }
     }
 
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        if value.is_empty() {
-            return None;
+    pub(crate) fn as_str(&self) -> &str {
+        if let Self::Unknown(value) = self {
+            return value;
         }
-        Some(match value {
-            "missing-target" => Self::MissingTarget,
-            "ambiguous-target" => Self::AmbiguousTarget,
-            "unsupported-form" => Self::UnsupportedForm,
-            "dynamic-target" => Self::DynamicTarget,
-            "external-target" => Self::ExternalTarget,
-            "builtin-target" => Self::BuiltinTarget,
-            "generated-target" => Self::GeneratedTarget,
-            "type-conversion" => Self::TypeConversion,
-            "self-target" => Self::SelfTarget,
-            "unsupported-macro-expansion" => Self::UnsupportedMacroExpansion,
-            "macro-argument-mismatch" => Self::MacroArgumentMismatch,
-            "macro-expansion-cycle" => Self::MacroExpansionCycle,
-            "macro-expansion-depth" => Self::MacroExpansionDepth,
-            "compiler-analysis-failed" => Self::CompilerAnalysisFailed,
-            "compiler-identity-mismatch" => Self::CompilerIdentityMismatch,
-            other => Self::Unknown(other.to_owned()),
-        })
+        Self::KNOWN
+            .iter()
+            .find(|(reason, _)| reason == self)
+            .expect("known unresolved reason must have a label")
+            .1
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        (!value.is_empty()).then(|| Self::from_label(value))
+    }
+
+    pub(crate) fn from_label(value: &str) -> Self {
+        Self::KNOWN
+            .iter()
+            .find(|(_, label)| *label == value)
+            .map(|(reason, _)| reason.clone())
+            .unwrap_or_else(|| Self::Unknown(value.to_owned()))
     }
 
     pub(crate) fn is_unknown(&self) -> bool {
         matches!(self, Self::Unknown(_))
+    }
+}
+
+impl Ord for UnresolvedReason {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order_key().cmp(&other.order_key())
+    }
+}
+
+impl PartialOrd for UnresolvedReason {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 

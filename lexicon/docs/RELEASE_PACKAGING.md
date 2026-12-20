@@ -4,13 +4,11 @@ Parent index: [Lexicon Documentation](README.md)
 
 ## Purpose
 
-Define the current Lexicon build, bundle, installation, runtime-asset, and release-verification path while the parity-first Rust migration is in progress.
+Define the Lexicon build, bundle, installation, runtime assets, and release checks for Warlock releases.
 
 ## Overview
 
-The shared root workflow currently builds the Rust `lexicon-cli` migration executable and packages the runtime assets still required by supported language surfaces. That Rust build is not yet the recommended operator runtime because its optimization work is incomplete.
-
-For normal Lexicon use, direct users to the last optimized Go implementation pinned at `758af9daf6e71fc0a7ebb837875efe366f6403fd`. The root Rust release workflow remains useful for migration testing and combined Lexicon + Arcana integration work.
+The shared root workflow builds the native Rust `lexicon-cli` executable and packages the remaining external adapter runtime assets (`go-semantic`, `csharp`, and `typescript`). Legacy Go application binaries (`cmd/lexicon`), legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`), and JDK packaging helpers (`java_release.py`, `bootstrap_jdk.py`) were retired in `0.2.0`.
 
 ## Build
 
@@ -20,7 +18,7 @@ From the shared repository root, build Lexicon only:
 python scripts/workflow.py build --version <version> --component lexicon
 ```
 
-Build Lexicon + Arcana:
+Build the combined Warlock bundle:
 
 ```text
 python scripts/workflow.py build --version <version>
@@ -33,6 +31,9 @@ build/
   bin/
     lexicon
     arcana       # combined build
+    pitlord      # combined build
+    warlock-mcp  # combined build
+    scribe       # combined build
   adapters/      # Lexicon runtime adapter assets
   skills/        # combined build
   LICENSE.md
@@ -50,9 +51,9 @@ Create tested release archives and SHA-256 checksums with:
 python scripts/workflow.py release --version <version>
 ```
 
-The release directory contains independent Lexicon and Arcana archives plus a combined `lexicon-arcana-bundle-<version>-<platform>-<arch>.zip`.
+The release directory contains independent Lexicon, Arcana, and Pitlord archives plus a combined `lexicon-arcana-bundle-<version>-<platform>-<arch>.zip`.
 
-The combined bundle contains `bin/`, Lexicon `adapters/`, the production Lexicon + Arcana agent skill, `install.py`, legal files, and `VERSION`.
+The combined bundle includes the five commands under `bin/`, Lexicon `adapters/`, the Lexicon + Arcana agent skill, `install.py`, legal files, and `VERSION`. The bundled MCP server uses the same Lexicon adapters. [Warlock MCP setup](../../docs/reference/warlock-mcp.md)
 
 ## Installation
 
@@ -72,27 +73,25 @@ The installer does not modify `PATH`. See the shared [installation guide](../../
 
 ## Build requirements
 
-A complete release currently requires the toolchains used by both the Rust replacement and remaining packaged/oracle runtimes:
+A complete release requires the toolchains for the Rust crates and remaining external adapter runtimes:
 
 - Python 3.12 or newer;
 - Rust 1.90 or newer;
-- Go 1.26.5;
-- Node.js 22;
-- JDK 21 or newer;
-- a compatible .NET SDK;
-- other language runtimes required by supported transitional adapter paths.
+- Go 1.26 or newer (for `adapters/go-semantic/`);
+- Node.js 22 (for `adapters/typescript/`);
+- .NET 8 SDK (for `adapters/csharp/`).
 
-These requirements will shrink as remaining language adapters complete migration into the Rust library.
+Java analysis runs natively in Rust and does not require a JDK.
 
-## Runtime recommendation during migration
+## Runtime packaging
 
-The optimized Go Lexicon at `758af9daf6e71fc0a7ebb837875efe366f6403fd` is the current operator recommendation.
+The root release workflow produces `lexicon` from `lexicon-cli/Cargo.toml` backed by the Rust `lexicon` library at the workspace version.
 
-The root release workflow's `lexicon` executable is produced by `lexicon-cli/Cargo.toml` and delegates to the Rust `lexicon` library. Treat that binary as a migration/development artifact until the outstanding optimization work is complete.
-
-Some packaged adapter assets remain external during migration. The retired `lexicon-go` standalone facts adapter is not built, and its oracle source tree is excluded from runtime archives. Native Go analysis belongs to the Rust `GoAdapter`, and its private `lexicon-go-semantic[.exe]` helper plus `VERSION` are packaged under `adapters/go-semantic/`, version-verified, archived, and installed with Lexicon. There is no legacy facts-v1 runtime fallback. The helper itself is prebuilt, but typed Go semantics use `go/packages`, so an installed `go` executable remains a runtime prerequisite. Exact migration status is maintained in [Rust migration](RUST_MIGRATION.md).
+Packaged external adapter assets remain only for `adapters/go-semantic/`, `adapters/typescript/`, and `adapters/csharp/`. Native Go analysis belongs to the Rust `GoAdapter`, and its private `lexicon-go-semantic[.exe]` helper plus `VERSION` are packaged under `adapters/go-semantic/`, version-verified, archived, and installed with Lexicon. There is no legacy facts-v1 runtime fallback. The helper itself is prebuilt, but typed Go semantics use `go/packages`, so an installed `go` executable remains a runtime prerequisite. Exact status is maintained in [Rust migration](RUST_MIGRATION.md).
 
 ## Verification
+
+The combined build tests snapshot synchronization in a temporary repository. Its Lexicon and Arcana subprocesses omit `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR` to keep the fixture out of existing stores. Clear those overrides in the test shell before performing the manual checks too.
 
 Before publishing a release:
 
@@ -108,9 +107,9 @@ Before publishing a release:
 
 ## Generated state
 
-Release binaries and bundle contents are build artifacts. Repository analysis state created by an installed Lexicon remains under the analyzed repository's `.lexicon/` directory and should normally be ignored by that source repository.
+Lexicon normally writes repository analysis state under `.warlock/lexicon/`. Existing repositories can retain `.lexicon/`. Keep analysis state out of version control.
 
-The release process must not package repository-local `.lexicon/` or `.arcana/` state.
+The release process must not package repository-local `.warlock/`, `.lexicon/` or `.arcana/` state.
 
 ## Code map
 

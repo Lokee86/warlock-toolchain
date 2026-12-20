@@ -149,7 +149,7 @@ Run `grimoire index` after relevant source or source-indexing changes. Run `grim
 
 The `.grimoire/` directory is generated state and must not be treated as authored repository content.
 
-## Code map
+## Historical code map
 
 | Concern | Primary implementation | Related tests |
 | --- | --- | --- |

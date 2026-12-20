@@ -52,7 +52,7 @@ pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     parser.finish()?;
 
     let root = resolve_repository(repository.as_deref())?;
-    let store = Store::new(state_root(&root));
+    let store = Store::new(lexicon::config::writable_state_root(&root)?);
     let result = store
         .garbage_collect(
             GcOptions {
@@ -72,7 +72,17 @@ pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
         result.deleted_snapshots.len(),
         result.deleted_objects.len() + result.deleted_topology_objects.len()
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    for id in result.deleted_interstack_proofs {
+        writeln!(stdout, "{mode} interstack proof {id}").map_err(|error| error.to_string())?;
+    }
+    if !result.proof_cleanup_errors.is_empty() {
+        return Err(format!(
+            "interstack proof cleanup I/O error: {}",
+            result.proof_cleanup_errors.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 pub fn languages(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {

@@ -326,6 +326,39 @@ fn opens_verified_overlay_snapshots() {
 }
 
 #[test]
+fn unresolved_filters_match_legacy_string_labels_and_current_records() {
+    let directory = TestDirectory::new();
+    let path = directory.path.join("reason-compatibility");
+    let mut facts = unresolved_index_facts();
+    for label in ["unresolved-symbol", "incomplete-analysis", "future-signal"] {
+        facts.unresolved.push(unresolved(
+            20,
+            label,
+            UnresolvedReason::Unknown(label.into()),
+        ));
+        facts.unresolved.push(unresolved(
+            30,
+            label,
+            UnresolvedReason::parse(label).unwrap(),
+        ));
+    }
+    write_snapshot(&path, facts);
+    let snapshot = ProtocolSnapshot::open(path).unwrap();
+    let stats = request(&snapshot, r#"{"op":"stats"}"#);
+    for label in ["unresolved-symbol", "incomplete-analysis", "future-signal"] {
+        assert_eq!(stats["result"]["unresolved_by_reason"][label], 2);
+        for (node, count) in [(None, 2), (Some(1), 1), (Some(2), 1)] {
+            let mut query = json!({"op":"unresolved", "reason":label});
+            if let Some(id) = node {
+                query["node_id"] = json!(id);
+            }
+            let result = request(&snapshot, &query.to_string());
+            assert_eq!(result["result"]["count"], count, "{query}");
+        }
+    }
+}
+
+#[test]
 fn unresolved_node_filter_uses_source_index_and_preserves_full_scan_filters() {
     let directory = TestDirectory::new();
     let snapshot_path = directory.path.join("unresolved-index");
@@ -1021,5 +1054,86 @@ fn every_operation_matches_pre_cutover_json_responses() {
             expected,
             "{request}"
         );
+    }
+}
+
+#[test]
+fn propagates_multi_hop_inferred_certainty_and_aggregates_file_seeds() {
+    let directory = TestDirectory::new();
+    let snapshot_path = directory.path.join("certainty-and-file-seeds");
+    let facts = RepositoryFacts::new(
+        vec![
+            node(10, NodeKind::File, "a.py", "a.py", None),
+            node(20, NodeKind::Function, "a.py", "target", None),
+            node(30, NodeKind::Function, "b.py", "mid_inferred", None),
+            node(40, NodeKind::Function, "c.py", "top_inferred_only", None),
+            node(50, NodeKind::Function, "b.py", "mid_definite", None),
+            node(60, NodeKind::Function, "c.py", "top_both", None),
+        ],
+        vec![
+            EdgeFact {
+                source: NodeKey::from_u64(30),
+                target: NodeKey::from_u64(20),
+                relation: RelationKind::PossibleCalls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(40),
+                target: NodeKey::from_u64(30),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(50),
+                target: NodeKey::from_u64(20),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(60),
+                target: NodeKey::from_u64(30),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+            EdgeFact {
+                source: NodeKey::from_u64(60),
+                target: NodeKey::from_u64(50),
+                relation: RelationKind::Calls,
+                span: None,
+            },
+        ],
+    );
+
+    write_snapshot(&snapshot_path, facts);
+    let snapshot = ProtocolSnapshot::open(snapshot_path).unwrap();
+
+    // Querying impact on `a.py` (node_id 0, kind=File) must seed `target` inside `a.py` too.
+    let impact = request(&snapshot, r#"{"op":"impact","node_id":0,"max_depth":3}"#);
+    assert_eq!(impact["result"]["seed_count"], 2);
+    let deps = impact["result"]["dependents"].as_array().unwrap();
+    let by_name = |name: &str| {
+        deps.iter()
+            .find(|item| item["node"]["name"] == name)
+            .unwrap_or_else(|| panic!("missing dependent {name}"))
+    };
+    assert_eq!(by_name("mid_inferred")["inferred"], true);
+    assert_eq!(by_name("top_inferred_only")["inferred"], true);
+    assert_eq!(by_name("mid_definite")["inferred"], false);
+    assert_eq!(by_name("top_both")["inferred"], false);
+    assert_eq!(deps.len(), 4);
+    for (entry_id, expected) in [(3, true), (5, false)] {
+        let reachable = request(
+            &snapshot,
+            &json!({"op":"reachability","entry_node_ids":[entry_id],"include_possible":true})
+                .to_string(),
+        );
+        let target = reachable["result"]["reachable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["node"]["name"] == "target")
+            .unwrap();
+        assert_eq!(target["depth"], 2);
+        assert_eq!(target["inferred"], expected);
     }
 }

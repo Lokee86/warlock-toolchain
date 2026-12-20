@@ -199,8 +199,8 @@ fn read_vector_bytes(
             "vector cache object checksum does not match its header".to_owned(),
         ));
     }
-    for (index, bytes) in vector.chunks_exact(4).enumerate() {
-        if !f32::from_le_bytes(bytes.try_into().unwrap()).is_finite() {
+    for (index, bytes) in vector.as_chunks::<4>().0.iter().enumerate() {
+        if !f32::from_le_bytes(*bytes).is_finite() {
             return Err(VectorIndexError::CorruptIndex(format!(
                 "vector cache object contains a non-finite value at position {index}"
             )));

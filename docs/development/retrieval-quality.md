@@ -111,7 +111,7 @@ These measurements are calibration evidence for this repository and machine, not
 
 The repository contains older retrieval and package-fitting corpora and reports. They remain historical calibration artifacts for the retired context pipeline. They must not be presented as current unified-discovery benchmarks.
 
-## Code map
+## Historical code map
 
 | Evaluation area | Primary implementation or corpus | Related tests/reports |
 | --- | --- | --- |

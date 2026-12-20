@@ -53,6 +53,7 @@ pub use snapshot::{current, current_metadata, load, load_metadata};
 pub use snapshot_compact::{
     CompactLexiconDelta, CompactLexiconSnapshot, load_compact, load_compact_delta,
 };
+pub(crate) use snapshot_support::{default_storage_root, storage_root};
 
 const SNAPSHOT_VERSION: u64 = 1;
 const OBJECT_VERSION: u64 = 1;

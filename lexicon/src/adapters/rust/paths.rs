@@ -1,5 +1,5 @@
+use super::ast::Span;
 use crate::adapters::rust::model::{Context, SourceFile};
-use proc_macro2::Span;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,19 +38,42 @@ pub(crate) fn relative_path(repo: &Path, path: impl AsRef<Path>) -> String {
 }
 
 pub(crate) fn normalize_path(path: &Path) -> String {
+    // Published fact paths use slash separators on every platform.
     let value = path.to_string_lossy().replace('\\', "/");
     if value.is_empty() { ".".into() } else { value }
 }
 
 pub(crate) fn comparable_path(path: &Path) -> String {
-    let value = path.to_string_lossy().replace('\\', "/");
+    let value = filesystem_path(path);
+    #[cfg(windows)]
+    let value = value.to_ascii_lowercase();
     value
-        .strip_prefix("//?/")
-        .unwrap_or(&value)
-        .to_ascii_lowercase()
+}
+
+pub(crate) fn filesystem_path(path: &Path) -> String {
+    let value = path
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    #[cfg(windows)]
+    {
+        if let Some(unc) = value
+            .strip_prefix("//?/UNC/")
+            .or_else(|| value.strip_prefix("//?/unc/"))
+        {
+            return format!("//{unc}");
+        }
+        value.strip_prefix("//?/").unwrap_or(&value).to_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        value
+    }
 }
 
 pub(crate) fn source_path_for(context: &Context, candidate: &Path) -> Option<PathBuf> {
+    if context.sources.contains_key(candidate) {
+        return Some(candidate.to_path_buf());
+    }
     let candidate = comparable_path(candidate);
     context
         .sources
@@ -117,8 +140,34 @@ pub(crate) fn is_excluded(root: &Path, path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_excluded;
+    use super::{comparable_path, is_excluded};
     use std::path::Path;
+
+    #[test]
+    fn comparable_path_handles_case_and_windows_unc_prefixes() {
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                comparable_path(Path::new(r"\\?\UNC\Server\Share\Repo\Cargo.toml")),
+                comparable_path(Path::new(r"\\server\share\repo\Cargo.toml"))
+            );
+            assert_eq!(
+                comparable_path(Path::new(r"\\?\C:\Repo\Src\Lib.rs")),
+                comparable_path(Path::new(r"C:\repo\src\lib.rs"))
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert_ne!(
+                comparable_path(Path::new("/repo/crates/Foo/Cargo.toml")),
+                comparable_path(Path::new("/repo/crates/foo/Cargo.toml"))
+            );
+            assert_ne!(
+                comparable_path(Path::new("/repo/src/Lib.rs")),
+                comparable_path(Path::new("/repo/src/lib.rs"))
+            );
+        }
+    }
 
     #[test]
     fn excludes_complete_warlock_state_directory_set_and_preserves_vendor() {
@@ -143,4 +192,16 @@ mod tests {
         assert!(is_excluded(root, &root.join("vendor").join("ignored.rs")));
         assert!(!is_excluded(root, &root.join("src").join("lib.rs")));
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn literal_backslashes_do_not_alias_nested_directories() {
+    let repo = Path::new("/repo");
+    let manifest = repo.join(r"a\b/Cargo.toml");
+    assert_eq!(relative_path(repo, &manifest), "a/b/Cargo.toml");
+    assert_ne!(
+        comparable_path(&manifest),
+        comparable_path(&repo.join("a/b/Cargo.toml"))
+    );
 }

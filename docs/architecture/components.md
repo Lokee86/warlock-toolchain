@@ -68,6 +68,7 @@ Existing `.grimoire/` state and historical benchmark artifacts may remain during
 | --- | --- |
 | `.lexicon/` immutable semantic-analysis snapshots | Lexicon |
 | `.arcana/` graph snapshots and optional graph-vector state | Arcana |
+| `.warlock/archivist/` validation cache, search index, review ledger/queue, and daemon status | Archivist (`scribe`) |
 | `.grimoire/` legacy discovery/index/session state | Retired; migration/history only |
 
 No component mutates another component's private state directly. Integration uses immutable snapshots, manifests, exports, and explicit protocols.
@@ -81,14 +82,7 @@ No component mutates another component's private state directly. Integration use
 
 ## Build and release boundary
 
-The intended active release contains:
-
-- `lexicon`;
-- Lexicon runtime adapters;
-- `arcana`;
-- the production Lexicon + Arcana agent skill for bounded direct component use.
-
-The root build/release machinery now composes only Lexicon + Arcana. The combined bundle is an L+A distribution rather than a wrapper application and contains no Grimoire executable, MCP surface, skill, or Lodestone runtime.
+The [combined bundle](../reference/installation.md) ships `lexicon` and its adapters, `arcana`, `pitlord`, Archivist (`scribe`), `warlock-mcp` and the Lexicon + Arcana agent skill. The four CLIs run independently. Warlock MCP exposes checkout-scoped operations over stdio.
 
 ## Consumer boundary
 
@@ -103,6 +97,8 @@ Warlock / agent framework
 
 Warlock owns probabilistic task/context orchestration. Lexicon and Arcana remain deterministic analysis providers.
 
+Warlock's linked operations bind a checkout grant and delegate analysis, graph publication and policy to their owning crates. Hosts register the typed tool catalog and present approvals. The manual and six skills ship with the operation library. [Warlock manual](../../warlock-operations/MANUAL.md)
+
 ## Code map
 
 | Boundary | Primary implementation | Related tests |
@@ -110,10 +106,11 @@ Warlock owns probabilistic task/context orchestration. Lexicon and Arcana remain
 | Lexicon executable host | `lexicon-cli/src/` | Lexicon CLI tests |
 | Lexicon library, scan, and publication | `lexicon/src/api/`, `lexicon/src/scan/`, `lexicon/src/storage/`, `lexicon/src/repository/` | Rust public API, scan, publication, recovery, and storage tests |
 | Lexicon semantic adapters | native `lexicon/src/adapters/`; transitional/oracle `lexicon/adapters/` | adapter-owned Rust parity and legacy oracle suites |
-| Arcana executable | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_*.rs` | `arcana/src/cli*_tests.rs` |
+| Arcana executable | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_query.rs`, `arcana/src/cli_sync.rs` | `arcana/src/cli_tests.rs`, `arcana/src/cli_sync_tests.rs` |
 | Arcana graph and snapshots | `arcana/src/repository/`, `arcana/src/storage/`, `arcana/src/snapshot/` | module-local Rust tests |
 | Arcana query protocol | `arcana/src/protocol/` | protocol module tests |
-| Root L+A release composition | `scripts/workflow.py`, `.github/workflows/release.yml` | `scripts/test_workflow.py` |
+| Archivist documentation engine (`scribe`) | `archivist/archivist-cli/src/`, `archivist/archivist-codemap/src/` | `archivist/archivist-cli/tests/`, `archivist/archivist-codemap/tests/` |
+| Root L+A release composition | `scripts/workflow.py`, [.github/workflows/release.yml](../../.github/workflows/release.yml) | `scripts/test_workflow.py` |
 
 ## Tests
 

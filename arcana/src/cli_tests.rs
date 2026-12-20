@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use arcana::repository::{
+use crate::repository::{
     EdgeFact, NodeFact, NodeKey, NodeKind, RelationKind, RepositoryFacts, RepositorySnapshot,
     UnresolvedReason, UnresolvedReferenceFact, compile_repository_facts, encode_facts,
     write_catalogue,
@@ -57,9 +57,34 @@ fn parses_import_and_query_arguments() {
     let Command::Sync(command) = command else {
         panic!("wrong command")
     };
-    assert_eq!(command.lexicon, PathBuf::from("facts"));
+    assert_eq!(command.lexicon, PathBuf::from("facts/.warlock/lexicon"));
     assert_eq!(command.state, PathBuf::from("graph-state"));
     assert!(command.register);
+    assert!(!command.fail_on_warnings);
+    for args in [
+        [
+            "sync",
+            "--fail-on-warnings",
+            "--state",
+            "graph",
+            "--lexicon",
+            "facts",
+        ],
+        [
+            "sync",
+            "--lexicon",
+            "facts",
+            "--state",
+            "graph",
+            "--fail-on-warnings",
+        ],
+    ] {
+        let Command::Sync(command) = cli::parse(args.map(str::to_owned)).unwrap() else {
+            panic!("wrong command");
+        };
+        assert!(command.fail_on_warnings);
+        assert_eq!(command.state, PathBuf::from("graph"));
+    }
 
     let command = cli::parse([
         "query".to_owned(),
@@ -122,7 +147,13 @@ fn parses_vector_commands() {
     let Command::SemanticQuery(command) = command else {
         panic!("wrong command")
     };
-    assert_eq!(command.state, PathBuf::from(".arcana"));
+    let expected = std::env::var_os("ARCANA_STATE_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::lexicon::default_storage_root(std::path::Path::new(""), "arcana")
+        });
+    assert_eq!(command.state, expected);
     assert_eq!(command.query, "profile persistence");
     assert_eq!(command.limit, 4);
     assert!(command.json);

@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use crate::{ScanReport, run_consumers};
+use crate::{ScanOutcome, ScanReport, run_consumers};
 
 use super::{Lexicon, LexiconError};
 
@@ -10,6 +10,21 @@ impl Lexicon {
         let report = self.engine.scan()?;
         self.notify_consumers(&report, None)?;
         Ok(report)
+    }
+
+    /// A cancellation after discovery or analysis reports any snapshot
+    /// recovered at entry and skips consumer notification.
+    /// Finalization and publication run to completion once started. The callback
+    /// runs under the store lock and must not re-enter the scanner.
+    pub fn scan_with_cancel(
+        &self,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<ScanOutcome, LexiconError> {
+        let outcome = self.engine.direct_scan_with_cancel(None, cancelled)?;
+        if let ScanOutcome::Completed(report) = &outcome {
+            self.notify_consumers(report, None)?;
+        }
+        Ok(outcome)
     }
 
     /// Synchronizes repository state before a semantic query. Unlike `scan`,

@@ -37,7 +37,11 @@ Select one absolute checkout and a separate absolute data directory with an exis
 
 Index writes, exports, changes to policies and baselines, Clippy, embeddings, and consumer or watcher effects require confirmation. The server sends a form request for the actual operation and checkout. Clients without form support receive `approval_required` for those calls. Approval expires after 60 seconds. Cancellation before dispatch leaves the operation unapplied. [Form elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
 
-Tool results carry structured JSON and an equivalent text block. A Pitlord evaluation can return `passed: false` with findings. Execution failures carry `isError: true` and a stable error code. For large results, use paging or a saved report. Artifact handles resolve under the selected data directory.
+Tool results carry structured JSON and an equivalent text block. When an operation returns a list, read it from `result` in the response object. For example, `warlock_archivist_search` returns `{"result":[]}` for no hits. A Pitlord evaluation can return `passed: false` with findings. Execution failures carry `isError: true` and a stable error code. For large results, use paging or a saved report. Artifact handles resolve under the selected data directory.
+
+A running `warlock_lexicon_scan` checks for cancellation after source discovery and after analysis. A cancellation can report a snapshot recovered from an earlier scan. Once finalization starts, Lexicon finishes publication. Warlock checks for cancellation before consumers run and again before graph sync. After cancellation or a `sync_error`, call `warlock_status`. If the Lexicon snapshot advanced while Arcana stayed behind, queries of the current graph return `needs_sync`. Approve `warlock_arcana_sync` to build the graph from the published facts. A later scan can pick up subsequent edits.
+
+If cancellation interrupts `warlock_lexicon_set_languages` after it saves the new selection, approve `warlock_lexicon_scan` to apply the selection. Matching snapshot IDs only confirm agreement on the last published facts.
 
 ## Code map
 

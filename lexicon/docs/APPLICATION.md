@@ -34,6 +34,8 @@ Adapters advertising partitioned execution receive repository-size-dependent log
 
 Concurrency must not change output. Identical source, adapter versions, schema, and analysis configuration must produce byte-identical facts regardless of valid worker count or merge shape.
 
+Library hosts can pass a cancellation callback to `Lexicon::scan_with_cancel`. Keep it fast and avoid re-entering the scanner because it runs under the writer lock. If cancelled after discovery or analysis, the scan skips consumer notification. Check `ScanOutcome::Cancelled { recovered }` for the ID of any pending snapshot published during recovery. `ScanOutcome::Completed` carries the normal scan report. Once finalization starts, the call completes publication and normal consumer handling. Hosts that manage their own consumers can use `without_registered_consumers` and check cancellation again before dispatch.
+
 ## Post-publication consumers
 
 Lexicon can invoke deterministic one-shot consumers after a successful scan has published or confirmed the current immutable snapshot. Consumer definitions belong in `<lexicon-store>/consumers/*.json` under the active Lexicon root. A new checkout normally uses `.warlock/lexicon/consumers/`. A checkout using `.lexicon` must keep its definitions under `.lexicon/consumers/`. Creating an empty preferred tree would hide the legacy configuration.

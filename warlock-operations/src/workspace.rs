@@ -100,7 +100,7 @@ impl PreparedCall {
         match self.operation.handler {
             Handler::Status => workspace.status(),
             Handler::Help => help(&Value::Object(args.clone())),
-            Handler::Lexicon => lexicon::run(workspace, name, args),
+            Handler::Lexicon => lexicon::run(workspace, name, args, &cancelled),
             Handler::Lookup => lexicon::lookup(workspace, name, args),
             Handler::Graph => arcana::query(workspace, name, args),
             Handler::Arcana => arcana::run(workspace, name, args),

@@ -53,6 +53,7 @@ The binary command modules orchestrate these library owners; library modules do 
 | `lexicon` | Lexicon snapshot/object verification, decoding, identity conversion, compatibility warnings | `repository` fact models and path normalization |
 | `repository` facts/compiler | Stable fact models, dense compilation, catalogue, ownership partitioning, incremental planning | Dense graph primitives; incremental planning emits `snapshot::OverlayChanges` |
 | `storage` | Immutable packed bytes and forward/reverse adjacency readers | Dense graph primitives only |
+| `traversal` | Distances, shortest and simple paths, weakly connected components | Dense graph primitives and caller-supplied neighbors |
 | `snapshot` | Graph manifests, packed-base composition, overlays, visible reads, compaction | `storage` and dense graph primitives |
 | `repository` snapshot | Complete graph-plus-metadata generation publication and validation | `snapshot`, catalogue, facts, and unresolved records |
 | `protocol` | Validated, repeated exact graph queries and JSON response shapes | One opened repository snapshot |
@@ -60,6 +61,16 @@ The binary command modules orchestrate these library owners; library modules do 
 | CLI orchestration | Import, update, sync, protocol, and vector command lifecycles | The library owners above |
 
 `NodeId`, `EdgeKind`, `Edge`, and `GraphDataset` are defined in `synthetic` for historical reasons and re-exported from the Arcana library root as reusable graph primitives. They are shared by repository compilation, storage, snapshots, traversal, and external non-repository consumers. `traversal` exposes bounded repository-agnostic graph traversal over caller-supplied adjacency. Synthetic generation and benchmarking are not part of the Lexicon-to-query runtime path.
+
+### Traversal API
+
+The [traversal module](../src/traversal.rs) accepts dense node IDs below `node_count`. Callers provide neighbors and choose which relationships to include. Traversal rejects invalid IDs and returns callback errors to the caller.
+
+- `bfs_distances` measures minimum hop counts from any starting node, including repeated starts. The depth bound is inclusive. Unreached nodes have no distance.
+- `shortest_path` returns one shortest path. `bounded_simple_paths` enumerates paths in depth-first neighbor order, preserving edge kinds and avoiding repeated nodes within each path. The start and target may coincide. A zero limit skips the search and sets `truncated`. Otherwise the flag indicates that the limit left candidates unexplored. Depth and result limits do not bound the number of dead ends explored.
+- `connected_components` treats selected nodes and the edges between them as an undirected graph. Components are ordered by minimum node ID, members are sorted, and unselected nodes have no component index.
+
+Architecture summaries use the same component walk on their filtered adjacency. Repository queries keep their own certainty-aware breadth-first search and relationship filters.
 
 ### Domain layering
 

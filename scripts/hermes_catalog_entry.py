@@ -6,18 +6,21 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "integrations/hermes"
 REPO = "https://github.com/Lokee86/warlock-toolchain"
 DISCLOSURE = (
-    "Local repository analysis and architecture policy through Lexicon, Arcana, and Pitlord. "
-    "Connects to the stdio MCP server in a separately installed official Warlock v0.4.0 bundle. "
-    "Reads the selected trusted checkout, writes generated indexes and profile artifacts, and requests consent "
-    "for index changes, watcher and consumer execution, policy or baseline writes, cleanup, Clippy, and embeddings. "
-    "Clippy may execute build scripts and resolve dependencies. Optional embeddings send graph or query text "
-    "to the operator-selected HTTP endpoint. No telemetry or self-updater."
+    "Local repository analysis, architecture policy and documentation management with Lexicon, Arcana, "
+    "Pitlord and Archivist. Starts a separately installed Warlock v{version} stdio MCP server as your user "
+    "on a trusted checkout. No telemetry or self-updater. Disclosure — Reads the checkout and generated state. "
+    "With approval it can write .warlock/ or legacy indexes, update .gitignore, save policies, baselines "
+    "and profile artifacts, clean up snapshots, and edit or move Markdown files and rewrite links. "
+    "Indexing can run language adapters. A watcher can run approved consumer commands until stopped or "
+    "disconnected. Cargo Clippy can run project build scripts and resolve dependencies. Optional embeddings "
+    "send graph or query text to your configured HTTP endpoint."
 )
 
 
@@ -37,22 +40,29 @@ def main():
         if kind != "commit":
             parser.error("The SHA must identify a commit.")
         manifest = json.loads(git("show", f"{args.sha}:{PACKAGE}/plugin.json"))
-        for file in ("README.md", "mcp.json", "launch.py"):
+        launcher = git("show", f"{args.sha}:{PACKAGE}/launch.py")
+        pin = re.search(r'^WARLOCK_VERSION = "(\d+\.\d+\.\d+)"$', launcher, re.MULTILINE)
+        if not pin:
+            parser.error("The pinned launcher must declare an exact Warlock version.")
+        version = pin.group(1)
+        for file in ("README.md", "mcp.json", "skills/archivist/SKILL.md"):
             git("cat-file", "-e", f"{args.sha}:{PACKAGE}/{file}")
     except (subprocess.CalledProcessError, json.JSONDecodeError):
         parser.error("The selected commit must contain the complete Hermes package.")
     entry = {
         "name": manifest["name"], "title": "Warlock", "repo": REPO, "sha": args.sha, "subdir": PACKAGE,
-        "description": DISCLOSURE, "maintainer": "Lokee86", "tier": "community", "category": "tools",
+        "description": DISCLOSURE.format(version=version), "maintainer": "Lokee86", "tier": "community", "category": "tools",
         "version": manifest["version"], "requires_hermes": ">=1.0.0",
         "docs_url": f"{REPO}/tree/{args.sha}/{PACKAGE}", "readme": True,
         "platforms": ["windows", "linux", "macos"],
         "known_issues": [
-            "Requires the official Warlock v0.4.0 bundle, uv, and an installed Python interpreter on the Hermes backend.",
+            f"Requires the official Warlock v{version} bundle, uv, and an installed Python interpreter on the Hermes backend.",
             "Warlock bundles support Windows and Linux x86-64, plus macOS Apple Silicon and Intel.",
             "Index changes and other effectful tools need an interactive MCP approval channel.",
+            "Interrupted Archivist moves or undos can leave files and undo history out of sync. Inspect changes before retrying.",
         ],
     }
+    sys.stdout.reconfigure(encoding="utf-8")
     for key, value in entry.items():
         print(f"{key}: {json.dumps(value, ensure_ascii=False)}")
     print("capabilities:")

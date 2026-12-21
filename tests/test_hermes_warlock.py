@@ -1,5 +1,6 @@
 """Exercise the portable Hermes package against a released Warlock bundle."""
 
+import io
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,25 +11,65 @@ import sys
 import tempfile
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
+
+from integrations.hermes import launch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "integrations" / "hermes"
 BUNDLE = os.environ.get("WARLOCK_TEST_BUNDLE")
-WARLOCK_VERSION = "0.4.0"
+WARLOCK_VERSION = "0.5.4"
 
 
 class BundlePin(unittest.TestCase):
+    def test_rejects_mismatched_executable_even_when_marker_matches(self):
+        with tempfile.TemporaryDirectory(prefix="warlock-hermes-binary-") as directory:
+            root = Path(directory)
+            (root / "VERSION").write_text("0.5.4\n", encoding="utf-8")
+            settings = dict(WARLOCK_HOME=directory, WARLOCK_REPO=directory, PLUGIN_DATA=directory)
+            with (
+                patch.dict(os.environ, settings),
+                patch.object(subprocess, "check_output", return_value="warlock-mcp 0.4.0"),
+                patch.object(subprocess, "call") as start,
+                patch("sys.stderr", new_callable=io.StringIO) as err,
+            ):
+                self.assertEqual(launch.main(), 2)
+                start.assert_not_called()
+                self.assertIn("Expected warlock-mcp 0.5.4", err.getvalue())
+
+    def test_catalogue_matches_package_commit(self):
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        output = subprocess.check_output(
+            [sys.executable, "scripts/hermes_catalog_entry.py", sha], cwd=ROOT, encoding="utf-8", timeout=30,
+            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        )
+
+        def committed(name):
+            return subprocess.check_output(
+                ["git", "show", f"{sha}:integrations/hermes/{name}"], cwd=ROOT, encoding="utf-8", timeout=30,
+            )
+
+        manifest = json.loads(committed("plugin.json"))
+        pin = next(line for line in committed("launch.py").splitlines() if line.startswith("WARLOCK_VERSION = "))
+        version = json.loads(pin.split(" = ", 1)[1])
+        self.assertIn(f'sha: "{sha}"', output)
+        self.assertIn(f'version: "{manifest["version"]}"', output)
+        self.assertIn(f"/tree/{sha}/integrations/hermes", output)
+        self.assertIn(f"Warlock v{version} stdio MCP server", output)
+        self.assertIn(f"Requires the official Warlock v{version} bundle", output)
+        self.assertIn("Archivist", output)
+
     def test_rejects_wrong_bundle_before_startup(self):
         with tempfile.TemporaryDirectory(prefix="warlock-hermes-pin-") as temporary:
             root = Path(temporary)
             bundle, repo, data = (root / name for name in ("bundle", "repo", "profile"))
             for directory in (bundle, repo, data):
                 directory.mkdir()
-            (bundle / "VERSION").write_text("0.3.2\n", encoding="utf-8")
+            (bundle / "VERSION").write_text("0.4.0\n", encoding="utf-8")
             result = subprocess.run(
                 [sys.executable, str(PACKAGE / "launch.py")],
                 env={**os.environ, "WARLOCK_HOME": str(bundle), "WARLOCK_REPO": str(repo),
@@ -109,8 +150,12 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 names = {tool.name for tool in tools}
                 self.assertEqual(len(names), len(tools))
-                # This job runs the pinned v0.4.0 release. The source catalog is tested by warlock-mcp.
-                self.assertEqual(len(names), 58)
+                # This job runs the pinned v0.5.4 release. The source catalog is tested by warlock-mcp.
+                self.assertEqual(len(names), 67)
+                self.assertSetEqual(
+                    {name.removeprefix("warlock_archivist_") for name in names if name.startswith("warlock_archivist_")},
+                    {"status", "check", "search", "get", "codemap", "review", "sync", "mv", "undo"},
+                )
                 self.assertTrue(all(len("mcp__warlock__" + name) <= 64 for name in names))
                 self.assertNotIn("warlock_pitlord_docs", names)
 
@@ -123,14 +168,21 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(value["error"]["code"], error, (name, value))
                     else:
                         self.assertFalse(result.is_error, (name, value, result.content))
+                    # The v0.5.4 search response is a JSON array. MCP 2025-11-25
+                    # only carries objects in structuredContent. Hermes reads the text.
+                    if name == "warlock_archivist_search" and value is None:
+                        value = json.loads(result.content[0].text)
                     return value
 
                 status = await call("warlock_status")
-                self.assertEqual(status["versions"]["lexicon"], WARLOCK_VERSION)
+                for component in ("lexicon", "arcana", "pitlord", "archivist"):
+                    self.assertEqual(status["versions"][component], WARLOCK_VERSION)
                 help_text = await call("warlock_help", {"topic": "manual"})
                 self.assertIn("## Setup", help_text["text"])
                 listing = await call("warlock_help", {"topic": "tools"})
                 self.assertSetEqual(names, {row["name"] for row in listing["tools"]})
+                guide = await call("warlock_help", {"topic": "archivist"})
+                self.assertIn("warlock_archivist_search", guide["text"])
                 self.assertEqual(decisions, [])
 
                 await call("warlock_lexicon_init", {"languages": ["rust"]}, error="approval_required")
@@ -262,6 +314,29 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(verified["result"]["matched"], verified)
                 benchmark = await call("warlock_arcana_benchmark", {"samples": 1, "queries": 2})
                 self.assertTrue(Path(benchmark["artifact"]["path"]).is_file())
+                docs = repo / "docs"
+                docs.mkdir()
+                guide = docs / "guide.md"
+                text = "# Guide\n\n## Usage\nSearch the BM25 index.\n"
+                guide.write_text(text, encoding="utf-8")
+                await call("warlock_archivist_status")
+                allow = False
+                await call("warlock_archivist_sync", error="approval_required")
+                self.assertFalse((docs / "INDEX.md").exists())
+                allow = True
+                await call("warlock_archivist_sync")
+                self.assertTrue((docs / "INDEX.md").is_file())
+                await call("warlock_archivist_check")
+                hits = await call("warlock_archivist_search", {"query": "BM25"})
+                self.assertEqual(hits[0]["path"], "docs/guide.md")
+                await call("warlock_archivist_get", {"path": "docs/guide.md"})
+                await call("warlock_archivist_codemap", {"action": "reverse-index"})
+                await call("warlock_archivist_review", {"action": "list"})
+                await call("warlock_archivist_mv", {"from": "docs/guide.md", "to": "docs/moved.md"})
+                self.assertTrue((docs / "moved.md").is_file())
+                await call("warlock_archivist_undo")
+                self.assertFalse((docs / "moved.md").exists())
+                self.assertEqual(guide.read_text(encoding="utf-8"), text)
                 self.assertGreater(len(decisions), 10)
 
 
@@ -284,7 +359,7 @@ try:
     namespace = "mcp__warlock__"
     help_result = json.loads(registry.dispatch(namespace + "warlock_help", {"topic": "tools"}))
     expected = {namespace + row["name"] for row in json.loads(help_result["result"])["tools"]}
-    assert expected and {name for name in names if name.startswith(namespace)} == expected, names
+    assert len(expected) == 67 and {name for name in names if name.startswith(namespace)} == expected, names
     result = json.loads(registry.dispatch(namespace + "warlock_status", {}))
     status = json.loads(result["result"])
     assert status["versions"]["lexicon"] == os.environ["WARLOCK_TEST_VERSION"], status
@@ -306,6 +381,14 @@ try:
     assert "result" in accepted, accepted
     state = json.loads(accepted["result"])
     assert state["state"]["graph_matches_lexicon"], state
+    docs = repo / "docs"
+    docs.mkdir()
+    (docs / "guide.md").write_text("# Guide\\n\\n## Usage\\nSearch the BM25 index.\\n", encoding="utf-8")
+    with bound_form_asker(approve):
+        synced = json.loads(registry.dispatch(namespace + "warlock_archivist_sync", {}))
+    assert "result" in synced and (docs / "INDEX.md").is_file(), synced
+    hits = json.loads(registry.dispatch(namespace + "warlock_archivist_search", {"query": "BM25"}))
+    assert json.loads(hits["result"])[0]["path"] == "docs/guide.md", hits
 finally:
     shutdown_all_managers()
 """

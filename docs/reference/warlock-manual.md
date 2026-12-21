@@ -174,6 +174,7 @@ Archivist keeps repository Markdown documentation accurate, navigable, and fast 
 - `scribe mv <from> <to>` moves a scanned document to an unused path under the documentation root and updates relative links. Supply checkout-relative paths.
 - `scribe review list | clear`: inspects or clears ambiguous broken links that require manual disambiguation.
 - `scribe undo` reverts the latest recorded batch. Undoing a move restores the source and affected links. Subsequent edits can block undo. A sync can record several batches.
+- Move and undo log writes and deletions together and publish undo history last. After an interruption, check the working tree before repeating a command. The next writer rolls back unfinished changes or clears the log for a completed operation. Unexpected edits block rollback. See [recovery instructions](../../archivist/docs/README.md#write-modes-and-recovery).
 
 ### Code maps and reverse indexes
 
@@ -190,7 +191,7 @@ Archivist keeps repository Markdown documentation accurate, navigable, and fast 
 
 Bulk doc updates run through Archivist's two-phase transaction engine configured via `[io]` in `archivist.toml`:
 
-- The default `write_mode = "auto"` uses a recovery log and writes existing single-link files in place on Windows. New files and hard links use atomic writes. See [write modes and recovery](../../archivist/docs/README.md#write-modes-and-recovery) for `"atomic"` and `"inplace"`.
+- The default `write_mode = "auto"` uses a recovery log and writes existing single-link files in place on Windows. New files, hard links, moves and undo use atomic writes. See [write modes and recovery](../../archivist/docs/README.md#write-modes-and-recovery) for `"atomic"` and `"inplace"`.
 - Set `max_concurrent_writes` to zero for platform defaults. `retry_attempts` defaults to five. `batch_yield_ms` adds an optional delay between writes.
 - `scribe watch [--once] [--debounce <ms>]` and `scribe demon status | stop`: runs a debounced, `StateLock`-serialized reconciliation loop and persists lifecycle state in `.warlock/archivist/demon/status.json`.
 

@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use archivist_core::diagnostics::ArchivistError;
-use archivist_core::filetxn::{AppliedReceipt, apply_updates, sha256_hex};
+use archivist_core::filetxn::{
+    AppliedReceipt, LedgerFile, REVIEW_LEDGER_REL, WriteOptions, apply_updates, sha256_hex,
+};
 use archivist_core::markdown::parse_markdown;
 use archivist_core::model::{DocsTree, FileUpdate};
 use archivist_core::pathutil::{clean_path, verify_no_symlink_components};
@@ -33,9 +35,14 @@ pub struct ReviewLedger {
     pub entries: Vec<UndoEntry>,
 }
 
+struct UndoPlan {
+    updates: Vec<FileUpdate>,
+    removals: Vec<(PathBuf, String)>,
+}
+
 impl ReviewLedger {
     pub fn load(state_root: &Path) -> Result<Self, ArchivistError> {
-        Ok(archivist_core::state::load_json(state_root, "review/ledger.json")?.unwrap_or_default())
+        Ok(archivist_core::state::load_json(state_root, REVIEW_LEDGER_REL)?.unwrap_or_default())
     }
 
     pub fn record(
@@ -71,12 +78,37 @@ impl ReviewLedger {
         }
     }
 
+    /// In-memory ledger only. Use `undo_saved` for persisted history.
     /// Hash-guarded undo of the most recent entry: refuses if any file was
     /// modified externally since the recorded `after_sha256`.
     pub fn undo_last(&mut self, trusted_root: &Path) -> Result<Option<UndoEntry>, ArchivistError> {
-        let Some(entry) = self.entries.last().cloned() else {
+        let Some(entry) = self.entries.last() else {
             return Ok(None);
         };
+        let plan = Self::plan_undo(entry, trusted_root)?;
+        apply_updates(trusted_root, &plan.updates)?;
+        for (path, _) in plan.removals {
+            fs::remove_file(path)?;
+        }
+        Ok(self.entries.pop())
+    }
+
+    /// Undo under the document lock, publishing the shortened history with the edit.
+    pub fn undo_saved(
+        docs: &Path,
+        state: &Path,
+        options: &WriteOptions,
+    ) -> Result<Option<UndoEntry>, ArchivistError> {
+        let (file, mut ledger) = LedgerFile::open::<Self>(state)?;
+        let Some(entry) = ledger.entries.pop() else {
+            return Ok(None);
+        };
+        let plan = Self::plan_undo(&entry, docs)?;
+        file.commit(docs, &plan.updates, &plan.removals, options, |_| ledger)?;
+        Ok(Some(entry))
+    }
+
+    fn plan_undo(entry: &UndoEntry, trusted_root: &Path) -> Result<UndoPlan, ArchivistError> {
         let mut restore_updates = Vec::new();
         let mut remove_paths = Vec::new();
 
@@ -113,22 +145,18 @@ impl ReviewLedger {
                     old_text: Some(current),
                     new_text: prev.clone(),
                 }),
-                None => remove_paths.push(path),
+                None => remove_paths.push((path, current)),
             }
         }
 
-        if !restore_updates.is_empty() {
-            apply_updates(trusted_root, &restore_updates)?;
-        }
-        for path in remove_paths {
-            fs::remove_file(path)?;
-        }
-        self.entries.pop();
-        Ok(Some(entry))
+        Ok(UndoPlan {
+            updates: restore_updates,
+            removals: remove_paths,
+        })
     }
 
     pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
-        archivist_core::state::save_json(state_root, "review/ledger.json", self)
+        archivist_core::state::save_json(state_root, REVIEW_LEDGER_REL, self)
     }
 }
 

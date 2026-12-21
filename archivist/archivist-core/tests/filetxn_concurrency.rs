@@ -234,3 +234,50 @@ fn inplace_mode_does_not_modify_hard_link_peers() {
     assert_eq!(fs::read_to_string(&peer).unwrap(), "original");
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn recovery_rejects_unrecognized_ledger_and_recreated_source_before_any_rollback() {
+    let root = temp_dir("recovery-conflicts");
+    let state = root.join(".archivist");
+    let docs = root.join("docs");
+    let ledger = state.join("review/ledger.json");
+    let log = state.join("txn/pending.json");
+    let src = docs.join("old.md");
+    let dst = docs.join("new.md");
+    fs::create_dir_all(&docs).unwrap();
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&dst, "moved").unwrap();
+    let pending = serde_json::json!({
+        "entries": [
+            {"path":src, "before_text":"original", "expected_after_sha256":null},
+            {"path":dst, "before_text":null, "expected_after_sha256":sha256_hex("moved")}
+        ],
+        "ledger": {"before_sha256":sha256_hex("old"),"after_sha256":sha256_hex("new")}
+    });
+    fs::write(&log, pending.to_string()).unwrap();
+    fs::write(&ledger, "different history").unwrap();
+    assert!(matches!(
+        recover_pending_txn(&docs, &state),
+        Err(ArchivistError::Conflict(_))
+    ));
+    assert!(!src.exists());
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "moved");
+    fs::write(&ledger, "old").unwrap();
+    fs::write(&src, "external edit").unwrap();
+    assert!(matches!(
+        recover_pending_txn(&docs, &state),
+        Err(ArchivistError::Conflict(_))
+    ));
+    assert_eq!(fs::read_to_string(&src).unwrap(), "external edit");
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "moved");
+    assert!(log.is_file());
+
+    // Restart after one original file has already been restored.
+    fs::write(&src, "original").unwrap();
+    assert_eq!(recover_pending_txn(&docs, &state).unwrap(), 1);
+    assert_eq!(fs::read_to_string(&src).unwrap(), "original");
+    assert!(!dst.exists());
+    assert!(!log.exists());
+    fs::remove_dir_all(root).unwrap();
+}

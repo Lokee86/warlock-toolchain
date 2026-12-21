@@ -18,4 +18,5 @@ Use Archivist to search repository documentation, enforce frontmatter and struct
 
 - Preview changes first with `warlock_archivist_sync` (`{"dry_run": true}`), then run without `dry_run` (optionally with `fix_frontmatter: true`) to update marker-bounded `INDEX.md` blocks, repair uniquely relocated links, and refresh the BM25 index.
 - Use `warlock_archivist_mv` (`{"from": "...", "to": "..."}`) instead of raw file renames so inbound and outbound relative Markdown links stay intact.
-- Use `warlock_archivist_undo` to roll back the most recent transaction; undo is hash-guarded and refuses if files were edited externally since the recorded receipt.
+- Use `warlock_archivist_undo` to roll back the latest recorded change. It refuses if file hashes have changed.
+- File updates and undo history are saved separately. If a move or undo is interrupted or reports a save error, stop and inspect both paths, links and the working diff. Report any partial changes before retrying.

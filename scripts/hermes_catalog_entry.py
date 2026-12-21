@@ -59,6 +59,7 @@ def main():
             f"Requires the official Warlock v{version} bundle, uv, and an installed Python interpreter on the Hermes backend.",
             "Warlock bundles support Windows and Linux x86-64, plus macOS Apple Silicon and Intel.",
             "Index changes and other effectful tools need an interactive MCP approval channel.",
+            "Interrupted Archivist moves or undos can leave files and undo history out of sync. Inspect changes before retrying.",
         ],
     }
     sys.stdout.reconfigure(encoding="utf-8")

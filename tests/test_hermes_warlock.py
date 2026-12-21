@@ -47,13 +47,21 @@ class BundlePin(unittest.TestCase):
             [sys.executable, "scripts/hermes_catalog_entry.py", sha], cwd=ROOT, encoding="utf-8", timeout=30,
             env={**os.environ, "PYTHONIOENCODING": "cp1252"},
         )
-        manifest = json.loads((PACKAGE / "plugin.json").read_text(encoding="utf-8"))
+
+        def committed(name):
+            return subprocess.check_output(
+                ["git", "show", f"{sha}:integrations/hermes/{name}"], cwd=ROOT, encoding="utf-8", timeout=30,
+            )
+
+        manifest = json.loads(committed("plugin.json"))
+        pin = next(line for line in committed("launch.py").splitlines() if line.startswith("WARLOCK_VERSION = "))
+        version = json.loads(pin.split(" = ", 1)[1])
         self.assertIn(f'sha: "{sha}"', output)
         self.assertIn(f'version: "{manifest["version"]}"', output)
         self.assertIn(f"/tree/{sha}/integrations/hermes", output)
-        self.assertIn(f"Warlock v{WARLOCK_VERSION}", output)
+        self.assertIn(f"Warlock v{version} stdio MCP server", output)
+        self.assertIn(f"Requires the official Warlock v{version} bundle", output)
         self.assertIn("Archivist", output)
-        self.assertNotIn("v0.4.0", output)
 
     def test_rejects_wrong_bundle_before_startup(self):
         with tempfile.TemporaryDirectory(prefix="warlock-hermes-pin-") as temporary:

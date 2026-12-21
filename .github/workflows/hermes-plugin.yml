@@ -25,28 +25,30 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x86_64
-            sha256: 6033b0c7e7710f2993346f32efa6e264514cd8408fb4f35981297c85ba0efa26
+            sha256: 222fbc8e16f5d6efd0a9a8c74f0bb6db1d2b8e7286218499fd056d840a9293b8
           - os: windows-latest
             target: windows-x86_64
-            sha256: 73031451bae22587563161f124e439213dea1ce9a3d0d380091e5d8595a7717e
+            sha256: 48b57ebdc0d31e4612e4e8fe530b6f0bb2663991f661c6b6524e393e836a8641
           - os: macos-15
             target: darwin-aarch64
-            sha256: ae35d3a56506a24f675401b9acc790c0250dd179a7a71fbcb23e25124d9c6414
+            sha256: f57e79505da0bfdd80c5770ab942bbb81e0d246cd4a3e7df7f9184e910298f39
           - os: macos-15-intel
             target: darwin-x86_64
-            sha256: 7d14ae165f133ff88dae253942a4ca95553c2f873d41c35b2204addef8c311ee
+            sha256: 117a2523f390816b00d1a3f60d26bde7cdb1233f67e0f0478f04340ff9d8c440
     runs-on: ${{ matrix.os }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: NousResearch/hermes-agent
           ref: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d # v1.0.0
           path: build/hermes-source
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
@@ -59,8 +61,8 @@ jobs:
           TARGET: ${{ matrix.target }}
           EXPECTED_SHA256: ${{ matrix.sha256 }}
         run: |
-          archive="lexicon-arcana-bundle-0.4.0-$TARGET.zip"
-          gh release download v0.4.0 --repo Lokee86/warlock-toolchain --pattern "$archive" --dir build
+          archive="lexicon-arcana-bundle-0.5.4-$TARGET.zip"
+          gh release download v0.5.4 --repo Lokee86/warlock-toolchain --pattern "$archive" --dir build
           python -c 'import hashlib, pathlib, sys; digest=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); sys.exit(digest != sys.argv[2])' "build/$archive" "$EXPECTED_SHA256"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             python -m zipfile -e "build/$archive" build/hermes-warlock

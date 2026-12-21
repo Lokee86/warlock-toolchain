@@ -8,13 +8,13 @@ Package the Warlock operations and workflow skills for stock Hermes and pin the 
 
 ## Overview
 
-The [portable plugin](../../integrations/hermes/plugin.json) registers five skills and a stdio MCP connection. Its dependency-free launcher passes the active profile's checkout, data directory, and optional preset and embedding settings to the official Warlock v0.4.0 server. It checks the bundle marker and the executable version before starting the server. The [package manual](../../integrations/hermes/README.md) covers installation and workflow examples.
+The [portable plugin](../../integrations/hermes/plugin.json) registers six skills and a stdio MCP connection. Its dependency-free launcher passes the active profile's checkout, data directory, and optional preset and embedding settings to the official Warlock v0.5.4 server. It checks the bundle marker and the executable version before starting the server. The [package manual](../../integrations/hermes/README.md) covers installation and workflow examples.
 
-The 58 operations cover Lexicon indexing, watch control, semantic lookup, facts and consumers, Arcana graph queries, ingestion and embeddings, and Pitlord architecture diagnostics, policy review, and exports. The released server owns schemas, snapshot checks, operation execution, and form approval. `warlock_help` serves the manual, an exact tool schema, or any of the five skill guides.
+The 67 operations cover Lexicon indexing, watch control, semantic lookup, facts and consumers, Arcana graph queries, ingestion and embeddings, Pitlord architecture diagnostics, policy review and exports, and nine Archivist documentation tools. The released server owns schemas, snapshot checks, operation execution, and form approval. `warlock_help` serves the manual, an exact tool schema, or any of the six skill guides.
 
 ## Catalogue submission
 
-Publish the reviewed Warlock commit and generate an entry from its full SHA.
+Publish the reviewed Warlock commit and generate an entry from its full SHA. The generator reads the plugin version and Warlock pin from that commit. Keep the user-facing disclosure in sync with the enabled operations.
 
 ```sh
 python scripts/hermes_catalog_entry.py <full-published-warlock-commit-sha> > warlock.yaml
@@ -24,14 +24,14 @@ Put that file at `plugin-catalog/warlock.yaml` in a PR to `NousResearch/hermes-a
 
 ## Verification
 
-Use the Hermes 1.0.0 interpreter with its MCP extra. Set `WARLOCK_TEST_BUNDLE` to the verified extracted v0.4.0 archive for the test host. Set `WARLOCK_TEST_HERMES=1` to include package discovery and form approval in a disposable Hermes profile.
+Use the Hermes 1.0.0 interpreter with its MCP extra. Set `WARLOCK_TEST_BUNDLE` to the verified extracted v0.5.4 archive for the test host. Set `WARLOCK_TEST_HERMES=1` to include package discovery and form approval in a disposable Hermes profile.
 
 ```sh
 hermes plugins validate integrations/hermes --install-deps
 python -m unittest discover -s tests -p test_hermes_warlock.py -v
 ```
 
-The smoke suite checks pin rejection, all 58 tools and five skills, approved and declined index writes, aligned snapshots, policy reports, and artifact export. The CI matrix checks release hashes and runs the same suite on Windows and Linux x86-64, Apple Silicon, and Intel Mac.
+The smoke suite checks pin rejection, all 67 tools and six skills, approved and declined index writes, aligned snapshots, policy reports, artifact export, and Archivist search, moves and undo. Stock Hermes also verifies search results from the published server’s MCP text response. The CI matrix checks release hashes and runs the same suite on Windows and Linux x86-64, Apple Silicon, and Intel Mac.
 
 ## Code map
 

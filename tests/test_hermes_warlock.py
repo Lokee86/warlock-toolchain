@@ -45,6 +45,7 @@ class BundlePin(unittest.TestCase):
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         output = subprocess.check_output(
             [sys.executable, "scripts/hermes_catalog_entry.py", sha], cwd=ROOT, encoding="utf-8", timeout=30,
+            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
         )
         manifest = json.loads((PACKAGE / "plugin.json").read_text(encoding="utf-8"))
         self.assertIn(f'sha: "{sha}"', output)

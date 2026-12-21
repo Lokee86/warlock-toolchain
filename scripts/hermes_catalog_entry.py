@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +61,7 @@ def main():
             "Index changes and other effectful tools need an interactive MCP approval channel.",
         ],
     }
+    sys.stdout.reconfigure(encoding="utf-8")
     for key, value in entry.items():
         print(f"{key}: {json.dumps(value, ensure_ascii=False)}")
     print("capabilities:")

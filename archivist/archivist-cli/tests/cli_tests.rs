@@ -167,3 +167,132 @@ fn sync_preview_is_read_only_and_locked_edits_fail_closed() {
     assert!(!root.join("docs/INDEX.md").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn blocked_ledger_replacement_rolls_back_move_and_undo() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = temp_repo("blocked-ledger");
+    let repo = root.to_str().unwrap();
+    let state = archivist_core::state_root(&root);
+    let ledger = state.join("review/ledger.json");
+    let a = root.join("docs/a.md");
+    let b = root.join("docs/b.md");
+    let link = root.join("docs/in.md");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    fs::write(&ledger, r#"{"entries":[]}"#).unwrap();
+    fs::write(&a, "# A").unwrap();
+    fs::write(&link, "[a](a.md)").unwrap();
+    let mv = ["mv", "docs/a.md", "docs/b.md", "--repo", repo];
+    let undo = ["undo", "--repo", repo];
+    for args in [mv.as_slice(), undo.as_slice()] {
+        let before = fs::read(&ledger).unwrap();
+        let files = || [&a, &b, &link].map(|path| fs::read(path).ok());
+        let original = files();
+        // Allow reads but deny replacement until the handle closes.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&ledger)
+            .unwrap();
+        assert_ne!(invoke(args).0, 0);
+        drop(lock);
+        assert_eq!(files(), original);
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        assert!(!state.join("txn/pending.json").exists());
+        assert_eq!(invoke(args).0, 0);
+    }
+    assert_eq!(fs::read_to_string(&a).unwrap(), "# A");
+    assert_eq!(fs::read_to_string(&link).unwrap(), "[a](a.md)");
+    assert!(!b.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+// Pause after the first replacement so the parent can stop a real writer with
+// its journal on disk. The test waits for the file, never a fixed startup delay.
+fn interrupt_after_write(root: &std::path::Path, args: &[&str], first_write: &std::path::Path) {
+    use std::time::{Duration, Instant};
+    let config = root.join("archivist.toml");
+    fs::write(
+        &config,
+        "[io]\nmax_concurrent_writes = 1\nbatch_yield_ms = 60000\n",
+    )
+    .unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_scribe"))
+        .args(args)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !first_write.exists() && Instant::now() < deadline {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("writer exited early: {status}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    fs::remove_file(config).unwrap();
+    assert!(first_write.is_file());
+}
+
+#[test]
+fn interrupted_move_and_undo_recover_deletions_links_and_history() {
+    let root = temp_repo("interrupt");
+    let repo = root.to_str().unwrap();
+    let state = archivist_core::state_root(&root);
+    let log = state.join("txn/pending.json");
+    let ledger = state.join("review/ledger.json");
+    let a = root.join("docs/a.md");
+    let b = root.join("docs/b.md");
+    let link = root.join("docs/in.md");
+    fs::write(&a, "# A").unwrap();
+    fs::write(&link, "[a](a.md)").unwrap();
+    let mv = ["mv", "docs/a.md", "docs/b.md", "--repo", repo];
+    let undo = ["undo", "--repo", repo];
+
+    interrupt_after_write(&root, &mv, &b);
+    assert!(log.is_file());
+    assert!(!ledger.exists());
+    // Advance the interrupted batch to the last step before ledger publication.
+    fs::write(&link, "[a](b.md)").unwrap();
+    fs::remove_file(&a).unwrap();
+    assert_eq!(invoke(&mv).0, 0);
+    assert!(!a.exists());
+    assert_eq!(fs::read_to_string(&b).unwrap(), "# A");
+    assert_eq!(fs::read_to_string(&link).unwrap(), "[a](b.md)");
+    let first = fs::read(&ledger).unwrap();
+
+    let c = root.join("docs/c.md");
+    assert_eq!(
+        invoke(&["mv", "docs/b.md", "docs/c.md", "--repo", repo]).0,
+        0
+    );
+    let original = fs::read(&ledger).unwrap();
+    interrupt_after_write(&root, &undo, &b);
+    let pending = fs::read(&log).unwrap();
+    fs::write(&link, "[a](b.md)").unwrap();
+    fs::remove_file(&c).unwrap();
+    assert_eq!(fs::read(&ledger).unwrap(), original);
+    assert_eq!(invoke(&undo).0, 0);
+    assert_eq!(fs::read(&ledger).unwrap(), first);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "# A");
+    assert_eq!(fs::read_to_string(&link).unwrap(), "[a](b.md)");
+    assert!(!c.exists());
+    assert!(!log.exists());
+
+    // The shortened ledger reached disk but journal cleanup did not.
+    fs::write(&log, pending).unwrap();
+    assert_eq!(
+        archivist_core::recover_pending_txn(&root.join("docs"), &state).unwrap(),
+        0
+    );
+    assert!(b.is_file());
+    assert!(!c.exists());
+    assert!(!log.exists());
+    assert_eq!(invoke(&undo).0, 0);
+    assert_eq!(fs::read_to_string(&a).unwrap(), "# A");
+    assert_eq!(fs::read_to_string(&link).unwrap(), "[a](a.md)");
+    assert!(!b.exists());
+    fs::remove_dir_all(root).unwrap();
+}

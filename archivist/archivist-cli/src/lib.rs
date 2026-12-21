@@ -10,6 +10,7 @@ use std::time::Duration;
 use archivist_codemap::{
     ReverseIndex, extract_codemap_entries, recommend_codemap_targets, verify_against_arcana,
 };
+use archivist_core::filetxn::LedgerFile;
 use archivist_core::{
     ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, StateLock,
     WriteOptions, apply_updates_with_options, scan_docs_tree, state_root,
@@ -352,7 +353,7 @@ fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, St
     let (config, _) = Config::load(&repo).map_err(map_err)?;
     let state = state_root(&repo);
     let _lock = archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?;
-    let mut ledger = ReviewLedger::load(&state).map_err(map_err)?;
+    let (ledger_file, mut ledger) = LedgerFile::open::<ReviewLedger>(&state).map_err(map_err)?;
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
     let from =
@@ -360,33 +361,29 @@ fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, St
     let to = repo.join(&positional[1]);
     let original = fs::read_to_string(&from).map_err(io_err)?;
     let plan = plan_move(&tree, &from, &to).map_err(map_err)?;
-    let receipts = apply_updates_with_options(
-        &repo,
-        &plan.updates,
-        &WriteOptions::from_io_config(&config.io),
-        Some(&state),
-    )
-    .map_err(map_err)?;
-    ledger.record(
-        format!("mv {} -> {}", positional[0], positional[1]),
-        &plan.updates,
-        &receipts,
-        config.review.undo_depth,
-    );
-    ledger
-        .entries
-        .last_mut()
-        .expect("recorded move")
-        .moved_source = Some((from.clone(), original.clone()));
-    ledger.save(&state).map_err(map_err)?;
-    let source = verify_no_symlink_components(&tree.root, &from).map_err(io_err)?;
-    if fs::read_to_string(&source).map_err(io_err)? != original {
-        return Err((
-            ExitClass::StateError,
-            "move source changed, retained both copies".into(),
-        ));
-    }
-    fs::remove_file(&source).map_err(io_err)?;
+    let source = (from, original);
+    let receipts = ledger_file
+        .commit(
+            &tree.root,
+            &plan.updates,
+            std::slice::from_ref(&source),
+            &WriteOptions::from_io_config(&config.io),
+            |receipts| {
+                ledger.record(
+                    format!("mv {} -> {}", positional[0], positional[1]),
+                    &plan.updates,
+                    receipts,
+                    config.review.undo_depth,
+                );
+                ledger
+                    .entries
+                    .last_mut()
+                    .expect("recorded move")
+                    .moved_source = Some(source.clone());
+                ledger
+            },
+        )
+        .map_err(map_err)?;
     if json_mode {
         let _ = writeln!(
             stdout,
@@ -771,9 +768,8 @@ fn cmd_undo(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let (cfg, _) = Config::load(&repo).map_err(map_err)?;
     let docs = verify_no_symlink_components(&repo, Path::new(&cfg.docs_root)).map_err(io_err)?;
     let _lock = archivist_core::filetxn::lock_documents(&repo, &cfg, &state).map_err(map_err)?;
-    let mut ledger = ReviewLedger::load(&state).map_err(map_err)?;
-    let undone = ledger.undo_last(&docs).map_err(map_err)?;
-    ledger.save(&state).map_err(map_err)?;
+    let undone = ReviewLedger::undo_saved(&docs, &state, &WriteOptions::from_io_config(&cfg.io))
+        .map_err(map_err)?;
     if json_mode {
         let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&undone).unwrap());
     } else if let Some(entry) = undone {

@@ -31,7 +31,7 @@ scribe watch --repo . --once
 
 Only `sync` accepts `--dry-run`. The preview calculates proposed changes without creating state. With frontmatter enabled in `archivist.toml`, generated dates use UTC. A changed header can be reformatted. Markdown body bytes are preserved. Keep schema files inside the repository.
 
-An existing handwritten index needs managed markers before Archivist can edit its lists. Moves require a scanned source and an unused destination under the documentation root. Run `scribe undo` to revert the last recorded batch. A move restores the original document and inbound links. Later edits can block undo. A single sync can record separate frontmatter, index and link batches.
+An existing handwritten index needs managed markers before Archivist can edit its lists. Moves require a scanned source and an unused destination under the documentation root. Run `scribe undo` to revert the last recorded batch. Undoing a move restores the original document and inbound links. Later edits can block undo. A single sync can record separate frontmatter, index and link batches.
 
 Run `scribe watch` to keep reconciling after edits. From another terminal, use `scribe demon status` to inspect it or `scribe demon stop` to request a stop at the next poll.
 
@@ -41,9 +41,11 @@ Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `
 
 ## Write modes and recovery
 
-In `[io]`, `write_mode = "auto"` uses in-place updates to existing single-link files on Windows with a recovery log. Other platforms default to atomic replacement. Use `"atomic"` to force replacement or `"inplace"` to request direct writes. New files, hard links and operations without a log use atomic writes. The writer caps `max_concurrent_writes` at 32, `retry_attempts` at 32 and `batch_yield_ms` at 60,000.
+In `[io]`, `write_mode = "auto"` uses in-place updates to existing single-link files on Windows with a recovery log. Other platforms default to atomic replacement. Use `"atomic"` to force replacement or `"inplace"` to request direct writes. New files, hard links, operations without a log, moves and undo always use atomic replacement. The writer caps `max_concurrent_writes` at 32, `retry_attempts` at 32 and `batch_yield_ms` at 60,000.
 
-Before a document batch, Archivist saves original content and intended output hashes in `txn/pending.json` under the state directory. After interruption, the next document edit checks all entries under the documentation root. It restores matching outputs and skips unchanged originals. Unexpected edits or partial writes stop recovery and preserve the log. Back up both files and log, reconcile the conflicting contents manually, then retry. Keep the log private because it contains document text.
+For `scribe mv` and `scribe undo`, the log covers new files, link edits and deletions. It includes hashes of the old and new `review/ledger.json`. Archivist publishes the new ledger last. A failed save triggers rollback. After an interruption, the next document writer restores the previous files if the old ledger is still present (or still absent on the first move). If the new ledger was published, the writer only clears the leftover log. Unexpected ledger contents stop recovery. Check the working tree before retrying an interrupted undo to avoid undoing an earlier batch.
+
+Before a document batch, Archivist saves original content and intended output hashes in `txn/pending.json` under the state directory. Before rollback, Archivist checks every entry under the documentation root. It restores matching outputs and skips unchanged originals. Unexpected edits or partial writes stop recovery and preserve the log. Back up both files and log, reconcile the conflicting contents manually, then retry. Keep the log private because it contains document text.
 
 ## Code map
 

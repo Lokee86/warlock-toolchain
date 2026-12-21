@@ -15,6 +15,7 @@ use crate::diagnostics::ArchivistError;
 use crate::model::FileUpdate;
 use crate::pathutil::{create_state_dir_all, reject_symlink_path, verify_no_symlink_components};
 
+pub const REVIEW_LEDGER_REL: &str = "review/ledger.json";
 const PENDING_TXN_REL: &str = "txn/pending.json";
 const RETRY_BACKOFF_MS: &[u64] = &[10, 25, 50, 100, 200, 400];
 
@@ -96,12 +97,22 @@ pub struct AppliedReceipt {
 struct PendingWalEntry {
     path: PathBuf,
     before_text: Option<String>,
-    expected_after_sha256: String,
+    // Explicit null means a deletion. A missing key is a malformed journal.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_after_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LedgerChange {
+    before_sha256: Option<String>,
+    after_sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PendingWal {
     entries: Vec<PendingWalEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ledger: Option<LedgerChange>,
 }
 
 /// Serialize document edits and finish any interrupted rollback before planning changes.
@@ -149,26 +160,64 @@ pub fn apply_updates_with_options(
     let verified = verify_phase_parallel(trusted_root, &coalesced)?;
     crate::pathutil::check_destinations(verified.iter().map(|item| item.safe_path.as_path()))?;
 
-    // Optional single-file pre-image WAL written once before any target doc is touched.
-    let wal_path = if let Some(state_root) = wal_state_root {
-        let wal = PendingWal {
+    let wal_path = wal_state_root
+        .map(|root| write_pending_wal(root, &PendingWal::new(&verified)))
+        .transpose()?;
+    let mut effective = options.clone();
+    if wal_path.is_none() {
+        effective.mode = WriteMode::Atomic;
+    }
+    write_documents(&verified, &effective)?;
+    if let Some(path) = wal_path {
+        fs::remove_file(path)?;
+    }
+    Ok(receipts(&verified))
+}
+
+impl PendingWal {
+    fn new(verified: &[VerifiedUpdate]) -> Self {
+        Self {
             entries: verified
                 .iter()
                 .map(|v| PendingWalEntry {
                     path: v.safe_path.clone(),
                     before_text: v.old_text.clone(),
-                    expected_after_sha256: v.after_sha256.clone(),
+                    expected_after_sha256: Some(v.after_sha256.clone()),
                 })
                 .collect(),
-        };
-        Some(write_pending_wal(state_root, &wal)?)
-    } else {
-        None
-    };
+            ledger: None,
+        }
+    }
+    fn preflight_rollback(
+        &mut self,
+        trusted_root: &Path,
+        wal_path: &Path,
+        ledger: &Path,
+    ) -> Result<(), ArchivistError> {
+        // Preflight the whole batch before rollback, then recheck each file at the write.
+        for entry in &mut self.entries {
+            if entry.expected_after_sha256.is_none()
+                && (self.ledger.is_none() || entry.before_text.is_none())
+            {
+                return Err(ArchivistError::InvalidConfig(
+                    "incomplete deletion record".into(),
+                ));
+            }
+            entry.path = verify_no_symlink_components(trusted_root, &entry.path)?;
+            entry.needs_restore()?;
+        }
+        check_targets(&self.entries, wal_path, ledger)?;
+        Ok(())
+    }
+}
 
+fn write_documents(
+    verified: &[VerifiedUpdate],
+    options: &WriteOptions,
+) -> Result<(), ArchivistError> {
     // Pre-create unique parent directories once before concurrent writes start.
     let mut parents: BTreeSet<&Path> = BTreeSet::new();
-    for item in &verified {
+    for item in verified {
         if let Some(parent) = item.safe_path.parent() {
             parents.insert(parent);
         }
@@ -177,77 +226,229 @@ pub fn apply_updates_with_options(
         fs::create_dir_all(parent)?;
     }
 
-    // Phase 2: bounded parallel commit with transient-lock retries.
-    let mut effective = options.clone();
-    if wal_path.is_none() {
-        effective.mode = WriteMode::Atomic;
-    }
-    commit_phase_bounded(&verified, &effective)?;
-    if let Some(path) = wal_path {
-        fs::remove_file(path)?;
-    }
-
-    Ok(verified
-        .into_iter()
-        .map(|v| AppliedReceipt {
-            path: v.safe_path,
-            before_sha256: v.before_sha256,
-            after_sha256: v.after_sha256,
-        })
-        .collect())
+    commit_phase_bounded(verified, options)
 }
 
-/// Rolls back an interrupted transaction recorded in `<state_root>/txn/pending.json`.
-/// Returns the number of files restored/removed (`0` if no pending WAL exists).
+fn receipts(verified: &[VerifiedUpdate]) -> Vec<AppliedReceipt> {
+    verified
+        .iter()
+        .map(|v| AppliedReceipt {
+            path: v.safe_path.clone(),
+            before_sha256: v.before_sha256.clone(),
+            after_sha256: v.after_sha256.clone(),
+        })
+        .collect()
+}
+
+/// Snapshot the exact ledger bytes under the document lock. The ledger is
+/// replaced last, so its digest distinguishes a committed edit from a rollback.
+pub struct LedgerFile<'a> {
+    state: &'a Path,
+    path: PathBuf,
+    before: Option<String>,
+}
+
+impl<'a> LedgerFile<'a> {
+    pub fn open<T: serde::de::DeserializeOwned + Default>(
+        state: &'a Path,
+    ) -> Result<(Self, T), ArchivistError> {
+        let path = verify_no_symlink_components(state, Path::new(REVIEW_LEDGER_REL))?;
+        let before = read_current(&path)?;
+        let value = before
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| ArchivistError::InvalidConfig(format!("{}: {e}", path.display())))?
+            .unwrap_or_default();
+        Ok((
+            Self {
+                state,
+                path,
+                before,
+            },
+            value,
+        ))
+    }
+
+    /// Journal every destination, link and removed file before the first write.
+    pub fn commit<T: Serialize>(
+        self,
+        docs: &Path,
+        updates: &[FileUpdate],
+        removals: &[(PathBuf, String)],
+        options: &WriteOptions,
+        next_ledger: impl FnOnce(&[AppliedReceipt]) -> T,
+    ) -> Result<Vec<AppliedReceipt>, ArchivistError> {
+        let verified = verify_phase_parallel(docs, &coalesce_and_filter_updates(updates)?)?;
+        let receipts = receipts(&verified);
+        let next = serde_json::to_string_pretty(&next_ledger(&receipts))
+            .map_err(|e| ArchivistError::InvalidConfig(e.to_string()))?;
+        let wal = self.prepare(docs, &verified, removals, &next)?;
+        let deletions = &wal.entries[verified.len()..];
+        let log = write_pending_wal(self.state, &wal)?;
+        // In-place writes can leave partial bytes indistinguishable from user edits.
+        let atomic = WriteOptions {
+            mode: WriteMode::Atomic,
+            ..options.clone()
+        };
+        let commit = write_documents(&verified, &atomic)
+            .and_then(|()| deletions.iter().try_for_each(PendingWalEntry::remove))
+            .and_then(|()| self.publish(&next));
+        if let Err(err) = commit {
+            recover_pending_txn(docs, self.state)?;
+            return Err(err);
+        }
+        fs::remove_file(&log).map_err(|err| {
+            io::Error::other(format!(
+                "edit committed, do not repeat it: could not clear {}: {err}",
+                log.display()
+            ))
+        })?;
+        Ok(receipts)
+    }
+
+    fn prepare(
+        &self,
+        docs: &Path,
+        verified: &[VerifiedUpdate],
+        removals: &[(PathBuf, String)],
+        next: &str,
+    ) -> Result<PendingWal, ArchivistError> {
+        if self.before.as_deref() == Some(next) {
+            return Err(ArchivistError::Conflict("unchanged review ledger".into()));
+        }
+        let mut wal = PendingWal::new(verified);
+        for (path, text) in removals {
+            wal.entries.push(PendingWalEntry {
+                path: verify_no_symlink_components(docs, path)?,
+                before_text: Some(text.clone()),
+                expected_after_sha256: None,
+            });
+        }
+        wal.ledger = Some(LedgerChange {
+            before_sha256: self.before.as_deref().map(sha256_hex),
+            after_sha256: sha256_hex(next),
+        });
+        let log = verify_no_symlink_components(self.state, Path::new(PENDING_TXN_REL))?;
+        check_targets(&wal.entries, &log, &self.path)?;
+        if let Some(parent) = self.path.parent() {
+            create_state_dir_all(parent)?;
+        }
+        for entry in &wal.entries[verified.len()..] {
+            entry.check_original()?;
+        }
+        Ok(wal)
+    }
+
+    fn publish(&self, next: &str) -> Result<(), ArchivistError> {
+        reject_symlink_path(&self.path)?;
+        if read_current(&self.path)? != self.before {
+            return Err(ArchivistError::Conflict(
+                "review ledger changed during edit".into(),
+            ));
+        }
+        write_file_atomic(&self.path, next.as_bytes(), self.before.is_some())?;
+        Ok(())
+    }
+}
+
+fn check_targets(entries: &[PendingWalEntry], log: &Path, ledger: &Path) -> io::Result<()> {
+    crate::pathutil::check_destinations(
+        entries
+            .iter()
+            .map(|e| e.path.as_path())
+            .chain([log, ledger]),
+    )
+}
+
+impl PendingWalEntry {
+    fn check_original(&self) -> Result<(), ArchivistError> {
+        reject_symlink_path(&self.path)?;
+        if read_current(&self.path)? != self.before_text {
+            return Err(ArchivistError::Conflict(format!(
+                "file changed before deletion: {}",
+                self.path.display()
+            )));
+        }
+        Ok(())
+    }
+
+    fn remove(&self) -> Result<(), ArchivistError> {
+        self.check_original()?;
+        fs::remove_file(&self.path)?;
+        Ok(())
+    }
+
+    fn needs_restore(&self) -> Result<bool, ArchivistError> {
+        reject_symlink_path(&self.path)?;
+        let current = read_current(&self.path)?;
+        if current == self.before_text {
+            return Ok(false);
+        }
+        if current.as_deref().map(sha256_hex) != self.expected_after_sha256 {
+            return Err(ArchivistError::Conflict(format!(
+                "cannot recover {}: unexpected contents, check {PENDING_TXN_REL}",
+                self.path.display()
+            )));
+        }
+        Ok(true)
+    }
+
+    fn restore(&self) -> Result<usize, ArchivistError> {
+        if !self.needs_restore()? {
+            return Ok(0);
+        }
+        match &self.before_text {
+            Some(before) => write_file_atomic(
+                &self.path,
+                before.as_bytes(),
+                self.expected_after_sha256.is_some(),
+            )?,
+            None => fs::remove_file(&self.path)?,
+        }
+        Ok(1)
+    }
+}
+
+impl LedgerChange {
+    fn committed(&self, ledger: &Path) -> Result<bool, ArchivistError> {
+        let current = read_current(ledger)?.as_deref().map(sha256_hex);
+        if current.as_ref() == Some(&self.after_sha256) {
+            return Ok(true);
+        }
+        if current != self.before_sha256 {
+            return Err(ArchivistError::Conflict(format!(
+                "cannot recover: unexpected review ledger contents at {}",
+                ledger.display()
+            )));
+        }
+        Ok(false)
+    }
+}
+
+/// Roll back an interrupted transaction, or finish cleanup if its ledger was published.
+/// Returns the number of files restored or removed.
 pub fn recover_pending_txn(
     trusted_root: &Path,
     state_root: &Path,
 ) -> Result<usize, ArchivistError> {
     let wal_path = verify_no_symlink_components(state_root, Path::new(PENDING_TXN_REL))?;
-    let Some(wal): Option<PendingWal> = crate::state::load_json(state_root, PENDING_TXN_REL)?
+    let Some(mut wal): Option<PendingWal> = crate::state::load_json(state_root, PENDING_TXN_REL)?
     else {
         return Ok(0);
     };
-    // Check the whole batch before rollback. Leave unrelated edits and the log intact.
-    let mut targets = Vec::new();
-    for entry in &wal.entries {
-        let path = verify_no_symlink_components(trusted_root, &entry.path)?;
-        if path == wal_path {
-            return Err(ArchivistError::UnsafePath(
-                "transaction targets its own recovery log".into(),
-            ));
-        }
-        let current = read_current(&path)?;
-        let unchanged = current == entry.before_text;
-        if !unchanged
-            && current.as_deref().map(sha256_hex).as_ref() != Some(&entry.expected_after_sha256)
-        {
-            return Err(ArchivistError::Conflict(format!(
-                "cannot recover {}: unexpected contents, check {}",
-                path.display(),
-                wal_path.display()
-            )));
-        }
-        targets.push((path, entry, unchanged));
+    let ledger = verify_no_symlink_components(state_root, Path::new(REVIEW_LEDGER_REL))?;
+    if let Some(change) = &wal.ledger
+        && change.committed(&ledger)?
+    {
+        fs::remove_file(wal_path)?;
+        return Ok(0);
     }
-    crate::pathutil::check_destinations(targets.iter().map(|(p, _, _)| p.as_path()))?;
+    wal.preflight_rollback(trusted_root, &wal_path, &ledger)?;
     let mut restored = 0;
-    for (path, entry, unchanged) in targets {
-        if unchanged {
-            continue;
-        }
-        reject_symlink_path(&path)?;
-        if sha256_hex(&fs::read_to_string(&path)?) != entry.expected_after_sha256 {
-            return Err(ArchivistError::Conflict(format!(
-                "file changed during recovery: {}",
-                path.display()
-            )));
-        }
-        match &entry.before_text {
-            Some(before) => write_file_atomic(&path, before.as_bytes(), true)?,
-            None => fs::remove_file(&path)?,
-        }
-        restored += 1;
+    // Restore deleted originals before removing any newly created copies.
+    for entry in wal.entries.iter().rev() {
+        restored += entry.restore()?;
     }
     fs::remove_file(wal_path)?;
     Ok(restored)

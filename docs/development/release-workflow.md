@@ -172,7 +172,7 @@ GitHub releases are titled `Warlock Toolchain <version>`.
 
 ## Hermes plugin verification
 
-The `hermes-plugin.yml` workflow verifies the pinned Warlock v0.5.4 archive digest on Windows and Linux x86-64, Apple Silicon, and Intel Mac. The smoke suite exercises the bundled stdio server in stock Hermes and tests form approval. The catalogue validator runs on Linux. [Hermes Warlock plugin](hermes-plugin.md)
+The `hermes-plugin.yml` workflow verifies the pinned Warlock v0.5.5 archive digest on Windows and Linux x86-64, Apple Silicon, and Intel Mac. The smoke suite exercises the bundled stdio server in stock Hermes and tests form approval. The catalogue validator runs on Linux. [Hermes Warlock plugin](hermes-plugin.md)
 
 ## Release verification
 

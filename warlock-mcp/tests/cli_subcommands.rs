@@ -139,6 +139,61 @@ fn doctor_unknown_flag_exits_two() {
 }
 
 #[test]
+fn doctor_bundle_missing_warlock_mcp_exits_one() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(temp.path().join("bin")).unwrap();
+    let output = run(&[
+        "doctor",
+        "--json",
+        "--bundle",
+        temp.path().to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report = stdout_json(&output);
+    let self_entry = report["binaries"]
+        .as_array()
+        .expect("binaries")
+        .iter()
+        .find(|binary| binary["name"] == "warlock-mcp")
+        .expect("warlock-mcp entry");
+    assert_eq!(self_entry["found"], false);
+    assert_eq!(self_entry["matches_expected"], false);
+}
+
+#[test]
+fn doctor_bundle_probes_bundled_warlock_mcp() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin = temp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = if cfg!(windows) {
+        "warlock-mcp.exe"
+    } else {
+        "warlock-mcp"
+    };
+    std::fs::copy(env!("CARGO_BIN_EXE_warlock-mcp"), bin.join(exe)).unwrap();
+    let output = run(&[
+        "doctor",
+        "--json",
+        "--bundle",
+        temp.path().to_str().unwrap(),
+    ]);
+    let report = stdout_json(&output);
+    let self_entry = report["binaries"]
+        .as_array()
+        .expect("binaries")
+        .iter()
+        .find(|binary| binary["name"] == "warlock-mcp")
+        .expect("warlock-mcp entry");
+    assert_eq!(self_entry["found"], true);
+    assert_eq!(self_entry["matches_expected"], true);
+    assert!(
+        self_entry["path"]
+            .as_str()
+            .is_some_and(|path| Path::new(path).starts_with(temp.path()))
+    );
+}
+
+#[test]
 fn doctor_empty_bundle_never_resolves_from_it() {
     let temp = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(temp.path().join("bin")).unwrap();

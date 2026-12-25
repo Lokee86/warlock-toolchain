@@ -83,16 +83,19 @@ fn path_lookup(tool: &str) -> Option<PathBuf> {
     })
 }
 
+fn bundle_bin(bundle: &Path) -> PathBuf {
+    if bundle.join("bin").is_dir() {
+        bundle.join("bin")
+    } else {
+        bundle.to_path_buf()
+    }
+}
+
 /// Resolution order: `--bundle/{bin/,}<tool>`, then the current executable's
 /// sibling, then `PATH`.
 fn tool_path(tool: &str, bundle: Option<&Path>) -> Option<PathBuf> {
     if let Some(bundle) = bundle {
-        let root = if bundle.join("bin").is_dir() {
-            bundle.join("bin")
-        } else {
-            bundle.to_path_buf()
-        };
-        let candidate = root.join(exe_name(tool));
+        let candidate = bundle_bin(bundle).join(exe_name(tool));
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -145,7 +148,7 @@ fn probe_version(path: &Path, arg: &str) -> Option<String> {
 }
 
 fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str) -> Value {
-    if tool == "warlock-mcp" {
+    if tool == "warlock-mcp" && bundle.is_none() {
         let path = std::env::current_exe()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
@@ -154,7 +157,14 @@ fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str) -> Value {
             "version": expected, "matches_expected": true,
         });
     }
-    let path = tool_path(tool, bundle);
+    let path = match bundle {
+        // `--bundle` validates the bundled warlock-mcp itself; no fallback.
+        Some(bundle) if tool == "warlock-mcp" => {
+            let candidate = bundle_bin(bundle).join(exe_name(tool));
+            candidate.is_file().then_some(candidate)
+        }
+        _ => tool_path(tool, bundle),
+    };
     // `lexicon` exposes `version` rather than `--version`; probe both.
     let version = path
         .as_deref()
@@ -208,13 +218,28 @@ fn initialized_arcana(warlock: &Path) -> bool {
 
 fn next_steps(repo: &Path, report: &Value) -> Vec<String> {
     let mut steps = Vec::new();
+    let path = repo.display();
     if !report["lexicon_initialized"].as_bool().unwrap_or(false) {
-        steps.push(format!("lexicon init --repo {}", repo.display()));
+        steps.push(format!("lexicon init --repo \"{path}\""));
     }
     if !report["arcana_initialized"].as_bool().unwrap_or(false) {
-        steps.push(format!("arcana sync --repo {}", repo.display()));
+        steps.push(format!("arcana sync --repo \"{path}\""));
     }
     steps
+}
+
+fn pitlord_policy_present(repo: &Path, warlock: &Path) -> bool {
+    [
+        repo.join("tools/pitlord/policy.json"),
+        warlock.join("pitlord/policy.json"),
+        repo.join("pitlord.json"),
+        warlock.join("pitlord.toml"),
+        repo.join("pitlord.toml"),
+        repo.join(".pitlord.toml"),
+        warlock.join("pitlord"),
+    ]
+    .iter()
+    .any(|path| path.exists())
 }
 
 fn repo_report(repo: &Path) -> Value {
@@ -224,8 +249,7 @@ fn repo_report(repo: &Path) -> Value {
         "exists": repo.is_dir(),
         "lexicon_initialized": initialized_lexicon(&warlock),
         "arcana_initialized": initialized_arcana(&warlock),
-        "pitlord_policy_present": repo.join(".pitlord.toml").is_file()
-            || warlock.join("pitlord").exists(),
+        "pitlord_policy_present": pitlord_policy_present(repo, &warlock),
     });
     report["next_steps"] = json!(next_steps(repo, &report));
     report

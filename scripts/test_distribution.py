@@ -73,6 +73,18 @@ class ChecksumTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sd.parse_checksums(sums)
 
+    def test_version_mismatch_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sums = write_sums(Path(tmp), DIGESTS)
+            parsed = sd.parse_checksums(sums, expected_version=VERSION)
+            self.assertEqual(parsed, DIGESTS)
+            path = Path(tmp) / "SHA256SUMS.txt"
+            path.write_text(
+                checksums_text(DIGESTS, version="0.5.0"), encoding="utf-8"
+            )
+            with self.assertRaises(ValueError):
+                sd.parse_checksums(path, expected_version=VERSION)
+
 
 class ManifestTests(unittest.TestCase):
     def test_homebrew_renders_urls_and_digests(self):
@@ -105,6 +117,19 @@ class ManifestTests(unittest.TestCase):
     def test_winget_renders_portable_manifest(self):
         text = sd.render_winget(VERSION, DIGESTS, sd.DEFAULT_REPO)
         self.assertIn("PackageIdentifier: Lokee86.WarlockToolchain", text)
+        self.assertIn("PackageLocale: en-US", text)
+        self.assertIn('ShortDescription: "Fast, honest repository', text)
+        try:
+            import yaml  # type: ignore
+        except ImportError:
+            yaml = None
+        if yaml is not None:
+            parsed = yaml.safe_load(text.split("\n", 1)[1])
+            self.assertEqual(parsed["ManifestType"], "singleton")
+            self.assertEqual(parsed["ManifestVersion"], "1.6.0")
+            self.assertEqual(
+                parsed["PackageVersion"], VERSION
+            )
         self.assertIn(f"PackageVersion: {VERSION}", text)
         self.assertIn("InstallerType: zip", text)
         self.assertIn("NestedInstallerType: portable", text)
@@ -184,6 +209,39 @@ class HermesSyncTests(unittest.TestCase):
             )
             self.assertEqual(plugin["version"], "0.3.0")
 
+    def test_check_sync_hermes_is_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_root(Path(tmp))
+            sums = write_sums(root, DIGESTS)
+            out = root / "packaging"
+            before = {
+                p.name: p.read_text(encoding="utf-8")
+                for p in (root / "integrations/hermes").iterdir()
+            }
+            base = [
+                "--version", VERSION, "--checksums", str(sums),
+                "--out-dir", str(out),
+            ]
+            self.assertEqual(sd.main(base), 0)  # seed manifests for --check
+            old_root = sd.REPO_ROOT
+            sd.REPO_ROOT = root
+            try:
+                # --check --sync-hermes: drift reported, nothing written.
+                self.assertEqual(sd.main(base + ["--check", "--sync-hermes"]), 1)
+                launch = root / "integrations/hermes/launch.py"
+                self.assertIn('"0.5.5"', launch.read_text(encoding="utf-8"))
+                # Real sync writes; --check then passes.
+                self.assertEqual(sd.main(base + ["--sync-hermes"]), 0)
+                self.assertIn(f'"{VERSION}"', launch.read_text(encoding="utf-8"))
+                self.assertEqual(sd.main(base + ["--check", "--sync-hermes"]), 0)
+            finally:
+                sd.REPO_ROOT = old_root
+            after = {
+                p.name: p.read_text(encoding="utf-8")
+                for p in (root / "integrations/hermes").iterdir()
+            }
+            self.assertNotEqual(before["launch.py"], after["launch.py"])
+
     def test_sync_hermes_release_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.make_root(Path(tmp))
@@ -258,6 +316,21 @@ class PowerShellInstallerTests(unittest.TestCase):
             self.assertIn(f"lexicon-arcana-bundle-{VERSION}-windows-x86_64.zip",
                           dry.stdout)
 
+    def test_remote_http_base_url_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_ps1(
+                "-Version", VERSION, "-BaseUrl", "http://example.com/x",
+                marker=Path(tmp) / "m.json",
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("insecure", result.stderr + result.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            ok = self.run_ps1(
+                "-Version", VERSION, "-BaseUrl", "http://localhost:1",
+                "-DryRun", marker=Path(tmp) / "m.json",
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
     def test_install_and_checksum_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -322,6 +395,23 @@ class ShInstallerTests(unittest.TestCase):
             result = self.run_sh("--help", marker=Path(tmp) / "m.json")
             self.assertEqual(result.returncode, 0)
             self.assertIn("--version", result.stdout)
+
+    def test_remote_http_base_url_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_sh(
+                "--version", VERSION, "--base-url", "http://example.com/x",
+                marker=Path(tmp) / "m.json",
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("insecure", result.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            # Loopback must pass the URL guard (later checks may still fail,
+            # e.g. unsupported platform inside Git Bash on Windows).
+            ok = self.run_sh(
+                "--version", VERSION, "--base-url", "http://localhost:1",
+                "--dry-run", marker=Path(tmp) / "m.json",
+            )
+            self.assertNotIn("insecure", ok.stderr)
 
     @unittest.skipUnless(
         posix_target() and shutil.which("curl") or posix_target() and shutil.which("wget"),

@@ -77,9 +77,20 @@ fn fail(message: &str) -> ExitCode {
 
 fn displayable(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
     text.strip_prefix(r"\\?\")
         .map(str::to_owned)
         .unwrap_or(text)
+}
+
+fn absolutize(path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    }
 }
 
 fn resolve_repo(repo: &Path) -> PathBuf {
@@ -110,21 +121,43 @@ fn sanitize_repo_name(repo: &Path) -> String {
         .unwrap_or_else(|| "workspace".to_owned())
 }
 
-fn state_base() -> PathBuf {
-    for (variable, suffix) in [
-        ("LOCALAPPDATA", "warlock"),
-        ("XDG_STATE_HOME", "warlock"),
-        ("HOME", ".local/state/warlock"),
-    ] {
+/// First writable state root that already exists, so the data directory's
+/// parent is guaranteed present (Workspace::open_at requires it).
+fn existing_state_base() -> Option<PathBuf> {
+    for variable in ["LOCALAPPDATA", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HOME"] {
         if let Some(root) = std::env::var_os(variable) {
-            return PathBuf::from(root).join(suffix);
+            let base = PathBuf::from(root);
+            if base.is_dir() {
+                return Some(base);
+            }
         }
     }
-    std::env::temp_dir().join("warlock")
+    None
+}
+
+fn repo_hash(repo: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    repo.to_string_lossy().hash(&mut hasher);
+    hasher.finish()
+}
+
+fn data_dir_leaf(repo: &Path) -> String {
+    format!(
+        "warlock-mcp-{}-{:016x}",
+        sanitize_repo_name(repo),
+        repo_hash(repo)
+    )
 }
 
 fn default_data_dir(repo: &Path) -> PathBuf {
-    state_base().join(format!("warlock-{}", sanitize_repo_name(repo)))
+    let leaf = data_dir_leaf(repo);
+    let base = existing_state_base().unwrap_or_else(std::env::temp_dir);
+    let candidate = base.join(&leaf);
+    if candidate.starts_with(repo) {
+        return std::env::temp_dir().join(leaf);
+    }
+    candidate
 }
 
 fn exe_name(tool: &str) -> String {
@@ -135,16 +168,19 @@ fn exe_name(tool: &str) -> String {
     }
 }
 
-/// When `warlock-mcp` runs from `<root>/bin/` alongside the other tools, the
-/// parent `<root>` is the bundle directory.
-fn default_bundle() -> Option<PathBuf> {
-    let bin = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    if bin.file_name().and_then(|name| name.to_str()) == Some("bin")
-        && bin.join(exe_name("arcana")).is_file()
-    {
-        return bin.parent().map(Path::to_path_buf);
+/// A `<root>/bin/` directory is only a usable bundle when it also holds
+/// `arcana` and the sibling `adapters/` tree Workspace::adapters() needs.
+fn infer_bundle(bin: &Path) -> Option<PathBuf> {
+    if bin.file_name().and_then(|name| name.to_str()) != Some("bin") {
+        return None;
     }
-    None
+    let root = bin.parent()?;
+    (bin.join(exe_name("arcana")).is_file() && root.join("adapters").is_dir())
+        .then(|| root.to_path_buf())
+}
+
+fn default_bundle() -> Option<PathBuf> {
+    infer_bundle(std::env::current_exe().ok()?.parent()?)
 }
 
 fn default_command() -> PathBuf {
@@ -188,7 +224,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<InitArgs, ExitCode> {
     }
     let data_dir = values
         .get("--data-dir")
-        .map(PathBuf::from)
+        .map(|dir| absolutize(PathBuf::from(dir)))
         .unwrap_or_else(|| default_data_dir(&repo));
     Ok(InitArgs {
         repo,
@@ -196,7 +232,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<InitArgs, ExitCode> {
         data_dir,
         bundle: values
             .get("--bundle")
-            .map(PathBuf::from)
+            .map(|dir| absolutize(PathBuf::from(dir)))
             .or_else(default_bundle),
         command: values
             .get("--command")
@@ -230,13 +266,26 @@ fn json_client(
     }
 }
 
+/// Escape a value for a TOML basic string (`"..."`): backslash, quote, and
+/// every control character (`\b \t \n \f \r`, other C0, DEL as `\uXXXX`).
 fn toml_escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\u{0008}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            ch if ch <= '\u{001F}' || ch == '\u{007F}' => {
+                out.push_str(&format!("\\u{:04X}", ch as u32));
+            }
+            ch => out.push(ch),
+        }
+    }
+    out
 }
 
 fn toml_key(name: &str) -> String {
@@ -310,21 +359,36 @@ fn render(parsed: &InitArgs, command: &str, args: &[String]) -> Rendered {
     }
 }
 
-fn write_rendered(path: &Path, rendered: &str, force: bool) -> Result<(), String> {
-    if path.exists() && !force {
-        return Err(format!(
+fn write_body(path: &Path, body: &str, force: bool) -> Result<(), String> {
+    use std::io::Write;
+    if force {
+        return fs::write(path, body)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()));
+    }
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => file
+            .write_all(body.as_bytes())
+            .map_err(|error| format!("cannot write {}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
             "{} already exists; pass --force to overwrite",
             path.display()
-        ));
+        )),
+        Err(error) => Err(format!("cannot write {}: {error}", path.display())),
     }
+}
+
+fn write_rendered(path: &Path, rendered: &str, force: bool) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)
             .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
     }
-    fs::write(path, format!("{rendered}\n"))
-        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+    write_body(path, &format!("{rendered}\n"), force)
 }
 
 pub fn run(args: impl Iterator<Item = OsString>, _version: &str) -> ExitCode {
@@ -384,22 +448,34 @@ pub fn run(args: impl Iterator<Item = OsString>, _version: &str) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_repo_name, toml_escape, toml_key};
+    use super::{exe_name, infer_bundle, sanitize_repo_name, toml_escape, toml_key};
     use std::path::Path;
 
     #[test]
     fn sanitize_repo_name_keeps_portable_characters() {
-        assert_eq!(
-            sanitize_repo_name(Path::new("C:\\code\\My Repo!")),
-            "My-Repo-"
-        );
+        let nested = Path::new("code").join("My Repo!");
+        assert_eq!(sanitize_repo_name(&nested), "My-Repo-");
         assert_eq!(sanitize_repo_name(Path::new("/")), "workspace");
+    }
+
+    #[test]
+    fn infer_bundle_requires_arcana_and_adapters() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("bundle");
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(exe_name("arcana")), b"").unwrap();
+        assert!(infer_bundle(&bin).is_none(), "missing adapters dir");
+        std::fs::create_dir_all(root.join("adapters")).unwrap();
+        assert_eq!(infer_bundle(&bin).as_deref(), Some(root.as_path()));
     }
 
     #[test]
     fn toml_escapes_backslashes_and_quotes() {
         assert_eq!(toml_escape("C:\\tools\\a\"b"), "C:\\\\tools\\\\a\\\"b");
         assert_eq!(toml_escape("line\nret\ttab"), "line\\nret\\ttab");
+        assert_eq!(toml_escape("a\u{0008}b\u{000C}"), "a\\bb\\f");
+        assert_eq!(toml_escape("x\u{0001}\u{007F}"), "x\\u0001\\u007F");
         assert_eq!(toml_key("warlock"), "warlock");
         assert_eq!(toml_key("my server"), "\"my server\"");
     }

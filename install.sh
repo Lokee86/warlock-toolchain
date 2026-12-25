@@ -36,6 +36,16 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+case "$BASE_URL" in
+    ""|https://*|http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*|http://\[::1\]|http://\[::1\]:*|http://\[::1\]/*) ;;
+    http://*)
+        echo "install.sh: refusing insecure --base-url $BASE_URL (only https:// or loopback http://)" >&2
+        exit 1 ;;
+    *)
+        echo "install.sh: --base-url must be an http(s) URL" >&2
+        exit 1 ;;
+esac
+
 detect_target() {
     case "$(uname -s)" in
         Linux)

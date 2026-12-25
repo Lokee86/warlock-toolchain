@@ -20,7 +20,7 @@ if ($Help) {
     @'
 Usage: install.ps1 [-Version <VER>] [-Repo <OWNER/REPO>] [-BaseUrl <URL>]
                    [-BinDir <DIR>] [-AdaptersDir <DIR>]
-                   [-Component <NAME>]... [-SkipSkills] [-DryRun] [-Help]
+                   [-Component lexicon,arcana] [-SkipSkills] [-DryRun] [-Help]
 '@ | Write-Output
     exit 0
 }
@@ -32,6 +32,11 @@ function Get-Target {
         "AMD64" { return "windows-x86_64" }
         default { throw "install.ps1: unsupported architecture $arch" }
     }
+}
+
+if ($BaseUrl -and $BaseUrl -notmatch '^https://' `
+        -and $BaseUrl -notmatch '^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?(/|$)') {
+    throw "install.ps1: refusing insecure or non-HTTP base URL: $BaseUrl (only https:// or loopback http://)"
 }
 
 $target = Get-Target
@@ -74,7 +79,15 @@ try {
         }
     }
     if (-not $expected) { throw "install.ps1: no SHA256SUMS.txt entry for $archive" }
-    $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($archivePath)
+    try {
+        $hashBytes = $sha256.ComputeHash($stream)
+    } finally {
+        $stream.Dispose()
+        $sha256.Dispose()
+    }
+    $actual = [BitConverter]::ToString($hashBytes).Replace('-', '').ToLowerInvariant()
     if ($actual -ne $expected) {
         throw "install.ps1: checksum mismatch for $archive (expected $expected, got $actual)"
     }

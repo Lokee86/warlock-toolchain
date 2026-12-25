@@ -226,7 +226,7 @@ Before external publication:
 | One-command installers and package manifests | `install.sh`, `install.ps1`, `scripts/sync_distribution.py`, `packaging/` | `scripts/test_distribution.py` |
 | Pull request checks | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | Root smoke and component tests on all four release targets |
 | GitHub release | [.github/workflows/release.yml](../../.github/workflows/release.yml) | release job |
-| Provenance attestations and optional macOS/Windows signing | `.github/workflows/release.yml` (`publish` attest step, `build` signing hooks) | `gh attestation verify` on published bundles |
+| Provenance attestations and optional macOS/Windows signing | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish` attest step, `build` signing hooks) | `gh attestation verify` on published bundles |
 | Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
 | Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |
 | Arcana artifact/protocol | `arcana/Cargo.toml`, `arcana/build.rs`, `arcana/src/` | Cargo tests and protocol capability check |

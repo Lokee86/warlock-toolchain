@@ -184,6 +184,10 @@ jobs:
       attestations: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v7
         with:
           path: dist
@@ -198,10 +202,6 @@ jobs:
           echo "tag=v${version}" >> "${GITHUB_OUTPUT}"
       - name: Create checksums
         run: cd dist && sha256sum *.zip > SHA256SUMS.txt
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: scripts
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

@@ -1,11 +1,12 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: Lokee86.WarlockToolchain
 PackageVersion: 0.6.0
+PackageLocale: en-US
 PackageName: Warlock Toolchain
 Publisher: Lokee86
 PackageUrl: https://github.com/Lokee86/warlock-toolchain
 License: Apache-2.0
-ShortDescription: Repository intelligence toolchain: Lexicon, Arcana, Pitlord, Scribe, and the Warlock MCP server
+ShortDescription: "Fast, honest repository intelligence: Lexicon, Arcana, Pitlord, Archivist, and Warlock MCP"
 Installers:
   - Architecture: x64
     InstallerType: zip

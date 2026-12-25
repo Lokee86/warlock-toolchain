@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::{AdapterMode, Analysis, IgnorePolicy};
 
 use super::{
-    ADAPTER_CONTRACT_VERSION, AdapterError, AdapterRequest, LanguageAdapter,
+    ADAPTER_CONTRACT_VERSION, AdapterError, AdapterRequest, LanguageAdapter, blood::BloodAdapter,
     c_family::CFamilyAdapter, csharp::CSharpAdapter, fingerprint, gdscript::GdscriptAdapter,
     generic::GenericAdapter, go::GoAdapter, java::JavaAdapter, kotlin::KotlinAdapter,
     lotusscript::LotusScriptAdapter, python::PythonAdapter, ruby::RubyAdapter, rust::RustAdapter,
@@ -26,6 +26,7 @@ impl AdapterHost {
             adapters: BTreeMap::new(),
             generic: Arc::new(GenericAdapter),
         };
+        host.register("blood", Arc::new(BloodAdapter::new()));
         host.register("c-family", Arc::new(CFamilyAdapter));
         host.register("csharp", Arc::new(CSharpAdapter::new(&root)));
         host.register("python", Arc::new(PythonAdapter));

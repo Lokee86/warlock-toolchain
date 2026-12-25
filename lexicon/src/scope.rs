@@ -28,7 +28,7 @@ pub fn build_analysis_scope(
         .iter()
         .map(|path| path.replace('\\', "/"))
         .collect();
-    expand_semantic_units(&root, language, &mut selected)?;
+    expand_semantic_units(&root, &policy, language, &mut selected)?;
     if language == "rust" {
         // Keep target roots for every mirrored manifest so cargo metadata
         // preserves the full repository's multi-package identity.
@@ -53,6 +53,7 @@ pub fn build_analysis_scope(
 
 fn expand_semantic_units(
     root: &Path,
+    policy: &IgnorePolicy,
     language: &str,
     selected: &mut BTreeSet<String>,
 ) -> Result<(), std::io::Error> {
@@ -84,7 +85,60 @@ fn expand_semantic_units(
                 include_rust_crate_roots(root, Path::new("."), selected);
             }
         }
+        "blood" => {
+            for path in seeds {
+                if extension_eq(&path, "blood") {
+                    let directory = Path::new(&path).parent().unwrap_or(Path::new(""));
+                    let package_root = nearest_config(root, directory, "package.blood");
+                    include_blood_package(root, policy, &package_root, selected)?;
+                }
+            }
+        }
         _ => {}
+    }
+    Ok(())
+}
+
+/// Includes every `.blood` source and manifest inside a Blood package directory,
+/// stopping at child directories that declare their own `package.blood` (those
+/// are separate child packages).
+fn include_blood_package(
+    root: &Path,
+    policy: &IgnorePolicy,
+    package_dir: &Path,
+    selected: &mut BTreeSet<String>,
+) -> Result<(), std::io::Error> {
+    let mut stack = vec![package_dir.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let mut entries = fs::read_dir(root.join(&directory))?.collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let ty = entry.file_type()?;
+            if policy.ignored_direct_child(
+                &entry.path(),
+                &entry.file_name().to_string_lossy(),
+                ty.is_dir(),
+            ) {
+                continue;
+            }
+            if ty.is_dir() {
+                // Child packages are separate semantic units.
+                if entry.path().join("package.blood").is_file() {
+                    continue;
+                }
+                stack.push(directory.join(entry.file_name()));
+            } else if ty.is_file() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if extension_eq(&name, "blood") || name == "package.lock" {
+                    selected.insert(
+                        directory
+                            .join(entry.file_name())
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }

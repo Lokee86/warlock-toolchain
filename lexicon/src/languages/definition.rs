@@ -17,6 +17,13 @@ struct StaticDefinition {
 
 const DEFINITIONS: &[StaticDefinition] = &[
     def(
+        "blood",
+        "blood",
+        &[".blood"],
+        &["workspace.blood", "package.blood", "package.lock"],
+        true,
+    ),
+    def(
         "c-family",
         "c-family",
         &[

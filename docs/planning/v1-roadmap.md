@@ -21,7 +21,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
   - uniform `--json` shorthand alongside `--format json|text|sarif`;
   - uniform `version` / `--version` and structured `warlock.diagnostic.v1` exit codes.
 - Publish and enforce [STABILITY.md](../../STABILITY.md) covering SemVer guarantees for `facts-v1`, `semantic-facts-v1`, `arcana.query.v1`, `warlock.diagnostic.v1`, `.warlock/` state layout, and `warlock-mcp` tool schemas.
-- Freeze the external-adapter boundary (either migrating `csharp` and `typescript` to the `go-semantic` observation-helper model or formally freezing their `facts-v1` subprocess seam for `1.x`).
+- Freeze the external-adapter boundary (either migrating `csharp` and `typescript` to the `go-semantic` observation-helper model or formally freezing their `facts-v1` subprocess seam for `1.x`). **Implemented:** `STABILITY.md` formally freezes the `csharp` (Roslyn) and `typescript` (Node/TS) `facts-v1` + `semantic-facts-v1` subprocess seams for `1.x` (additive-only schema evolution); `go-semantic` protocol `v3` stays an internal seam.
 
 ### 2. Semantic parity and incremental performance
 
@@ -33,7 +33,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
 
 - Provide one-command installers (`install.sh`, `install.ps1`) that fetch the matching GitHub Release bundle, verify `SHA256SUMS.txt`, and run `install.py`, plus Homebrew and Windows package-manager manifests. **Implemented:** `install.sh`/`install.ps1` perform SHA-256-verified installs; `scripts/sync_distribution.py` renders `packaging/` Homebrew/Scoop/winget manifests and `release.yml` uploads `warlock-packaging-<version>.zip` per release.
 - Add `warlock-mcp doctor` (binary resolution and version parity across all 5 executables, optional helper runtime checks with graceful degradation hints, `.warlock/` health) and `warlock-mcp init` (ready-to-paste client configs for Claude Code, Cursor, Codex, Devin, Hermes, and generic clients). **Implemented:** both subcommands ship in `warlock-mcp` (`warlock-mcp/src/doctor.rs`, `warlock-mcp/src/init.rs`, covered by `warlock-mcp/tests/cli_subcommands.rs`).
-- Ship signed macOS (codesign + notarization) and Windows (Authenticode) binaries with GitHub build-provenance attestations.
+- Ship signed macOS (codesign + notarization) and Windows (Authenticode) binaries with GitHub build-provenance attestations. **Implemented (hooks):** `release.yml` attests build provenance for all bundles (`actions/attest-build-provenance`, verifiable via `gh attestation verify`) and includes conditional codesign/notarytool and Authenticode hooks that degrade to unsigned bundles when certificate secrets are unconfigured; provisioning live signing certificates remains pending.
 - Eliminate known CI flakes (including the Linux `csharp_adapter` `ETXTBSY` race) and automate Hermes plugin digest updates on tag publish. **Partially implemented:** `scripts/sync_distribution.py --sync-hermes` re-pins `WARLOCK_VERSION` and optional plugin versions; tag-triggered automation remains pending.
 
 ### 4. Engineering-standards documentation and adoption
@@ -48,7 +48,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
 | --- | --- | --- | --- |
 | **v0.7.0** | **CLI Consistency & Contract Freeze** | `arcana sync --repo`, `arcana status`, `pitlord --json`, `STABILITY.md`, `csharp_adapter` `ETXTBSY` fix, stale doc cleanup, comprehensive manual & adoption README | Uniform CLI flags across all 5 tools; zero CI flakes; all doc policy & Archivist checks pass |
 | **v0.8.0** (implemented) | **Semantic Parity & Incremental Speed** | `semantic-facts-v1` for Go, C#, Java, Kotlin, and Ruby (error-handling) per the [parity spec](semantic-facts-parity-spec.md); incremental add/delete/rename without full fallback for scoped adapters; automated scale benchmarks (`scripts/benchmark_scale.py`) | `pitlord scan --analyzers semantic` covers 9 languages (Rust, Python, TS/JS, Blood, Go, C#, Java, Kotlin, Ruby error-handling); sub-second incremental edits on 100k+ LOC corpora |
-| **v0.9.0-rc1** | **Onboarding, Distribution & Signing** | `install.sh` / `install.ps1` (implemented), Homebrew/Scoop/winget (implemented), `warlock-mcp doctor` (implemented), `warlock-mcp init` (implemented), macOS/Windows binary signing & build provenance, automated Hermes release pin | Fresh install to working CLI + MCP in <60s on Windows/macOS/Linux; signed RC bundles verified on all 4 targets |
+| **v0.9.0-rc1** | **Onboarding, Distribution & Signing** | `install.sh` / `install.ps1` (implemented), Homebrew/Scoop/winget (implemented), `warlock-mcp doctor` (implemented), `warlock-mcp init` (implemented), macOS/Windows binary signing hooks & build-provenance attestations (implemented; live certificates pending), automated Hermes release pin | Fresh install to working CLI + MCP in <60s on Windows/macOS/Linux; signed RC bundles verified on all 4 targets |
 | **v1.0.0** | **General Availability** | 2-week RC soak on real repositories and coding agents, bug fixes only, final v1 contract lock | Zero P0/P1 regressions; signed 4-platform bundles + checksums + attestations published on GitHub Releases |
 
 ## Related docs

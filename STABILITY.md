@@ -12,13 +12,16 @@ This document defines the stability tiers and semantic-versioning (`SemVer`) pro
 | Surface | Contract / Artifact | Current status (v0.6.x) | v1.0.0 guarantee |
 | --- | --- | --- | --- |
 | **Lexicon normalized facts** | `facts-v1` JSONL & binary object v2 (`lexicon/spec/`) | Stable, schema-versioned | Additive fields only within `v1`; deterministic identities & ordering preserved |
-| **Lexicon semantic protocol facts** | `semantic-facts-v1` (`lexicon/spec/semantic-facts-v1.md`) | Opt-in capability (Rust, Python, Blood; Tier-1 rollout planned) | Fail-closed capability gating; additive capability/action kinds only |
+| **Lexicon semantic protocol facts** | `semantic-facts-v1` (`lexicon/spec/semantic-facts-v1.md`) | Opt-in capability across 9 languages (Rust, Python, TypeScript/JavaScript, Blood, Go, C#, Java, Kotlin, and Ruby — error-handling only) | Fail-closed capability gating; additive capability/action kinds only |
 | **Arcana query protocol** | `arcana.query.v1` JSON-lines stdio protocol | Stable, capability-negotiated | Additive operations and response fields only; existing op semantics preserved |
 | **Pitlord diagnostics & policy** | `warlock.diagnostic.v1`, policy & baseline schemas (`pitlord schema`) | Versioned JSON schemas | Schema-validated; additive rules/fields without breaking existing baselines |
 | **Archivist governance & undo** | `scribe` CLI, frontmatter/codemap policies, hash-guarded undo ledger | Stable | Atomic hash-guarded writes and rollback guarantees preserved |
-| **Warlock MCP server** | `warlock-mcp` stdio JSON-RPC tool catalog (67 tools) | Active, approval-gated | Tool names, required arguments, and structured response shapes remain backward-compatible |
+| **Warlock MCP server** | `warlock-mcp` stdio JSON-RPC tool catalog (67 tools); `warlock.doctor.v1` and `warlock.mcp-init.v1` onboarding CLI schemas | Active, approval-gated | Tool names, required arguments, and structured response shapes remain backward-compatible; onboarding schema fields evolve additively |
 | **Repository state directory** | `.warlock/{lexicon,arcana,pitlord,archivist}/` | Consolidated layout (legacy `.lexicon`/`.arcana` migration supported) | Format versioned; incompatible storage upgrades require explicit rebuild/migration diagnostics |
 | **Internal Rust crates & private helpers** | `lexicon`, `arcana`, `pitlord-*`, `archivist-*`, `warlock-operations`, `go-semantic` | Internal workspace APIs | Not covered by public SemVer; external consumers should use CLIs, `arcana.query.v1`, or `warlock-mcp` |
+| **External-adapter boundary** | `csharp` (Roslyn) and `typescript` (Node/TS) `facts-v1` + `semantic-facts-v1` subprocess seams | Frozen for `1.x` | Additive-only schema evolution; no breaking wire changes in `1.x` |
+
+The `go-semantic` protocol `v3` (`lexicon/src/adapters/go/`) remains an internal workspace observation-helper seam and is not part of the frozen external-adapter boundary.
 
 ## Fail-closed guarantees
 

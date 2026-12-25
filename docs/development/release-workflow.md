@@ -177,6 +177,21 @@ The `publish` job in `release.yml` checks out `scripts/`, runs `sync_distributio
 
 `install.sh` (POSIX) and `install.ps1` (PowerShell) are the one-command installers: OS/arch detection, bundle + `SHA256SUMS.txt` download, fail-closed SHA-256 verification, extraction, and `install.py` forwarding (`--bin-dir`, `--adapters-dir`, `--component`, `--skip-skills`). They support `--version`/`latest`, `--repo`, `--base-url` (mirrors and tests), and `--dry-run`. `scripts/test_distribution.py` covers manifest rendering, `--check` drift detection, `--sync-hermes`, and live local-HTTP installer runs including checksum-tamper failures.
 
+### Build provenance and optional signing
+
+The `publish` job runs `actions/attest-build-provenance` over every `dist/*.zip` before the GitHub Release upload, so each published bundle carries a verifiable build-provenance attestation. Consumers verify an artifact with:
+
+```bash
+gh attestation verify lexicon-arcana-bundle-<VERSION>-<TARGET>.zip --repo Lokee86/warlock-toolchain
+```
+
+The `build` job includes conditional signing hooks that run after packaging and before the bundle upload. When the corresponding repository secrets are not configured, each hook prints a `::notice::` and publishes the unsigned bundle — no job failure:
+
+- **macOS (`macos-15`, `macos-15-intel`):** set `MACOS_CERT_P12` (base64 `.p12`), `MACOS_CERT_PASSWORD`, and `MACOS_SIGN_IDENTITY` to import the certificate into an ephemeral keychain and `codesign --options runtime --timestamp` every Mach-O file under `bin/` and `adapters/`. When `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` are also set, the re-zipped bundle is submitted via `xcrun notarytool ... --wait`.
+- **Windows (`windows-latest`):** set `WINDOWS_CERT_PFX` (base64 `.pfx`) and `WINDOWS_CERT_PASSWORD` to `signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256` every `.exe` under `bin/` and `adapters/` (locating `signtool.exe` via PATH or the Windows Kits `10/bin/*/x64` directory), then re-zip.
+
+Signed bundles replace their ZIP in place before smoke tests and artifact upload, so attestations and `SHA256SUMS.txt` always describe the final signed bytes.
+
 Set the optional `artifact_tag` input to build from an existing version tag without publishing.
 
 ```bash
@@ -211,6 +226,7 @@ Before external publication:
 | One-command installers and package manifests | `install.sh`, `install.ps1`, `scripts/sync_distribution.py`, `packaging/` | `scripts/test_distribution.py` |
 | Pull request checks | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | Root smoke and component tests on all four release targets |
 | GitHub release | [.github/workflows/release.yml](../../.github/workflows/release.yml) | release job |
+| Provenance attestations and optional macOS/Windows signing | `.github/workflows/release.yml` (`publish` attest step, `build` signing hooks) | `gh attestation verify` on published bundles |
 | Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
 | Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |
 | Arcana artifact/protocol | `arcana/Cargo.toml`, `arcana/build.rs`, `arcana/src/` | Cargo tests and protocol capability check |

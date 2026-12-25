@@ -60,7 +60,7 @@ Later repository updates normally begin with:
 lexicon scan --repo /path/to/repository
 ```
 
-When registered, Arcana can be synchronized automatically after successful Lexicon publication. Explicit `arcana sync` remains valid.
+When registered, Arcana can be synchronized automatically after successful Lexicon publication. Explicit `arcana sync [--repo <DIRECTORY>] [--register] [--fail-on-warnings]` remains valid, and `arcana status [--repo <DIRECTORY>] [--state <DIRECTORY>] [--json]` inspects the active snapshot, generation, Lexicon snapshot ID, and compatibility warning count.
 
 When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph and file-backed store with the query reader. Valid generations return `mode=existing` without loading all repository facts or rereading Lexicon objects. A manifest count mismatch triggers a rebuild from Lexicon. Keep the source snapshot available for repairs.
 

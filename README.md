@@ -1,22 +1,27 @@
 # Warlock Toolchain
 
 [![Release](https://img.shields.io/github/v/release/Lokee86/warlock-toolchain?style=flat-square)](https://github.com/Lokee86/warlock-toolchain/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Lokee86/warlock-toolchain/ci.yml?style=flat-square&label=CI)](https://github.com/Lokee86/warlock-toolchain/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE.md)
 [![Rust](https://img.shields.io/badge/rust-workspace-orange?style=flat-square)](Cargo.toml)
 
 **Deterministic code intelligence, call graphs, and architecture linting for large repositories and coding agents.**
 
-Stop grepping blind and burning context windows rediscovering how a codebase fits together. Warlock Toolchain compiles your repository once into immutable, content-addressed semantic facts and binary call graphs — then answers symbol, caller, blast-radius, and architectural health questions in milliseconds to seconds, locally, with zero cloud services or LLM calls.
+Stop grepping blind and burning context windows rediscovering how a codebase fits together. Warlock Toolchain compiles your repository once into immutable, content-addressed semantic facts and packed binary call graphs — then answers symbol, caller, blast-radius, architectural health, and documentation questions in milliseconds to seconds, locally, with zero cloud services or LLM calls.
 
-Warlock includes four standalone Rust CLIs and a local MCP server under Apache 2.0.
+<p align="center">
+  <img src="docs/assets/warlock-demo.gif" alt="Warlock Toolchain terminal demo showing lexicon init, arcana sync, lexicon calls, pitlord scan, and scribe check" width="820" />
+</p>
+
+Warlock ships four standalone Rust CLIs and a local MCP server under Apache 2.0:
 
 | Tool | What it does |
 | --- | --- |
-| **`lexicon`** | Polyglot static analyzer across **13+ languages** + cross-stack HTTP/message/config linker. Publishes content-addressed facts into `.warlock/lexicon/` by default and serves instant `find`, `show`, `refs`, and `calls` lookups with automatic incremental refresh. |
+| **`lexicon`** | Polyglot static analyzer across **14 languages** + cross-stack HTTP/message/config linker. Publishes content-addressed facts into `.warlock/lexicon/` and serves instant `find`, `show`, `refs`, `calls`, and symbol-grouped `grep` lookups with automatic incremental refresh. |
 | **`arcana`** | Packed binary repository graph engine (`graph.arcana` + `repository.arcana`). Answers multi-hop traversal, transitive impact, shortest call paths, architecture communities, unresolved references, and serves coding agents over `arcana.query.v1` JSONL. |
-| **`pitlord`** | Structural & semantic architecture linter. Diagnoses dependency knots (SCCs), hub bottlenecks, blast radius, boundary bypasses, unstable dependency direction, swallowed errors, and unobserved async outcomes — with CI policy rules and baselines. Checks [cyclomatic complexity](docs/development/architecture-verification.md#cyclomatic-complexity) against configurable limits. |
-| **`scribe`** | [Archivist](docs/reference/warlock-manual.md) checks Markdown links and frontmatter, maintains indexes and code maps, searches documents and can undo managed edits. |
-| **`warlock-mcp`** | Exposes 67 tools over stdio, including nine Archivist operations. |
+| **`pitlord`** | Structural & semantic architecture linter. Diagnoses dependency knots (SCCs), hub bottlenecks, blast radius, boundary bypasses, unstable dependency direction, [cyclomatic complexity](docs/development/architecture-verification.md#cyclomatic-complexity), swallowed errors, and unobserved outcomes — with CI policies, baselines, and universal ratcheting. |
+| **`scribe`** | [Archivist](docs/reference/warlock-manual.md#archivist-scribe-documentation-governance-and-bm25-search) validates Markdown links and frontmatter, reconciles indexes and code maps, runs Okapi BM25 doc search, and performs link-aware moves with hash-guarded undo. |
+| **`warlock-mcp`** | Approval-gated local stdio MCP server exposing **67 tools** and **6 built-in workflow skill guides** across all four engines. |
 
 ---
 
@@ -48,7 +53,7 @@ while preserving full answer quality and source grounding. *(Task-specific bench
 
 ### 1. Install
 
-**Pre-built binaries (Windows and Linux x86-64, macOS Apple Silicon and Intel):** download the latest bundle from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and the agent `SKILL.md` included).
+**Pre-built binaries (Windows and Linux x86-64, macOS Apple Silicon and Intel):** download the latest release archive from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and `skills/lexicon-arcana/SKILL.md` included), verify `SHA256SUMS.txt`, and run `python install.py`.
 
 **Or build from source** (single Rust Cargo workspace):
 
@@ -56,7 +61,7 @@ while preserving full answer quality and source grounding. *(Task-specific bench
 cargo build --release --locked --workspace
 ```
 
-**Language toolchains.** Go projects (including this repository) need the Go helper and `go` on `PATH`. C# uses the self-contained Roslyn helper. TypeScript, JavaScript and Svelte use Node.js. The native Rust adapters need no additional runtime. If a required helper is missing, `lexicon init` fails before publishing a partial snapshot. Run `lexicon doctor` and see the [installation guide](docs/reference/installation.md).
+**Language toolchains.** Native Rust adapters (Rust, Python, Blood, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript) require zero external runtimes. Go projects need `go` on `PATH` + the `go-semantic` helper; C# uses the packaged Roslyn helper; TypeScript/JavaScript/Svelte use Node.js 22. Run `lexicon doctor` to verify your environment. See the [installation guide](docs/reference/installation.md).
 
 ### 2. Index a repository once
 
@@ -64,14 +69,15 @@ cargo build --release --locked --workspace
 # Extract semantic facts directly from your working tree (no repo mirroring)
 lexicon init --repo /path/to/repo
 
-# Run from the repository root to build the graph and register future syncs
-(cd /path/to/repo && arcana sync --register)
+# Build the packed Arcana graph and register automatic syncs on future scans
+arcana sync --repo /path/to/repo --register --fail-on-warnings
+arcana status --repo /path/to/repo
 ```
 
 ### 3. Ask real questions immediately
 
 ```bash
-# Instant symbol, caller, and symbol-grouped grep lookups (auto-refreshes changed files on read)
+# Instant symbol, caller, and symbol-grouped grep lookups (auto-refreshes changed files)
 lexicon find ScanEngine --repo /path/to/repo --kind type
 lexicon refs ScanEngine --repo /path/to/repo
 lexicon calls handle_request --repo /path/to/repo
@@ -80,7 +86,7 @@ lexicon grep "ScanRatchet" --repo /path/to/repo
 # See the real architectural communities & coupling knots in seconds
 pitlord inspect --repo /path/to/repo
 
-# Run structural + semantic architecture diagnostics (plain `pitlord scan` defaults to `architecture` only)
+# Run structural + semantic architecture diagnostics (add --json or --format sarif for CI)
 pitlord scan --repo /path/to/repo --analyzers architecture,semantic
 
 # Check docs, search with BM25, and preview index/link reconciliation
@@ -95,22 +101,25 @@ scribe sync --repo /path/to/repo --dry-run
 
 | Surface | Engine | Semantics |
 | --- | --- | --- |
-| **Rust, Python, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript** | Native Rust (in-process) | Declarations, imports/includes, inheritance, call resolution, dataflow, error handling, async outcomes |
-| **Go** | Native Rust + `go-semantic` helper | Full `go/packages` + SSA type-checked resolution |
+| **Rust, Python, Blood** | Native Rust (in-process) | Full declarations, imports, `implements`/`overrides`, calls, dataflow, Pitlord AST complexity, and `semantic-facts-v1` (error handlers + fallible/async outcomes) |
+| **C/C++, Java, Kotlin, Ruby, GDScript, LotusScript** | Native Rust (in-process) | Declarations, imports/includes, inheritance, call resolution, conservative dataflow, Pitlord AST complexity (excluding LotusScript) |
+| **Go** | Native Rust + `go-semantic` helper | Full `go/packages` + SSA/VTA type-checked resolution |
 | **C#** | Native Rust + packaged Roslyn binary | Full Roslyn compiler symbol & call semantics |
 | **TypeScript, JavaScript, Svelte** | Native Rust + Node/TS bridge | TypeScript compiler-backed symbols, imports & calls |
 | **Cross-stack (`interstack`)** | Native Rust (built-in) | Links HTTP routes ↔ clients, message queues, CLI/process spawns, and shared config keys across languages |
 | **Generic fallback** | Native Rust | Conservative structural surface for other text/source files |
 
+See the full [adapter capability matrix](docs/reference/warlock-manual.md#supported-languages-and-capability-matrix) in the Usage Manual.
+
 ---
 
 ## What Pitlord Catches
 
-Plain `pitlord scan` runs 11 architecture and complexity analyzers. Use `--analyzers architecture,semantic` to run all 13 graph analyzers. `--analyzers all` also includes Clippy.
+Plain `pitlord scan` runs 11 architecture and complexity analyzers. Pass `--analyzers architecture,semantic` to run all 13 graph/AST/semantic analyzers, or `--analyzers all` to also run Clippy on Rust workspaces.
 
-- **Architecture, coupling & complexity:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses, and cyclomatic complexity.
-- **Semantic safety:** swallowed errors (`try`/`except` or error handlers that drop failures silently) and unobserved async/fallible outcomes.
-- **CI enforcement & ratcheting:** define explicit architectural & complexity rules with `pitlord check` (plus one-way `--baseline ... --ratchet`), and ratchet legacy scan debt across all 13 detectors with `pitlord scan --ratchet` (including complete directed cyclic-edge set comparison for `dependency-knots`).
+- **Architecture, coupling & complexity:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses, and AST cyclomatic complexity.
+- **Semantic safety:** swallowed errors (`try`/`except`/`catch` handlers that drop failures silently) and unobserved fallible/async outcomes (fail-closed per language capability).
+- **CI enforcement & ratcheting:** define explicit architectural & complexity policies with `pitlord check` (plus one-way `--baseline ... --ratchet`), and ratchet legacy scan debt across all 13 detectors with `pitlord scan --ratchet`.
 
 ---
 
@@ -119,8 +128,8 @@ Plain `pitlord scan` runs 11 architecture and complexity analyzers. Use `--analy
 Warlock Toolchain is designed to **augment** direct source reading and `ripgrep`, never replace them:
 
 1. Use `lexicon find / show / refs / calls` to jump straight to semantic owners and callers (with automatic incremental refresh; pass `--no-refresh` to skip working-tree checks).
-2. Use `arcana` (`arcana.query.v1` JSONL protocol or `arcana query`) when you need multi-hop impact, shortest call chains, or architectural communities.
-3. Use `pitlord inspect / scan` before refactoring to see where the actual load-bearing boundaries and dependency knots sit.
+2. Use `arcana` (`arcana.query.v1` JSONL protocol or `warlock-mcp`) when you need multi-hop impact, shortest call chains, or architectural communities.
+3. Use `pitlord inspect / scan` before refactoring to see load-bearing boundaries, coupling knots, and error-handling gaps.
 4. Read the owning source files directly to verify and edit.
 
 The release bundle ships [`skills/lexicon-arcana/SKILL.md`](skills/lexicon-arcana/SKILL.md), ready to drop into coding-agent skill directories.
@@ -139,26 +148,26 @@ your working tree (Git or non-Git)
    ▼  lexicon init / scan            (racy-stat direct scan, zero repo duplication)
 .warlock/lexicon/                    content-addressed binary v2 facts + snapshots
    │
-   ▼  arcana sync                    (incremental overlays or packed rebuild)
+   ▼  arcana sync --repo .           (incremental overlays or packed rebuild)
 .warlock/arcana/                     binary graph.arcana + repository.arcana
    │
    ├─► lexicon find / refs / calls / grep   (instant semantic lookups)
-   ├─► arcana query / protocol              (multi-hop graph, impact, paths, agent JSONL)
-   ├─► pitlord inspect / scan / check       (architecture, CC, CI policy & ratchets)
+   ├─► arcana status / query / protocol     (multi-hop graph, impact, paths, agent JSONL)
+   ├─► pitlord inspect / scan / check       (architecture, CC, semantic safety, CI ratchets)
    ├─► scribe check / search / sync / mv    (docs, links, codemaps & BM25 in .warlock/archivist/)
    └─► warlock-mcp                          (67 approval-gated MCP tools + 6 workflow skills)
 ```
 
-Each layer is **deterministic**, **immutable**, and **independently usable** — `lexicon`, `arcana`, `pitlord`, and `scribe` all work standalone or together. Generated state defaults to hidden `.warlock/` (with standalone `.lexicon/`, `.arcana/`, `.archivist/` fallbacks), is added to `.gitignore` automatically on write, and all tools ignore common VCS, editor, and AI-agent metadata folders automatically. Commit `.lexiconignore` or `.docignore` when sharing repo-specific exclusions.
+Each layer is **deterministic**, **immutable**, and **independently usable** — `lexicon`, `arcana`, `pitlord`, and `scribe` all work standalone or together. Generated state defaults to hidden `.warlock/`, is added to `.gitignore` automatically on write, and all tools permanently ignore VCS, editor, compiler-cache (`.blood/`, `target/`), and AI-agent metadata folders. Commit `.lexiconignore` or `.docignore` for shared repo-specific exclusions.
 
 ---
 
 ## Development
 
-[See Warlock review its own changes](docs/development/warlock-self-review.md). Follow a scope change from Rust to a Go regression test, reproduce the analysis locally and read the same report that CI generates on pull requests.
+[See Warlock review its own changes](docs/development/warlock-self-review.md). Reproduce the exact analysis and Pitlord ratchet report that CI runs on pull requests:
 
 ```bash
-# Build all workspace crates (lexicon, lexicon-cli, arcana, pitlord-*, archivist-*, warlock-*)
+# Build all workspace crates
 cargo build --release --locked --workspace
 
 # Run the full Rust workspace test suite
@@ -170,10 +179,10 @@ python scripts/workflow.py test
 
 ---
 
-## Documentation
+## Documentation & Stability
 
-- **Getting started:** [Installation](docs/reference/installation.md) · [Lexicon Reference](docs/reference/lexicon.md) · [Arcana Reference](docs/reference/arcana.md) · [Lexicon How-To](lexicon/docs/HOWTO.md) · [Arcana How-To](arcana/docs/HOWTO.md)
-- **Component docs:** [Lexicon Docs](lexicon/docs/README.md) · [Lexicon Spec Contracts](lexicon/spec/README.md) · [Arcana Docs](arcana/docs/README.md) · [Lexicon → Arcana Contract](arcana/docs/LEXICON_CONTRACT.md)
+- **Product manual & setup:** [Warlock Toolchain Usage Manual](docs/reference/warlock-manual.md) · [Installation](docs/reference/installation.md) · [Configure Warlock MCP](docs/reference/warlock-mcp.md) · [Stability & Compatibility Policy](STABILITY.md) · [Road to v1.0.0](docs/planning/v1-roadmap.md)
+- **Component references:** [Lexicon Reference](docs/reference/lexicon.md) · [Arcana Reference](docs/reference/arcana.md) · [Lexicon How-To](lexicon/docs/HOWTO.md) · [Arcana How-To](arcana/docs/HOWTO.md) · [Archivist Docs](archivist/docs/README.md)
 - **Architecture & governance:** [Documentation Index](docs/INDEX.md) · [Component Architecture](docs/architecture/components.md) · [Analysis Stack](docs/architecture/analysis-stack.md) · [Architecture Decisions](docs/decisions/INDEX.md)
 
 ## License

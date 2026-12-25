@@ -7,6 +7,7 @@ This tree contains shared architecture, decisions, current release/verification 
 - [Architecture](architecture/INDEX.md) — active Lexicon → Arcana ownership, data flow, state, and consumer boundaries.
 - [Architecture decisions](decisions/INDEX.md) — accepted and superseded decisions, including [ADR 0006](decisions/0006-retire-grimoire-lead-with-lexicon-arcana.md).
 - [Reference](reference/INDEX.md) — current installation/Lexicon/Arcana reference plus clearly marked historical Grimoire pages.
+- [Stability and Compatibility Policy](../STABILITY.md) — SemVer tiers and fail-closed guarantees for v1 contracts.
 - [Warlock Toolchain Usage Manual](reference/warlock-manual.md) — full end-to-end manual for Lexicon, Arcana, Pitlord, Archivist (`scribe`), and Warlock MCP.
 - [Warlock operator manual](../warlock-operations/MANUAL.md) — linked host tools, approvals, snapshots, and refactor review.
 - [Lexicon operator how-to](../lexicon/docs/HOWTO.md) — practical setup, semantic querying, refresh, Arcana registration, state ownership, and troubleshooting.
@@ -21,6 +22,7 @@ This tree contains shared architecture, decisions, current release/verification 
 - [Agent benchmark findings](development/agent-benchmark-findings.md) — historical Grimoire and current Lexicon + Arcana experiment results.
 - [Limits](limits/INDEX.md) — current L+A and transition limitations.
 - [Planning](planning/INDEX.md) — unfinished retirement and product-family work.
+- [Assets](assets/INDEX.md) — static media assets embedded in product documentation.
 - [Documentation policy](documentation-policy.md) — current ownership and historical-material rules.
 - [Documentation procedure](documentation-procedure.md) — required documentation/update verification workflow.
 

@@ -152,7 +152,7 @@ fn go_exported_api_edit_reanalyzes_dependents_without_full_repository() {
 }
 
 #[test]
-fn go_added_deleted_and_manifest_changes_force_full_analysis() {
+fn go_added_deleted_stay_incremental_and_manifest_changes_force_full_analysis() {
     let directory = TestDirectory::new("scan-plan-go-structural");
     let store = Store::new(&directory.path);
     publish_go_language(
@@ -165,10 +165,13 @@ fn go_added_deleted_and_manifest_changes_force_full_analysis() {
     );
     let (_, manifest) = store.current().unwrap();
 
-    for change in [
-        change("A", "", "pkg/new.go"),
-        change("D", "pkg/existing.go", ""),
-        change("M", "", "go.mod"),
+    for (change, added, removed) in [
+        (change("A", "", "pkg/new.go"), vec!["pkg/new.go"], vec![]),
+        (
+            change("D", "pkg/existing.go", ""),
+            vec![],
+            vec!["pkg/existing.go"],
+        ),
     ] {
         let plan = plan_scan(
             &store,
@@ -181,8 +184,23 @@ fn go_added_deleted_and_manifest_changes_force_full_analysis() {
             },
         )
         .unwrap();
-        assert!(plan.analyses[0].full);
+        assert!(!plan.analyses[0].full);
+        assert_eq!(plan.analyses[0].added_files, added);
+        assert_eq!(plan.analyses[0].removed_files, removed);
     }
+
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("M", "", "go.mod")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(plan.analyses[0].full);
 }
 
 #[test]

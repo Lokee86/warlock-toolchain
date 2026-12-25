@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::dependency_index_model::{FileTopology, IndexRoot, shard};
-use super::dependency_support::python_module_candidate;
+use super::dependency_support::addition_candidates;
 use super::{IncrementalScope, LanguageEntry, StorageError, Store};
 
 pub(super) struct IndexReader<'a> {
@@ -87,20 +87,19 @@ impl<'a> IndexReader<'a> {
             }
         }
         let mut full_required = missing;
-        if !additions.is_empty() {
-            if language != "python" {
+        for path in additions {
+            let Some(candidates) = addition_candidates(language, path) else {
                 full_required = true;
-            } else {
-                for path in additions {
-                    let Some(candidate) = python_module_candidate(path) else {
-                        full_required = true;
-                        break;
-                    };
-                    if self.candidate_present(&candidate)? {
-                        full_required = true;
-                        break;
-                    }
+                break;
+            };
+            for candidate in candidates {
+                if self.candidate_present(&candidate)? {
+                    full_required = true;
+                    break;
                 }
+            }
+            if full_required {
+                break;
             }
         }
         if let Some(started) = started {

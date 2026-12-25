@@ -11,7 +11,14 @@ pub fn build_analysis_scope(
     language: &str,
     context_files: &[String],
 ) -> Result<PathBuf, std::io::Error> {
-    let repository = temporary_root.join(language).join("source");
+    // The staged root keeps the real repository's basename: adapters derive
+    // the synthetic repository node (name and identity) from it, so scoped
+    // output must match a full analysis of the same repository.
+    let repository = temporary_root.join(language).join(
+        source_root
+            .file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new("source")),
+    );
     if let Some(parent) = repository.parent() {
         match fs::remove_dir_all(parent) {
             Ok(()) => {}

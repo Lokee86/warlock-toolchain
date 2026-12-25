@@ -194,7 +194,9 @@ fn build_packages(
         } else {
             format!("{dir}/package.blood")
         };
-        let manifest = manifest_at.get(manifest_rel.as_str()).map(|pkg| (*pkg).clone());
+        let manifest = manifest_at
+            .get(manifest_rel.as_str())
+            .map(|pkg| (*pkg).clone());
         let name = manifest
             .as_ref()
             .and_then(|pkg| pkg.name.clone())

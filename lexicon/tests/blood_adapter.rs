@@ -656,3 +656,299 @@ fn qualified_layers_variant_ctors_and_pattern_bindings() {
         );
     }
 }
+
+fn builtin_fixture_workspace(root: &std::path::Path) {
+    write(root, "package.blood", "Package {\n    name: \"flow\",\n}\n");
+    write(
+        root,
+        "src/main.blood",
+        concat!(
+            "namespace demo.flow;\n",
+            "\n",
+            "struct Edge {\n",
+            "    src_symbol: str,\n",
+            "    weight: u64,\n",
+            "}\n",
+            "\n",
+            "fn make_edge() -> Edge { Edge { src_symbol: \"a\", weight: 1 } }\n",
+            "fn Edge.bump(self) -> u64 { self.weight + 1 }\n",
+            "fn Edge.dupe(self) -> Self { self }\n",
+            "\n",
+            "struct Boom {\n",
+            "    msg: str,\n",
+            "}\n",
+            "fn fallible() -> Edge fails { Boom } { Edge { src_symbol: \"b\", weight: 2 } }\n",
+            "\n",
+            "fn flow(items: Vec<Edge>, rows: [Edge], name: str, probe: Option<Edge>) -> u64 fails { Boom } {\n",
+            "    let mut total: u64 = 0\n",
+            "    let _ = make_edge()\n",
+            "    for e in items {\n",
+            "        total = total + e.weight\n",
+            "        e.bump()\n",
+            "    }\n",
+            "    // A second binding of the same name re-resolves instead of wiping it.\n",
+            "    for e in rows {\n",
+            "        total = total + e.weight\n",
+            "    }\n",
+            "    for edge in rows {\n",
+            "        total = total + edge.weight\n",
+            "    }\n",
+            "    for m in move items {\n",
+            "        total = total + m.weight\n",
+            "    }\n",
+            "    let second = items[0]\n",
+            "    total = total + second.weight\n",
+            "    let .Some(hit) = probe else {\n",
+            "        return 0\n",
+            "    }\n",
+            "    total = total + hit.weight\n",
+            "    hit.src_symbol.clone()\n",
+            "    match (try fallible()) {\n",
+            "        .Ok(got) => total = total + got.weight,\n",
+            "        .Err(boom) => total = total + boom.msg.len(),\n",
+            "    }\n",
+            "    let made = Edge.new()\n",
+            "    made.bump()\n",
+            "    let cur = std.json.Cursor.new(name)\n",
+            "    cur.to_str()\n",
+            "    for _ in items { }\n",
+            "    let s: str = name\n",
+            "    s.len()\n",
+            "    name.clone()\n",
+            "    let v: Vec<Edge> = items\n",
+            "    v.is_empty()\n",
+            "    probe.unwrap()\n",
+            "    Set.new()\n",
+            "    Map.new()\n",
+            "    std.sys.Clock.now()\n",
+            "    try {\n",
+            "        fail \"x\"\n",
+            "    } catch {\n",
+            "        Err(db_err) => db_err.len(),\n",
+            "        _ => 0,\n",
+            "    }\n",
+            "    let fresh = make_edge()\n",
+            "    fresh.bump()\n",
+            "    let alias = fresh\n",
+            "    alias.bump()\n",
+            "    let score_map: Map<str, i64> = Map.new()\n",
+            "    let refs = score_map.lookup(name) ?? 0i64\n",
+            "    refs.to_f64()\n",
+            "    let st = try { std.sys.Fs.lstat(name)? } catch { _ => return 0 }\n",
+            "    st.len\n",
+            "    s.name.clone()\n",
+            "    hit.bogus.m()\n",
+            "    total\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn scalar_and_prelude_types_never_emit_external_symbol() {
+    // `str`, `u64`, `Vec<Edge>`, `[Edge]`, `Option<Edge>`, `Self` are all
+    // builtin/self types: no `references / external-symbol` records (rust
+    // adapter parity), while generic arguments still produce real edges.
+    let root = TestDirectory::new("blood-scalars");
+    builtin_fixture_workspace(&root.path);
+    let analysis = analyze_dir(&root.path);
+    let records = &analysis.records;
+
+    assert!(
+        !records.iter().any(|record| matches!(
+            record,
+            FactRecord::Unresolved(value)
+                if value.relation == "references" && value.reason == "external-symbol"
+        )),
+        "builtin type annotations must not produce references/external-symbol"
+    );
+
+    // `Self` in `fn Edge.dupe(self) -> Self` references the enclosing type.
+    let edge_type = node_id(records, "type", "demo.flow.Edge");
+    let dupe = node_id(records, "method", "demo.flow.Edge.dupe");
+    assert!(has_edge(records, &dupe, &edge_type, "references"));
+
+    // `Vec<Edge>` / `Option<Edge>` annotations reference the argument type.
+    let flow = node_id(records, "function", "demo.flow.flow");
+    assert!(has_edge(records, &flow, &edge_type, "references"));
+
+    // Builtin/stdlib call targets classify as `builtin-target` (rust parity).
+    assert!(has_unresolved(records, &flow, "calls", "builtin-target"));
+    assert!(
+        !records.iter().any(|record| matches!(
+            record,
+            FactRecord::Unresolved(value)
+                if value.source == flow && value.relation == "calls"
+                    && value.reason == "untyped-receiver"
+        )),
+        "typed builtin receivers must not report untyped-receiver"
+    );
+}
+
+#[test]
+fn wildcard_catch_and_for_in_bindings_resolve_cleanly() {
+    let root = TestDirectory::new("blood-patterns");
+    builtin_fixture_workspace(&root.path);
+    let analysis = analyze_dir(&root.path);
+    let records = &analysis.records;
+    let flow = node_id(records, "function", "demo.flow.flow");
+
+    // `_` discards (`let _ =`, `for _ in`, catch arm) bind and read nothing.
+    assert!(
+        !records.iter().any(|record| matches!(
+            record,
+            FactRecord::Unresolved(value) if value.expression == "_"
+        )),
+        "wildcard `_` must not produce unresolved records"
+    );
+
+    // `catch { Err(db_err) => ... }` binds `db_err` as a local.
+    assert!(
+        !node_ids_by_name(records, "variable", "db_err").is_empty(),
+        "catch pattern must bind db_err"
+    );
+    assert!(
+        !records.iter().any(|record| matches!(
+            record,
+            FactRecord::Unresolved(value)
+                if value.expression == "db_err" && value.reason == "external-symbol"
+        )),
+        "catch-bound db_err must not read as external-symbol"
+    );
+
+    // `for e in items` over `Vec<Edge>` types `e` as `Edge`: `e.weight` reads
+    // the declared field and `e.bump()` is a definite call.
+    let weight = node_id(records, "field", "demo.flow.Edge.weight");
+    let bump = node_id(records, "method", "demo.flow.Edge.bump");
+    let reads: Vec<String> = edges_from(records, &flow, "reads")
+        .iter()
+        .map(|edge| edge.target.clone())
+        .collect();
+    assert!(
+        reads.contains(&weight),
+        "for-in element field access must read Edge.weight"
+    );
+    let calls: Vec<String> = edges_from(records, &flow, "calls")
+        .iter()
+        .map(|edge| edge.target.clone())
+        .collect();
+    // `e.bump()`, `edge.bump()`-style element calls, and `fresh.bump()` via
+    // `let fresh = make_edge()` return-type inference all dispatch.
+    assert!(
+        calls.contains(&bump),
+        "typed element receiver must call Edge.bump"
+    );
+}
+
+#[test]
+fn pattern_container_index_and_redeclared_bindings_propagate() {
+    let root = TestDirectory::new("blood-containers");
+    builtin_fixture_workspace(&root.path);
+    let analysis = analyze_dir(&root.path);
+    let records = &analysis.records;
+    let flow = node_id(records, "function", "demo.flow.flow");
+
+    // Redeclared `for e in rows`, `let second = items[0]`, `move items`,
+    // `.Some(hit)`/`.Ok(got)`/`.Err(boom)` arms all bind typed locals.
+    for name in [
+        "e", "second", "m", "hit", "got", "boom", "made", "cur", "alias",
+    ] {
+        assert!(
+            !node_ids_by_name(records, "variable", name).is_empty(),
+            "{name} must be bound as a local"
+        );
+    }
+    // No resolved-typed binding may leak a read as external.
+    for text in [
+        "e.weight",
+        "second.weight",
+        "m.weight",
+        "hit.weight",
+        "got.weight",
+    ] {
+        assert!(
+            !records.iter().any(|record| matches!(
+                record,
+                FactRecord::Unresolved(value)
+                    if value.expression == text && value.relation == "reads"
+            )),
+            "{text} must resolve to a declared field read"
+        );
+    }
+
+    // `.Err(boom)` on `try fallible()` draws the `fails { Boom }` type, so
+    // `boom.msg.len()` resolves `boom.msg` to `str` — a builtin target, not
+    // an untyped/external receiver.
+    assert!(
+        records.iter().any(|record| matches!(
+            record,
+            FactRecord::Unresolved(value)
+                if value.expression == "boom.msg.len()"
+                    && value.reason == "builtin-target"
+        )),
+        "catch-Err binding must type boom as the fails type"
+    );
+
+    // `let made = Edge.new()` binds `made: Edge` via the constructor
+    // convention, so `made.bump()` is a definite call.
+    let bump = node_id(records, "method", "demo.flow.Edge.bump");
+    let calls: Vec<String> = edges_from(records, &flow, "calls")
+        .iter()
+        .map(|edge| edge.target.clone())
+        .collect();
+    assert!(
+        calls.contains(&bump),
+        "ctor-inferred receiver must call Edge.bump"
+    );
+
+    // `hit.src_symbol.clone()` (field-of-local receiver) and
+    // `cur.to_str()` (stdlib ctor type) are builtin targets, never
+    // untyped/external.
+    for text in ["hit.src_symbol.clone()", "cur.to_str()", "boom.msg.len()"] {
+        assert!(
+            !records.iter().any(|record| matches!(
+                record,
+                FactRecord::Unresolved(value)
+                    if value.expression == text
+                        && (value.reason == "untyped-receiver"
+                            || value.reason == "external-symbol")
+            )),
+            "{text} must not report untyped/external"
+        );
+    }
+}
+
+#[test]
+fn coalesce_try_and_opaque_member_chains_classify() {
+    let root = TestDirectory::new("blood-coalesce");
+    builtin_fixture_workspace(&root.path);
+    let analysis = analyze_dir(&root.path);
+    let records = &analysis.records;
+
+    // `let refs = score_map.lookup(name) ?? 0i64` unwraps `Option<i64>` —
+    // `refs.to_f64()` is a builtin target, never untyped.
+    for (expr, reason) in [
+        ("refs.to_f64()", "builtin-target"),
+        ("st.len", "builtin-target"),
+        ("s.name.clone()", "builtin-target"),
+        ("hit.bogus.m()", "unknown-member"),
+    ] {
+        assert!(
+            records.iter().any(|record| matches!(
+                record,
+                FactRecord::Unresolved(value)
+                    if value.expression == expr && value.reason == reason
+            )),
+            "{expr} must classify as {reason}"
+        );
+        assert!(
+            !records.iter().any(|record| matches!(
+                record,
+                FactRecord::Unresolved(value)
+                    if value.expression == expr
+                        && matches!(value.reason.as_str(), "untyped-receiver" | "external-symbol")
+            )),
+            "{expr} must not report untyped/external"
+        );
+    }
+}

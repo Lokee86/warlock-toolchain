@@ -77,15 +77,41 @@ impl Extract<'_> {
             .filter(|child| !child.is_missing())
     }
 
+    /// `brace_list` entries are hidden `_bare_path` nodes: their name segments
+    /// flatten into siblings, so `sql.Db, std.sys.Fs` arrives as
+    /// `sql Db std sys Fs` separated by unnamed `.`/`,` tokens. Regroup
+    /// segments into dotted paths so each entry is one `TypeRef`.
     fn brace_list_refs(&self, node: Option<Node>) -> Vec<TypeRef> {
-        node.map(|list| {
-            let mut cursor = list.walk();
-            list.named_children(&mut cursor)
-                .filter(|child| matches!(child.kind(), "identifier" | "raw_identifier"))
-                .map(|child| self.type_ref(child))
-                .collect()
-        })
-        .unwrap_or_default()
+        let Some(list) = node else {
+            return Vec::new();
+        };
+        let mut refs = Vec::new();
+        let mut segments: Vec<String> = Vec::new();
+        let mut span: Option<Span> = None;
+        let mut cursor = list.walk();
+        for child in list.children(&mut cursor) {
+            if child.is_named() {
+                if matches!(child.kind(), "identifier" | "raw_identifier") {
+                    if segments.is_empty() {
+                        span = Some(self.span(child));
+                    }
+                    segments.push(self.node_text(child));
+                }
+            } else if self.node_text(child) == "," && !segments.is_empty() {
+                refs.push(TypeRef {
+                    text: segments.join("."),
+                    span: span.take().unwrap_or_else(|| self.span(list)),
+                });
+                segments.clear();
+            }
+        }
+        if !segments.is_empty() {
+            refs.push(TypeRef {
+                text: segments.join("."),
+                span: span.unwrap_or_else(|| self.span(list)),
+            });
+        }
+        refs
     }
 
     fn attributes(&self, node: Node) -> (Vec<String>, Vec<String>) {
@@ -175,6 +201,11 @@ impl Extract<'_> {
             name,
             type_ref,
             init_call: None,
+            iter_source: None,
+            iter_call: None,
+            alias_source: None,
+            container: None,
+            coalesce: false,
             span: self.span(node),
         }
     }
@@ -244,6 +275,7 @@ impl Extract<'_> {
         let name = self.name_segments(node).join(".");
         let mut services = Vec::new();
         let mut bundle = Vec::new();
+        let mut params = Vec::new();
         let mut methods = Vec::new();
         let mut lets = Vec::new();
         let mut needs = Vec::new();
@@ -268,11 +300,21 @@ impl Extract<'_> {
                 "fails_clause" => {
                     fails = self.clause_refs(child);
                 }
+                "parameters" => {
+                    let mut inner = child.walk();
+                    for parameter in child
+                        .named_children(&mut inner)
+                        .filter(|p| p.kind() == "parameter")
+                    {
+                        params.push(self.member(parameter));
+                    }
+                }
                 _ => {}
             }
         }
         Item::Layer(LayerDecl {
             name,
+            params,
             services,
             bundle,
             methods,
@@ -467,6 +509,11 @@ impl Extract<'_> {
                                 name: self.node_text(param),
                                 type_ref: self.field(param, "type").map(|t| self.type_ref(t)),
                                 init_call: None,
+                                iter_source: None,
+                                iter_call: None,
+                                alias_source: None,
+                                container: None,
+                                coalesce: false,
                                 span: self.span(param),
                             });
                         }
@@ -483,21 +530,22 @@ impl Extract<'_> {
         if let Some(pattern) = pattern
             && let Some(segments) = self.path_segments(pattern)
             && segments.len() == 1
+            && segments[0] != "_"
         {
             let inferred = type_ann.clone().or_else(|| {
                 self.field(node, "value")
                     .and_then(|value| self.construct_head(value))
             });
-            let init_call = if inferred.is_none() {
-                self.field(node, "value")
-                    .and_then(|value| self.call_path(value))
-            } else {
-                None
-            };
+            let sources = self.init_sources(node, inferred.is_some());
             evidence.locals.push(MemberDecl {
                 name: segments[0].clone(),
                 type_ref: inferred,
-                init_call,
+                init_call: sources.init_call,
+                iter_source: sources.iter_source,
+                iter_call: None,
+                alias_source: sources.alias_source,
+                container: None,
+                coalesce: sources.coalesce,
                 span: self.span(pattern),
             });
             if let Some(value) = self.field(node, "value") {
@@ -508,34 +556,195 @@ impl Extract<'_> {
             }
             return;
         }
-        // Destructuring or missing pattern: bind each pattern identifier as an
-        // untyped local instead of treating them as expression reads.
+        // Destructuring or missing pattern: bind each pattern identifier as a
+        // local — `.Some(t)`/`Ok(r)`/`Err(e)` arms draw the container's type
+        // argument when the bound value's type is statically known.
         if let Some(pattern) = pattern {
-            self.bind_pattern(pattern, evidence);
+            let scrutinee = self
+                .field(node, "value")
+                .and_then(|value| self.scrutinee_of_expr(value));
+            self.bind_pattern(pattern, evidence, scrutinee.as_ref());
         }
         if let Some(value) = self.field(node, "value") {
             self.expr(value, evidence);
         }
+        if let Some(otherwise) = self.field(node, "otherwise") {
+            self.block(otherwise, evidence);
+        }
+    }
+
+    /// Initializer evidence for a plain `let x = <expr>`: the callee path
+    /// (`let s = Soup.parse(..)`), an indexed container (`let e = items[i]`),
+    /// or an alias path (`let y = x.f`) — plus whether the value is an
+    /// `a ?? b` coalesce whose `Option<T>` unwraps at resolution time.
+    /// `let x = a ?? b` lets `a` drive inference; `let x = try { .. } catch
+    /// { .. }` lets the try block's tail drive it.
+    fn init_sources(&self, node: Node, annotated: bool) -> InitSources {
+        let value = self.field(node, "value");
+        let coalesce_left = value.and_then(|v| self.coalesce_left(v));
+        let init_value = coalesce_left
+            .or(value)
+            .map(|v| self.try_body_tail(v).unwrap_or(v));
+        let init_call = if annotated {
+            None
+        } else {
+            init_value.and_then(|value| self.call_path(value))
+        };
+        let iter_source = if annotated || init_call.is_some() {
+            None
+        } else {
+            init_value.and_then(|value| self.index_source(value))
+        };
+        let alias_source = if annotated || init_call.is_some() || iter_source.is_some() {
+            None
+        } else {
+            init_value.and_then(|value| self.member_chain_receiver(value))
+        };
+        InitSources {
+            init_call,
+            iter_source,
+            alias_source,
+            coalesce: coalesce_left.is_some(),
+        }
+    }
+
+    /// The `Option`/`Result`/`fails` container a destructured binding draws
+    /// its type from — a scrutinee path (`opt`, `self.opt`), a call
+    /// (`f(..)`), a `try` result (`try f(..)` → `Result<T>`), or the
+    /// enclosing `fails` clause for `catch` bindings.
+    fn scrutinee_of_expr(&self, node: Node) -> Option<Scrutinee> {
+        let mut node = node;
+        let mut try_wrap = false;
+        loop {
+            match node.kind() {
+                "primary" | "paren_expr" | "question_expr" => {
+                    node = node.named_child(0)?;
+                }
+                // `(expr)` parses as a one-element `tuple_expr`.
+                "tuple_expr" if node.named_child_count() == 1 => {
+                    node = node.named_child(0)?;
+                }
+                "try_result_expr" => {
+                    try_wrap = true;
+                    node = self.field(node, "operand")?;
+                }
+                _ => break,
+            }
+        }
+        if let Some(path) = self.call_path(node) {
+            return Some(Scrutinee::Value {
+                source: path,
+                call: true,
+                try_wrap,
+            });
+        }
+        self.member_chain_receiver(node)
+            .map(|source| Scrutinee::Value {
+                source,
+                call: false,
+                try_wrap,
+            })
+    }
+
+    /// `(receiver path, method)` of a `for` iterable call —
+    /// `for e in m.values_view()` → `(["m"], "values_view")`.
+    fn iterable_call(&self, node: Node) -> Option<(Vec<String>, String)> {
+        let mut node = node;
+        loop {
+            match node.kind() {
+                "primary" | "paren_expr" | "question_expr" | "unary_expr" => {
+                    node = node.named_child(0)?;
+                }
+                "tuple_expr" if node.named_child_count() == 1 => {
+                    node = node.named_child(0)?;
+                }
+                _ => break,
+            }
+        }
+        if !matches!(node.kind(), "call_expr" | "generic_call_expr") {
+            return None;
+        }
+        self.field(node, "function")
+            .and_then(|function| self.member_chain(function))
+    }
+
+    /// Indexed container of `let x = coll[i]` (`coll`, `self.items`).
+    fn index_source(&self, node: Node) -> Option<Vec<String>> {
+        let mut node = node;
+        loop {
+            match node.kind() {
+                "primary" | "paren_expr" | "question_expr" => {
+                    node = node.named_child(0)?;
+                }
+                "tuple_expr" if node.named_child_count() == 1 => {
+                    node = node.named_child(0)?;
+                }
+                _ => break,
+            }
+        }
+        if node.kind() == "index_expr" {
+            return self
+                .field(node, "object")
+                .and_then(|object| self.member_chain_receiver(object));
+        }
+        None
+    }
+
+    /// `a ?? b` (`binary_expr` with a `??` operator) — the left operand,
+    /// whose `Option` payload the `let` binding draws.
+    fn coalesce_left<'a>(&self, node: Node<'a>) -> Option<Node<'a>> {
+        if node.kind() != "binary_expr" {
+            return None;
+        }
+        let mut cursor = node.walk();
+        let is_coalesce = node
+            .children(&mut cursor)
+            .any(|child| !child.is_named() && self.node_text(child) == "??");
+        if is_coalesce {
+            self.field(node, "left")
+        } else {
+            None
+        }
+    }
+
+    /// `try { a; b? } catch { .. }` — the try block's tail expression,
+    /// whose type the `let` binding draws when inference succeeds.
+    fn try_body_tail<'a>(&self, node: Node<'a>) -> Option<Node<'a>> {
+        if node.kind() != "try_expr" {
+            return None;
+        }
+        let body = self.field(node, "body")?;
+        let mut cursor = body.walk();
+        let tail = body.named_children(&mut cursor).last()?;
+        // Block children are `statement` wrappers around the real expr.
+        if tail.kind() == "statement" {
+            let mut inner = tail.walk();
+            tail.named_children(&mut inner).next()
+        } else {
+            Some(tail)
+        }
     }
 
     /// Identifiers bound by destructuring patterns (`let (a, b)`,
-    /// `let .Some(v)`, `match` arm heads, `x is Pattern`) become untyped
-    /// locals. Constructor heads still emit type/variant references and
-    /// non-binding subexpressions still emit their usual evidence.
-    fn bind_pattern(&self, node: Node, evidence: &mut Evidence) {
+    /// `let .Some(v)`, `match` arm heads, `x is Pattern`) become locals.
+    /// `scrutinee` describes the matched value so `.Some(v)`/`Ok(r)`/`Err(e)`
+    /// bindings can draw the container's type argument at resolution time.
+    /// Constructor heads still emit type/variant references and non-binding
+    /// subexpressions still emit their usual evidence.
+    fn bind_pattern(&self, node: Node, evidence: &mut Evidence, scrutinee: Option<&Scrutinee>) {
         match node.kind() {
             "primary" | "tuple_expr" => {
                 let mut cursor = node.walk();
                 for child in node.named_children(&mut cursor) {
-                    self.bind_pattern(child, evidence);
+                    self.bind_pattern(child, evidence, scrutinee);
                 }
             }
             "argument" => {
                 if let Some(value) = self.field(node, "value") {
-                    self.bind_pattern(value, evidence);
+                    self.bind_pattern(value, evidence, scrutinee);
                 }
             }
-            "path" => self.pattern_path(node, evidence),
+            "path" => self.pattern_path(node, evidence, scrutinee),
             "implicit_variant" => {
                 let variant = node
                     .named_child(0)
@@ -548,15 +757,15 @@ impl Extract<'_> {
                     });
                 }
             }
-            "call_expr" | "generic_call_expr" => self.pattern_call(node, evidence),
+            "call_expr" | "generic_call_expr" => self.pattern_call(node, evidence, scrutinee),
             "construct_expr" => self.pattern_construct(node, evidence),
             "binary_expr" => {
                 // Or-patterns `.A | .B`.
                 if let Some(left) = self.field(node, "left") {
-                    self.bind_pattern(left, evidence);
+                    self.bind_pattern(left, evidence, scrutinee);
                 }
                 if let Some(right) = self.field(node, "right") {
-                    self.bind_pattern(right, evidence);
+                    self.bind_pattern(right, evidence, scrutinee);
                 }
             }
             _ => self.expr(node, evidence),
@@ -565,7 +774,7 @@ impl Extract<'_> {
 
     /// A `path` in binding position: lowercase single segments bind locals,
     /// uppercase ones and qualified paths are variant/type references.
-    fn pattern_path(&self, node: Node, evidence: &mut Evidence) {
+    fn pattern_path(&self, node: Node, evidence: &mut Evidence, scrutinee: Option<&Scrutinee>) {
         if let Some(segments) = self.path_segments(node) {
             if segments.len() == 1 {
                 let name = &segments[0];
@@ -576,6 +785,11 @@ impl Extract<'_> {
                         name: name.clone(),
                         type_ref: None,
                         init_call: None,
+                        iter_source: None,
+                        iter_call: None,
+                        alias_source: None,
+                        container: scrutinee.map(|s| s.container("")),
+                        coalesce: false,
                         span: self.span(node),
                     });
                 } else {
@@ -596,17 +810,76 @@ impl Extract<'_> {
     }
 
     /// Pattern call `.Some(v)` / `Point(x, y)`: the callee is the constructor,
-    /// each argument is a sub-pattern.
-    fn pattern_call(&self, node: Node, evidence: &mut Evidence) {
+    /// each argument is a sub-pattern. A directly-bound ident (`Ok(r)`)
+    /// records the container so its type can draw the variant's type argument.
+    fn pattern_call(&self, node: Node, evidence: &mut Evidence, scrutinee: Option<&Scrutinee>) {
+        let mut variant = String::new();
         if let Some(function) = self.field(node, "function") {
+            variant = self.pattern_variant(function);
             self.pattern_head(function, evidence);
         }
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
-            if child.kind() == "argument" {
-                self.bind_pattern(child, evidence);
+            if child.kind() != "argument" {
+                continue;
+            }
+            match self.bound_ident(child) {
+                Some(name) => evidence.locals.push(MemberDecl {
+                    name,
+                    type_ref: None,
+                    init_call: None,
+                    iter_source: None,
+                    iter_call: None,
+                    alias_source: None,
+                    container: scrutinee.map(|s| s.container(&variant)),
+                    coalesce: false,
+                    span: self.span(child),
+                }),
+                // Nested patterns (`Ok((a, b))`) stay untyped — the payload's
+                // shape is not statically known.
+                None => self.bind_pattern(child, evidence, None),
             }
         }
+    }
+
+    /// The constructor name a call-pattern applies (`Ok`, `.Some`,
+    /// `sql.BatchOut.Exec` → `Exec`); empty when not statically named.
+    fn pattern_variant(&self, node: Node) -> String {
+        match node.kind() {
+            "primary" | "paren_expr" | "question_expr" => {
+                let mut cursor = node.walk();
+                node.named_children(&mut cursor)
+                    .next()
+                    .map(|inner| self.pattern_variant(inner))
+                    .unwrap_or_default()
+            }
+            "implicit_variant" => node
+                .named_child(0)
+                .map(|n| self.node_text(n))
+                .unwrap_or_default(),
+            "member_expr" | "applied_member_expr" => self
+                .member_chain(node)
+                .map(|(_, property)| property)
+                .unwrap_or_default(),
+            _ => self
+                .path_segments(node)
+                .and_then(|segments| segments.last().cloned())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// `argument(path)` where the pattern is a single lowercase binding name.
+    fn bound_ident(&self, node: Node) -> Option<String> {
+        let value = if node.kind() == "argument" {
+            self.field(node, "value")?
+        } else {
+            node
+        };
+        let segments = self.path_segments(value)?;
+        (segments.len() == 1
+            && segments[0] != "_"
+            && segments[0].chars().next().is_some_and(|c| c.is_lowercase()))
+        .then(|| segments[0].clone())
     }
 
     /// `.Data { count }` / `Wrapper { inner: i }`: the head is the constructor,
@@ -616,7 +889,9 @@ impl Extract<'_> {
         for child in node.named_children(&mut cursor) {
             if child.kind() == "field_initializer" {
                 match self.field(child, "value") {
-                    Some(value) => self.bind_pattern(value, evidence),
+                    // Field binds draw the payload's field type, not the
+                    // variant's type argument — no container.
+                    Some(value) => self.bind_pattern(value, evidence, None),
                     None => {
                         if let Some(name) = self.field(child, "name") {
                             let text = self.node_text(name);
@@ -625,6 +900,11 @@ impl Extract<'_> {
                                     name: text,
                                     type_ref: None,
                                     init_call: None,
+                                    iter_source: None,
+                                    iter_call: None,
+                                    alias_source: None,
+                                    container: None,
+                                    coalesce: false,
                                     span: self.span(name),
                                 });
                             }
@@ -647,7 +927,7 @@ impl Extract<'_> {
                     self.pattern_head(inner, evidence);
                 }
             }
-            "implicit_variant" => self.bind_pattern(node, evidence),
+            "implicit_variant" => self.bind_pattern(node, evidence, None),
             "path" => {
                 if let Some(segments) = self.path_segments(node) {
                     if segments.len() == 1 {
@@ -783,6 +1063,31 @@ impl Extract<'_> {
                 prefix.push(property);
                 Some(prefix)
             }
+            "self" => Some(vec!["self".to_string()]),
+            "self_type" => Some(vec!["Self".to_string()]),
+            // Wrapper expressions (`move x`, `(x)`, `x?`, `try f(..)`): the
+            // receiver path is the operand's. `(x)` parses as a one-element
+            // `tuple_expr`.
+            "unary_expr" | "question_expr" | "paren_expr" | "try_result_expr" => {
+                let mut cursor = node.walk();
+                node.named_children(&mut cursor)
+                    .next()
+                    .and_then(|inner| self.member_chain_receiver(inner))
+            }
+            "tuple_expr" if node.named_child_count() == 1 => {
+                self.member_chain_receiver(node.named_child(0)?)
+            }
+            "primary" => self.primary_receiver(node),
+            _ => self.path_segments(node),
+        }
+    }
+
+    /// `primary` receiver — `self`, `Self`, or the wrapped path's segments.
+    fn primary_receiver(&self, node: Node) -> Option<Vec<String>> {
+        let mut cursor = node.walk();
+        match node.named_children(&mut cursor).next() {
+            Some(inner) if inner.kind() == "self" => Some(vec!["self".to_string()]),
+            Some(inner) if inner.kind() == "self_type" => Some(vec!["Self".to_string()]),
             _ => self.path_segments(node),
         }
     }
@@ -909,12 +1214,13 @@ impl Extract<'_> {
     fn expr(&self, node: Node, evidence: &mut Evidence) {
         match node.kind() {
             "let_statement" => self.let_statement(node, evidence),
-            "match_arm" => self.match_arm(node, evidence),
+            "match_expr" => self.match_expr(node, evidence),
+            "try_expr" => self.try_expr(node, evidence),
+            "match_arm" | "catch_arm" => self.match_arm(node, evidence, None),
             "binary_expr" => self.binary_expr(node, evidence),
             "statement"
             | "map_entry"
             | "argument"
-            | "catch_arm"
             | "spread"
             | "loop_state"
             | "map_literal"
@@ -944,9 +1250,39 @@ impl Extract<'_> {
         }
     }
 
-    fn match_arm(&self, node: Node, evidence: &mut Evidence) {
+    /// `match value { arms }` — the subject's type feeds `.Ok(r)`/`.Some(v)`
+    /// arm bindings via the arm's container evidence.
+    fn match_expr(&self, node: Node, evidence: &mut Evidence) {
+        let scrutinee = self
+            .field(node, "value")
+            .and_then(|value| self.scrutinee_of_expr(value));
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "match_arm" {
+                self.match_arm(child, evidence, scrutinee.as_ref());
+            } else {
+                self.expr(child, evidence);
+            }
+        }
+    }
+
+    /// `try { .. } catch { arms }` — catch bindings draw the enclosing
+    /// function's `fails` clause type (`Err(e)`, bare `e`).
+    fn try_expr(&self, node: Node, evidence: &mut Evidence) {
+        let fails = Some(Scrutinee::Fails);
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "catch_arm" {
+                self.match_arm(child, evidence, fails.as_ref());
+            } else {
+                self.expr(child, evidence);
+            }
+        }
+    }
+
+    fn match_arm(&self, node: Node, evidence: &mut Evidence, scrutinee: Option<&Scrutinee>) {
         if let Some(pattern) = self.field(node, "pattern") {
-            self.bind_pattern(pattern, evidence);
+            self.bind_pattern(pattern, evidence, scrutinee);
         }
         if let Some(guard) = self.field(node, "guard") {
             self.expr(guard, evidence);
@@ -964,11 +1300,14 @@ impl Extract<'_> {
             !child.is_named() && matches!(self.node_text(child).as_str(), "is" | "isnt")
         });
         if is_pattern {
+            let scrutinee = self
+                .field(node, "left")
+                .and_then(|left| self.scrutinee_of_expr(left));
             if let Some(left) = self.field(node, "left") {
                 self.expr(left, evidence);
             }
             if let Some(right) = self.field(node, "right") {
-                self.bind_pattern(right, evidence);
+                self.bind_pattern(right, evidence, scrutinee.as_ref());
             }
         } else {
             self.visit_children(node, evidence);
@@ -983,6 +1322,11 @@ impl Extract<'_> {
                     name: self.node_text(name),
                     type_ref: self.field(node, "type").map(|t| self.type_ref(t)),
                     init_call: None,
+                    iter_source: None,
+                    iter_call: None,
+                    alias_source: None,
+                    container: None,
+                    coalesce: false,
                     span: self.span(name),
                 });
             }
@@ -1177,6 +1521,11 @@ impl Extract<'_> {
                         name,
                         type_ref: self.field(child, "type").map(|t| self.type_ref(t)),
                         init_call: None,
+                        iter_source: None,
+                        iter_call: None,
+                        alias_source: None,
+                        container: None,
+                        coalesce: false,
                         span: self.span(child),
                     });
                 }
@@ -1232,15 +1581,34 @@ impl Extract<'_> {
             .filter(|segments| segments.len() == 1);
         match (pattern, single) {
             (Some(pattern), Some(segments)) => {
-                let ann = self.field(node, "type").map(|t| self.type_ref(t));
-                evidence.locals.push(MemberDecl {
-                    name: segments[0].clone(),
-                    type_ref: ann,
-                    init_call: None,
-                    span: self.span(pattern),
-                });
+                if segments[0] != "_" {
+                    // `for e in self.edges` — the iterable path lets the
+                    // resolver pin the element binding's type.
+                    let iter_source = self
+                        .field(node, "iterable")
+                        .and_then(|iterable| self.member_chain_receiver(iterable));
+                    // `for e in m.values_view()` — receiver + method of an
+                    // iterable call.
+                    let iter_call = if iter_source.is_none() {
+                        self.field(node, "iterable")
+                            .and_then(|iterable| self.iterable_call(iterable))
+                    } else {
+                        None
+                    };
+                    evidence.locals.push(MemberDecl {
+                        name: segments[0].clone(),
+                        type_ref: self.field(node, "type").map(|t| self.type_ref(t)),
+                        init_call: None,
+                        iter_source,
+                        iter_call,
+                        alias_source: None,
+                        container: None,
+                        coalesce: false,
+                        span: self.span(pattern),
+                    });
+                }
             }
-            (Some(pattern), None) => self.bind_pattern(pattern, evidence),
+            (Some(pattern), None) => self.bind_pattern(pattern, evidence, None),
             (None, _) => {}
         }
         let mut cursor = node.walk();
@@ -1263,6 +1631,50 @@ impl Extract<'_> {
             } else {
                 self.expr(child, evidence);
             }
+        }
+    }
+}
+
+/// Type-inference evidence gathered from a `let` initializer.
+struct InitSources {
+    init_call: Option<Vec<String>>,
+    iter_source: Option<Vec<String>>,
+    alias_source: Option<Vec<String>>,
+    coalesce: bool,
+}
+
+/// The matched/bound value behind a destructuring pattern — where a
+/// `.Variant(x)` binding draws its type from at resolution time.
+enum Scrutinee {
+    /// A scrutinee path (`opt`, `self.opt`), a call (`f(..)`), or a `try`
+    /// result (`try f(..)` → `Result<T>`).
+    Value {
+        source: Vec<String>,
+        call: bool,
+        try_wrap: bool,
+    },
+    /// `try { } catch` — the enclosing function's `fails` clause.
+    Fails,
+}
+
+impl Scrutinee {
+    /// Container evidence for a binding under variant `name` (`Ok`, `Err`,
+    /// `Some`; `""` for a bare pattern binding).
+    fn container(&self, name: &str) -> Container {
+        match self {
+            Scrutinee::Fails => Container::Fails {
+                variant: name.to_string(),
+            },
+            Scrutinee::Value {
+                source,
+                call,
+                try_wrap,
+            } => Container::Variant {
+                name: name.to_string(),
+                source: source.clone(),
+                call: *call,
+                try_wrap: *try_wrap,
+            },
         }
     }
 }

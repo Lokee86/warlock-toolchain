@@ -42,7 +42,7 @@ pub(crate) enum Item {
     Test(TestDecl),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct MemberDecl {
     pub(crate) name: String,
     pub(crate) type_ref: Option<TypeRef>,
@@ -50,7 +50,42 @@ pub(crate) struct MemberDecl {
     /// `["Soup", "parse"]`), used to infer the binding type from the callee's
     /// declared return type at resolution time.
     pub(crate) init_call: Option<Vec<String>>,
+    /// Iterable path of a `for` pattern (`for e in self.edges` →
+    /// `["self", "edges"]`) or the indexed container of `let x = coll[i]`,
+    /// used to infer the element binding type from the source's declared
+    /// container type at resolution time.
+    pub(crate) iter_source: Option<Vec<String>>,
+    /// Iterable call of a `for` pattern (`for e in m.values_view()` →
+    /// `(["m"], "values_view")`) — receiver path plus method name.
+    pub(crate) iter_call: Option<(Vec<String>, String)>,
+    /// Source path of `let y = x` / `let y = x.f` — the binding takes the
+    /// path's own type (one hop through a local or declared field chain).
+    pub(crate) alias_source: Option<Vec<String>>,
+    /// Container a pattern binding draws its type from (`.Ok(r)`, `.Some(v)`,
+    /// `Err(e)`, catch bindings).
+    pub(crate) container: Option<Container>,
+    /// `let x = a ?? b` — `init_call`/`alias_source` capture the left
+    /// operand; the binding unwraps its `Option<T>` to `T`.
+    pub(crate) coalesce: bool,
     pub(crate) span: Span,
+}
+
+/// How a pattern-bound local derives its type from a matched/bound container.
+#[derive(Debug, Clone)]
+pub(crate) enum Container {
+    /// `.Variant(x)` / `Variant(x)` pattern over a scrutinee path (`opt`) or
+    /// call (`try f(..)`): `Some`/`Ok` bind the first type argument — or, when
+    /// `try_wrap` is set, the operand's own type — and `Err` the second
+    /// (or, for `try`, the enclosing `fails` type).
+    Variant {
+        name: String,
+        source: Vec<String>,
+        call: bool,
+        try_wrap: bool,
+    },
+    /// `catch` binding (`catch { e => .. }` / `catch { Err(e) => .. }`) — the
+    /// enclosing function's `fails` clause type.
+    Fails { variant: String },
 }
 
 #[derive(Debug)]
@@ -90,6 +125,9 @@ pub(crate) struct ImplDecl {
 #[derive(Debug)]
 pub(crate) struct LayerDecl {
     pub(crate) name: String,
+    /// Constructor params of `layer name(a: T, b: U)` — visible inside the
+    /// layer's methods like instance state.
+    pub(crate) params: Vec<MemberDecl>,
     /// Services listed in `layer name: A, B { ... }`.
     pub(crate) services: Vec<TypeRef>,
     /// Entries of `layer name = { a, b };`.

@@ -37,41 +37,96 @@ pub(crate) fn emit_access(
     };
 
     if segments.len() == 1 {
-        let name = &segments[0];
-        if name == "self" {
-            return; // Bare `self` reads carry no targetable symbol.
-        }
-        if let Some(local) = locals.get(name) {
-            facts.add_dataflow_edge(&scope.node_id, &local.id, relation, span, owner);
-            return;
-        }
-        match index.symbol(&file.package, &file.namespace, name) {
-            super::resolve::Outcome::Unique(symbol) => {
-                facts.add_dataflow_edge(&scope.node_id, &symbol.id(), relation, span, owner)
-            }
-            super::resolve::Outcome::Ambiguous => {
-                unresolved(facts, "ambiguous-target", Some(name.clone()))
-            }
-            super::resolve::Outcome::Missing => {
-                unresolved(facts, "external-symbol", Some(name.clone()))
-            }
-        }
+        emit_bare_access(index, file, scope, locals, facts, access, &unresolved);
         return;
     }
+    emit_qualified_access(index, file, scope, locals, facts, access, &unresolved);
+}
 
+/// `x` — a bare local/param read or a single-segment symbol reference.
+fn emit_bare_access(
+    index: &Index,
+    file: &FileScope,
+    scope: &Scope,
+    locals: &BTreeMap<String, LocalInfo>,
+    facts: &mut Facts,
+    access: &Access,
+    unresolved: &dyn Fn(&mut Facts, &str, Option<String>),
+) {
+    let span = Some(source_span(access.span, &file.relative));
+    let owner = Some(file.relative.as_str());
+    let relation = if access.write { "writes" } else { "reads" };
+    let name = &access.segments[0];
+    // Bare `self` reads and `_` discards carry no targetable symbol.
+    if name == "self" || name == "_" {
+        return;
+    }
+    if let Some(local) = locals.get(name) {
+        facts.add_dataflow_edge(&scope.node_id, &local.id, relation, span, owner);
+        return;
+    }
+    if super::resolve::is_builtin_name(name) {
+        return;
+    }
+    match index.symbol(&file.package, &file.namespace, name) {
+        super::resolve::Outcome::Unique(symbol) => {
+            facts.add_dataflow_edge(&scope.node_id, &symbol.id(), relation, span, owner)
+        }
+        super::resolve::Outcome::Ambiguous => {
+            unresolved(facts, "ambiguous-target", Some(name.clone()))
+        }
+        super::resolve::Outcome::Missing => {
+            unresolved(facts, "external-symbol", Some(name.clone()))
+        }
+    }
+}
+
+/// `x.f` / `x.f.g` — a member path rooted in a local/param/`self`, or a
+/// namespace/type-qualified member (`ns.CONST`, `Enum.Variant`).
+fn emit_qualified_access(
+    index: &Index,
+    file: &FileScope,
+    scope: &Scope,
+    locals: &BTreeMap<String, LocalInfo>,
+    facts: &mut Facts,
+    access: &Access,
+    unresolved: &dyn Fn(&mut Facts, &str, Option<String>),
+) {
+    let span = Some(source_span(access.span, &file.relative));
+    let owner = Some(file.relative.as_str());
+    let relation = if access.write { "writes" } else { "reads" };
+    let segments = &access.segments;
     // Receiver-qualified access: `x.f` where `x` is a typed local/param, or
     // `self.f` inside a method.
     let receiver = &segments[0];
+    if receiver == "_" {
+        return;
+    }
     let receiver_type = if receiver == "self" || receiver == "Self" {
         scope.self_type.clone()
     } else {
         locals
             .get(receiver)
-            .and_then(|local| local.type_canonical.clone())
+            .and_then(|local| local.ty.canonical.clone())
     };
     if let Some(type_canonical) = receiver_type {
         emit_typed_member(index, file, scope, facts, access, &type_canonical);
         return;
+    }
+    if let Some(local) = locals.get(receiver) {
+        // Annotated but builtin/external receiver — not an untyped target.
+        if local.ty.builtin {
+            unresolved(facts, "builtin-target", Some(segments[1].clone()));
+            return;
+        }
+        if local.ty.external {
+            unresolved(facts, "external-symbol", Some(segments[1].clone()));
+            return;
+        }
+        if local.ty.unknown_member {
+            unresolved(facts, "unknown-member", Some(segments[1].clone()));
+            return;
+        }
     }
 
     // Namespace/type-qualified member: `ns.CONST`, `Enum.Variant`, `ns.T.f`.
@@ -82,7 +137,17 @@ pub(crate) fn emit_access(
         MemberResolution::Resolved(_) | MemberResolution::Ambiguous => {
             unresolved(facts, "ambiguous-target", segments.last().cloned())
         }
-        MemberResolution::Missing => unresolved(facts, "external-symbol", segments.last().cloned()),
+        MemberResolution::Missing => unresolved(
+            facts,
+            if super::resolve::is_builtin_name(receiver)
+                || super::resolve::is_std_rooted(&segments.join("."))
+            {
+                "builtin-target"
+            } else {
+                "external-symbol"
+            },
+            segments.last().cloned(),
+        ),
     }
 }
 

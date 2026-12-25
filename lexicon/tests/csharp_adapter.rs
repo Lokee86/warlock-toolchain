@@ -28,17 +28,39 @@ fn write_mock_csharp_executable(root: &Path, jsonl_file: &Path, args_log: &Path)
 
 #[cfg(unix)]
 fn write_mock_csharp_executable(root: &Path, jsonl_file: &Path, args_log: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let script = root.join("lexicon-csharp");
     let content = format!(
         "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"{}\"\ncat \"{}\"\n",
         args_log.display(),
         jsonl_file.display()
     );
-    fs::write(&script, content).unwrap();
-    let mut perms = fs::metadata(&script).unwrap().permissions();
+    install_unix_executable(root, "lexicon-csharp", &content)
+}
+
+/// Write to a unique sibling, flush and close it, then atomically rename so a
+/// sibling thread's fork never inherits a writable fd on the final path
+/// (which would make execve fail with ETXTBSY).
+#[cfg(unix)]
+fn install_unix_executable(root: &Path, name: &str, content: &str) -> PathBuf {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+    let script = root.join(name);
+    let temp = root.join(format!(
+        ".{name}.tmp-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    {
+        let mut file = fs::File::create(&temp).unwrap();
+        file.write_all(content.as_bytes()).unwrap();
+        file.sync_all().unwrap();
+    }
+    let mut perms = fs::metadata(&temp).unwrap().permissions();
     perms.set_mode(0o755);
-    fs::set_permissions(&script, perms).unwrap();
+    fs::set_permissions(&temp, perms).unwrap();
+    fs::rename(&temp, &script).unwrap();
     script
 }
 
@@ -51,13 +73,11 @@ fn write_failing_csharp_executable(root: &Path) -> PathBuf {
 
 #[cfg(unix)]
 fn write_failing_csharp_executable(root: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let script = root.join("lexicon-csharp-fail");
-    fs::write(&script, "#!/bin/sh\necho boom >&2\nexit 1\n").unwrap();
-    let mut perms = fs::metadata(&script).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&script, perms).unwrap();
-    script
+    install_unix_executable(
+        root,
+        "lexicon-csharp-fail",
+        "#!/bin/sh\necho boom >&2\nexit 1\n",
+    )
 }
 
 #[test]

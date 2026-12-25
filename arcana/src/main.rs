@@ -18,46 +18,48 @@ fn main() -> ExitCode {
         .first()
         .filter(|s| !s.starts_with('-'))
         .map(String::as_str);
-    let result = match cli::parse(raw_args.iter().cloned()) {
-        Ok(cli::Command::Help) => {
-            println!("{PROJECT_NAME} — {}", about());
-            println!("{}", cli::USAGE);
-            return ExitCode::SUCCESS;
-        }
-        Ok(cli::Command::Version) => {
-            println!("{PROJECT_NAME} {PROJECT_VERSION}");
-            return ExitCode::SUCCESS;
-        }
-        Ok(cli::Command::Benchmark(arguments)) => {
-            return run_benchmark_command(arguments, json_diag);
-        }
-        Ok(cli::Command::ImportFacts(command)) => cli::run_import_facts(&command)
-            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
-        Ok(cli::Command::Sync(command)) => {
-            cli::run_sync(&command).map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string()))
-        }
-        Ok(cli::Command::UpdateFacts(command)) => cli::run_update_facts(&command)
-            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
-        Ok(cli::Command::Query(command)) => cli::run_query(&command)
-            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
-        Ok(cli::Command::Vectorize(command)) => cli::run_vectorize(&command)
-            .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
-        Ok(cli::Command::SemanticQuery(command)) => cli::run_semantic_query(&command)
-            .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
-        Ok(cli::Command::Protocol(command)) => cli::run_protocol(&command)
-            .map(|()| String::new())
-            .map_err(|e| (cli_diagnostics::protocol_class(&e), e.to_string())),
-        Err(error) => {
-            return cli_diagnostics::emit_error(
-                &mut stderr,
-                name,
-                cli_diagnostics::ExitClass::UsageError,
-                &error.to_string(),
-                Some(cli::USAGE),
-                json_diag,
-            );
-        }
-    };
+    let result =
+        match cli::parse(raw_args.iter().cloned()) {
+            Ok(cli::Command::Help) => {
+                println!("{PROJECT_NAME} — {}", about());
+                println!("{}", cli::USAGE);
+                return ExitCode::SUCCESS;
+            }
+            Ok(cli::Command::Version) => {
+                println!("{PROJECT_NAME} {PROJECT_VERSION}");
+                return ExitCode::SUCCESS;
+            }
+            Ok(cli::Command::Benchmark(arguments)) => {
+                return run_benchmark_command(arguments, json_diag);
+            }
+            Ok(cli::Command::ImportFacts(command)) => cli::run_import_facts(&command)
+                .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+            Ok(cli::Command::Sync(command)) => cli::run_sync(&command)
+                .map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string())),
+            Ok(cli::Command::Status(command)) => cli::run_status(&command)
+                .map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string())),
+            Ok(cli::Command::UpdateFacts(command)) => cli::run_update_facts(&command)
+                .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+            Ok(cli::Command::Query(command)) => cli::run_query(&command)
+                .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+            Ok(cli::Command::Vectorize(command)) => cli::run_vectorize(&command)
+                .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
+            Ok(cli::Command::SemanticQuery(command)) => cli::run_semantic_query(&command)
+                .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
+            Ok(cli::Command::Protocol(command)) => cli::run_protocol(&command)
+                .map(|()| String::new())
+                .map_err(|e| (cli_diagnostics::protocol_class(&e), e.to_string())),
+            Err(error) => {
+                return cli_diagnostics::emit_error(
+                    &mut stderr,
+                    name,
+                    cli_diagnostics::ExitClass::UsageError,
+                    &error.to_string(),
+                    Some(cli::USAGE),
+                    json_diag,
+                );
+            }
+        };
     match result {
         Ok(output) => {
             print!("{output}");

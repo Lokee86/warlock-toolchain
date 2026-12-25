@@ -1,39 +1,26 @@
 # Warlock Toolchain Usage Manual
 
-Parent index: [Reference](INDEX.md)
+Parent index: [Reference Documentation](INDEX.md)
 
 ## Purpose
 
-Provide a complete, end-to-end usage manual explaining what each Warlock toolchain component (`lexicon`, `arcana`, `pitlord`, `scribe` / Archivist, and `warlock-mcp`) does, how they compose, how their state and approval models work, and how to operate them via CLI or MCP.
+Provide the comprehensive, end-to-end product and user-surface manual for **Warlock Toolchain** — covering every standalone CLI (`lexicon`, `arcana`, `pitlord`, `scribe`), the 67-tool stdio MCP server (`warlock-mcp`), repository state layout, adapter capabilities, exit codes, and real-world workflows for developers, CI pipelines, and coding agents.
 
 ## Overview
 
-Warlock is a suite of four deterministic, local-first engineering tools that work together over a software repository — plus an MCP host (`warlock-mcp`) that exposes all four tools safely to AI agents and editors:
+Warlock Toolchain is a local, deterministic repository-intelligence suite written in Rust under Apache 2.0. It compiles a repository once into immutable, content-addressed semantic facts and packed binary call graphs, then answers symbol, caller, blast-radius, architecture, and documentation questions in milliseconds to seconds with zero cloud services or LLM calls.
 
-1. **Lexicon (`lexicon`)** parses source code across languages (Rust, Go, Python, TypeScript/JavaScript, C#, Ruby, LotusScript) and publishes immutable, content-addressed semantic snapshots of declarations, spans, calls, imports, type relationships, and unresolved references.
-2. **Arcana (`arcana`)** ingests a verified Lexicon snapshot and compiles it into a compact, packed forward/reverse repository graph for fast traversal: symbol resolution, impact blast radius, call chains, shortest paths, snapshot diffs, and architecture communities.
-3. **Pitlord (`pitlord`)** enforces architecture health and boundaries over the Arcana graph and repository checkout: import/dependency rules, cycle detection, hub bottlenecks, boundary bypasses, error-handling hygiene, cyclomatic complexity limits with legacy ratchets, and CI gating.
-4. **Archivist (`scribe`)** governs repository Markdown documentation: marker-preserving `INDEX.md` reconciliation, frontmatter validation and normalization, local link and heading-fragment checking, link-aware file moves, hash-guarded undo, in-process Arcana codemap verification, and pure-Rust Okapi BM25 documentation search.
+Warlock consists of five independently usable executables:
 
-The dependency direction is strictly layered so each tool can be used independently or as a pipeline:
+| Executable | Owns | State directory | Primary interface |
+| --- | --- | --- | --- |
+| **`lexicon`** | Language adapters (14 languages + `interstack`), normalized `facts-v1` / `semantic-facts-v1`, immutable snapshots, direct semantic lookup | `.warlock/lexicon/` | CLI (`init`, `scan`, `find`, `show`, `refs`, `calls`, `grep`, …) |
+| **`arcana`** | Verified Lexicon ingestion, packed binary graph storage (`graph.arcana`, `repository.arcana`), multi-hop traversal, impact, paths, vectors | `.warlock/arcana/` | CLI (`sync`, `status`, `query`, `protocol`) & `arcana.query.v1` JSONL |
+| **`pitlord`** | Architecture diagnostics, cyclomatic complexity, `semantic-facts-v1` safety checks, declarative CI policies, baselines, universal ratcheting | `.warlock/pitlord/` | CLI (`scan`, `inspect`, `check`, `diff`, `baseline`, `analyze`, …) |
+| **`scribe`** | Archivist Markdown governance, frontmatter & link validation, atomic moves, hash-guarded undo, codemaps, Okapi BM25 doc search | `.warlock/archivist/` | CLI (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `undo`, …) |
+| **`warlock-mcp`** | Approval-gated stdio JSON-RPC MCP server exposing 67 linked tools and 6 workflow skill guides across all four engines | Operator data dir + `.warlock/` | MCP stdio (`warlock-mcp --repo … --data-dir …`) |
 
-```text
-repository source ──▶ Lexicon (semantic facts & snapshots)
-                          │
-                          ▼
-                      Arcana (packed repository graph & queries)
-                       │  │
-           ┌───────────┘  └───────────┐
-           ▼                          ▼
-       Pitlord                    Archivist (scribe)
-  (architecture & CC)       (docs, links, codemaps, BM25)
-           │                          │
-           └───────────┬──────────────┘
-                       ▼
-           Warlock MCP (warlock-mcp / warlock-operations)
-```
-
-Ordinary source reads, search, IDEs, and Git remain first-class evidence surfaces alongside Warlock — none of the four tools hides or replaces direct inspection of source code.
+Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never replaces them. Every claim traces back to a source file and span, and unprovable relationships remain explicit `unresolved` evidence rather than guesses.
 
 ---
 
@@ -41,187 +28,307 @@ Ordinary source reads, search, IDEs, and Git remain first-class evidence surface
 
 ### Installing the toolchain
 
-[Installation](installation.md) covers the v0.6.0 bundle, including the 67-tool server and `scribe`. To build those two commands from source, run `cargo build --release --locked -p archivist-cli -p warlock-mcp`. Both executables are in `target/release/`. The [Hermes plugin](../development/hermes-plugin.md) requires the v0.5.5 bundle and provides 67 tools and six skills.
+[Installation](installation.md) covers the v0.6.0 bundle, including all five executables, packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`). To build from source in the root Rust workspace:
+
+```bash
+cargo build --release --locked --workspace
+```
+
+All five release binaries land in `target/release/`. The [Hermes plugin](../development/hermes-plugin.md) requires the v0.5.5 bundle and provides 67 tools and six skills.
+
+**Language runtime requirements:**
+- **Native Rust adapters (zero external runtime):** Rust, Python, Blood, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript, Generic, and `interstack`.
+- **External compiler/helper adapters:** Go (`go` on `PATH` + `go-semantic` helper), C# (self-contained Roslyn binary), TypeScript/JavaScript/Svelte (Node.js 22 + packaged TS bridge).
+
+Run `lexicon doctor --repo /path/to/repo` to verify adapter availability and state health before scanning.
 
 ### Consolidated `.warlock/` state directory
 
-By default, Warlock stores all generated repository state inside a single hidden `.warlock/` directory at the repository root (dot-hidden on Linux/macOS and marked hidden via `attrib +h` on Windows):
+By default, all tools store generated state inside a hidden `.warlock/` directory at the repository root and automatically add `.warlock/` to `.gitignore` on first write:
 
-| Path | Owner | Contents |
-| --- | --- | --- |
-| `.warlock/lexicon/` | Lexicon | `config.json`, immutable content-addressed fact objects, snapshot manifests, `CURRENT`, lookup index, interstack proofs |
-| `.warlock/arcana/` | Arcana | `CURRENT`, snapshots under `snapshots/<digest>/` with `repository.manifest`, `graph.manifest` and packed data |
-| `.warlock/archivist/` | Archivist (`scribe`) | `cache/validation.json`, `cache/search-index.json`, `review/ledger.json`, `review/queue.json`, `demon/status.json`, `txn/pending.json`, lock file |
+```text
+<repo>/
+  .warlock/
+    lexicon/
+      CURRENT                  # active published snapshot ID (atomic pointer)
+      PENDING                  # in-flight publication marker (auto-recovered on crash)
+      LOCK                     # single-writer lock
+      config.json              # enabled languages and adapter configuration
+      consumers.json           # registered post-publication consumers (e.g. Arcana)
+      objects/                 # content-addressed binary v2 fact objects
+      snapshots/               # immutable snapshot manifests
+    arcana/
+      CURRENT                  # active Arcana snapshot directory pointer
+      snapshots/<id>/
+        graph.arcana           # packed adjacency & relation graph
+        repository.arcana      # packed symbol catalogue & spans
+        graph.manifest         # graph metadata & checksum
+        repository.manifest    # catalogue metadata & checksum
+        lexicon.snapshot       # source Lexicon snapshot ID
+        compatibility.warnings # ingestion warnings (empty when 0 warnings)
+    pitlord/                   # cached scan/ratchet artifacts (when configured)
+    archivist/                 # BM25 search index, review queue, undo ledger
+```
 
-See [State layout and migration](state-and-migration.md) for Lexicon and Arcana. The standalone `scribe` CLI accepts `ARCHIVIST_STATE_DIR` and falls back to an existing `.archivist/` when `.warlock/archivist/` is absent. Leave the override unset when running the MCP server. All Warlock tools automatically add their in-repository state directory (`/.warlock/`, `/.archivist/`, or custom override) to `<repo>/.gitignore` on write and automatically ignore common VCS, editor, and AI-agent metadata folders (`.git/`, `.warlock/`, `.lexicon/`, `.arcana/`, `.pitlord/`, `.archivist/`, `.obsidian/`, `.vscode/`, `.idea/`, `.claude/`, `.cursor/`, `.codex/`, `.gemini/`, `.hermes/`, `.mercury/`, etc.).
+Standalone legacy directories (`.lexicon/`, `.arcana/`, `.archivist/`) are still recognized for migration; if both `.warlock/lexicon/` and `.lexicon/` exist, Lexicon fails closed and asks you to select one explicitly via `LEXICON_STATE_DIR` (see [State Layout and Migration](state-and-migration.md)).
+
+All tools permanently ignore Warlock state folders, VCS/editor/AI-agent metadata directories (`.git/`, `.vscode/`, `.idea/`, `.claude/`, `.cursor/`, `.codex/`, `.gemini/`, `.hermes/`, etc.), and compiler caches (such as `target/` and `.blood/`). Commit `.lexiconignore` or `.docignore` at the repository root for shared project-specific exclusions.
+
+---
+
+## Supported languages and capability matrix
+
+| Language | Engine | Manifests / Scope | `overrides` | `semantic-facts-v1` | Pitlord AST complexity |
+| --- | --- | --- | :---: | :---: | :---: |
+| **Rust** | Native Rust (`tree-sitter-rust` + `cargo metadata`) | `Cargo.toml` (crate) | Yes | Yes | Yes |
+| **Python** | Native Rust (`rustpython-parser`) | `pyproject.toml`, `requirements.txt` (package) | Yes | Yes | Yes |
+| **Blood** | Native Rust (`tree-sitter-blood`) | `workspace.blood`, `package.blood`, `package.lock` (package) | Yes | Yes | Yes |
+| **Go** | Native Rust + `go-semantic` (`go/packages` + SSA/VTA) | `go.mod` (multi-module, package) | Yes | — | Yes |
+| **TypeScript / JS / Svelte** | Native Rust + Node/TS compiler bridge | `package.json`, `tsconfig.json` | Yes | Yes | Yes |
+| **C#** | Native Rust + Roslyn helper | `.sln`, `.csproj` | Yes | — | Yes |
+| **C / C++** | Native Rust (`tree-sitter-c` / `tree-sitter-cpp`) | `CMakeLists.txt`, `compile_commands.json` | — | — | Yes |
+| **Java** | Native Rust (pure Rust, zero JDK) | `pom.xml`, `build.gradle*` | Yes | — | Yes |
+| **Kotlin** | Native Rust | `build.gradle.kts`, `settings.gradle.kts` | Yes | — | Yes |
+| **Ruby** | Native Rust (`tree-sitter-ruby`) | `Gemfile`, `*.gemspec` | Yes | — | Yes |
+| **GDScript** | Native Rust | `project.godot` | Yes | — | Yes |
+| **LotusScript** | Native Rust | `.lss` / Notes sources | — | — | — |
+| **Interstack** | Native Rust (built-in cross-language linker) | HTTP routes/clients, queues, CLI spawns, config keys | — | — | — |
+| **Generic** | Native Rust | Conservative file/symbol fallback | — | — | — |
 
 ---
 
 ## Lexicon: semantic indexing and direct code lookup
 
-Lexicon owns language parsing and normalized fact extraction. It never depends on Arcana, Pitlord, or Archivist. Every scan publishes an immutable snapshot identified by a `sha256:` content digest; if an optional downstream consumer (such as Arcana sync) fails, the Lexicon snapshot itself remains intact and queryable.
+Lexicon owns language discovery, static analysis, normalized facts (`facts-v1` and `semantic-facts-v1`), immutable snapshot publication, and direct semantic code lookup.
 
 ### Setting up and scanning a repository
 
-- `lexicon init` selects languages, writes configuration and publishes the first snapshot. Run `arcana sync --register` to publish its graph and register Arcana for future updates.
-- `lexicon scan`: performs an incremental scan of changed files, reuses verified unchanged objects and interstack no-op proofs, and publishes a new snapshot generation.
-- `lexicon status` / `lexicon doctor`: inspects enabled languages, active adapters, registered consumers, and current snapshot health.
-- `lexicon languages` shows the selection. Use `lexicon languages set --languages rust,go` to change it.
+| Command | Purpose | Common flags |
+| --- | --- | --- |
+| `lexicon init` | Detect languages, initialize `.warlock/lexicon/`, analyze, and publish the first snapshot | `--repo <PATH>`, `--languages <LIST>`, `--json` |
+| `lexicon scan` | Incrementally refresh changed files and publish a new snapshot (notifies registered consumers) | `--repo <PATH>`, `--languages <LIST>`, `--json` |
+| `lexicon rebuild` | Force complete analysis for all or selected enabled languages | `--repo <PATH>`, `--languages <LIST>`, `--json` |
+| `lexicon languages` | Inspect or update enabled languages | `--repo <PATH>`, `--set <LIST>`, `--json` |
+| `lexicon status` | Report repository path, active snapshot ID, enabled/detected languages, and consumers | `--repo <PATH>`, `--json` |
+| `lexicon doctor` | Validate state integrity, adapter binaries/runtimes, and consumer configuration | `--repo <PATH>`, `--json` |
 
 ### Direct lookup commands
 
-Lexicon provides fast, snapshot-bound lookup commands that auto-refresh `CURRENT` before answering (pass `--no-refresh` to query an existing snapshot without scanning):
+Lookup commands automatically perform a fast incremental refresh if working-tree files changed since `CURRENT` (pass `--no-refresh` to query `CURRENT` without touching the working tree):
 
-- `lexicon find <query>` — searches the flat declaration index, ranking definitions ahead of locals; supports `--kind`, `--lang`, `--path`, `--all`, and `--json`.
-- `lexicon show <selector>` — prints the full declaration record, span, owner, and attributes for a symbol.
-- `lexicon refs <selector>` — lists incoming and outgoing references to a symbol (with explicit undercount warnings when unresolved candidates exist).
-- `lexicon calls <selector>` — shows direct callers and callees for a callable symbol.
-- `lexicon grep <pattern>` — groups source matches by their enclosing Lexicon symbol, ranked by graph `in_degree` descending so core shared symbols appear first.
+| Command | Purpose | Key flags |
+| --- | --- | --- |
+| `lexicon find <QUERY>` | Search declarations by name or qualified name | `--repo`, `--kind <KIND>`, `--language <LANG>`, `--in <PATH>`, `--limit <N>`, `--no-refresh`, `--json` |
+| `lexicon show <TARGET>` | Inspect a single declaration's kind, owner, span, and attributes | `--repo`, `--snapshot <ID>`, `--no-refresh`, `--json` |
+| `lexicon refs <TARGET>` | List incoming and outgoing semantic references (including unresolved evidence) | `--repo`, `--relation <REL>`, `--no-refresh`, `--json` |
+| `lexicon calls <TARGET>` | List direct callers, callees, and unresolved call sites | `--repo`, `--direction <in\|out\|both>`, `--no-refresh`, `--json` |
+| `lexicon grep <PATTERN>` | Regex or literal search over the snapshot manifest, grouped by owning symbol | `--repo`, `--in <PATH>`, `--fixed`, `--ignore-case`, `--limit <N>`, `--json` |
 
 ### Exports, retention, and watching
 
-- `lexicon export` — writes canonical `facts-v1` JSONL for downstream tools or archival.
-- `lexicon gc --retain 20 --dry-run` previews cleanup. Remove `--dry-run` to apply the plan.
-- `lexicon demon` watches repository files and batches incremental scans.
+| Command | Purpose | Key flags |
+| --- | --- | --- |
+| `lexicon export` | Export normalized `facts-v1` JSONL artifacts for external consumers | `--repo`, `--snapshot <ID>`, `--output <PATH>` |
+| `lexicon gc` | Preview or prune unreferenced objects while preserving pinned/retained snapshots | `--repo`, `--apply`, `--keep <N>`, `--json` |
+| `lexicon consumer` | List, add, remove, or run registered post-publication consumers (e.g. Arcana) | `list`, `add`, `remove`, `run` |
+| `lexicon demon` | Run the background filesystem watcher daemon to keep snapshots warm | `--repo`, `--debounce <MS>` |
+| `lexicon version` | Print the `lexicon` version | — |
 
 ---
 
 ## Arcana: repository graph engine and traversal
 
-Arcana compiles one verified Lexicon snapshot into a compact binary repository store (`repository.arcana`) and packed forward/reverse adjacency graph (`graph.arcana`). Because node IDs are dense integers local to a single graph generation, always pair any `node_id` you pass to a query with the snapshot ID that produced it.
+Arcana ingests published Lexicon snapshots into compact binary graph files (`graph.arcana` + `repository.arcana`) and executes deterministic multi-hop graph queries.
 
 ### Synchronization and lifecycle
 
-- `arcana sync`: ingests the current Lexicon snapshot, incrementally updates or rebuilds the graph, and atomically publishes `repository.manifest` and `graph.manifest`. No-op syncs reuse existing metadata without rereading Lexicon fact objects.
-- Use `warlock_status` for snapshot alignment and `warlock_arcana_stats` for graph statistics.
-- `arcana update-facts` publishes an overlay from changed-file facts. Use `arcana sync` to manage the graph associated with the current Lexicon snapshot.
+| Command | Purpose | Key flags |
+| --- | --- | --- |
+| `arcana sync` | Synchronize `.warlock/arcana/` from the active Lexicon snapshot (incremental overlay or packed rebuild) | `--repo <DIR>`, `--lexicon <DIR>`, `--state <DIR>`, `--register`, `--fail-on-warnings` |
+| `arcana status` | Report Arcana state directory, active snapshot/generation, source Lexicon snapshot ID, and compatibility warnings | `--repo <DIR>`, `--state <DIR>`, `--json` |
+| `arcana import-facts` | Build a standalone packed graph from a `facts-v1` JSONL file | `--facts <FILE>`, `--output <DIR>`, `--adapter <NAME>`, `--adapter-version <VER>` |
+| `arcana update-facts` | Apply changed-file facts to an existing packed graph | `--base <MANIFEST>`, `--facts <FILE>`, `--changed <PATH>...`, `--output <DIR>` |
+| `arcana vectorize` | Build semantic graph embeddings using an operator-configured embedding endpoint | `--snapshot <DIR>`, `--endpoint <URL>` |
+| `arcana semantic-query` | Query the semantic vector index | `--snapshot <DIR>`, `--query <TEXT>`, `--limit <N>` |
+| `arcana benchmark` | Run synthetic storage and query latency benchmarks | — |
+
+Passing `--register` on `arcana sync` registers Arcana as a Lexicon post-publication consumer so every subsequent `lexicon scan` automatically updates the graph. Passing `--fail-on-warnings` turns any unrecognized node kind, relation, or unresolved reason into a non-zero exit (recommended in CI).
 
 ### Graph query operations
 
-Start `arcana protocol --snapshot <directory>` for [Arcana JSONL queries](arcana.md). Common operations include the following.
+For quick one-off lookups on a packed snapshot:
 
-- `resolve_symbol`: maps a symbol name, qualified name, or file path to its exact snapshot-local `node_id`s and source spans.
-- `neighbors`: lists immediate incoming and/or outgoing edges around a node, filterable by relationship kind (`calls`, `imports`, `implements`, `references`, etc.).
-- `impact`: performs bounded reverse-BFS from a symbol or file seed to calculate blast radius, propagating `definite` vs `inferred` certainty across hops.
-- `paths` / `shortest_call_chain`: finds shortest dependency or call paths between two nodes.
-- `unresolved`: lists unresolved references and their upstream reasons so you can see where static analysis is incomplete.
-- `architecture_summary`: computes community structure, cross-boundary edges, and operational roles.
-- `diff`: compares two retained graph generations to show added/removed nodes and edges after a refactor.
-The optional CLI commands `arcana vectorize` and `arcana semantic-query` send embedding requests to the configured endpoint. Review the endpoint before use.
+```bash
+arcana query --graph .warlock/arcana/snapshots/<id>/graph.arcana \
+             --catalogue .warlock/arcana/snapshots/<id>/repository.arcana \
+             --name "module.symbol" [--reverse] [--relation calls]
+```
+
+For programmatic and agent access, run the line-delimited JSON stdio protocol:
+
+```bash
+arcana protocol --snapshot .warlock/arcana/snapshots/<id>
+```
+
+Every request carries `{"protocol":"arcana.query.v1","id":"<id>","op":"<op>",...}`. Supported operations:
+
+| Operation | What it answers |
+| --- | --- |
+| `capabilities` | Protocol version, supported operations, and dataset checksum |
+| `stats` | Node/edge counts by kind and relation, call-resolution summary, unresolved counts by canonical reason |
+| `search_nodes` | Ranked text search over node names, qualified names, and paths |
+| `resolve_symbol` | Resolve an exact or qualified symbol name to candidate nodes |
+| `resolve_file` | Return all declarations and symbols owned by a repository-relative file path |
+| `list_nodes` / `export_graph` | Paginated listing of nodes and edges within a scope |
+| `neighbors` | Direct incoming or outgoing relationships (optionally filtered by relation) |
+| `paths` / `shortest_call_chain` | Bounded multi-hop paths or shortest call chains between two nodes |
+| `reachability` / `dead_symbols` | Transitive call reachability from entry points, or unreachable symbols |
+| `impact` | Transitive reverse dependents (blast radius) of a node |
+| `operational_role` | Callers, targets, relation breakdown, and optional reachability for one node |
+| `architecture_summary` | Detected architectural communities, coupling knots, and boundary crossings |
+| `unresolved` | Filtered unresolved references with canonical reason and source span |
+| `diff` | Structural delta between two retained Arcana snapshots |
 
 ---
 
 ## Pitlord: architecture diagnostics, policies, and complexity
 
-Pitlord evaluates code health and architectural boundaries against an Arcana snapshot and the live repository checkout. It splits cleanly into two workflows: **exploratory scanning** (`pitlord scan`) and **declarative policy gating** (`pitlord check`).
+Pitlord evaluates architectural health, AST cyclomatic complexity, and `semantic-facts-v1` safety rules against an Arcana snapshot and repository working tree.
 
 ### Exploratory scanning (`pitlord scan`)
 
-`pitlord scan` defaults to `architecture`. The default text report lists skipped semantic checks. Use `--analyzers architecture,semantic` to include them, `--analyzers semantic` to run them alone, or `--analyzers all` to include Clippy as well.
+`pitlord scan` runs built-in analyzers without requiring a hand-authored policy file:
 
-`swallowed-error` checks production paths. An assertion alone can pass or be omitted under optimization, so it leaves the handler reportable. For an intentional Python `pass` handler, write `# pitlord: ignore swallowed-error` or `# intentionally ignored`. `unobserved-outcome` checks discarded Python `asyncio.create_task` and `asyncio.ensure_future` results, including visible aliases and `create_task` on directly obtained or locally assigned asyncio event loops.
+```bash
+# Default: 11 architecture + AST cyclomatic-complexity analyzers
+pitlord scan --repo /path/to/repo
 
-- **Architecture detectors:** `dependency-pressure`, `dependency-knots` (multi-file cycles), `dependency-depth`, `unstable-dependency-direction`, `boundary-bypass`, `symbol-intermediary-bypass`, `cross-file-intermediary-bypass`, `boundary-cohesion`, `hub-bottleneck`, `impact-blast-radius`, and `cyclomatic-complexity`.
-- **Semantic hygiene detectors:** `swallowed-error` and `unobserved-outcome`.
-- **Optional lint analyzer:** `clippy` (runs Cargo Clippy in Rust checkouts; gated behind approval in MCP).
+# Add semantic safety analyzers (swallowed-error, unobserved-outcome)
+pitlord scan --repo /path/to/repo --analyzers architecture,semantic
+
+# Machine-readable JSON or SARIF output
+pitlord scan --repo /path/to/repo --json
+pitlord scan --repo /path/to/repo --format sarif
+```
+
+| Analyzer group | Analyzers included |
+| --- | --- |
+| `architecture` (default) | `dependency-pressure`, `dependency-knots` (SCC cycles), `dependency-depth`, `unstable-dependency-direction`, `hub-bottleneck`, `impact-blast-radius`, `boundary-cohesion`, `boundary-bypass`, `symbol-intermediary-bypass`, `cross-file-intermediary-bypass`, `cyclomatic-complexity` |
+| `semantic` | `swallowed-error`, `unobserved-outcome` (requires `semantic-facts-v1` capability nodes; fails closed for languages without capabilities) |
+| `all` | All 13 graph/AST/semantic analyzers plus `clippy` for Rust workspaces |
+
+Use `pitlord inspect --repo /path/to/repo` to print the detected architectural communities, coupling knots, and hub boundaries before writing policy rules.
 
 ### Declarative policy enforcement (`pitlord check`)
 
-Pitlord policies are versioned JSON documents defining `areas` and `rules`. Use `pitlord schema --kind policy` to inspect the supported fields.
+Define explicit area ownership, allowed import edges, and complexity limits in a Pitlord policy file (validate with `pitlord validate` and inspect JSON Schemas with `pitlord schema`):
 
-- `forbid_dependency` restricts relations between paths or areas. The separate [architecture check](../development/architecture-verification.md) enforces Rust crate boundaries using `tools/pitlord/imports.json`.
-- `require_ownership`: ensures every file in scope belongs to a unique owning area.
-- `forbid_area_cycles`: fails on cyclic dependencies between areas.
-- `forbid_content` / `require_content` / `forbid_path` / `require_path`: enforces repository hygiene and release-surface invariants.
-- `max_cyclomatic_complexity`: enforces McCabe cyclomatic complexity limits per area or path, using graph spans and the [same syntax and fallback rules as the scanner](../development/architecture-verification.md#cyclomatic-complexity). Nested functions and closures in parsed sources have separate scores.
-
-#### Configuring complexity limits, ignores, and legacy ratchets
-
-A `max_cyclomatic_complexity` rule supports:
-
-- `max_complexity` (required hard threshold) and `warn_complexity` (optional lower warning threshold).
-- `areas` / `include_paths` to scope the rule, and `exclude_paths` (prefixes or `*` globs) to ignore generated or third-party files.
-- `ignore_functions` to exempt specific functions by symbol name, qualified name, `path#symbol`, or `*` wildcard.
-- `ratchet_file` points to a repository-relative JSON file of reviewed ceilings, for example `{"version":1,"entries":{"src/lib.rs#parse":18}}`. A new over-limit function fails the rule. With `ratchet_tighten` enabled, a successful local check can lower existing ceilings and remove entries that reach the configured maximum. Review and commit the resulting diff. Keep automatic updates disabled in read-only hosts.
+| Command | Purpose | Key flags |
+| --- | --- | --- |
+| `pitlord check` | Enforce declarative policy rules and return pass/fail gate outcome | `--repo`, `--policy <FILE>`, `--baseline <FILE>`, `--ratchet`, `--json`, `--format <text\|json\|sarif>` |
+| `pitlord analyze` | Analyze area ownership, cross-area dependencies, and cycles | `--repo`, `--policy <FILE>`, `--json` |
+| `pitlord validate` | Validate a policy, baseline, or Homunculus manifest against versioned schemas | `--policy <FILE>`, `--baseline <FILE>`, `--json` |
+| `pitlord schema` | Emit the versioned JSON Schema for policies or baselines | `--kind <policy\|baseline>` |
+| `pitlord generate` | Generate a candidate policy from a fixture manifest | `--manifest <FILE>` |
+| `pitlord docs` | Check code-to-doc drift using Archivist codemaps and git diff | `--repo`, `--base <REV>`, `--json` |
+| `pitlord calibrate` / `verify-mutation` | Evaluate analyzer accuracy against calibration references or mutation manifests | `--reference <FILE>`, `--manifest <FILE>`, `--json` |
 
 ### Baselines, universal ratcheting, and snapshot diffs
 
-- `pitlord validate`: validates policy syntax and invariants.
-- `pitlord analyze`: inspects area statistics, external edges, and area cycles.
-- `pitlord baseline`: generates a fingerprinted baseline for gradual policy adoption. Pass `--ratchet` to `pitlord check --baseline <file> --ratchet` to automatically prune resolved fingerprints whenever zero new violations occur, turning any policy baseline into a one-way ratchet.
-- `pitlord scan --ratchet <file>` fails on new findings or increases above recorded ceilings. Seed a new file with `--ratchet-seed` on the trusted base revision. Run the same scan on the candidate without that flag. Use `--ratchet-tighten` to save improvements and prune resolved entries after a clean scan.
-  - `dependency-knots` ratchets the complete untruncated set of directed cyclic file dependencies (`candidate - base`) across every qualifying strongly connected component before the top-20 display limit, so removing edges, shrinking a knot, splitting a knot, or breaking all cycles passes and tightens while adding or rewiring any cyclic edge fails. Migrate legacy v0.5.2 knot entries once with `--ratchet-seed` on the trusted base. A knot-only migration preserves entries from other detectors. Resume the full analyzer selection for normal tightening so only resolved findings are pruned.
-  - `dependency-pressure` measures outgoing file dependencies. `hub-bottleneck` counts direct dependents. `dependency-depth` counts hops. `impact-blast-radius` uses transitive dependents when available and direct dependents otherwise. `cyclomatic-complexity` tracks the reported score.
-- `pitlord diff`: compares policy findings between two snapshots to report introduced, resolved, and persistent violations.
+- **Policy baselines (`pitlord baseline`):** Capture existing violations into a reviewed baseline file, then enforce `pitlord check --baseline <FILE> --ratchet` so legacy debt can only shrink and new violations fail CI immediately.
+- **Scan ratchets (`pitlord scan --ratchet <FILE>`):** Seed (`--ratchet-seed`) or tighten (`--ratchet-tighten`) a universal ratchet across all 13 scan analyzers — including full directed cyclic-edge comparison for `dependency-knots`.
+- **Snapshot diffs (`pitlord diff`):** Compare diagnostics between a base and candidate snapshot (`--base`, `--candidate`, `--json`) to isolate newly introduced regressions in pull requests.
+
+**Pitlord exit codes (`warlock.diagnostic.v1`):**
+- `0` — clean pass (no blocking findings)
+- `1` — policy or ratchet violation (blocking findings detected)
+- `2` — usage, configuration, or schema error
 
 ---
 
 ## Archivist (`scribe`): documentation governance and BM25 search
 
-Archivist keeps repository Markdown documentation accurate, navigable, and fast to search. It reads configuration from `archivist.toml` (preferred) or legacy `demon-docs.toml`, and respects `.docignore` exclusions.
+Archivist (`scribe`) governs Markdown documentation trees, validates links and frontmatter, maintains code maps, and indexes sections for fast local Okapi BM25 search.
 
 ### Validation and reconciliation
 
-- `scribe check [--repo <dir>] [--arcana <dir>] [--json]`: evaluates frontmatter schemas, declarative section rules (required headings, forbidden headings, `Parent index:` markers, maximum line counts loaded from `schema_dir`), local link targets, GitHub-style heading fragments, orphan detection, and — when `--arcana` is provided — verifies every authored code-map target in-process against the Arcana snapshot. Uses a policy-fingerprinted content-hash cache so unchanged files are validated instantaneously.
-- `scribe sync [--dry-run] [--fix-frontmatter] [--json]`:
-  1. Creates missing indexes and updates only managed lists in handwritten pages. Bound the file list with `<!-- archivist:files:start -->` and `<!-- archivist:files:end -->`. Existing legacy `demon-docs` markers are recognized.
-  2. Deterministically repairs broken local links (inline, reference-style, and HTML `<a href>`) when a unique filename match exists elsewhere in the tree, and queues ambiguous multi-match broken links in `.warlock/archivist/review/queue.json`.
-  3. With `--fix-frontmatter`, fills generated path-based IDs and UTC dates, applies configured defaults and removes unknown fields only when `unknown_fields = "remove"`.
-  4. Incrementally refreshes the BM25 search index.
+| Command | Purpose | Key flags |
+| --- | --- | --- |
+| `scribe check` | Validate frontmatter, section/size policies, local links, heading fragments, and codemaps | `--repo <PATH>`, `--json` |
+| `scribe sync` | Reconcile marker-bounded `INDEX.md` files, repair uniquely relocated links, normalize frontmatter | `--repo <PATH>`, `--dry-run`, `--json` |
+| `scribe status` | Report documentation root, `.warlock/archivist/` state path, indexed doc count, and undo ledger depth | `--repo <PATH>`, `--json` |
 
 ### Link-aware moves, review queue, and hash-guarded undo
 
-- `scribe mv <from> <to>` moves a scanned document to an unused path under the documentation root and updates relative links. Supply checkout-relative paths.
-- `scribe review list | clear`: inspects or clears ambiguous broken links that require manual disambiguation.
-- `scribe undo` reverts the latest recorded batch. Undoing a move restores the source and affected links. Subsequent edits can block undo. A sync can record several batches.
-- Move and undo log writes and deletions together and publish undo history last. After an interruption, check the working tree before repeating a command. The next writer rolls back unfinished changes or clears the log for a completed operation. Unexpected edits block rollback. See [recovery instructions](../../archivist/docs/README.md#write-modes-and-recovery).
+- **`scribe mv <SRC> <DST>`:** Moves a Markdown document and atomically rewrites every inbound and outbound relative link across the documentation tree.
+- **`scribe review`:** Lists or clears ambiguous broken-link repair candidates that could not be uniquely resolved automatically.
+- **`scribe undo`:** Rolls back the most recent Archivist file transaction if and only if every affected file still matches its recorded post-write SHA-256 hash (refusing to overwrite manual edits made afterward).
 
 ### Code maps and reverse indexes
 
-- `scribe codemap verify --arcana <dir>`: checks every backticked file, folder, and `path#symbol` entry under `## Code map` sections directly against Arcana (no subprocesses).
-- `scribe codemap recommend --arcana <dir> <doc>`: ranks candidate symbols and files from Arcana that match distinctive identifiers in a document.
-- `scribe codemap reverse-index`: renders a deterministic Markdown (or JSON) reverse index mapping source files, folders, and symbols back to the docs that describe them.
+- **`scribe codemap`:** Verifies authored `doc -> code` entries against the repository/graph, recommends code targets for a document, or renders a reverse `code -> docs` lookup table so developers know which docs to update when a file changes.
 
 ### BM25 documentation search and bounded reading
 
-- `scribe search <query> [--limit <N>] [--json]`: queries Archivist's pure-Rust Okapi BM25 section-level index (weighted across document title, heading hierarchy, and body text) and returns the best-matching section per document with exact line numbers and snippets.
-- `scribe get <path> --from <line> --lines <count>`: reads a bounded line slice from a doc file so agents and humans can inspect exact sections without loading huge files.
+- **`scribe search <QUERY>`:** Section-level Okapi BM25 search over indexed repository Markdown docs (`--limit`, `--json`).
+- **`scribe get <PATH>`:** Bounded line-range reader for documentation files (`--start`, `--end`, `--json`).
 
 ### Concurrent AV-safe writes and watcher daemon
 
-Bulk doc updates run through Archivist's two-phase transaction engine configured via `[io]` in `archivist.toml`:
-
-- The default `write_mode = "auto"` uses a recovery log and writes existing single-link files in place on Windows. New files, hard links, moves and undo use atomic writes. See [write modes and recovery](../../archivist/docs/README.md#write-modes-and-recovery) for `"atomic"` and `"inplace"`.
-- Set `max_concurrent_writes` to zero for platform defaults. `retry_attempts` defaults to five. `batch_yield_ms` adds an optional delay between writes.
-- `scribe watch [--once] [--debounce <ms>]` and `scribe demon status | stop`: runs a debounced, `StateLock`-serialized reconciliation loop and persists lifecycle state in `.warlock/archivist/demon/status.json`.
+- Archivist uses atomic rename transactions with retry/backoff safe for Windows Defender / antivirus scanners and records a durable review ledger so interrupted writes roll back cleanly on the next operation.
+- **`scribe watch` / `scribe demon`:** Keeps the BM25 index warm as Markdown files change.
 
 ---
 
 ## Warlock MCP (`warlock-mcp` and `warlock-operations`)
 
-`warlock-mcp` is a local stdio Model Context Protocol server backed by the host-neutral `warlock-operations` library. It binds one explicitly authorized checkout root and exposes **67 typed tools** and **6 bundled workflow skills** (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, `archivist`).
+`warlock-mcp` exposes all four engines behind a single stdio JSON-RPC MCP server with explicit checkout authorization and approval gates for mutating actions.
 
 ### Checkout grants and approval model
 
-Read-only calls include `warlock_status`, `warlock_help`, `warlock_archivist_search`, `warlock_archivist_check` and `warlock_archivist_review` with `action: "list"`. They require no approval. The MCP host keeps Archivist check and search caches in memory for these calls.
-Approve changes only after reviewing the target checkout and declared effects. This includes `warlock_archivist_sync` even for a preview, `warlock_archivist_review` with `action: "clear"`, and embedding requests. A declined call stops before execution.
+Start the server with an explicit repository and operator data directory:
+
+```bash
+warlock-mcp --repo /path/to/repo --data-dir /path/to/warlock-data
+```
+
+- **Read-only tools** (lookup, graph queries, diagnostics, BM25 search) run directly against authorized snapshots.
+- **Mutating tools** (initial indexing, language changes, GC apply, consumer changes, Pitlord policy saves, Archivist moves/syncs/undos) require explicit operator consent via MCP approval / form elicitation.
+- **Setup diagnostics:** Always call `warlock_status` first in an agent session to confirm the authorized checkout, binary versions, available adapters, and current snapshot IDs.
+
+See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (Claude Code, Cursor, Codex, Hermes, and generic stdio clients).
 
 ### Discovering tools and skills inside an agent session
 
-- Call `warlock_help` with `{"topic": "manual"}` for the built-in operator manual.
-- Call `warlock_help` with `{"topic": "tools"}` for the full 67-tool catalog.
-- Call `warlock_help` with an exact tool name (for example `{"topic": "warlock_archivist_sync"}`) for its description, strict JSON input schema, and declared effects.
-- Call `warlock_help` with any skill name (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, `archivist`) for step-by-step workflow guidance.
+- Call `warlock_help` to read the bundled manual, any of the **six built-in workflow skill guides** (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, `archivist`), or the exact JSON Schema for any tool.
+- The release bundle also installs `skills/lexicon-arcana/SKILL.md` into agent skill directories via `scripts/install.py`.
 
 ### Summary of MCP tool families
 
-| Family | Read-only tools | Approval-gated / effectful tools |
-| --- | --- | --- |
-| Core | `warlock_status`, `warlock_help` | — |
-| Lexicon | `warlock_lexicon_doctor`, `warlock_lexicon_languages`, `warlock_lexicon_find`, `warlock_lexicon_show`, `warlock_lexicon_refs`, `warlock_lexicon_calls`, `warlock_lexicon_gc_preview`, `warlock_lexicon_watch_status`, `warlock_lexicon_consumer_list` | `warlock_lexicon_init`, `warlock_lexicon_scan`, `warlock_lexicon_rebuild`, `warlock_lexicon_set_languages`, `warlock_lexicon_export`, `warlock_lexicon_gc_apply`, `warlock_lexicon_watch_start`, `warlock_lexicon_watch_stop`, `warlock_lexicon_consumer_add`, `warlock_lexicon_consumer_remove`, `warlock_lexicon_consumer_run` |
-| Arcana | `warlock_arcana_capabilities`, `warlock_arcana_stats`, `warlock_arcana_search_nodes`, `warlock_arcana_resolve_symbol`, `warlock_arcana_resolve_file`, `warlock_arcana_list_nodes`, `warlock_arcana_export_graph`, `warlock_arcana_neighbors`, `warlock_arcana_paths`, `warlock_arcana_reachability`, `warlock_arcana_impact`, `warlock_arcana_shortest_call_chain`, `warlock_arcana_dead_symbols`, `warlock_arcana_operational_role`, `warlock_arcana_architecture_summary`, `warlock_arcana_unresolved`, `warlock_arcana_diff`, `warlock_arcana_query_packed` | `warlock_arcana_sync`, `warlock_arcana_import_facts`, `warlock_arcana_update_facts`, `warlock_arcana_benchmark`, `warlock_arcana_vectorize`, `warlock_arcana_semantic_query` |
-| Pitlord | `warlock_pitlord_inspect`, `warlock_pitlord_scan` (without Clippy), `warlock_pitlord_schema`, `warlock_pitlord_validate`, `warlock_pitlord_check`, `warlock_pitlord_diff`, `warlock_pitlord_analyze`, `warlock_pitlord_baseline`, `warlock_pitlord_generate`, `warlock_pitlord_calibrate`, `warlock_pitlord_verify_mutation` | `warlock_pitlord_scan` (with Clippy), `warlock_pitlord_save` |
-| Archivist (`scribe`) | `warlock_archivist_status`, `warlock_archivist_check`, `warlock_archivist_search`, `warlock_archivist_get`, `warlock_archivist_codemap`, `warlock_archivist_review` (list) | `warlock_archivist_review` (clear), `warlock_archivist_sync`, `warlock_archivist_mv`, `warlock_archivist_undo` |
+`warlock-mcp` ships **67 tools** across five families:
+
+#### Core & Session (2 tools)
+`warlock_status`, `warlock_help`
+
+#### Lexicon — Indexing, Lookup & Lifecycle (20 tools)
+- *Setup & indexing:* `warlock_lexicon_doctor`, `warlock_lexicon_init`, `warlock_lexicon_scan`, `warlock_lexicon_rebuild`, `warlock_lexicon_languages`, `warlock_lexicon_set_languages`
+- *Semantic lookup:* `warlock_lexicon_find`, `warlock_lexicon_show`, `warlock_lexicon_refs`, `warlock_lexicon_calls`
+- *Export & GC:* `warlock_lexicon_export`, `warlock_lexicon_gc_preview`, `warlock_lexicon_gc_apply`
+- *Watcher:* `warlock_lexicon_watch_status`, `warlock_lexicon_watch_start`, `warlock_lexicon_watch_stop`
+- *Consumers:* `warlock_lexicon_consumer_list`, `warlock_lexicon_consumer_add`, `warlock_lexicon_consumer_remove`, `warlock_lexicon_consumer_run`
+
+#### Arcana — Graph Queries, Diffs & Vectors (24 tools)
+- *Sync & metadata:* `warlock_arcana_sync`, `warlock_arcana_capabilities`, `warlock_arcana_stats`, `warlock_arcana_diff`
+- *Symbol & node discovery:* `warlock_arcana_search_nodes`, `warlock_arcana_resolve_symbol`, `warlock_arcana_resolve_file`, `warlock_arcana_list_nodes`, `warlock_arcana_export_graph`
+- *Traversal, impact & architecture:* `warlock_arcana_neighbors`, `warlock_arcana_paths`, `warlock_arcana_reachability`, `warlock_arcana_impact`, `warlock_arcana_shortest_call_chain`, `warlock_arcana_dead_symbols`, `warlock_arcana_operational_role`, `warlock_arcana_architecture_summary`, `warlock_arcana_unresolved`
+- *Standalone & benchmarks:* `warlock_arcana_import_facts`, `warlock_arcana_update_facts`, `warlock_arcana_query_packed`, `warlock_arcana_benchmark`
+- *Semantic vectors:* `warlock_arcana_vectorize`, `warlock_arcana_semantic_query`
+
+#### Pitlord — Diagnostics, Policies & Calibration (12 tools)
+`warlock_pitlord_inspect`, `warlock_pitlord_scan`, `warlock_pitlord_schema`, `warlock_pitlord_validate`, `warlock_pitlord_check`, `warlock_pitlord_diff`, `warlock_pitlord_analyze`, `warlock_pitlord_baseline`, `warlock_pitlord_generate`, `warlock_pitlord_save`, `warlock_pitlord_calibrate`, `warlock_pitlord_verify_mutation`
+
+#### Archivist — Documentation Governance & Search (9 tools)
+`warlock_archivist_status`, `warlock_archivist_check`, `warlock_archivist_search`, `warlock_archivist_get`, `warlock_archivist_codemap`, `warlock_archivist_review`, `warlock_archivist_sync`, `warlock_archivist_mv`, `warlock_archivist_undo`
 
 ---
 
@@ -229,35 +336,76 @@ Approve changes only after reviewing the target checkout and declared effects. T
 
 ### 1. Onboarding a fresh checkout
 
-1. Run `warlock_status` (or `lexicon status`) to verify adapters and confirm no corrupt snapshot exists.
-2. Run `warlock_lexicon_init` and `warlock_arcana_sync` or use `lexicon init` followed by `arcana sync --register`.
-3. Preview index and link changes with `scribe sync --dry-run` or `warlock_archivist_sync` with `{"dry_run":true}`. Run sync without the preview flag to write changes and build the search index.
-4. Run `warlock_pitlord_check` and `warlock_archivist_check` to establish a clean baseline.
+```bash
+# 1. Verify adapters and environment
+lexicon doctor --repo /path/to/repo
+
+# 2. Index semantic facts and build the Arcana graph (registering automatic syncs)
+lexicon init --repo /path/to/repo
+arcana sync --repo /path/to/repo --register --fail-on-warnings
+arcana status --repo /path/to/repo
+
+# 3. Map architectural communities and run baseline diagnostics
+pitlord inspect --repo /path/to/repo
+pitlord scan --repo /path/to/repo --analyzers architecture,semantic
+
+# 4. Verify documentation health
+scribe check --repo /path/to/repo
+```
 
 ### 2. Reviewing a refactor before merging
 
-1. Record the current snapshot IDs via `warlock_status`.
-2. Locate target symbols with `warlock_lexicon_find` / `warlock_lexicon_calls`, then trace blast radius with `warlock_arcana_resolve_symbol` → `warlock_arcana_impact`.
-3. Search relevant architecture docs with `warlock_archivist_search` and read exact sections with `warlock_archivist_get`.
-4. After editing code and docs, run `warlock_lexicon_scan` (which updates Arcana) and `warlock_archivist_sync`.
-5. Compare before/after graphs with `warlock_arcana_diff`, policy findings with `warlock_pitlord_diff`, and codemap accuracy with `warlock_archivist_codemap` (`{"action": "verify"}`).
+```bash
+# Refresh facts and graph incrementally after edits
+lexicon scan --repo .
 
-### 3. Troubleshooting and recovery
+# Check direct callers and transitive blast radius of modified symbols
+lexicon calls target_symbol --repo .
+# (Or query impact over arcana protocol / warlock_arcana_impact)
 
-- For command errors, consult [Diagnostics and exit classes](diagnostics.md). `scribe` returns 1 for findings, 2 for invalid arguments, 3 for state errors and 7 for I/O errors.
-- After an interrupted write, the next document mutation checks the recovery log. A conflicting edit or partial write stops rollback. Back up the affected files and `txn/pending.json` before reconciling them.
-- **Mismatched Lexicon/Arcana generations:** if `warlock_status` reports `graph_matches_lexicon: false`, run `warlock_arcana_sync` (or `arcana sync`) before querying the current graph.
+# Enforce architecture, complexity, and semantic ratchets
+pitlord scan --repo . --analyzers architecture,semantic --json
+
+# Check documentation links, codemaps, and indexes
+scribe check --repo .
+```
+
+For repositories using Warlock's full PR self-review pipeline (comparing base vs. candidate snapshots with Pitlord ratchets and Archivist checks), see [Warlock Self-Review](../development/warlock-self-review.md).
+
+### 3. Running Pitlord and Archivist as a CI gate
+
+```bash
+# Fail if any unrecognized fact reasons appear during graph ingestion
+lexicon init --repo .
+arcana sync --repo . --fail-on-warnings
+
+# Enforce policy + complexity ratchets and emit SARIF for code scanning
+pitlord check --repo . --policy tools/pitlord/policy.json --baseline tools/pitlord/baseline.json --ratchet --format sarif > pitlord.sarif
+
+# Enforce zero broken doc links or frontmatter violations
+scribe check --repo .
+```
+
+### 4. Troubleshooting and recovery
+
+- **Competing state directories (`.warlock/lexicon` vs. `.lexicon`):** Set `LEXICON_STATE_DIR` explicitly or migrate following [State Layout and Migration](state-and-migration.md).
+- **Interrupted Lexicon publication (`PENDING` file left after crash/kill):** Run `lexicon scan --repo .` — Lexicon detects the incomplete `PENDING` marker and recovers cleanly without corrupting `CURRENT`.
+- **Missing external adapter runtime (`go`, `dotnet`, `node`):** Run `lexicon doctor --repo .` to see which language helper is missing, or scope enabled languages with `lexicon languages --repo . --set rust,python,blood`.
+- **Unexpected Archivist rewrite:** Run `scribe undo --repo .` immediately (succeeds as long as the files haven't been manually edited since the transaction).
+
+---
 
 ## Related docs
 
-- [Warlock MCP reference](warlock-mcp.md)
 - [Installation](installation.md)
-- [State Layout and Migration Policy](state-and-migration.md)
-- [Diagnostics and Exit Classes](diagnostics.md)
-- [Lexicon reference](lexicon.md)
-- [Arcana reference](arcana.md)
-- [Archivist documentation](../../archivist/docs/README.md)
+- [Stability and Compatibility Policy](../../STABILITY.md)
+- [Warlock MCP Reference](warlock-mcp.md)
+- [Warlock Operator Manual](../../warlock-operations/MANUAL.md)
+- [Lexicon Reference](lexicon.md) · [Arcana Reference](arcana.md)
+- [State Layout and Migration](state-and-migration.md)
+- [Architecture Verification](../development/architecture-verification.md)
+- [Road to v1.0.0](../planning/v1-roadmap.md)
 
 ## Notes
 
-Component-specific contracts remain authoritative in their respective reference pages and `archivist/docs/README.md`. Update this manual whenever a top-level Warlock component, CLI command family, MCP tool group, or state directory convention changes.
+All CLI commands, flags, exit codes, and the 67-tool MCP catalog in this manual reflect the current workspace implementation. Update this manual alongside any CLI flag, protocol operation, or MCP tool change.

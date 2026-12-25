@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use crate::repository::RelationKind;
 use crate::vector::DEFAULT_ENDPOINT;
 
-pub const USAGE: &str = "Usage: arcana [OPTIONS] [COMMAND]\n\nOptions:\n    -h, --help       Print this help message\n    -V, --version    Print version information\n\nCommands:\n    benchmark        Compare overlays with packed snapshot rebuilds\n    import-facts     Compile facts into a verified repository snapshot\n    update-facts     Replace changed-file facts and create a graph overlay\n    sync             Synchronize from Lexicon's current immutable snapshot\n    query            Query exact node names from a packed graph\n    protocol         Serve machine-readable JSONL snapshot queries\n    vectorize        Build an optional semantic index for the current graph\n    semantic-query   Search the current semantic graph index\n\nImport facts:\n    arcana import-facts --facts <FILE> --output <NEW-DIRECTORY> [--adapter <NAME>] [--adapter-version <VERSION>]\n\nUpdate facts:\n    arcana update-facts --base <repository.manifest> --facts <FILE> --changed <PATH>... --output <NEW-DIRECTORY>\n\nSync:\n    arcana sync [--lexicon <DIRECTORY>] [--state <DIRECTORY>] [--register] [--fail-on-warnings]\n\nQuery:\n    arcana query --graph <FILE> --catalogue <FILE> --name <EXACT-NAME> [--reverse] [--relation <RELATION>]\n\nProtocol:\n    arcana protocol --snapshot <DIRECTORY>\n\nVectorize:\n    arcana vectorize [--state <DIRECTORY>] [--endpoint <URL>] [--batch-size <N>] [--batch-concurrency <N>]\n\nSemantic query:\n    arcana semantic-query --query <TEXT> [--state <DIRECTORY>] [--expected-snapshot <ID>] [--endpoint <URL>] [--limit <N>] [--json]";
+pub const USAGE: &str = "Usage: arcana [OPTIONS] [COMMAND]\n\nOptions:\n    -h, --help       Print this help message\n    -V, --version    Print version information\n\nCommands:\n    benchmark        Compare overlays with packed snapshot rebuilds\n    import-facts     Compile facts into a verified repository snapshot\n    update-facts     Replace changed-file facts and create a graph overlay\n    sync             Synchronize from Lexicon's current immutable snapshot\n    query            Query exact node names from a packed graph\n    status           Report the current Arcana synchronization state\n    protocol         Serve machine-readable JSONL snapshot queries\n    vectorize        Build an optional semantic index for the current graph\n    semantic-query   Search the current semantic graph index\n\nImport facts:\n    arcana import-facts --facts <FILE> --output <NEW-DIRECTORY> [--adapter <NAME>] [--adapter-version <VERSION>]\n\nUpdate facts:\n    arcana update-facts --base <repository.manifest> --facts <FILE> --changed <PATH>... --output <NEW-DIRECTORY>\n\nSync:\n    arcana sync [--repo <DIRECTORY>] [--lexicon <DIRECTORY>] [--state <DIRECTORY>] [--register] [--fail-on-warnings]\n\nStatus:\n    arcana status [--repo <DIRECTORY>] [--state <DIRECTORY>] [--json]\n\nQuery:\n    arcana query --graph <FILE> --catalogue <FILE> --name <EXACT-NAME> [--reverse] [--relation <RELATION>]\n\nProtocol:\n    arcana protocol --snapshot <DIRECTORY>\n\nVectorize:\n    arcana vectorize [--state <DIRECTORY>] [--endpoint <URL>] [--batch-size <N>] [--batch-concurrency <N>]\n\nSemantic query:\n    arcana semantic-query --query <TEXT> [--state <DIRECTORY>] [--expected-snapshot <ID>] [--endpoint <URL>] [--limit <N>] [--json]";
 
 #[derive(Debug)]
 pub enum Command {
@@ -14,6 +14,7 @@ pub enum Command {
     ImportFacts(ImportFactsCommand),
     UpdateFacts(UpdateFactsCommand),
     Sync(SyncCommand),
+    Status(StatusCommand),
     Query(QueryCommand),
     Protocol(ProtocolCommand),
     Vectorize(VectorizeCommand),
@@ -42,6 +43,12 @@ pub struct SyncCommand {
     pub state: PathBuf,
     pub register: bool,
     pub fail_on_warnings: bool,
+}
+
+#[derive(Debug)]
+pub struct StatusCommand {
+    pub state: PathBuf,
+    pub json: bool,
 }
 
 #[derive(Debug)]
@@ -118,6 +125,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Cli
         "import-facts" => Ok(Command::ImportFacts(parse_import_facts(rest)?)),
         "update-facts" => Ok(Command::UpdateFacts(parse_update_facts(rest)?)),
         "sync" => Ok(Command::Sync(parse_sync(rest)?)),
+        "status" => Ok(Command::Status(parse_status(rest)?)),
+        _ => parse_leaf_command(&command, rest),
+    }
+}
+
+fn parse_leaf_command(command: &str, rest: Vec<String>) -> Result<Command, CliParseError> {
+    match command {
         "query" => Ok(Command::Query(parse_query(rest)?)),
         "protocol" => Ok(Command::Protocol(parse_protocol(rest)?)),
         "vectorize" => Ok(Command::Vectorize(parse_vectorize(rest)?)),
@@ -176,11 +190,13 @@ fn parse_update_facts(arguments: Vec<String>) -> Result<UpdateFactsCommand, CliP
 
 fn parse_sync(arguments: Vec<String>) -> Result<SyncCommand, CliParseError> {
     let mut lexicon = None;
+    let mut repo = None;
     let mut state = None;
     let mut register = false;
     let mut fail_on_warnings = false;
     parse_options(arguments, |option, value| match option {
         "--lexicon" => set_path(&mut lexicon, value.as_deref(), "--lexicon"),
+        "--repo" => set_path(&mut repo, value.as_deref(), "--repo"),
         "--state" => set_path(&mut state, value.as_deref(), "--state"),
         "--register" if value.is_none() => {
             register = true;
@@ -193,10 +209,33 @@ fn parse_sync(arguments: Vec<String>) -> Result<SyncCommand, CliParseError> {
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
     Ok(SyncCommand {
-        lexicon: sync_input(lexicon)?,
-        state: state.unwrap_or_else(default_arcana_state_dir),
+        lexicon: sync_input(lexicon.or(repo.clone()))?,
+        state: state
+            .or_else(|| repo.map(|root| repository_state(&root, "arcana")))
+            .unwrap_or_else(default_arcana_state_dir),
         register,
         fail_on_warnings,
+    })
+}
+
+fn parse_status(arguments: Vec<String>) -> Result<StatusCommand, CliParseError> {
+    let mut repo = None;
+    let mut state = None;
+    let mut json = false;
+    parse_options(arguments, |option, value| match option {
+        "--repo" => set_path(&mut repo, value.as_deref(), "--repo"),
+        "--state" => set_path(&mut state, value.as_deref(), "--state"),
+        "--json" if value.is_none() => {
+            json = true;
+            Ok(())
+        }
+        option => Err(CliParseError::UnknownFlag(option.to_owned())),
+    })?;
+    Ok(StatusCommand {
+        state: state
+            .or_else(|| repo.map(|root| repository_state(&root, "arcana")))
+            .unwrap_or_else(default_arcana_state_dir),
+        json,
     })
 }
 
@@ -321,6 +360,10 @@ fn sync_input(explicit: Option<PathBuf>) -> Result<PathBuf, CliParseError> {
         _ => return Err(required),
     };
     Ok(selected)
+}
+
+fn repository_state(root: &std::path::Path, tool: &str) -> PathBuf {
+    crate::lexicon::default_storage_root(root, tool)
 }
 
 fn default_arcana_state_dir() -> PathBuf {

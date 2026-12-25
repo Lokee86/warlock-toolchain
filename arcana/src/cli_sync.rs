@@ -126,7 +126,7 @@ fn publish_current(state: &Path, id: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn read_current(state: &Path) -> Result<Option<String>, SyncError> {
+pub(crate) fn read_current(state: &Path) -> Result<Option<String>, SyncError> {
     match fs::read_to_string(state.join("CURRENT")) {
         Ok(value) if !value.trim().is_empty() => Ok(Some(value.trim().to_owned())),
         Ok(_) => Err(SyncError::InvalidState(

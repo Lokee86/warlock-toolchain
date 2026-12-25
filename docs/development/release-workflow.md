@@ -119,13 +119,13 @@ python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH -
 
 Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The default install includes `scribe` and `warlock-mcp` when present. Configure the client with the executable path and an authorized checkout. [Warlock MCP setup](../reference/warlock-mcp.md)
 
-## Rust migration release packaging
+## Release packaging
 
 ```bash
 python scripts/workflow.py release --version 1.2.3 --output dist
 ```
 
-These archives package the Rust Lexicon migration executable. Do not publish or document them as the preferred Lexicon runtime until the optimization gap is closed.
+These archives package the combined native Rust Warlock Toolchain (`lexicon`, `arcana`, `pitlord`, `scribe`, and `warlock-mcp`) together with Lexicon's external adapter runtimes and the bundled agent skill.
 
 The release directory contains:
 

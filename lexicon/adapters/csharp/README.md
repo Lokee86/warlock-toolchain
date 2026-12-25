@@ -55,3 +55,5 @@ python adapters/csharp/tests/test_adapter.py
 ```
 
 The permanent fixture verifies file mode, restored project loading, cross-project call resolution, duplicate qualified names in separate assemblies, repository-relative paths, valid edge endpoints, incremental headers, and byte determinism.
+
+On Unix hosts, the Rust bridge retries transient `ETXTBSY` subprocess startup races when parallel tests or installations invoke a newly materialized adapter binary.

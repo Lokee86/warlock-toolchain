@@ -98,6 +98,21 @@ impl ParsedArgs {
     }
 }
 
+/// Resolves `--format` honoring the `--json` boolean shorthand.
+/// `--json` alone is equivalent to `--format json`; combining it with an
+/// explicit non-`json` `--format` is a usage error.
+pub fn resolve_format(parsed: &ParsedArgs) -> Result<String, PitlordError> {
+    if !parsed.flag_bool("json") {
+        return Ok(parsed.get_or("format", "text"));
+    }
+    match parsed.last("format") {
+        Some(format) if format != "json" => Err(PitlordError::invalid(format!(
+            "--json cannot be combined with --format \"{format}\""
+        ))),
+        _ => Ok("json".to_owned()),
+    }
+}
+
 pub fn validate_format(format: &str, allowed: &[&str]) -> Result<(), PitlordError> {
     if allowed.contains(&format) {
         Ok(())

@@ -500,6 +500,28 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            Node {
+                node_id: 28,
+                kind: "protocol".to_owned(),
+                path: "src/Program.cs".to_owned(),
+                name: caps("csharp"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 29,
+                kind: "protocol".to_owned(),
+                path: "src/Program.cs".to_owned(),
+                name: "error-handler:csharp".to_owned(),
+                identity: "csharp-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "src/Program.cs".to_owned(),
+                    start_line: 12,
+                    start_column: 9,
+                    end_line: 14,
+                    end_column: 10,
+                }),
+                ..Default::default()
+            },
         ];
         let mut outgoing = BTreeMap::new();
         outgoing.insert(
@@ -543,7 +565,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 10);
+        assert_eq!(result.findings.len(), 11);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -558,6 +580,7 @@ mod tests {
         assert!(languages.contains("ruby"));
         assert!(languages.contains("javascript"));
         assert!(languages.contains("go"));
+        assert!(languages.contains("csharp"));
         for finding in &result.findings {
             assert_eq!(finding.rule_id, ANALYZER_SWALLOWED_ERROR);
             assert!(finding.location.is_some());

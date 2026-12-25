@@ -9,6 +9,7 @@ from pathlib import Path
 
 ADAPTER = Path(__file__).resolve().parents[1]
 SMOKE_FIXTURE = ADAPTER / "testdata" / "smoke"
+SEMANTIC_FIXTURE = ADAPTER / "testdata" / "semantic"
 PROJECT_FIXTURE = ADAPTER / "testdata" / "project-graph"
 PROJECT = ADAPTER / "Lexicon.CSharp.csproj"
 REQUIRED_RELATIONS = {"calls", "reads", "writes", "depends-on", "extends", "implements", "overrides"}
@@ -158,6 +159,31 @@ def assert_hidden_compile_input_is_excluded(directory: Path) -> None:
         assert result == clean[mode], f"explicit bundle input changed {mode} graph"
 
 
+def assert_semantic_facts(records: list[dict[str, object]]) -> None:
+    nodes = [
+        record
+        for record in records
+        if record.get("record") == "node" and record.get("kind") == "protocol"
+    ]
+    generated = [node for node in nodes if node.get("path") == "Generated.g.cs"]
+    assert not generated, f"generated file leaked protocol nodes: {generated}"
+
+    names = [node["name"] for node in nodes]
+    assert "semantic-capabilities:csharp:control-flow,error-handling,calls,source-spans,outcome-obligations" in names
+    handlers = [node for node in nodes if node["name"] == "error-handler:csharp"]
+    assert len(handlers) == 3, handlers
+    assert "error-action:propagate" in names
+    assert "error-action:record" in names
+    flows = [node["name"] for node in nodes if str(node["name"]).startswith("error-flow:")]
+    assert "error-flow:continuation" in flows, flows
+
+    outcomes = [node for node in nodes if node["name"] == "outcome-operation:csharp:async"]
+    consumes = [node for node in nodes if node["name"] == "outcome-action:consume"]
+    assert len(outcomes) >= 4, outcomes
+    # Fire-and-forget `DoWorkAsync();` is the only unobserved outcome.
+    assert len(consumes) == len(outcomes) - 1, (len(outcomes), len(consumes))
+
+
 def main() -> int:
     prepare_adapter()
     prepare_project_fixture()
@@ -248,6 +274,10 @@ def main() -> int:
         sharded_attributes = repository_node(sharded)["attributes"]
         assert sharded_attributes["analysis_mode"] == "files"
         assert sharded_attributes["compilation_count"] == 2, sharded_attributes
+
+        semantic = run_adapter(SEMANTIC_FIXTURE, directory / "semantic.jsonl")
+        assert_valid(semantic)
+        assert_semantic_facts(semantic)
 
     print("C# adapter smoke, MSBuild graph, sharding, determinism, relation, and incremental checks passed")
     return 0

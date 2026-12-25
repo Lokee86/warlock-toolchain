@@ -25,6 +25,10 @@ pub(super) fn implementation_fingerprint(version: &str) -> String {
                 include_bytes!("../../../adapters/csharp/AnalysisSymbols.cs"),
             ),
             (
+                "adapter/AnalysisSemanticFacts.cs",
+                include_bytes!("../../../adapters/csharp/AnalysisSemanticFacts.cs"),
+            ),
+            (
                 "adapter/Contract.cs",
                 include_bytes!("../../../adapters/csharp/Contract.cs"),
             ),

@@ -345,6 +345,28 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            Node {
+                node_id: 21,
+                kind: "protocol".to_owned(),
+                path: "src/Program.cs".to_owned(),
+                name: caps("csharp"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 22,
+                kind: "protocol".to_owned(),
+                path: "src/Program.cs".to_owned(),
+                name: "outcome-operation:csharp:async".to_owned(),
+                identity: "csharp-discarded".to_owned(),
+                span: Some(Span {
+                    path: "src/Program.cs".to_owned(),
+                    start_line: 9,
+                    start_column: 13,
+                    end_line: 9,
+                    end_column: 26,
+                }),
+                ..Default::default()
+            },
             // Ruby advertises only control-flow,error-handling,calls,source-spans
             // (no outcome-obligations): it must fail closed even if an
             // outcome-operation node exists.
@@ -396,7 +418,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 8);
+        assert_eq!(result.findings.len(), 9);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -410,6 +432,7 @@ mod tests {
         assert!(languages.contains("typescript"));
         assert!(languages.contains("javascript"));
         assert!(languages.contains("go"));
+        assert!(languages.contains("csharp"));
         // Ruby fails closed: no outcome-obligations capability.
         assert!(!languages.contains("ruby"));
         for finding in &result.findings {

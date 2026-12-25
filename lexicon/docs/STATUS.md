@@ -113,10 +113,11 @@ Implemented safe narrowing includes:
 - package expansion for Go and crate expansion for Rust;
 - replacement of changed-file-owned objects only;
 - unchanged object reuse;
-- preservation of complete shared synthetic facts during partial scoped analysis;
+- shared-fact replacement with path invalidation during partial scoped analysis;
+- incremental source additions, deletions, and renames for package/crate-scoped adapters (`python`, `rust`, `go`, `blood`, `typescript`/`javascript`);
 - complete-language retry on unsafe topology, wrong stream mode, or scoped failure.
 
-Current full-analysis triggers include additions, deletions, renames, copies, language configuration changes, adapter fingerprint changes, invalid prior state, and direct edits whose previous cross-file or unresolved relationships make partial replacement unsafe.
+Current full-analysis triggers include manifest and configuration changes, crate- or package-root additions (`lib.rs`, `main.rs`, `main.blood`, `lib.blood`), additions whose module candidates already appear in unresolved relationships, cross-language renames, structural changes in non-scoped languages, copies, language configuration changes, adapter fingerprint changes, invalid prior state, and direct edits whose previous cross-file or unresolved relationships make partial replacement unsafe.
 
 These fallbacks protect correctness. They are optimization limits, not contract failures.
 

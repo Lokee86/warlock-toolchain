@@ -33,6 +33,7 @@ Those boundaries keep one language implementation reusable by every Warlock cons
 
 | Folder | Language surface | Implementation | Primary semantic frontend |
 | --- | --- | --- | --- |
+| [blood/](blood/README.md) | Blood | Rust (native, `src/adapters/blood/`) | Vendored `tree-sitter-blood` C grammar (`lexicon/tree-sitter-blood/`) |
 | [go-semantic/](go-semantic/) | Go private semantic helper | Go | Rust-supplied inventory + `go/parser`, `go/types`, packages, SSA, and VTA |
 | [csharp/](csharp/README.md) | C# | C# | Roslyn compiler APIs with optional MSBuild project loading |
 | [python/](python/README.md) | Python parity oracle | Python | Standard-library `ast` |

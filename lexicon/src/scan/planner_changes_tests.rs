@@ -37,12 +37,7 @@ fn python_addition_stays_incremental() {
 
 #[test]
 fn scoped_additions_stay_incremental() {
-    for (language, path) in [
-        ("rust", "src/new.rs"),
-        ("go", "pkg/new.go"),
-        ("blood", "src/new.blood"),
-        ("typescript", "src/new.ts"),
-    ] {
+    for (language, path) in [("rust", "src/new.rs"), ("blood", "src/new.blood")] {
         let input = input_with_languages(vec![change("A", "", path)], vec![language]);
         let mut plans = BTreeMap::new();
         add_change_plans(&mut plans, &input);
@@ -56,10 +51,23 @@ fn scoped_additions_stay_incremental() {
 
 #[test]
 fn non_scoped_addition_requires_full_analysis() {
-    let input = input_with_languages(vec![change("A", "", "src/App.cs")], vec!["csharp"]);
-    let mut plans = BTreeMap::new();
-    add_change_plans(&mut plans, &input);
-    assert!(plans.get("csharp").expect("csharp plan").full);
+    for (language, path) in [
+        ("csharp", "src/App.cs"),
+        ("go", "pkg/new.go"),
+        ("typescript", "src/new.ts"),
+        ("typescript", "src/new.js"),
+    ] {
+        let input = input_with_languages(vec![change("A", "", path)], vec![language]);
+        let mut plans = BTreeMap::new();
+        add_change_plans(&mut plans, &input);
+        assert!(
+            plans
+                .get(language)
+                .unwrap_or_else(|| panic!("{language} plan"))
+                .full,
+            "{language} addition should fail closed to a full scan"
+        );
+    }
 }
 
 #[test]
@@ -75,9 +83,7 @@ fn scoped_deletion_stays_incremental() {
     for (language, path) in [
         ("python", "pkg/old.py"),
         ("rust", "src/old.rs"),
-        ("go", "pkg/old.go"),
         ("blood", "src/old.blood"),
-        ("typescript", "src/old.ts"),
     ] {
         let input = input_with_languages(vec![change("D", path, "")], vec![language]);
         let mut plans = BTreeMap::new();
@@ -92,10 +98,22 @@ fn scoped_deletion_stays_incremental() {
 
 #[test]
 fn non_scoped_deletion_requires_full_analysis() {
-    let input = input_with_languages(vec![change("D", "src/App.cs", "")], vec!["csharp"]);
-    let mut plans = BTreeMap::new();
-    add_change_plans(&mut plans, &input);
-    assert!(plans.get("csharp").expect("csharp plan").full);
+    for (language, path) in [
+        ("csharp", "src/App.cs"),
+        ("go", "pkg/old.go"),
+        ("typescript", "src/old.ts"),
+    ] {
+        let input = input_with_languages(vec![change("D", path, "")], vec![language]);
+        let mut plans = BTreeMap::new();
+        add_change_plans(&mut plans, &input);
+        assert!(
+            plans
+                .get(language)
+                .unwrap_or_else(|| panic!("{language} plan"))
+                .full,
+            "{language} deletion should fail closed to a full scan"
+        );
+    }
 }
 
 #[test]
@@ -121,9 +139,7 @@ fn python_rename_tracks_removed_and_added_paths() {
 fn scoped_renames_track_removed_and_added_paths() {
     for (language, old, new) in [
         ("rust", "src/old.rs", "src/new.rs"),
-        ("go", "pkg/old.go", "pkg/new.go"),
         ("blood", "src/old.blood", "src/new.blood"),
-        ("typescript", "src/old.ts", "src/new.ts"),
     ] {
         let input = input_with_languages(vec![change("R100", old, new)], vec![language]);
         let mut plans = BTreeMap::new();
@@ -134,6 +150,25 @@ fn scoped_renames_track_removed_and_added_paths() {
         assert!(!plan.full, "{language} rename should stay incremental");
         assert_eq!(plan.removed_files, vec![old]);
         assert_eq!(plan.added_files, vec![new]);
+    }
+}
+
+#[test]
+fn unscoped_rename_requires_full_analysis() {
+    for (language, old, new) in [
+        ("go", "pkg/old.go", "pkg/new.go"),
+        ("typescript", "src/old.ts", "src/new.ts"),
+    ] {
+        let input = input_with_languages(vec![change("R100", old, new)], vec![language]);
+        let mut plans = BTreeMap::new();
+        add_change_plans(&mut plans, &input);
+        assert!(
+            plans
+                .get(language)
+                .unwrap_or_else(|| panic!("{language} plan"))
+                .full,
+            "{language} rename should fail closed to a full scan"
+        );
     }
 }
 

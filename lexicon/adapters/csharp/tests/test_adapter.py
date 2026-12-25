@@ -180,8 +180,29 @@ def assert_semantic_facts(records: list[dict[str, object]]) -> None:
     outcomes = [node for node in nodes if node["name"] == "outcome-operation:csharp:async"]
     consumes = [node for node in nodes if node["name"] == "outcome-action:consume"]
     assert len(outcomes) >= 4, outcomes
-    # Fire-and-forget `DoWorkAsync();` is the only unobserved outcome.
-    assert len(consumes) == len(outcomes) - 1, (len(outcomes), len(consumes))
+    # Bare `DoWorkAsync();` and the discarded `LoadAsync().ContinueWith(...)`
+    # continuation are the only unobserved outcomes.
+    assert len(consumes) == len(outcomes) - 2, (len(outcomes), len(consumes))
+
+    # `LoadAsync().ContinueWith(t => Process(t));` shares one start position;
+    # the outer operation's identity must use the member-name location.
+    source = (SEMANTIC_FIXTURE / "Program.cs").read_text(encoding="utf-8")
+    line = next(
+        index + 1
+        for index, text in enumerate(source.splitlines())
+        if ".ContinueWith(" in text
+    )
+    inner_column = source.splitlines()[line - 1].index("LoadAsync") + 1
+    outer_column = source.splitlines()[line - 1].index("ContinueWith") + 1
+    inner_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{inner_column}"
+    outer_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{outer_column}"
+    ids = {node["qualified_name"] for node in outcomes}
+    assert inner_id in ids, (inner_id, sorted(ids))
+    assert outer_id in ids, (outer_id, sorted(ids))
+    assert inner_id != outer_id
+    consume_ids = {node["qualified_name"] for node in consumes}
+    assert any(identity.startswith(f"{inner_id}/consume:") for identity in consume_ids)
+    assert not any(identity.startswith(f"{outer_id}/consume:") for identity in consume_ids)
 
 
 def main() -> int:

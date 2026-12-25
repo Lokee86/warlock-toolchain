@@ -19,9 +19,9 @@ import time
 from pathlib import Path
 
 if __package__:
-    from .process_rss import sample_tree_rss
+    from .process_rss import TreeRssSampler
 else:
-    from process_rss import sample_tree_rss
+    from process_rss import TreeRssSampler
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORTED_LANGUAGES = ("rust", "python", "blood")
@@ -279,9 +279,12 @@ def run_timed(
                 stderr=stderr,
                 text=True,
             )
-            peak_rss, complete, _timed_out = sample_tree_rss(process)
-            return_code = process.wait()
-        wall_ms = (time.perf_counter() - started) * 1000.0
+            sampler = TreeRssSampler(process)
+            try:
+                return_code = process.wait()
+                wall_ms = (time.perf_counter() - started) * 1000.0
+            finally:
+                peak_rss, complete = sampler.stop()
         stderr_text = stderr_path.read_text(encoding="utf-8")
     if return_code != 0:
         raise RuntimeError(
@@ -344,6 +347,8 @@ def resolve_binary(name: str, explicit: str | None) -> Path:
 
 def lexicon_env() -> dict[str, str]:
     env = os.environ.copy()
+    for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR", "WARLOCK_STATE_DIR"):
+        env.pop(key, None)
     env["LEXICON_PERF"] = "1"
     return env
 

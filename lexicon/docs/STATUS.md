@@ -114,10 +114,12 @@ Implemented safe narrowing includes:
 - replacement of changed-file-owned objects only;
 - unchanged object reuse;
 - shared-fact replacement with path invalidation during partial scoped analysis;
-- incremental source additions, deletions, and renames for package/crate-scoped adapters (`python`, `rust`, `go`, `blood`, `typescript`/`javascript`);
+- incremental source additions, deletions, and renames for package/crate-scoped adapters (`python`, `rust`, `blood`);
 - complete-language retry on unsafe topology, wrong stream mode, or scoped failure.
 
-Current full-analysis triggers include manifest and configuration changes, crate- or package-root additions (`lib.rs`, `main.rs`, `main.blood`, `lib.blood`), additions whose module candidates already appear in unresolved relationships, cross-language renames, structural changes in non-scoped languages, copies, language configuration changes, adapter fingerprint changes, invalid prior state, and direct edits whose previous cross-file or unresolved relationships make partial replacement unsafe.
+`go`, `typescript`, and `javascript` perform incremental `M` edits but fail closed to complete-language analysis on `A`/`D`/`R`: their scoped structural paths have unresolved gaps (transitive import context, stale unowned directory/module nodes on deletes, and Go package-node loss when the declaration-owning file is removed).
+
+Current full-analysis triggers include manifest and configuration changes, crate- or package-root additions (`lib.rs`, `main.rs`, `main.blood`, `lib.blood`), additions whose module candidates already appear in unresolved relationships, cross-language renames, structural changes in `go`, `typescript`, `javascript`, and other non-scoped languages, copies, language configuration changes, adapter fingerprint changes, invalid prior state, and direct edits whose previous cross-file or unresolved relationships make partial replacement unsafe.
 
 These fallbacks protect correctness. They are optimization limits, not contract failures.
 

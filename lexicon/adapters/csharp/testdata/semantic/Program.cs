@@ -34,11 +34,22 @@ internal static class Program
         await DoWorkAsync();
         _ = DoWorkAsync();
         DoWorkAsync();
+        LoadAsync().ContinueWith(t => Process(t));
         return 0;
     }
 
     private static async Task DoWorkAsync()
     {
         await Task.Delay(1);
+    }
+
+    private static async Task<int> LoadAsync()
+    {
+        await Task.Delay(1);
+        return 1;
+    }
+
+    private static void Process(Task<int> task)
+    {
     }
 }

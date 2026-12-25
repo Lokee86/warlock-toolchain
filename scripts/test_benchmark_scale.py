@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +86,34 @@ class PerfParserTests(unittest.TestCase):
         violations = benchmark_scale.incremental_violations(modes, ["rust", "go"])
         self.assertTrue(any("rust" in item and "full" in item for item in violations))
         self.assertTrue(any("go" in item and "missing" in item for item in violations))
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_lexicon_env_strips_state_dirs(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "LEXICON_STATE_DIR": "/tmp/lexicon-state",
+                "ARCANA_STATE_DIR": "/tmp/arcana-state",
+                "WARLOCK_STATE_DIR": "/tmp/warlock-state",
+            },
+        ):
+            env = benchmark_scale.lexicon_env()
+        for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR", "WARLOCK_STATE_DIR"):
+            self.assertNotIn(key, env)
+        self.assertEqual(env["LEXICON_PERF"], "1")
+
+
+class RunTimedTests(unittest.TestCase):
+    def test_wall_clock_is_not_inflated_by_rss_polling(self) -> None:
+        result = benchmark_scale.run_timed(
+            [sys.executable, "-c", "import time; time.sleep(0.25)"],
+            dict(os.environ),
+        )
+        # The 50ms RSS polling loop must not extend the measured wall time
+        # after the subprocess exits; allow generous headroom for spawn cost.
+        self.assertGreaterEqual(result["wall_ms"], 200)
+        self.assertLess(result["wall_ms"], 450)
 
 
 LEXICON = ROOT / "target" / "release" / ("lexicon.exe" if sys.platform == "win32" else "lexicon")

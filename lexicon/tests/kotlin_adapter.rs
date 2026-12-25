@@ -815,6 +815,26 @@ fn kotlin_semantic_handlers_and_outcome_obligations() {
 }
 
 #[test]
+fn kotlin_semantic_nested_if_and_receiver_builders() {
+    let analysis = analyze("semantic_scopes");
+    let names = semantic_protocol_names(&analysis);
+
+    // `if (fatal) { throw e }`, `if (...) { } else { throw e }`, and nested
+    // condition parens inside catch blocks must descend, not be skipped as
+    // lambdas: all three catches see their propagated throw.
+    assert_eq!(names["error-handler:kotlin"], 3);
+    assert_eq!(names["error-action:propagate"], 3);
+    assert_eq!(names["error-action:recover"], 2);
+
+    // `scope.async { }` bare is unconsumed; `.await()` chained and
+    // `val deferred = scope.async { }` assigned are consumed. The
+    // semicolon-terminated `runCatching { }` builder is unconsumed.
+    assert_eq!(names["outcome-operation:kotlin:async"], 3);
+    assert_eq!(names["outcome-operation:kotlin:fallible"], 1);
+    assert_eq!(names["outcome-action:consume"], 2);
+}
+
+#[test]
 fn kotlin_semantic_analysis_is_deterministic() {
     assert_eq!(analyze("semantic").records, analyze("semantic").records);
 }

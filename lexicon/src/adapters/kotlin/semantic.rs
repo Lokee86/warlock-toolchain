@@ -353,6 +353,9 @@ fn nested_scope_end(tokens: &[Token], brace: usize, lower: usize) -> Option<usiz
                 _ => return skip_block(tokens, brace),
             }
         }
+        // `else {` introduces a real block that must be descended into, not
+        // skipped as a lambda; other keywords (`fun`, `try`, ...) still skip.
+        _ if tokens[prev].text == "else" => return None,
         _ if tokens[prev].kind == TokenKind::Identifier => return skip_block(tokens, brace),
         _ => {}
     }
@@ -365,17 +368,27 @@ fn skip_block(tokens: &[Token], brace: usize) -> Option<usize> {
 
 /// Backward scan for the `(` matching the `)` at `close`.
 fn previous_matching_open(tokens: &[Token], close: usize, lower: usize) -> Option<usize> {
-    let mut depth = 0_i32;
+    previous_matching_delimiter(tokens, close, lower, "(", ")")
+}
+
+/// Backward scan for the `open` matching the `closer` at `close`; the closer
+/// itself is depth 1, and the scan returns the `open` restoring depth 0.
+fn previous_matching_delimiter(
+    tokens: &[Token],
+    close: usize,
+    lower: usize,
+    open: &str,
+    closer: &str,
+) -> Option<usize> {
+    let mut depth = 1_i32;
     for index in (lower..close).rev() {
-        match tokens[index].text.as_str() {
-            ")" => depth += 1,
-            "(" => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(index);
-                }
+        if tokens[index].text == closer {
+            depth += 1;
+        } else if tokens[index].text == open {
+            depth -= 1;
+            if depth == 0 {
+                return Some(index);
             }
-            _ => {}
         }
     }
     None
@@ -681,6 +694,7 @@ fn operation_consumed(
 /// statement boundaries (start of body, `{`/`}`/`;`, or newline separation).
 fn bare_statement(tokens: &[Token], bounds: &TokenRange, start: usize, end: usize) -> bool {
     let upper = bounds.end.min(tokens.len());
+    let start = expression_start(tokens, start, bounds.start);
     let prev = previous_token(tokens, start as isize - 1, bounds.start);
     let before = match prev {
         None => true,
@@ -695,7 +709,43 @@ fn bare_statement(tokens: &[Token], bounds: &TokenRange, start: usize, end: usiz
     let next = next_token(tokens, end, upper);
     next >= upper
         || tokens[next].text == "}"
+        || tokens[next].text == ";"
         || (end..next).any(|i| tokens[i].kind == TokenKind::Newline)
+}
+
+/// Walk backward over a receiver chain (`receiver.member`, balanced call or
+/// index groups) to the first token of the expression headed at `start`, so a
+/// standalone `scope.async { work() }` is recognized as a bare statement.
+fn expression_start(tokens: &[Token], mut start: usize, lower: usize) -> usize {
+    loop {
+        start = match previous_token(tokens, start as isize - 1, lower) {
+            Some(dot) if tokens[dot].text == "." || tokens[dot].text == "?." => {
+                match previous_token(tokens, dot as isize - 1, lower) {
+                    Some(head) => receiver_start(tokens, head, lower),
+                    None => return start,
+                }
+            }
+            _ => return start,
+        };
+    }
+}
+
+/// The first token of the receiver segment ending at `head` — an identifier
+/// or `this`/`super`, or the call target of a balanced `(...)`/`[...]` group.
+fn receiver_start(tokens: &[Token], head: usize, lower: usize) -> usize {
+    let (open, closer) = match tokens[head].text.as_str() {
+        ")" => ("(", ")"),
+        "]" => ("[", "]"),
+        _ => return head,
+    };
+    let Some(group) = previous_matching_delimiter(tokens, head, lower, open, closer) else {
+        return head;
+    };
+    previous_token(tokens, group as isize - 1, lower)
+        .filter(|&index| {
+            tokens[index].kind == TokenKind::Identifier || tokens[index].text == "this"
+        })
+        .unwrap_or(group)
 }
 
 fn emit_operation(

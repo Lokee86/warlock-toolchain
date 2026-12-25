@@ -312,7 +312,7 @@ internal sealed partial class Analysis
         {
             return;
         }
-        var operationSpan = Span(path, invocation.GetLocation());
+        var operationSpan = Span(path, OutcomeLocation(invocation));
         var identity = string.Concat(
             "@semantic/outcome-operation/csharp/", path, ":",
             operationSpan.StartLine.ToString(System.Globalization.CultureInfo.InvariantCulture), ":",
@@ -343,6 +343,19 @@ internal sealed partial class Analysis
             span: consume,
             owner: path);
         AddEdge(operationId, consumeId, "contains", path, invocation.GetLocation());
+    }
+
+    // An outer chained call such as `LoadAsync().ContinueWith(...)` shares the
+    // inner call's start position, so the operation identity must come from
+    // the invoked member name token to keep both operations distinct.
+    private static Location OutcomeLocation(InvocationExpressionSyntax invocation)
+    {
+        return invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax member => member.Name.GetLocation(),
+            MemberBindingExpressionSyntax binding => binding.Name.GetLocation(),
+            _ => invocation.GetLocation(),
+        };
     }
 
     private static bool IsTaskLike(ITypeSymbol? type)

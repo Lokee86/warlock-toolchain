@@ -19,6 +19,9 @@ use warlock_operations::{
     Configuration, TOOLSET_VERSION, Workspace, approval_message, bounded_result, catalog, help,
 };
 
+mod doctor;
+mod init;
+
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 const INLINE_BYTES: usize = 48_000;
 const VERSION: &str = match option_env!("WARLOCK_MCP_VERSION") {
@@ -26,7 +29,9 @@ const VERSION: &str = match option_env!("WARLOCK_MCP_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 const USAGE: &str = "Usage: warlock-mcp --repo <path> --data-dir <path> [--bundle <path>] \\
-       [--consumer-presets <path>] [--embedding-endpoint <url>]";
+       [--consumer-presets <path>] [--embedding-endpoint <url>]\n       warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]\n       warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] \\
+       [--bundle <path>] [--command <path>] [--server-name <name>] \\
+       [--write <path>] [--force] [--json]";
 static WORKERS: Semaphore = Semaphore::const_new(4);
 
 struct Server {
@@ -213,6 +218,8 @@ async fn main() -> ExitCode {
             println!("warlock-mcp {VERSION}");
             return ExitCode::SUCCESS;
         }
+        Some("doctor") => return doctor::run(args.skip(1), VERSION),
+        Some("init") => return init::run(args.skip(1), VERSION),
         _ => {}
     }
     let options = match Options::parse(args) {

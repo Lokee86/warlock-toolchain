@@ -42,6 +42,7 @@ jobs:
           - os: windows-latest
           - os: macos-15
             workers: 3
+            timeout: 35
           - os: macos-15-intel
             timeout: 40
     steps:
@@ -79,6 +80,8 @@ jobs:
           cargo fmt --manifest-path lexicon/adapters/rust/Cargo.toml --all -- --check
       - name: Test packaging and installation
         run: python scripts/workflow.py smoke
+      - name: Test distribution installers and manifests
+        run: python -m unittest scripts/test_distribution.py
       - name: Test adapters and Rust workspace
         # Windows dependency-index fixtures nest two 64-character hashes.
         env:

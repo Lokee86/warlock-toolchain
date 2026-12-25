@@ -162,6 +162,36 @@ Archives use sorted entries and fixed timestamps for deterministic packaging. Lo
 
 Each release job runs the MCP stdio contract fixture, installs the combined ZIP in a temporary directory, checks all five executable versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
 
+### Distribution manifests and Hermes pin
+
+`scripts/sync_distribution.py` deterministically renders the package-manager manifests from a release `SHA256SUMS.txt` (failing closed when any of the four required targets is missing or malformed) and can re-pin the Hermes plugin:
+
+```bash
+python scripts/sync_distribution.py --version 0.6.0 --checksums dist/SHA256SUMS.txt [--check]
+python scripts/sync_distribution.py --version 0.9.0 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version 0.3.0
+```
+
+It writes `packaging/homebrew/warlock-toolchain.rb` (macOS arm/intel + Linux x86-64, `libexec` layout keeping `bin`/`adapters` co-located), `packaging/scoop/warlock-toolchain.json`, and `packaging/winget/Lokee86.WarlockToolchain.yaml` (manifest 1.6 singleton). `--check` verifies committed manifests without writing and exits 1 on drift. `--sync-hermes` updates `WARLOCK_VERSION` in `integrations/hermes/launch.py` and `tests/test_hermes_warlock.py`, refreshes the pinned `v<version>`/`warlock-mcp <version>` strings in the Hermes README, and optionally bumps the plugin `"version"` in `integrations/hermes/plugin.json` and the README.
+
+The `publish` job in `release.yml` checks out `scripts/`, runs `sync_distribution.py --version <VER> --checksums dist/SHA256SUMS.txt --out-dir dist/packaging`, zips the result as `warlock-packaging-<VERSION>.zip`, and uploads it with the four platform ZIPs and `SHA256SUMS.txt`. The checked-in `packaging/` manifests are generated at the current release version; regenerate them with the same command before tagging.
+
+`install.sh` (POSIX) and `install.ps1` (PowerShell) are the one-command installers: OS/arch detection, bundle + `SHA256SUMS.txt` download, fail-closed SHA-256 verification, extraction, and `install.py` forwarding (`--bin-dir`, `--adapters-dir`, `--component`, `--skip-skills`). They support `--version`/`latest`, `--repo`, `--base-url` (mirrors and tests), and `--dry-run`. `scripts/test_distribution.py` covers manifest rendering, `--check` drift detection, `--sync-hermes`, and live local-HTTP installer runs including checksum-tamper failures.
+
+### Build provenance and optional signing
+
+The `publish` job runs `actions/attest-build-provenance` over every `dist/*.zip` before the GitHub Release upload, so each published bundle carries a verifiable build-provenance attestation. Consumers verify an artifact with:
+
+```bash
+gh attestation verify lexicon-arcana-bundle-<VERSION>-<TARGET>.zip --repo Lokee86/warlock-toolchain
+```
+
+The `build` job includes conditional signing hooks that run after packaging and before the bundle upload. When the corresponding repository secrets are not configured, each hook prints a `::notice::` and publishes the unsigned bundle — no job failure:
+
+- **macOS (`macos-15`, `macos-15-intel`):** set `MACOS_CERT_P12` (base64 `.p12`), `MACOS_CERT_PASSWORD`, and `MACOS_SIGN_IDENTITY` to import the certificate into an ephemeral keychain and `codesign --options runtime --timestamp` every Mach-O file under `bin/` and `adapters/`. When `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` are also set, the re-zipped bundle is submitted via `xcrun notarytool ... --wait`.
+- **Windows (`windows-latest`):** set `WINDOWS_CERT_PFX` (base64 `.pfx`) and `WINDOWS_CERT_PASSWORD` to `signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256` every `.exe` under `bin/` and `adapters/` (locating `signtool.exe` via PATH or the Windows Kits `10/bin/*/x64` directory), then re-zip.
+
+Signed bundles replace their ZIP in place before smoke tests and artifact upload, so attestations and `SHA256SUMS.txt` always describe the final signed bytes.
+
 Set the optional `artifact_tag` input to build from an existing version tag without publishing.
 
 ```bash
@@ -193,8 +223,10 @@ Before external publication:
 | --- | --- | --- |
 | Root workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Bundle installer | `scripts/install.py` | workflow smoke checks |
+| One-command installers and package manifests | `install.sh`, `install.ps1`, `scripts/sync_distribution.py`, `packaging/` | `scripts/test_distribution.py` |
 | Pull request checks | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | Root smoke and component tests on all four release targets |
 | GitHub release | [.github/workflows/release.yml](../../.github/workflows/release.yml) | release job |
+| Provenance attestations and optional macOS/Windows signing | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish` attest step, `build` signing hooks) | `gh attestation verify` on published bundles |
 | Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
 | Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |
 | Arcana artifact/protocol | `arcana/Cargo.toml`, `arcana/build.rs`, `arcana/src/` | Cargo tests and protocol capability check |

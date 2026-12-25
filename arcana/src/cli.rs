@@ -126,6 +126,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Cli
         "update-facts" => Ok(Command::UpdateFacts(parse_update_facts(rest)?)),
         "sync" => Ok(Command::Sync(parse_sync(rest)?)),
         "status" => Ok(Command::Status(parse_status(rest)?)),
+        _ => parse_leaf_command(&command, rest),
+    }
+}
+
+fn parse_leaf_command(command: &str, rest: Vec<String>) -> Result<Command, CliParseError> {
+    match command {
         "query" => Ok(Command::Query(parse_query(rest)?)),
         "protocol" => Ok(Command::Protocol(parse_protocol(rest)?)),
         "vectorize" => Ok(Command::Vectorize(parse_vectorize(rest)?)),

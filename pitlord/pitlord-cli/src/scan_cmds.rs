@@ -90,10 +90,28 @@ pub fn run_scan(
         result = finalize_scan_result(result);
     }
 
-    match format.as_str() {
+    write_scan_report(
+        &format,
+        stdout,
+        &result,
+        explicit_analyzers.is_none(),
+        version,
+    )?;
+
+    Ok(u8::from(result.summary.guard > 0))
+}
+
+fn write_scan_report(
+    format: &str,
+    stdout: &mut dyn Write,
+    result: &pitlord_core::ScanResult,
+    default_analyzers: bool,
+    version: &str,
+) -> Result<(), PitlordError> {
+    match format {
         "text" => {
-            pitlord_report::write_scan_text(&mut *stdout, &result)?;
-            if explicit_analyzers.is_none() {
+            pitlord_report::write_scan_text(&mut *stdout, result)?;
+            if default_analyzers {
                 writeln!(
                     stdout,
                     "\nDefault scan skips swallowed-error and unobserved-outcome. Use --analyzers architecture,semantic to include them or --analyzers semantic to run them alone."
@@ -101,12 +119,11 @@ pub fn run_scan(
                 .map_err(|e| PitlordError::io(format!("write scan note: {e}")))?;
             }
         }
-        "json" => pitlord_report::write_scan_json(&mut *stdout, &result)?,
-        "sarif" => pitlord_report::write_scan_sarif(&mut *stdout, &result, version)?,
+        "json" => pitlord_report::write_scan_json(&mut *stdout, result)?,
+        "sarif" => pitlord_report::write_scan_sarif(&mut *stdout, result, version)?,
         _ => unreachable!(),
     }
-
-    Ok(u8::from(result.summary.guard > 0))
+    Ok(())
 }
 
 pub fn run_inspect(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
@@ -240,13 +257,22 @@ pub fn run_calibrate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitl
     })?;
 
     let result = evaluate_calibration(&reference, &scan_result);
-    match format.as_str() {
-        "text" => write_calibration_text(&result, stdout)?,
-        "json" => write_calibration_json(&result, stdout)?,
-        _ => unreachable!(),
-    }
+    write_calibration(&format, &result, stdout)?;
 
     Ok(u8::from(fail_on_mismatch && result.has_mismatch()))
+}
+
+fn write_calibration(
+    format: &str,
+    result: &pitlord_calibrate::CalibrationResult,
+    stdout: &mut dyn Write,
+) -> Result<(), PitlordError> {
+    match format {
+        "text" => write_calibration_text(result, stdout)?,
+        "json" => write_calibration_json(result, stdout)?,
+        _ => unreachable!(),
+    }
+    Ok(())
 }
 
 pub fn run_verify_mutation(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {

@@ -29,8 +29,15 @@ pub fn plan_scan(
             let removed = unique_sorted(&plan.removed_files);
             let mut roots = plan.changed_files.clone();
             roots.extend(removed.iter().cloned());
-            let roots = unique_sorted(&roots);
             let added = unique_sorted(&plan.added_files);
+            if plan.language == "go" {
+                // Every `.go` file in a directory is one package: expand the
+                // roots to surviving same-package siblings so package-node
+                // ownership, cross-file unqualified references, and reverse
+                // dependents stay accurate when any sibling file changes.
+                expand_go_siblings(&manifest, &mut roots, &added, &removed);
+            }
+            let roots = unique_sorted(&roots);
             let scope_started = crate::perf::start();
             let scope = store.incremental_scope_with_additions(&plan.language, &roots, &added);
             if let Some(scope_started) = scope_started {
@@ -159,6 +166,41 @@ fn full_plan(language: String) -> AnalysisPlan {
         added_files: Vec::new(),
         removed_files: Vec::new(),
         context_files: Vec::new(),
+    }
+}
+
+fn expand_go_siblings(
+    manifest: &SnapshotManifest,
+    roots: &mut Vec<String>,
+    added: &[String],
+    removed: &[String],
+) {
+    let mut directories = BTreeSet::new();
+    for path in roots.iter().chain(added) {
+        if let Some(parent) = path.rsplit_once('/').map(|(parent, _)| parent) {
+            directories.insert(parent.to_owned());
+        } else {
+            directories.insert(String::new());
+        }
+    }
+    if directories.is_empty() {
+        return;
+    }
+    let removed: BTreeSet<&str> = removed.iter().map(String::as_str).collect();
+    if let Some(entry) = manifest.language("go") {
+        for file in entry.files.as_deref().unwrap_or_default() {
+            if removed.contains(file.path.as_str()) || !file.path.ends_with(".go") {
+                continue;
+            }
+            let parent = file
+                .path
+                .rsplit_once('/')
+                .map(|(parent, _)| parent)
+                .unwrap_or_default();
+            if directories.contains(parent) {
+                roots.push(file.path.clone());
+            }
+        }
     }
 }
 

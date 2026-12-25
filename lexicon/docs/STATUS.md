@@ -114,12 +114,14 @@ Implemented safe narrowing includes:
 - replacement of changed-file-owned objects only;
 - unchanged object reuse;
 - shared-fact replacement with path invalidation during partial scoped analysis;
-- incremental source additions, deletions, and renames for package/crate-scoped adapters (`python`, `rust`, `blood`);
+- incremental source additions, deletions, and renames for all scoped structural adapters (`python`, `rust`, `blood`, `go`, `typescript`, `javascript`);
+- transitive forward-dependency context for `go`, `typescript`, and `javascript` (multi-hop import/type chains staged into scoped repositories);
+- same-package sibling expansion for `go`, keeping package-node ownership and cross-file references intact when any file in a package directory is added, renamed, or deleted;
+- orphaned shared `directory` node pruning when the last file in a directory is deleted;
+- importer-aware unresolved-addition checks: TypeScript/JavaScript relative (`./`, `../`) specifiers resolve per importer directory with extensionless, `index.<ext>`, and `.js`→`.ts` mapping, and non-relative candidates match only on `/`-bounded path suffixes so external packages (`react`, `lodash`) stay incremental;
 - complete-language retry on unsafe topology, wrong stream mode, or scoped failure.
 
-`go`, `typescript`, and `javascript` perform incremental `M` edits but fail closed to complete-language analysis on `A`/`D`/`R`: their scoped structural paths have unresolved gaps (transitive import context, stale unowned directory/module nodes on deletes, and Go package-node loss when the declaration-owning file is removed).
-
-Current full-analysis triggers include manifest and configuration changes, crate- or package-root additions (`lib.rs`, `main.rs`, `main.blood`, `lib.blood`), additions whose module candidates already appear in unresolved relationships, cross-language renames, structural changes in `go`, `typescript`, `javascript`, and other non-scoped languages, copies, language configuration changes, adapter fingerprint changes, invalid prior state, and direct edits whose previous cross-file or unresolved relationships make partial replacement unsafe.
+Current full-analysis triggers include manifest and configuration changes, crate- or package-root additions (`lib.rs`, `main.rs`, `main.blood`, `lib.blood`), additions matching an unresolved relationship candidate (Go package-directory/stem matches, TypeScript/JavaScript relative and alias specifier matches, recorded module candidates for `python`/`rust`/`blood`), cross-language renames, structural changes in `csharp`, `java`, `ruby`, and other non-scoped languages, copies, language configuration changes, adapter fingerprint changes, invalid prior state, and direct edits whose previous cross-file or unresolved relationships make partial replacement unsafe.
 
 These fallbacks protect correctness. They are optimization limits, not contract failures.
 

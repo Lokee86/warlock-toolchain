@@ -191,6 +191,7 @@ impl Store {
                 &groups.owned,
                 changed_files,
                 removed_files,
+                &files,
             )?
         } else {
             previous.shared_object_id.clone()

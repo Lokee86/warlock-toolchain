@@ -37,7 +37,13 @@ fn python_addition_stays_incremental() {
 
 #[test]
 fn scoped_additions_stay_incremental() {
-    for (language, path) in [("rust", "src/new.rs"), ("blood", "src/new.blood")] {
+    for (language, path) in [
+        ("rust", "src/new.rs"),
+        ("blood", "src/new.blood"),
+        ("go", "pkg/new.go"),
+        ("typescript", "src/new.ts"),
+        ("typescript", "src/new.js"),
+    ] {
         let input = input_with_languages(vec![change("A", "", path)], vec![language]);
         let mut plans = BTreeMap::new();
         add_change_plans(&mut plans, &input);
@@ -51,12 +57,8 @@ fn scoped_additions_stay_incremental() {
 
 #[test]
 fn non_scoped_addition_requires_full_analysis() {
-    for (language, path) in [
-        ("csharp", "src/App.cs"),
-        ("go", "pkg/new.go"),
-        ("typescript", "src/new.ts"),
-        ("typescript", "src/new.js"),
-    ] {
+    {
+        let (language, path) = ("csharp", "src/App.cs");
         let input = input_with_languages(vec![change("A", "", path)], vec![language]);
         let mut plans = BTreeMap::new();
         add_change_plans(&mut plans, &input);
@@ -84,6 +86,9 @@ fn scoped_deletion_stays_incremental() {
         ("python", "pkg/old.py"),
         ("rust", "src/old.rs"),
         ("blood", "src/old.blood"),
+        ("go", "pkg/old.go"),
+        ("typescript", "src/old.ts"),
+        ("typescript", "src/old.js"),
     ] {
         let input = input_with_languages(vec![change("D", path, "")], vec![language]);
         let mut plans = BTreeMap::new();
@@ -98,11 +103,8 @@ fn scoped_deletion_stays_incremental() {
 
 #[test]
 fn non_scoped_deletion_requires_full_analysis() {
-    for (language, path) in [
-        ("csharp", "src/App.cs"),
-        ("go", "pkg/old.go"),
-        ("typescript", "src/old.ts"),
-    ] {
+    {
+        let (language, path) = ("csharp", "src/App.cs");
         let input = input_with_languages(vec![change("D", path, "")], vec![language]);
         let mut plans = BTreeMap::new();
         add_change_plans(&mut plans, &input);
@@ -140,6 +142,9 @@ fn scoped_renames_track_removed_and_added_paths() {
     for (language, old, new) in [
         ("rust", "src/old.rs", "src/new.rs"),
         ("blood", "src/old.blood", "src/new.blood"),
+        ("go", "pkg/old.go", "pkg/new.go"),
+        ("typescript", "src/old.ts", "src/new.ts"),
+        ("typescript", "src/old.js", "src/new.js"),
     ] {
         let input = input_with_languages(vec![change("R100", old, new)], vec![language]);
         let mut plans = BTreeMap::new();
@@ -155,10 +160,8 @@ fn scoped_renames_track_removed_and_added_paths() {
 
 #[test]
 fn unscoped_rename_requires_full_analysis() {
-    for (language, old, new) in [
-        ("go", "pkg/old.go", "pkg/new.go"),
-        ("typescript", "src/old.ts", "src/new.ts"),
-    ] {
+    {
+        let (language, old, new) = ("csharp", "src/Old.cs", "src/New.cs");
         let input = input_with_languages(vec![change("R100", old, new)], vec![language]);
         let mut plans = BTreeMap::new();
         add_change_plans(&mut plans, &input);

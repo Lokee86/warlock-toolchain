@@ -4,7 +4,10 @@ mod support;
 
 use lexicon::Store;
 
-use graph::{edge, incremental_analysis, node, publish_language, unresolved, write_file};
+use graph::{
+    edge, incremental_analysis, node, publish_language, publish_named_language, unresolved,
+    unresolved_candidate, write_file, write_language_file,
+};
 use support::TestDirectory;
 
 #[test]
@@ -74,6 +77,170 @@ fn dependency_scope_matches_bounded_one_hop_behavior() {
             .direct_changes_require_full("python", &["missing.py".into()])
             .unwrap()
     );
+}
+
+#[test]
+fn typescript_scope_follows_transitive_forward_context() {
+    let directory = TestDirectory::new("dependency-scope-ts-transitive");
+    let store = Store::new(&directory.path);
+    publish_named_language(
+        &store,
+        "typescript",
+        vec![
+            write_language_file(
+                &store,
+                "typescript",
+                "a.ts",
+                vec![
+                    node("node-a", "a.ts"),
+                    edge("node-a", "node-b", "calls", "a.ts"),
+                ],
+            ),
+            write_language_file(
+                &store,
+                "typescript",
+                "b.ts",
+                vec![
+                    node("node-b", "b.ts"),
+                    edge("node-b", "node-c", "calls", "b.ts"),
+                ],
+            ),
+            write_language_file(&store, "typescript", "c.ts", vec![node("node-c", "c.ts")]),
+            write_language_file(
+                &store,
+                "typescript",
+                "unrelated.ts",
+                vec![node("node-u", "unrelated.ts")],
+            ),
+        ],
+    );
+
+    // Transitive forward context (`a.ts -> b.ts -> c.ts`): unlike the
+    // one-hop python scope, `c.ts` must be staged for scoped analysis.
+    let scope = store
+        .incremental_scope("typescript", &["a.ts".into()])
+        .unwrap();
+    assert!(!scope.full_required);
+    assert_eq!(scope.emit, vec!["a.ts"]);
+    assert_eq!(scope.context, vec!["a.ts", "b.ts", "c.ts"]);
+    assert!(!scope.context.contains(&"unrelated.ts".to_string()));
+}
+
+#[test]
+fn go_scope_follows_transitive_forward_context() {
+    let directory = TestDirectory::new("dependency-scope-go-transitive");
+    let store = Store::new(&directory.path);
+    publish_named_language(
+        &store,
+        "go",
+        vec![
+            write_language_file(
+                &store,
+                "go",
+                "pkg/a.go",
+                vec![
+                    node("node-a", "pkg/a.go"),
+                    edge("node-a", "node-b", "calls", "pkg/a.go"),
+                ],
+            ),
+            write_language_file(
+                &store,
+                "go",
+                "pkg/b.go",
+                vec![
+                    node("node-b", "pkg/b.go"),
+                    edge("node-b", "node-c", "calls", "pkg/b.go"),
+                ],
+            ),
+            write_language_file(&store, "go", "pkg/c.go", vec![node("node-c", "pkg/c.go")]),
+        ],
+    );
+
+    let scope = store.incremental_scope("go", &["pkg/a.go".into()]).unwrap();
+    assert!(!scope.full_required);
+    // Go re-emits direct forward targets: reference artifacts live in the
+    // declaring file and must be regenerated when a referrer changes.
+    assert_eq!(scope.emit, vec!["pkg/a.go", "pkg/b.go"]);
+    assert_eq!(scope.context, vec!["pkg/a.go", "pkg/b.go", "pkg/c.go"]);
+}
+
+#[test]
+fn additions_fail_closed_on_matching_unresolved_candidates() {
+    let directory = TestDirectory::new("dependency-scope-additions");
+    let store = Store::new(&directory.path);
+    publish_named_language(
+        &store,
+        "typescript",
+        vec![
+            write_language_file(
+                &store,
+                "typescript",
+                "src/app.ts",
+                vec![
+                    node("node-a", "src/app.ts"),
+                    unresolved_candidate("node-a", "missing-target", "src/app.ts", "./new"),
+                ],
+            ),
+            write_language_file(
+                &store,
+                "typescript",
+                "src/lib.ts",
+                vec![
+                    node("node-l", "src/lib.ts"),
+                    unresolved_candidate("node-l", "missing-target", "src/lib.ts", "react"),
+                ],
+            ),
+        ],
+    );
+
+    // A file resolving a pending relative import must fail closed.
+    let scope = store
+        .incremental_scope_with_additions("typescript", &[], &["src/new.ts".into()])
+        .unwrap();
+    assert!(scope.full_required);
+
+    // An unrelated addition stays incremental: `react` is an external
+    // package, not a repository path suffix.
+    let scope = store
+        .incremental_scope_with_additions("typescript", &[], &["src/feature/widget.ts".into()])
+        .unwrap();
+    assert!(!scope.full_required);
+}
+
+#[test]
+fn go_addition_fails_closed_on_matching_unresolved_import() {
+    let directory = TestDirectory::new("dependency-scope-go-additions");
+    let store = Store::new(&directory.path);
+    publish_named_language(
+        &store,
+        "go",
+        vec![write_language_file(
+            &store,
+            "go",
+            "pkg/a.go",
+            vec![
+                node("node-a", "pkg/a.go"),
+                unresolved_candidate(
+                    "node-a",
+                    "missing-target",
+                    "pkg/a.go",
+                    "example.com/repo/internal/newpkg",
+                ),
+            ],
+        )],
+    );
+
+    // A file in the unresolved package directory fails closed.
+    let scope = store
+        .incremental_scope_with_additions("go", &[], &["internal/newpkg/foo.go".into()])
+        .unwrap();
+    assert!(scope.full_required);
+
+    // Unrelated package additions stay incremental.
+    let scope = store
+        .incremental_scope_with_additions("go", &[], &["internal/otherpkg/foo.go".into()])
+        .unwrap();
+    assert!(!scope.full_required);
 }
 
 #[test]

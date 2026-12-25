@@ -6,13 +6,8 @@ use super::{AnalysisPlan, Change, PlanningInput};
 
 /// Languages whose adapters can replace per-file facts on file additions,
 /// deletions, and renames without a full-language rebuild.
-///
-/// `go`, `typescript`, and `javascript` stay out of this list: their scoped
-/// A/D/R paths have unresolved edge cases (missing transitive import context,
-/// stale unowned directory/module nodes on deletes, package-node loss when a
-/// declaration-owning Go file is removed), so they fail closed to a
-/// full-language scan until those gaps are closed.
-pub(super) const SCOPED_STRUCTURAL_LANGUAGES: &[&str] = &["python", "rust", "blood"];
+pub(super) const SCOPED_STRUCTURAL_LANGUAGES: &[&str] =
+    &["python", "rust", "blood", "go", "typescript", "javascript"];
 
 fn supports_incremental_structural(language: &str) -> bool {
     SCOPED_STRUCTURAL_LANGUAGES.contains(&language)

@@ -1,7 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::dependency_index_model::{FileTopology, IndexRoot, shard};
-use super::dependency_support::addition_candidates;
+use super::dependency_support::{
+    addition_candidates, go_addition_matches, script_addition_matches,
+};
 use super::{IncrementalScope, LanguageEntry, StorageError, Store};
 
 pub(super) struct IndexReader<'a> {
@@ -46,8 +48,10 @@ impl<'a> IndexReader<'a> {
             .cloned())
     }
 
-    fn candidate_present(&mut self, name: &str) -> Result<bool, StorageError> {
-        let group = shard(name);
+    fn unresolved_shard(
+        &mut self,
+        group: u8,
+    ) -> Result<&BTreeMap<String, BTreeSet<String>>, StorageError> {
         if !self.candidates.contains_key(&group) {
             let values = match self.root.unresolved.get(&group) {
                 Some(id) => {
@@ -61,7 +65,58 @@ impl<'a> IndexReader<'a> {
         Ok(self
             .candidates
             .get(&group)
-            .is_some_and(|group| group.contains_key(name)))
+            .expect("unresolved shard cached"))
+    }
+
+    fn candidate_present(&mut self, name: &str) -> Result<bool, StorageError> {
+        let group = shard(name);
+        Ok(self.unresolved_shard(group)?.contains_key(name))
+    }
+
+    /// Whether an added source file could satisfy a pending unresolved
+    /// reference recorded in the dependency index. `true` fails closed to a
+    /// full-language analysis.
+    pub(super) fn addition_hits_unresolved(
+        &mut self,
+        language: &str,
+        added_path: &str,
+    ) -> Result<bool, StorageError> {
+        match language {
+            "go" => self.unresolved_addition_matches(added_path, go_addition_matches),
+            "typescript" | "javascript" => {
+                self.unresolved_addition_matches(added_path, script_addition_matches)
+            }
+            _ => {
+                let Some(candidates) = addition_candidates(language, added_path) else {
+                    return Ok(true);
+                };
+                for candidate in candidates {
+                    if self.candidate_present(&candidate)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    fn unresolved_addition_matches(
+        &mut self,
+        added_path: &str,
+        matches: impl Fn(&str, &BTreeSet<String>, &str) -> bool,
+    ) -> Result<bool, StorageError> {
+        if self.root.unresolved.is_empty() {
+            return Ok(false);
+        }
+        let groups: Vec<u8> = self.root.unresolved.keys().copied().collect();
+        for group in groups {
+            for (candidate, importers) in self.unresolved_shard(group)? {
+                if matches(candidate, importers, added_path) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn scope(
@@ -76,29 +131,45 @@ impl<'a> IndexReader<'a> {
         let mut missing = false;
         for root in &roots {
             match self.file(root)? {
-                Some(entry) => emit.extend(entry.reverse),
+                Some(entry) => {
+                    emit.extend(entry.reverse);
+                    if language == "go" {
+                        // The Go frontend attributes reference artifacts to
+                        // the declaring file (e.g. interface/capture
+                        // variables created while a symbol is referenced),
+                        // so a touched referrer must re-emit its targets.
+                        emit.extend(entry.forward);
+                    }
+                }
                 None => missing = true,
             }
         }
         let mut context = emit.clone();
-        for file in &emit {
-            if let Some(entry) = self.file(file)? {
-                context.extend(entry.forward);
+        if matches!(language, "go" | "typescript" | "javascript") {
+            // Go and TypeScript/JavaScript resolution follows transitive
+            // import/type chains (`A -> B -> C`); stage the full forward
+            // closure so scoped adapters can re-derive every affected edge.
+            let mut frontier: VecDeque<String> = emit.iter().cloned().collect();
+            while let Some(file) = frontier.pop_front() {
+                if let Some(entry) = self.file(&file)? {
+                    for target in entry.forward {
+                        if context.insert(target.clone()) {
+                            frontier.push_back(target);
+                        }
+                    }
+                }
+            }
+        } else {
+            for file in &emit {
+                if let Some(entry) = self.file(file)? {
+                    context.extend(entry.forward);
+                }
             }
         }
         let mut full_required = missing;
         for path in additions {
-            let Some(candidates) = addition_candidates(language, path) else {
+            if self.addition_hits_unresolved(language, path)? {
                 full_required = true;
-                break;
-            };
-            for candidate in candidates {
-                if self.candidate_present(&candidate)? {
-                    full_required = true;
-                    break;
-                }
-            }
-            if full_required {
                 break;
             }
         }

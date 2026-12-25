@@ -6,9 +6,10 @@ use crate::facts::compare_records;
 
 use super::analysis::{normalize_owner_cow, normalized_paths};
 use super::materialize_support::materialization;
-use super::{LanguageEntry, StorageError, Store};
+use super::{FileEntry, LanguageEntry, StorageError, Store};
 
 impl Store {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn merge_language_shared_object(
         &self,
         entry: &LanguageEntry,
@@ -17,6 +18,7 @@ impl Store {
         owned_updates: &BTreeMap<String, Vec<&FactRecord>>,
         changed_files: &[String],
         removed_files: &[String],
+        surviving_files: &BTreeMap<String, FileEntry>,
     ) -> Result<String, StorageError> {
         let started = crate::perf::start();
         if previous.shared_object_id.is_empty() {
@@ -66,6 +68,23 @@ impl Store {
                 && !replacement_nodes
                     .get(node.id.as_str())
                     .is_some_and(|new| stable_dependency_target(node, new))
+            {
+                invalidated_nodes.insert(node.id.clone());
+            }
+        }
+
+        // Directories only exist as containers for surviving files. When the
+        // last file under a directory is removed its shared `directory` node
+        // (and every edge touching it) must be invalidated so the merge
+        // matches a clean full scan exactly.
+        let surviving_dirs = surviving_directories(surviving_files.keys());
+        for record in &shared.records {
+            if let FactRecord::Node(node) = record
+                && node.kind == "directory"
+                && !surviving_dirs.contains(&node.path)
+                && !normalize_owner_cow(&node.path)
+                    .is_some_and(|path| surviving_dirs.contains(path.as_ref()))
+                && !replacement_nodes.contains_key(node.id.as_str())
             {
                 invalidated_nodes.insert(node.id.clone());
             }
@@ -192,6 +211,23 @@ impl Store {
     }
 }
 
+fn surviving_directories<'a>(paths: impl Iterator<Item = &'a String>) -> HashSet<String> {
+    let mut directories = HashSet::new();
+    for path in paths {
+        let Some(normalized) = normalize_owner_cow(path) else {
+            continue;
+        };
+        let mut prefix = normalized.as_ref();
+        while let Some((parent, _)) = prefix.rsplit_once('/') {
+            directories.insert(parent.to_owned());
+            prefix = parent;
+        }
+        // Every surviving file implies the repository root directory.
+        directories.insert(".".to_owned());
+    }
+    directories
+}
+
 fn all_updates_identical(existing: &[FactRecord], sorted_updates: &[&FactRecord]) -> bool {
     sorted_updates.iter().all(|update| {
         let Ok(index) = existing.binary_search_by(|record| compare_records(record, update)) else {
@@ -273,7 +309,7 @@ fn record_invalidated(
         return true;
     }
     match record {
-        FactRecord::Node(_) => false,
+        FactRecord::Node(node) => node_ids.contains(&node.id),
         FactRecord::Edge(edge) => {
             node_ids.contains(&edge.source) || node_ids.contains(&edge.target)
         }

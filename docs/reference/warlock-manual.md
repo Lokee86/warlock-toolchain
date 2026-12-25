@@ -298,6 +298,11 @@ warlock-mcp --repo /path/to/repo --data-dir /path/to/warlock-data
 
 See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (Claude Code, Cursor, Codex, Hermes, and generic stdio clients).
 
+### Utility subcommands
+
+- `warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` checks that all five toolchain binaries resolve (bundle, executable directory, or `PATH`) and report version parity, probes the optional `go`/`dotnet`/`node` adapter runtimes as advisories, and reports `.warlock/` health for a given checkout. Exits `0` on full parity, `1` on failures, `2` on bad flags.
+- `warlock-mcp init --repo <path> [--client <claude-code|cursor|codex|devin|hermes|generic>] [--write <path>] [--force] [--json]` renders a ready-to-paste client configuration (JSON `mcpServers`/`mcp_servers`, or TOML for Codex) with an absolute `--repo` and a data directory that defaults outside the checkout. `--write` refuses to overwrite existing files without `--force`.
+
 ### Discovering tools and skills inside an agent session
 
 - Call `warlock_help` to read the bundled manual, any of the **six built-in workflow skill guides** (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, `archivist`), or the exact JSON Schema for any tool.

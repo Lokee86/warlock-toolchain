@@ -33,6 +33,14 @@ Example configuration for clients using `mcpServers`.
 
 Select one absolute checkout and a separate absolute data directory with an existing parent. Open a second connection for a second checkout. The server creates the artifact store when an approved export needs it. `warlock_status` reports setup and snapshot state. Optional `--consumer-presets` and `--embedding-endpoint` come from operator configuration.
 
+## Command line
+
+Without a subcommand, `warlock-mcp` runs the stdio MCP server shown above. Two utility subcommands support onboarding and environment checks.
+
+`warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` verifies the toolchain. It resolves `lexicon`, `arcana`, `pitlord`, `scribe`, and `warlock-mcp` from `--bundle`, the executable directory, then `PATH`, runs `--version` on each, and reports version parity against the running build. It also probes the optional `go`, `dotnet`, and `node` helper runtimes used by external adapters — missing runtimes are advisories with degradation hints, not failures. With `--repo`, it reports `.warlock/` component state and next steps. `--json` emits `warlock.doctor.v1`. Exit `0` when all five binaries match, `1` on missing binaries, mismatches, or a bad `--repo`, `2` on bad flags.
+
+`warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] [--bundle <path>] [--command <path>] [--server-name <name>] [--write <path>] [--force] [--json]` renders a ready-to-paste client configuration. `--client` accepts `claude-code`, `cursor`, `codex`, `devin`, `hermes`, or `generic` (default). JSON clients emit `mcpServers` (`mcp_servers` for Hermes); `codex` emits TOML. `--data-dir` defaults to a per-checkout directory under the platform state directory, outside the repository. `--bundle` is inferred when the executable sits in a bundle `bin/`. `--write` creates parent directories and refuses to overwrite without `--force`. `--json` emits `warlock.mcp-init.v1` including the rendered text and a per-client target hint.
+
 ## Approvals and outputs
 
 Index writes, exports, changes to policies and baselines, Clippy, embeddings, and consumer or watcher effects require confirmation. The server sends a form request for the actual operation and checkout. Clients without form support receive `approval_required` for those calls. Approval expires after 60 seconds. Cancellation before dispatch leaves the operation unapplied. [Form elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
@@ -48,6 +56,7 @@ If cancellation interrupts `warlock_lexicon_set_languages` after it saves the ne
 | Boundary | Implementation | Verification |
 | --- | --- | --- |
 | MCP lifecycle, discovery, and consent | [Stdio server](../../warlock-mcp/src/main.rs) | [Wire fixture](../../warlock-mcp/tests/stdio.rs) |
+| Toolchain diagnostics and client config rendering | [doctor](../../warlock-mcp/src/doctor.rs), [init](../../warlock-mcp/src/init.rs) | [Subcommand fixture](../../warlock-mcp/tests/cli_subcommands.rs) |
 | Shared schemas, snapshots, and execution | [Operations library](../../warlock-operations/src/lib.rs) | [Native workflow fixture](../../warlock-operations/tests/workflow.rs) |
 
 ## Related docs

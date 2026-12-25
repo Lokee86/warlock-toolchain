@@ -312,18 +312,21 @@ internal sealed partial class Analysis
         {
             return;
         }
-        var operationSpan = Span(path, OutcomeLocation(invocation));
+        // The identity anchors to the invoked member name so chained calls at
+        // one start position stay distinct; the node span still covers the
+        // full operation expression per semantic-facts-v1.
+        var idSpan = Span(path, OutcomeLocation(invocation));
         var identity = string.Concat(
             "@semantic/outcome-operation/csharp/", path, ":",
-            operationSpan.StartLine.ToString(System.Globalization.CultureInfo.InvariantCulture), ":",
-            operationSpan.StartColumn.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            idSpan.StartLine.ToString(System.Globalization.CultureInfo.InvariantCulture), ":",
+            idSpan.StartColumn.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var operationId = facts.AddNode(
             "protocol",
             "outcome-operation:csharp:async",
             path,
             identity,
             identity: identity,
-            span: operationSpan,
+            span: Span(path, invocation.GetLocation()),
             owner: path);
 
         var consume = ConsumeSpan(path, invocation);

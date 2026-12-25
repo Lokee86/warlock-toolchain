@@ -829,9 +829,60 @@ fn kotlin_semantic_nested_if_and_receiver_builders() {
     // `scope.async { }` bare is unconsumed; `.await()` chained and
     // `val deferred = scope.async { }` assigned are consumed. The
     // semicolon-terminated `runCatching { }` builder is unconsumed.
-    assert_eq!(names["outcome-operation:kotlin:async"], 3);
+    assert_eq!(names["outcome-operation:kotlin:async"], 5);
     assert_eq!(names["outcome-operation:kotlin:fallible"], 1);
-    assert_eq!(names["outcome-action:consume"], 2);
+    assert_eq!(names["outcome-action:consume"], 3);
+
+    // `fun load() = scope.async { }` implicitly returns the builder (consume),
+    // while `fun launch() { scope.async { } }` discards it (no consume).
+    let source =
+        std::fs::read_to_string(fixture("semantic_scopes").join("src/main/kotlin/demo/Scopes.kt"))
+            .unwrap();
+    let lines: Vec<&str> = source.lines().collect();
+    let load_line = lines
+        .iter()
+        .position(|line| line.contains("fun load() = scope.async"))
+        .map(|index| index + 1)
+        .unwrap();
+    let launch_fn = lines
+        .iter()
+        .position(|line| line.contains("fun launch()"))
+        .unwrap();
+    let launch_line = launch_fn
+        + 2
+        + lines[launch_fn + 1..]
+            .iter()
+            .position(|line| line.contains("scope.async"))
+            .unwrap();
+    let load_col = lines[load_line - 1].find("async").unwrap() + 1;
+    let launch_col = lines[launch_line - 1].find("async").unwrap() + 1;
+    let operation = |line: usize, column: usize| {
+        format!("@semantic/outcome-operation/kotlin/src/main/kotlin/demo/Scopes.kt:{line}:{column}")
+    };
+    let consumed: Vec<String> = analysis
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.name == "outcome-action:consume" => {
+                Some(node.qualified_name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let load_operation = operation(load_line, load_col);
+    let launch_operation = operation(launch_line, launch_col);
+    assert!(
+        consumed
+            .iter()
+            .any(|name| name.starts_with(&format!("{load_operation}/consume:"))),
+        "load() builder must be consumed: {consumed:?}"
+    );
+    assert!(
+        !consumed
+            .iter()
+            .any(|name| name.starts_with(&format!("{launch_operation}/consume:"))),
+        "launch() builder must stay unconsumed: {consumed:?}"
+    );
 }
 
 #[test]

@@ -159,6 +159,44 @@ def assert_hidden_compile_input_is_excluded(directory: Path) -> None:
         assert result == clean[mode], f"explicit bundle input changed {mode} graph"
 
 
+def assert_chained_async_outcome(
+    nodes: list[dict[str, object]], edges: list[dict[str, object]]
+) -> None:
+    # `LoadAsync().ContinueWith(t => Process(t));` shares one start position;
+    # the outer operation's identity anchors at the `ContinueWith` member
+    # name while its span covers the full invocation expression.
+    source = (SEMANTIC_FIXTURE / "Program.cs").read_text(encoding="utf-8")
+    lines = source.splitlines()
+    line = next(index + 1 for index, text in enumerate(lines) if ".ContinueWith(" in text)
+    inner_column = lines[line - 1].index("LoadAsync") + 1
+    outer_column = lines[line - 1].index("ContinueWith") + 1
+    inner_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{inner_column}"
+    outer_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{outer_column}"
+
+    outcomes = {
+        node["qualified_name"]: node
+        for node in nodes
+        if node["name"] == "outcome-operation:csharp:async"
+    }
+    inner = outcomes.get(inner_id)
+    outer = outcomes.get(outer_id)
+    assert inner is not None, (inner_id, sorted(outcomes))
+    assert outer is not None, (outer_id, sorted(outcomes))
+    assert inner["id"] != outer["id"]
+
+    span = outer["span"]
+    assert (span["start_line"], span["start_column"]) == (line, inner_column), span
+    assert span["end_column"] > lines[line - 1].index("Process(t)"), span
+
+    consume_ids = {
+        node["id"] for node in nodes if node["name"] == "outcome-action:consume"
+    }
+    observed = {e["target"] for e in edges if e["relation"] == "contains" and e["source"] == inner["id"]}
+    discarded = {e["target"] for e in edges if e["relation"] == "contains" and e["source"] == outer["id"]}
+    assert observed & consume_ids
+    assert not discarded & consume_ids
+
+
 def assert_semantic_facts(records: list[dict[str, object]]) -> None:
     nodes = [
         record
@@ -184,25 +222,8 @@ def assert_semantic_facts(records: list[dict[str, object]]) -> None:
     # continuation are the only unobserved outcomes.
     assert len(consumes) == len(outcomes) - 2, (len(outcomes), len(consumes))
 
-    # `LoadAsync().ContinueWith(t => Process(t));` shares one start position;
-    # the outer operation's identity must use the member-name location.
-    source = (SEMANTIC_FIXTURE / "Program.cs").read_text(encoding="utf-8")
-    line = next(
-        index + 1
-        for index, text in enumerate(source.splitlines())
-        if ".ContinueWith(" in text
-    )
-    inner_column = source.splitlines()[line - 1].index("LoadAsync") + 1
-    outer_column = source.splitlines()[line - 1].index("ContinueWith") + 1
-    inner_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{inner_column}"
-    outer_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{outer_column}"
-    ids = {node["qualified_name"] for node in outcomes}
-    assert inner_id in ids, (inner_id, sorted(ids))
-    assert outer_id in ids, (outer_id, sorted(ids))
-    assert inner_id != outer_id
-    consume_ids = {node["qualified_name"] for node in consumes}
-    assert any(identity.startswith(f"{inner_id}/consume:") for identity in consume_ids)
-    assert not any(identity.startswith(f"{outer_id}/consume:") for identity in consume_ids)
+    edges = [record for record in records if record.get("record") == "edge"]
+    assert_chained_async_outcome(nodes, edges)
 
 
 def main() -> int:

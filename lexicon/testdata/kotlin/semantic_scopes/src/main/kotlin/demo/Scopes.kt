@@ -22,4 +22,10 @@ class Scopes(private val scope: CoroutineScope) {
         runCatching { work() }; work()
         deferred.toString()
     }
+
+    fun load() = scope.async { work() }
+
+    fun launch() {
+        scope.async { work() }
+    }
 }

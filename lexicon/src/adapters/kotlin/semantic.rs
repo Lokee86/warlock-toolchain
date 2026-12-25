@@ -697,7 +697,11 @@ fn bare_statement(tokens: &[Token], bounds: &TokenRange, start: usize, end: usiz
     let start = expression_start(tokens, start, bounds.start);
     let prev = previous_token(tokens, start as isize - 1, bounds.start);
     let before = match prev {
-        None => true,
+        // An expression-bodied callable (`fun f() = expr`) starts its range
+        // right after `=`: the expression is the implicit return value, not
+        // a discarded statement.
+        None => previous_token(tokens, bounds.start as isize - 1, 0)
+            .is_some_and(|index| tokens[index].text != "="),
         Some(index) => {
             matches!(tokens[index].text.as_str(), "{" | "}" | ";")
                 || (index + 1..start).any(|i| tokens[i].kind == TokenKind::Newline)

@@ -93,7 +93,8 @@ try {
     }
 
     $unpacked = Join-Path $work "unpacked"
-    Expand-Archive -Path $archivePath -DestinationPath $unpacked
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $unpacked)
 
     $python = Get-Command python -ErrorAction SilentlyContinue
     $installer = Join-Path $unpacked "install.py"

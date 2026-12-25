@@ -1,9 +1,12 @@
 {
-  "lexicon": [],
+  "lexicon": [
+    "tree-sitter-blood"
+  ],
   "lexicon-cli": [
     "lexicon"
   ],
   "lexicon-rust-adapter": [],
+  "tree-sitter-blood": [],
   "arcana": [],
   "pitlord-core": [],
   "pitlord-arcana": [

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "lexicon",
+    "lexicon/tree-sitter-blood",
     "lexicon-cli",
     "arcana",
     "warlock-operations",

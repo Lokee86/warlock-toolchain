@@ -61,32 +61,24 @@ impl Store {
                 _ => None,
             })
             .collect::<HashMap<_, _>>();
-        let mut invalidated_nodes = HashSet::new();
-        for record in &shared.records {
-            if let FactRecord::Node(node) = record
-                && record_touches_paths(record, &invalidated)
-                && !replacement_nodes
-                    .get(node.id.as_str())
-                    .is_some_and(|new| stable_dependency_target(node, new))
-            {
-                invalidated_nodes.insert(node.id.clone());
-            }
-        }
+        let mut invalidated_nodes = invalidated_shared_nodes(
+            &shared.records,
+            &invalidated,
+            &replacement_nodes,
+            &surviving_directories(surviving_files.keys()),
+        );
 
-        // Directories only exist as containers for surviving files. When the
-        // last file under a directory is removed its shared `directory` node
-        // (and every edge touching it) must be invalidated so the merge
-        // matches a clean full scan exactly.
-        let surviving_dirs = surviving_directories(surviving_files.keys());
+        // Attribute unowned shared edges/unresolved records to the file that
+        // produced them through their source node: the scoped stream
+        // re-derives every record a changed file emitted (and a removed file
+        // can never emit again), so such records must be invalidated even
+        // when both endpoint nodes survive.
+        let mut source_paths = HashMap::<String, String>::new();
         for record in &shared.records {
             if let FactRecord::Node(node) = record
-                && node.kind == "directory"
-                && !surviving_dirs.contains(&node.path)
-                && !normalize_owner_cow(&node.path)
-                    .is_some_and(|path| surviving_dirs.contains(path.as_ref()))
-                && !replacement_nodes.contains_key(node.id.as_str())
+                && let Some(path) = normalize_owner_cow(&node.path)
             {
-                invalidated_nodes.insert(node.id.clone());
+                source_paths.insert(node.id.clone(), path.into_owned());
             }
         }
         for file in previous.files.as_deref().unwrap_or_default() {
@@ -95,6 +87,15 @@ impl Store {
             }
             let object = self.load_object(&file.object_id)?;
             changed_file_objects += 1;
+            if let Some(path) = normalize_owner_cow(&file.path) {
+                for record in &object.records {
+                    if let FactRecord::Node(node) = record {
+                        source_paths
+                            .entry(node.id.clone())
+                            .or_insert_with(|| path.clone().into_owned());
+                    }
+                }
+            }
             invalidated_nodes.extend(object.records.iter().filter_map(|record| {
                 match record {
                     FactRecord::Node(node)
@@ -144,11 +145,15 @@ impl Store {
 
         if header_matches && strictly_sorted && !shared.records.is_empty() {
             let removed_all_replaced = shared.records.iter().all(|record| {
-                let removed = record_invalidated(record, &invalidated, &invalidated_nodes)
-                    || matches!(
-                        record,
-                        FactRecord::Node(node) if update_nodes.contains_key(&node_merge_key(node))
-                    );
+                let removed = record_invalidated(
+                    record,
+                    &invalidated,
+                    &invalidated_nodes,
+                    &source_paths,
+                ) || matches!(
+                    record,
+                    FactRecord::Node(node) if update_nodes.contains_key(&node_merge_key(node))
+                );
                 !removed
                     || sorted_updates
                         .binary_search_by(|update| compare_records(update, record))
@@ -172,7 +177,7 @@ impl Store {
         }
 
         shared.records.retain(|record| {
-            if record_invalidated(record, &invalidated, &invalidated_nodes) {
+            if record_invalidated(record, &invalidated, &invalidated_nodes, &source_paths) {
                 return false;
             }
             if let FactRecord::Node(node) = record
@@ -226,6 +231,44 @@ fn surviving_directories<'a>(paths: impl Iterator<Item = &'a String>) -> HashSet
         directories.insert(".".to_owned());
     }
     directories
+}
+
+/// Shared `node` records that a scoped merge must drop: nodes whose paths
+/// were touched and whose identity is not reproduced by a stable replacement,
+/// plus `directory` containers no longer backed by a surviving file.
+fn invalidated_shared_nodes(
+    shared_records: &[FactRecord],
+    invalidated: &HashSet<String>,
+    replacement_nodes: &HashMap<&str, &crate::NodeRecord>,
+    surviving_dirs: &HashSet<String>,
+) -> HashSet<String> {
+    let mut invalidated_nodes = HashSet::new();
+    for record in shared_records {
+        if let FactRecord::Node(node) = record
+            && record_touches_paths(record, invalidated)
+            && !replacement_nodes
+                .get(node.id.as_str())
+                .is_some_and(|new| stable_dependency_target(node, new))
+        {
+            invalidated_nodes.insert(node.id.clone());
+        }
+    }
+    // Directories only exist as containers for surviving files. When the
+    // last file under a directory is removed its shared `directory` node
+    // (and every edge touching it) must be invalidated so the merge matches
+    // a clean full scan exactly.
+    for record in shared_records {
+        if let FactRecord::Node(node) = record
+            && node.kind == "directory"
+            && !surviving_dirs.contains(&node.path)
+            && !normalize_owner_cow(&node.path)
+                .is_some_and(|path| surviving_dirs.contains(path.as_ref()))
+            && !replacement_nodes.contains_key(node.id.as_str())
+        {
+            invalidated_nodes.insert(node.id.clone());
+        }
+    }
+    invalidated_nodes
 }
 
 fn all_updates_identical(existing: &[FactRecord], sorted_updates: &[&FactRecord]) -> bool {
@@ -304,6 +347,7 @@ fn record_invalidated(
     record: &FactRecord,
     paths: &HashSet<String>,
     node_ids: &HashSet<String>,
+    source_paths: &HashMap<String, String>,
 ) -> bool {
     if record_touches_paths(record, paths) {
         return true;
@@ -311,9 +355,18 @@ fn record_invalidated(
     match record {
         FactRecord::Node(node) => node_ids.contains(&node.id),
         FactRecord::Edge(edge) => {
-            node_ids.contains(&edge.source) || node_ids.contains(&edge.target)
+            node_ids.contains(&edge.source)
+                || node_ids.contains(&edge.target)
+                || source_paths
+                    .get(&edge.source)
+                    .is_some_and(|path| paths.contains(path.as_str()))
         }
-        FactRecord::Unresolved(value) => node_ids.contains(&value.source),
+        FactRecord::Unresolved(value) => {
+            node_ids.contains(&value.source)
+                || source_paths
+                    .get(&value.source)
+                    .is_some_and(|path| paths.contains(path.as_str()))
+        }
     }
 }
 

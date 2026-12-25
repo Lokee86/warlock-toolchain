@@ -100,6 +100,37 @@ impl<'a> IndexReader<'a> {
         }
     }
 
+    /// Forward dependencies staged alongside the emit set. Go and
+    /// TypeScript/JavaScript resolution follows transitive import/type
+    /// chains (`A -> B -> C`), so those languages stage the full forward
+    /// closure; other languages keep the bounded one-hop context.
+    fn expand_forward_context(
+        &mut self,
+        language: &str,
+        emit: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, StorageError> {
+        let mut context = emit.clone();
+        if matches!(language, "go" | "typescript" | "javascript") {
+            let mut frontier: VecDeque<String> = emit.iter().cloned().collect();
+            while let Some(file) = frontier.pop_front() {
+                if let Some(entry) = self.file(&file)? {
+                    for target in entry.forward {
+                        if context.insert(target.clone()) {
+                            frontier.push_back(target);
+                        }
+                    }
+                }
+            }
+        } else {
+            for file in emit {
+                if let Some(entry) = self.file(file)? {
+                    context.extend(entry.forward);
+                }
+            }
+        }
+        Ok(context)
+    }
+
     fn unresolved_addition_matches(
         &mut self,
         added_path: &str,
@@ -144,28 +175,7 @@ impl<'a> IndexReader<'a> {
                 None => missing = true,
             }
         }
-        let mut context = emit.clone();
-        if matches!(language, "go" | "typescript" | "javascript") {
-            // Go and TypeScript/JavaScript resolution follows transitive
-            // import/type chains (`A -> B -> C`); stage the full forward
-            // closure so scoped adapters can re-derive every affected edge.
-            let mut frontier: VecDeque<String> = emit.iter().cloned().collect();
-            while let Some(file) = frontier.pop_front() {
-                if let Some(entry) = self.file(&file)? {
-                    for target in entry.forward {
-                        if context.insert(target.clone()) {
-                            frontier.push_back(target);
-                        }
-                    }
-                }
-            }
-        } else {
-            for file in &emit {
-                if let Some(entry) = self.file(file)? {
-                    context.extend(entry.forward);
-                }
-            }
-        }
+        let context = self.expand_forward_context(language, &emit)?;
         let mut full_required = missing;
         for path in additions {
             if self.addition_hits_unresolved(language, path)? {

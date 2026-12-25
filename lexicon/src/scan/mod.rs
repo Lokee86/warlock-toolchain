@@ -17,6 +17,7 @@ mod planner_changes;
 pub(crate) mod python_config;
 mod python_scope;
 mod rebuild;
+mod script_scope;
 mod sources;
 mod transaction;
 

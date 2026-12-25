@@ -118,14 +118,7 @@ pub(super) fn script_addition_matches(
     added_path: &str,
 ) -> bool {
     let added = added_path.replace('\\', "/");
-    let specifier = candidate
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(candidate)
-        .trim_end_matches('/');
-    // Adapters record named-import candidates as `<specifier>:<name>`
-    // (`./new:run`, `@/utils/foo:use`); the module specifier precedes `:`.
-    let specifier = specifier.split(':').next().unwrap_or(specifier);
+    let specifier = strip_specifier_decorations(candidate);
     if specifier.starts_with('.') {
         importers.iter().any(|importer| {
             relative_specifier_matches(&resolve_relative(importer, specifier), &added)
@@ -133,6 +126,22 @@ pub(super) fn script_addition_matches(
     } else {
         bare_specifier_matches(specifier, &added)
     }
+}
+
+/// Strip query/fragment and named-import decorations from a recorded
+/// specifier. A leading `#` is a Node subpath-import sigil (`#config`), not
+/// a fragment marker, so only `#...` after a real specifier is dropped.
+/// Adapters record named-import candidates as `<specifier>:<name>`
+/// (`./new:run`, `@/utils/foo:use`); the module specifier precedes `:`.
+fn strip_specifier_decorations(candidate: &str) -> &str {
+    let specifier = candidate.split('?').next().unwrap_or(candidate);
+    let specifier = specifier
+        .find('#')
+        .filter(|index| *index > 0)
+        .map(|index| &specifier[..index])
+        .unwrap_or(specifier);
+    let specifier = specifier.trim_end_matches('/');
+    specifier.split(':').next().unwrap_or(specifier)
 }
 
 fn resolve_relative(importer: &str, specifier: &str) -> String {
@@ -187,7 +196,27 @@ fn bare_specifier_matches(specifier: &str, added: &str) -> bool {
     {
         return true;
     }
+    // Subpath-import and paths-alias sigils (`#config`, `~/lib/x`, `@/x`,
+    // `@config`) mark mappings whose residue must suffix-match the added
+    // path. `@scope/pkg` is a scoped npm package and stays covered by the
+    // `split_once` tail rule above.
+    if let Some(residue) = alias_residue(specifier)
+        && (matches(residue) || residue == stem)
+    {
+        return true;
+    }
     specifier == stem
+}
+
+fn alias_residue(specifier: &str) -> Option<&str> {
+    for prefix in ["#", "~/", "@/", "/"] {
+        if let Some(rest) = specifier.strip_prefix(prefix) {
+            return (!rest.is_empty()).then_some(rest);
+        }
+    }
+    specifier
+        .strip_prefix('@')
+        .filter(|rest| !rest.is_empty() && !rest.contains('/'))
 }
 
 #[cfg(test)]
@@ -346,6 +375,61 @@ mod tests {
         assert!(script_addition_matches("./dir/index", &importers, added));
         assert!(script_addition_matches("./dir/index.js", &importers, added));
         assert!(!script_addition_matches("./dir/other", &importers, added));
+    }
+
+    #[test]
+    fn script_addition_matches_alias_sigils() {
+        let importers = BTreeSet::new();
+        // Node subpath imports and tsconfig alias prefixes keep their sigil
+        // and suffix-match the added path.
+        assert!(script_addition_matches(
+            "#config",
+            &importers,
+            "src/config.ts"
+        ));
+        assert!(script_addition_matches(
+            "@config",
+            &importers,
+            "src/config.ts"
+        ));
+        assert!(script_addition_matches(
+            "~/lib/fmt",
+            &importers,
+            "src/lib/fmt.ts"
+        ));
+        assert!(script_addition_matches(
+            "#/lib/fmt",
+            &importers,
+            "src/lib/fmt.ts"
+        ));
+        // Named-import decoration still applies after the sigil.
+        assert!(script_addition_matches(
+            "#config:load",
+            &importers,
+            "src/config.ts"
+        ));
+        // Queries/fragments strip; a leading `#` survives.
+        assert!(script_addition_matches(
+            "#config?x=1",
+            &importers,
+            "src/config.ts"
+        ));
+        assert!(!script_addition_matches(
+            "#config",
+            &importers,
+            "src/other.ts"
+        ));
+        // Scoped npm names keep the conservative `/`-tail behavior.
+        assert!(script_addition_matches(
+            "@scope/pkg",
+            &importers,
+            "src/pkg.ts"
+        ));
+        assert!(!script_addition_matches(
+            "@scope/pkg",
+            &importers,
+            "src/other.ts"
+        ));
     }
 
     #[test]

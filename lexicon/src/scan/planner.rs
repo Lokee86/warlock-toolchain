@@ -36,18 +36,36 @@ pub fn plan_scan(
                 // ownership, cross-file unqualified references, and reverse
                 // dependents stay accurate when any sibling file changes.
                 expand_go_siblings(&manifest, &mut roots, &added, &removed);
+                // `go-semantic` does not record `missing-target` for import
+                // paths whose package directory did not exist, so a
+                // brand-new package directory could silently satisfy
+                // unrecorded imports; fail closed instead.
+                if go_addition_opens_package(&manifest, &added) {
+                    plan.full = true;
+                }
+            }
+            if matches!(plan.language.as_str(), "typescript" | "javascript") {
+                // An added `util.ts` shadows a surviving `util/index.*` or a
+                // same-stem sibling like `util.js`: pull the shadowed file
+                // into roots so its importers re-resolve through emit.
+                expand_script_shadowed_roots(&manifest, &plan.language, &mut roots, &added);
             }
             let roots = unique_sorted(&roots);
             let scope_started = crate::perf::start();
-            let scope = store.incremental_scope_with_additions(&plan.language, &roots, &added);
+            let scope = if plan.full {
+                None
+            } else {
+                Some(store.incremental_scope_with_additions(&plan.language, &roots, &added))
+            };
             if let Some(scope_started) = scope_started {
                 // Explicit diagnostics distinguish a legitimate full-scope
                 // decision from invalid topology or failed legacy migration.
                 let reason = match &scope {
-                    Ok(scope) if scope.full_required => 1,
-                    Ok(_) => 0,
-                    Err(StorageError::Verification(_) | StorageError::InvalidId(_)) => 2,
-                    Err(_) => 3,
+                    Some(Ok(scope)) if scope.full_required => 1,
+                    Some(Ok(_)) => 0,
+                    Some(Err(StorageError::Verification(_) | StorageError::InvalidId(_))) => 2,
+                    Some(Err(_)) => 3,
+                    None => 1,
                 };
                 crate::perf::emit(
                     "scan.planner_dependency_lookup",
@@ -61,7 +79,7 @@ pub fn plan_scan(
                 );
             }
             match scope {
-                Ok(scope) if !scope.full_required => {
+                Some(Ok(scope)) if !scope.full_required => {
                     let mut changed = scope.emit;
                     changed.extend(added.iter().cloned());
                     plan.changed_files = without_paths(unique_sorted(&changed), &removed);
@@ -71,7 +89,7 @@ pub fn plan_scan(
                     context.extend(added);
                     plan.context_files = without_paths(unique_sorted(&context), &removed);
                 }
-                Ok(_) | Err(_) => plan.full = true,
+                _ => plan.full = true,
             }
         }
         if plan.full {
@@ -166,6 +184,80 @@ fn full_plan(language: String) -> AnalysisPlan {
         added_files: Vec::new(),
         removed_files: Vec::new(),
         context_files: Vec::new(),
+    }
+}
+
+/// Whether any added `.go` file opens a package directory that held no
+/// `.go` file in the previous snapshot. A directory whose last file was
+/// renamed or deleted in the same change still counts as an existing
+/// package.
+fn go_addition_opens_package(manifest: &SnapshotManifest, added: &[String]) -> bool {
+    let added_dirs: BTreeSet<&str> = added
+        .iter()
+        .filter(|path| path.ends_with(".go"))
+        .map(|path| {
+            path.rsplit_once('/')
+                .map(|(parent, _)| parent)
+                .unwrap_or_default()
+        })
+        .collect();
+    if added_dirs.is_empty() {
+        return false;
+    }
+    let mut existing_dirs = BTreeSet::new();
+    if let Some(entry) = manifest.language("go") {
+        for file in entry.files.as_deref().unwrap_or_default() {
+            if !file.path.ends_with(".go") {
+                continue;
+            }
+            existing_dirs.insert(
+                file.path
+                    .rsplit_once('/')
+                    .map(|(parent, _)| parent)
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    added_dirs
+        .into_iter()
+        .any(|dir| !existing_dirs.contains(dir))
+}
+
+/// An added TypeScript/JavaScript file shadows a surviving same-stem file:
+/// `util.ts` hides `util/index.*` (and a `util.js` sibling) from relative
+/// resolution, so the shadowed file and its reverse dependents must re-emit.
+fn expand_script_shadowed_roots(
+    manifest: &SnapshotManifest,
+    language: &str,
+    roots: &mut Vec<String>,
+    added: &[String],
+) {
+    const EXTENSIONS: &[&str] = &[
+        ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".svelte",
+    ];
+    let stems: BTreeSet<String> = added
+        .iter()
+        .filter_map(|path| EXTENSIONS.iter().find_map(|ext| path.strip_suffix(ext)))
+        .map(str::to_owned)
+        .collect();
+    if stems.is_empty() {
+        return;
+    }
+    let Some(entry) = manifest.language(language) else {
+        return;
+    };
+    for file in entry.files.as_deref().unwrap_or_default() {
+        let shadowed = stems.iter().any(|stem| {
+            EXTENSIONS
+                .iter()
+                .any(|ext| file.path == format!("{stem}/index{ext}"))
+                || EXTENSIONS
+                    .iter()
+                    .any(|ext| file.path == format!("{stem}{ext}"))
+        });
+        if shadowed {
+            roots.push(file.path.clone());
+        }
     }
 }
 

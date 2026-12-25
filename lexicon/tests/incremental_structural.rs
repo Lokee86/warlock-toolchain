@@ -84,7 +84,12 @@ fn go_adapter_root(adapters: &Path) -> Option<()> {
         .current_dir(source)
         .output()
         .ok()?;
-    output.status.success().then_some(())
+    assert!(
+        output.status.success(),
+        "go-semantic helper build failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Some(())
 }
 
 fn register_real_adapter(host: &mut AdapterHost, adapters: &Path, language: &str) {
@@ -643,6 +648,119 @@ fn typescript_add_rename_delete_stay_incremental_and_match_full() {
 }
 
 #[test]
+fn typescript_new_file_local_import_stays_incremental() {
+    if typescript_adapter_root().is_none() {
+        eprintln!("skipping typescript e2e: adapters/typescript/dist/cli.js not built");
+        return;
+    }
+    let root = TestDirectory::new("structural-typescript-local-import");
+    let inc = root.path.join("inc").join("repo");
+    let oracle = root.path.join("oracle").join("repo");
+    let inc_adapters = root.path.join("inc-adapters");
+    let oracle_adapters = root.path.join("oracle-adapters");
+    for repo in [&inc, &oracle] {
+        write(
+            repo,
+            "src/app.ts",
+            "export function app(): number {\n    return 0;\n}\n",
+        );
+        write(
+            repo,
+            "src/util.ts",
+            "export function util(): number {\n    return 1;\n}\n",
+        );
+    }
+
+    let (lex, requests) = init_incremental(&inc, &inc_adapters, "typescript");
+    assert_incremental_parity(&lex, &oracle, &oracle_adapters, "typescript", "init");
+
+    // Add a brand-new file importing an existing untouched sibling: the
+    // sibling is neither an emit root nor an indexed dependency, so the
+    // source-side relative-import walk must stage it for the `imports` edge
+    // to resolve exactly like a full scan (not `missing-target`).
+    write_both(
+        &inc,
+        &oracle,
+        "src/widget.ts",
+        "import { util } from \"./util\";\n\nexport function widget(): number {\n    return util();\n}\n",
+    );
+    let report = lex.scan().unwrap();
+    assert!(report.changed.iter().any(|c| c.status.starts_with('A')));
+    for request in requests.take() {
+        assert_eq!(
+            request.mode,
+            AdapterMode::Incremental,
+            "typescript add-local-import"
+        );
+    }
+    assert_incremental_parity(
+        &lex,
+        &oracle,
+        &oracle_adapters,
+        "typescript",
+        "add-local-import",
+    );
+
+    // The staged sibling must produce a resolved `imports` edge, not an
+    // unresolved `missing-target` record.
+    let unresolved: Vec<String> = canonical_records(&lex, "typescript")
+        .into_iter()
+        .filter(|line| line.contains("missing-target") && line.contains("./util"))
+        .collect();
+    assert!(
+        unresolved.is_empty(),
+        "add-local-import left unresolved records: {unresolved:?}"
+    );
+}
+
+#[test]
+fn typescript_added_file_shadows_directory_index() {
+    if typescript_adapter_root().is_none() {
+        eprintln!("skipping typescript e2e: adapters/typescript/dist/cli.js not built");
+        return;
+    }
+    let root = TestDirectory::new("structural-typescript-shadow");
+    let inc = root.path.join("inc").join("repo");
+    let oracle = root.path.join("oracle").join("repo");
+    let inc_adapters = root.path.join("inc-adapters");
+    let oracle_adapters = root.path.join("oracle-adapters");
+    for repo in [&inc, &oracle] {
+        write(
+            repo,
+            "src/app.ts",
+            "import { value } from \"./util\";\n\nexport function app(): number {\n    return value();\n}\n",
+        );
+        write(
+            repo,
+            "src/util/index.ts",
+            "export function value(): number {\n    return 1;\n}\n",
+        );
+    }
+
+    let (lex, requests) = init_incremental(&inc, &inc_adapters, "typescript");
+    assert_incremental_parity(&lex, &oracle, &oracle_adapters, "typescript", "init");
+
+    // Adding `src/util.ts` shadows `src/util/index.ts` for `./util`: the
+    // shadowed file joins the emit roots and `app.ts` re-resolves its edge
+    // to the new module, matching a clean full scan.
+    write_both(
+        &inc,
+        &oracle,
+        "src/util.ts",
+        "export function value(): number {\n    return 2;\n}\n",
+    );
+    let report = lex.scan().unwrap();
+    assert!(report.changed.iter().any(|c| c.status.starts_with('A')));
+    assert_last_requests(
+        &requests,
+        "typescript add-shadow",
+        &["src/app.ts", "src/util.ts", "src/util/index.ts"],
+        &[],
+    );
+    assert_incremental_parity(&lex, &oracle, &oracle_adapters, "typescript", "add-shadow");
+}
+
+#[test]
 fn javascript_add_rename_delete_stay_incremental_and_match_full() {
     if typescript_adapter_root().is_none() {
         eprintln!("skipping javascript e2e: adapters/typescript/dist/cli.js not built");
@@ -787,4 +905,98 @@ fn go_add_rename_delete_stay_incremental_and_match_full() {
         );
     }
     assert_incremental_parity(&lex, &oracle, &adapters, "go", "delete-referenced");
+}
+
+#[test]
+fn go_new_package_and_interface_additions_fail_closed() {
+    let root = TestDirectory::new("structural-go-guards");
+    let adapters = root.path.join("adapters");
+    if go_adapter_root(&adapters).is_none() {
+        eprintln!("skipping go e2e: go toolchain unavailable");
+        return;
+    }
+    let inc = root.path.join("inc").join("repo");
+    let oracle = root.path.join("oracle").join("repo");
+    for repo in [&inc, &oracle] {
+        write(repo, "go.mod", "module example.com/demo\n\ngo 1.22\n");
+        write(
+            repo,
+            "pkg/alpha.go",
+            "package pkg\n\nfunc Alpha() int { return helper() }\n",
+        );
+        write(
+            repo,
+            "pkg/beta.go",
+            "package pkg\n\nfunc helper() int { return 1 }\n",
+        );
+        write(
+            repo,
+            "cmd/tool/main.go",
+            "package main\n\nimport \"example.com/demo/pkg\"\n\nfunc main() { _ = pkg.Alpha() }\n",
+        );
+    }
+
+    let (lex, requests) = init_incremental(&inc, &adapters, "go");
+    assert_incremental_parity(&lex, &oracle, &adapters, "go", "init");
+
+    // A file in a brand-new package directory: `go-semantic` records no
+    // `missing-target` for previously absent import paths, so the addition
+    // fails closed to a complete-language scan.
+    write_both(
+        &inc,
+        &oracle,
+        "newpkg/thing.go",
+        "package newpkg\n\nfunc Thing() int { return 5 }\n",
+    );
+    let report = lex.scan().unwrap();
+    assert!(report.changed.iter().any(|c| c.status.starts_with('A')));
+    let taken = requests.take();
+    assert!(!taken.is_empty(), "go new-package: expected requests");
+    for request in &taken {
+        assert_eq!(
+            request.mode,
+            AdapterMode::Full,
+            "go addition in a new package directory must fail closed"
+        );
+    }
+    assert_incremental_parity(&lex, &oracle, &adapters, "go", "new-package");
+
+    // An added file declaring an `interface` reshapes cross-package
+    // `implements` evidence, so it also fails closed.
+    write_both(
+        &inc,
+        &oracle,
+        "pkg/shape.go",
+        "package pkg\n\ntype Shape interface {\n\tArea() int\n}\n\ntype Unit struct{}\n\nfunc (Unit) Area() int { return 1 }\n",
+    );
+    let report = lex.scan().unwrap();
+    assert!(report.changed.iter().any(|c| c.status.starts_with('A')));
+    let taken = requests.take();
+    assert!(!taken.is_empty(), "go interface-add: expected requests");
+    for request in &taken {
+        assert_eq!(
+            request.mode,
+            AdapterMode::Full,
+            "go addition declaring an interface must fail closed"
+        );
+    }
+    assert_incremental_parity(&lex, &oracle, &adapters, "go", "interface-add");
+
+    // A plain addition to an existing package stays fully incremental.
+    write_both(
+        &inc,
+        &oracle,
+        "pkg/extra.go",
+        "package pkg\n\nfunc Extra() int { return 9 }\n",
+    );
+    let report = lex.scan().unwrap();
+    assert!(report.changed.iter().any(|c| c.status.starts_with('A')));
+    for request in requests.take() {
+        assert_eq!(
+            request.mode,
+            AdapterMode::Incremental,
+            "go add into existing package"
+        );
+    }
+    assert_incremental_parity(&lex, &oracle, &adapters, "go", "add-existing-package");
 }

@@ -9,7 +9,9 @@ use lexicon::{
     Store, plan_scan,
 };
 
-use graph::{edge, node, publish_language, write_file};
+use graph::{
+    edge, node, publish_language, publish_named_language, write_file, write_language_file,
+};
 use support::TestDirectory;
 
 #[test]
@@ -456,4 +458,97 @@ fn language(language: &str) -> LanguageEntry {
         dependency_index_id: String::new(),
         files: Some(Vec::new()),
     }
+}
+
+#[test]
+fn go_addition_in_new_package_directory_fails_closed() {
+    let directory = TestDirectory::new("scan-plan-go-new-package");
+    let store = Store::new(&directory.path);
+    publish_go_language(
+        &store,
+        vec![
+            write_go_file(&store, "pkg/a.go", vec![node("a", "pkg/a.go")]),
+            write_go_file(&store, "other/c.go", vec![node("c", "other/c.go")]),
+        ],
+    );
+    let (_, manifest) = store.current().unwrap();
+
+    // `go-semantic` records no `missing-target` for a previously absent
+    // package directory, so the addition cannot be proven safe.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("A", "", "brandnew/d.go")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(plan.analyses[0].full);
+
+    // Adding to an existing package directory stays incremental.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("A", "", "other/new.go")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let go = &plan.analyses[0];
+    assert!(!go.full);
+    assert_eq!(go.changed_files, vec!["other/c.go", "other/new.go"]);
+}
+
+#[test]
+fn typescript_addition_shadowing_directory_index_reemits_importers() {
+    let directory = TestDirectory::new("scan-plan-ts-shadow");
+    let store = Store::new(&directory.path);
+    publish_named_language(
+        &store,
+        "typescript",
+        vec![
+            write_language_file(
+                &store,
+                "typescript",
+                "src/app.ts",
+                vec![
+                    node("app", "src/app.ts"),
+                    edge("app", "util-index", "imports", "src/app.ts"),
+                ],
+            ),
+            write_language_file(
+                &store,
+                "typescript",
+                "src/util/index.ts",
+                vec![node("util-index", "src/util/index.ts")],
+            ),
+        ],
+    );
+    let (_, manifest) = store.current().unwrap();
+
+    // `src/util.ts` shadows `src/util/index.ts` for `./util`: the shadowed
+    // file joins the emit roots and its importer re-resolves through emit.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("A", "", "src/util.ts")],
+            present_languages: vec!["typescript".into()],
+            enabled_languages: vec!["typescript".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ts = &plan.analyses[0];
+    assert!(!ts.full);
+    assert_eq!(
+        ts.changed_files,
+        vec!["src/app.ts", "src/util.ts", "src/util/index.ts"]
+    );
 }

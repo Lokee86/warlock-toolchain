@@ -1135,7 +1135,7 @@ fn attach_impl(
                 &format!("impl {} for {}", decl.trait_ref.text, decl.type_ref.text),
                 match missing_outcome {
                     Outcome::Ambiguous => "ambiguous-target",
-                    _ => "external-symbol",
+                    _ => "external-target",
                 },
                 span(ref_span),
                 Some(file),
@@ -1260,7 +1260,7 @@ fn attach_method(
                 if matches!(outcome, Outcome::Ambiguous) {
                     "ambiguous-target"
                 } else {
-                    "external-symbol"
+                    "external-target"
                 },
                 span(prefix.span),
                 Some(file),
@@ -1330,7 +1330,7 @@ pub(crate) fn finalize_links(
                                 if matches!(outcome, Outcome::Ambiguous) {
                                     "ambiguous-target"
                                 } else {
-                                    "external-symbol"
+                                    "external-target"
                                 },
                                 Some(source_span(service.span, &file.relative)),
                                 Some(&file.relative),
@@ -1485,7 +1485,7 @@ fn emit_type_reference(
                 if matches!(outcome, Outcome::Ambiguous) {
                     "ambiguous-target"
                 } else {
-                    "external-symbol"
+                    "external-target"
                 },
                 span.clone(),
                 Some(owner),
@@ -2389,7 +2389,7 @@ fn emit_variant_reference(
             if is_prelude(&variant.text) || is_prelude_variant(&variant.text) {
                 "builtin-target"
             } else {
-                "external-symbol"
+                "external-target"
             },
             span,
             Some(&file.relative),
@@ -2400,7 +2400,7 @@ fn emit_variant_reference(
             &scope.node_id,
             "references",
             &variant.text,
-            "ambiguous-variant",
+            "ambiguous-target",
             span,
             Some(&file.relative),
             Some(variant.text.clone()),
@@ -2425,7 +2425,7 @@ fn emit_call(
                 &scope.node_id,
                 "calls",
                 &call.text,
-                "dynamic-call",
+                "dynamic-target",
                 span,
                 owner,
                 None,
@@ -2487,7 +2487,7 @@ fn emit_bare_call(
             &scope.node_id,
             "calls",
             &call.text,
-            "closure-call",
+            "dynamic-target",
             span,
             owner,
             Some(name.to_string()),
@@ -2519,7 +2519,7 @@ fn emit_bare_call(
             if is_builtin_name(name) {
                 "builtin-target"
             } else {
-                "external-symbol"
+                "external-target"
             },
             span,
             owner,
@@ -2554,7 +2554,7 @@ fn emit_qualified_call(
             } else if is_std_rooted(&segments.join(".")) {
                 "builtin-target"
             } else {
-                "external-symbol"
+                "external-target"
             };
             facts.add_unresolved(
                 &scope.node_id,
@@ -2588,7 +2588,7 @@ fn resolve_member_call(
             &scope.node_id,
             "calls",
             &call.text,
-            "dynamic-call",
+            "dynamic-target",
             span,
             owner,
             Some(method.to_string()),
@@ -2606,7 +2606,7 @@ fn resolve_member_call(
                 &scope.node_id,
                 "calls",
                 &call.text,
-                "external-symbol",
+                "external-target",
                 span,
                 owner,
                 Some(method.to_string()),
@@ -2692,7 +2692,7 @@ fn resolve_single_receiver(
                         &scope.node_id,
                         "calls",
                         &call.text,
-                        "external-symbol",
+                        "external-target",
                         span,
                         owner,
                         Some(method.to_string()),
@@ -2708,7 +2708,7 @@ fn resolve_single_receiver(
                 if is_builtin_name(name) {
                     "builtin-target"
                 } else {
-                    "external-symbol"
+                    "external-target"
                 },
                 span,
                 owner,
@@ -2749,15 +2749,15 @@ fn emit_local_receiver(
     let reason = if local.ty.builtin {
         "builtin-target"
     } else if local.ty.external {
-        "external-symbol"
+        "external-target"
     } else if local.ty.unknown_member {
-        "unknown-member"
+        "missing-target"
     } else if builtin_unknown_method(method) {
         "builtin-target"
     } else if generated_unknown_method(method) {
         "generated-target"
     } else {
-        "untyped-receiver"
+        "unresolved-symbol"
     };
     facts.add_unresolved(
         &scope.node_id,
@@ -2819,7 +2819,7 @@ fn dispatch_named_receiver(
             &scope.node_id,
             "calls",
             &call.text,
-            "untyped-receiver",
+            "unresolved-symbol",
             span,
             Some(file.relative.as_str()),
             Some(method.to_string()),
@@ -2861,11 +2861,11 @@ fn resolve_qualified_receiver(
         let reason = if ty.builtin {
             "builtin-target"
         } else if ty.external {
-            "external-symbol"
+            "external-target"
         } else if ty.unknown_member {
-            "unknown-member"
+            "missing-target"
         } else {
-            "untyped-receiver"
+            "unresolved-symbol"
         };
         facts.add_unresolved(
             &scope.node_id,
@@ -2918,7 +2918,7 @@ fn resolve_qualified_receiver(
                 &scope.node_id,
                 "calls",
                 &call.text,
-                "external-symbol",
+                "external-target",
                 span,
                 owner,
                 Some(method.to_string()),
@@ -2948,7 +2948,7 @@ fn resolve_qualified_receiver(
                     if is_std_rooted(&text) {
                         "builtin-target"
                     } else {
-                        "external-symbol"
+                        "external-target"
                     },
                     span,
                     owner,
@@ -3209,7 +3209,7 @@ fn unresolved_call(
         .is_some_and(|derives| !derives.is_empty())
         || !scope.derives.is_empty();
     let reason = if has_derive {
-        "derive-generated"
+        "generated-target"
     } else if builtin_method(method) {
         "builtin-target"
     } else if generated_unknown_method(method) {

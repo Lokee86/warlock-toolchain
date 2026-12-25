@@ -76,7 +76,7 @@ fn emit_bare_access(
             unresolved(facts, "ambiguous-target", Some(name.clone()))
         }
         super::resolve::Outcome::Missing => {
-            unresolved(facts, "external-symbol", Some(name.clone()))
+            unresolved(facts, "external-target", Some(name.clone()))
         }
     }
 }
@@ -120,11 +120,11 @@ fn emit_qualified_access(
             return;
         }
         if local.ty.external {
-            unresolved(facts, "external-symbol", Some(segments[1].clone()));
+            unresolved(facts, "external-target", Some(segments[1].clone()));
             return;
         }
         if local.ty.unknown_member {
-            unresolved(facts, "unknown-member", Some(segments[1].clone()));
+            unresolved(facts, "missing-target", Some(segments[1].clone()));
             return;
         }
     }
@@ -144,7 +144,7 @@ fn emit_qualified_access(
             {
                 "builtin-target"
             } else {
-                "external-symbol"
+                "external-target"
             },
             segments.last().cloned(),
         ),
@@ -191,7 +191,7 @@ fn emit_typed_member(
             if access.write && segments.len() > 2 {
                 unresolved(
                     facts,
-                    "unproven-owner",
+                    "unresolved-symbol",
                     Some(segments.last().unwrap().clone()),
                 );
             }
@@ -210,9 +210,9 @@ fn emit_typed_member(
                     .get(type_canonical)
                     .is_some_and(|d| !d.is_empty())
                 {
-                    "derive-generated"
+                    "generated-target"
                 } else {
-                    "unknown-member"
+                    "missing-target"
                 },
                 Some(member.clone()),
             );

@@ -381,7 +381,7 @@ fn implements_references_and_call_shapes() {
         records,
         &helper,
         "references",
-        "external-symbol"
+        "external-target"
     ));
     // provide { App } references the layer.
     assert!(has_edge(records, &test, &app, "references"));
@@ -430,10 +430,10 @@ fn reads_writes_and_unresolved_honesty() {
 
     // Unannotated receivers and external calls produce unresolved records.
     let test = node_id(records, "test", "demo.core.test.helpers work");
-    assert!(has_unresolved(records, &test, "calls", "closure-call"));
-    assert!(has_unresolved(records, &test, "calls", "external-symbol"));
+    assert!(has_unresolved(records, &test, "calls", "dynamic-target"));
+    assert!(has_unresolved(records, &test, "calls", "external-target"));
     // `p.debug()` hits a @derive-generated member of Point.
-    assert!(has_unresolved(records, &test, "calls", "derive-generated"));
+    assert!(has_unresolved(records, &test, "calls", "generated-target"));
 }
 
 #[test]
@@ -676,7 +676,7 @@ fn qualified_layers_variant_ctors_and_pattern_bindings() {
             !records.iter().any(|record| matches!(
                 record,
                 FactRecord::Unresolved(record)
-                    if record.expression == name && record.reason == "external-symbol"
+                    if record.expression == name && record.reason == "external-target"
             )),
             "pattern binding {name} must not read as external-symbol"
         );
@@ -784,7 +784,7 @@ fn scalar_and_prelude_types_never_emit_external_symbol() {
         !records.iter().any(|record| matches!(
             record,
             FactRecord::Unresolved(value)
-                if value.relation == "references" && value.reason == "external-symbol"
+                if value.relation == "references" && value.reason == "external-target"
         )),
         "builtin type annotations must not produce references/external-symbol"
     );
@@ -805,7 +805,7 @@ fn scalar_and_prelude_types_never_emit_external_symbol() {
             record,
             FactRecord::Unresolved(value)
                 if value.source == flow && value.relation == "calls"
-                    && value.reason == "untyped-receiver"
+                    && value.reason == "unresolved-symbol"
         )),
         "typed builtin receivers must not report untyped-receiver"
     );
@@ -837,7 +837,7 @@ fn wildcard_catch_and_for_in_bindings_resolve_cleanly() {
         !records.iter().any(|record| matches!(
             record,
             FactRecord::Unresolved(value)
-                if value.expression == "db_err" && value.reason == "external-symbol"
+                if value.expression == "db_err" && value.reason == "external-target"
         )),
         "catch-bound db_err must not read as external-symbol"
     );
@@ -936,8 +936,8 @@ fn pattern_container_index_and_redeclared_bindings_propagate() {
                 record,
                 FactRecord::Unresolved(value)
                     if value.expression == text
-                        && (value.reason == "untyped-receiver"
-                            || value.reason == "external-symbol")
+                        && (value.reason == "unresolved-symbol"
+                            || value.reason == "external-target")
             )),
             "{text} must not report untyped/external"
         );
@@ -957,7 +957,7 @@ fn coalesce_try_and_opaque_member_chains_classify() {
         ("refs.to_f64()", "builtin-target"),
         ("st.len", "builtin-target"),
         ("s.name.clone()", "builtin-target"),
-        ("hit.bogus.m()", "unknown-member"),
+        ("hit.bogus.m()", "missing-target"),
     ] {
         assert!(
             records.iter().any(|record| matches!(
@@ -972,7 +972,7 @@ fn coalesce_try_and_opaque_member_chains_classify() {
                 record,
                 FactRecord::Unresolved(value)
                     if value.expression == expr
-                        && matches!(value.reason.as_str(), "untyped-receiver" | "external-symbol")
+                        && matches!(value.reason.as_str(), "unresolved-symbol" | "external-target")
             )),
             "{expr} must not report untyped/external"
         );

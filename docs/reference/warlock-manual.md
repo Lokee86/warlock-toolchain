@@ -84,7 +84,7 @@ All tools permanently ignore Warlock state folders, VCS/editor/AI-agent metadata
 | **Python** | Native Rust (`rustpython-parser`) | `pyproject.toml`, `requirements.txt` (package) | Yes | Yes | Yes |
 | **Blood** | Native Rust (`tree-sitter-blood`) | `workspace.blood`, `package.blood`, `package.lock` (package) | Yes | Yes | Yes |
 | **Go** | Native Rust + `go-semantic` (`go/packages` + SSA/VTA) | `go.mod` (multi-module, package) | Yes | — | Yes |
-| **TypeScript / JS / Svelte** | Native Rust + Node/TS compiler bridge | `package.json`, `tsconfig.json` | Yes | — | Yes |
+| **TypeScript / JS / Svelte** | Native Rust + Node/TS compiler bridge | `package.json`, `tsconfig.json` | Yes | Yes | Yes |
 | **C#** | Native Rust + Roslyn helper | `.sln`, `.csproj` | Yes | — | Yes |
 | **C / C++** | Native Rust (`tree-sitter-c` / `tree-sitter-cpp`) | `CMakeLists.txt`, `compile_commands.json` | — | — | Yes |
 | **Java** | Native Rust (pure Rust, zero JDK) | `pom.xml`, `build.gradle*` | Yes | — | Yes |

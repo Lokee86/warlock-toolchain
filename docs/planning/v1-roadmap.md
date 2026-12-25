@@ -25,7 +25,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
 
 ### 2. Semantic parity and incremental performance
 
-- Extend `semantic-facts-v1` (error handlers + fallible/async outcome obligations) from Rust, Python, and Blood to the remaining Tier-1 languages: **Go, TypeScript, C#, and Java**, so `pitlord scan --analyzers semantic` covers the majority of production repositories without failing closed.
+- Extend `semantic-facts-v1` (error handlers + fallible/async outcome obligations) from Rust, Python, TypeScript/JavaScript, and Blood to **Go, C#, Java, Kotlin, and Ruby (error-handling only)** per [Semantic Facts v1 Multi-Language Parity Specification](semantic-facts-parity-spec.md), bringing Pitlord semantic coverage to 9 languages without failing closed.
 - Eliminate full-language rebuild fallbacks on file additions, deletions, and renames for package/crate-scoped adapters so watch-mode and coding-agent edit loops remain sub-second at scale.
 - Maintain a single authoritative adapter capability matrix across all supported languages and run reproducible scale benchmarks (cold, incremental, peak RSS) on release candidates.
 
@@ -47,7 +47,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
 | Milestone | Theme | Primary deliverables | Exit gate |
 | --- | --- | --- | --- |
 | **v0.7.0** | **CLI Consistency & Contract Freeze** | `arcana sync --repo`, `arcana status`, `pitlord --json`, `STABILITY.md`, `csharp_adapter` `ETXTBSY` fix, stale doc cleanup, comprehensive manual & adoption README | Uniform CLI flags across all 5 tools; zero CI flakes; all doc policy & Archivist checks pass |
-| **v0.8.0** | **Semantic Parity & Incremental Speed** | `semantic-facts-v1` for Go, TypeScript, C#, and Java; incremental add/delete/rename without full fallback for scoped adapters; automated scale benchmarks | `pitlord scan --analyzers semantic` covers Tier-1 languages + Blood; sub-second incremental edits on 100k+ LOC corpora |
+| **v0.8.0** | **Semantic Parity & Incremental Speed** | `semantic-facts-v1` for Go, C#, Java, Kotlin, and Ruby (error-handling) per the [parity spec](semantic-facts-parity-spec.md); incremental add/delete/rename without full fallback for scoped adapters; automated scale benchmarks | `pitlord scan --analyzers semantic` covers 9 languages (Rust, Python, TS/JS, Blood, Go, C#, Java, Kotlin, Ruby error-handling); sub-second incremental edits on 100k+ LOC corpora |
 | **v0.9.0-rc1** | **Onboarding, Distribution & Signing** | `install.sh` / `install.ps1`, Homebrew/winget, `warlock doctor`, `warlock-mcp init`, macOS/Windows binary signing & build provenance, automated Hermes release pin | Fresh install to working CLI + MCP in <60s on Windows/macOS/Linux; signed RC bundles verified on all 4 targets |
 | **v1.0.0** | **General Availability** | 2-week RC soak on real repositories and coding agents, bug fixes only, final v1 contract lock | Zero P0/P1 regressions; signed 4-platform bundles + checksums + attestations published on GitHub Releases |
 

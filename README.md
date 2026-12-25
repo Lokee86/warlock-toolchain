@@ -105,7 +105,7 @@ scribe sync --repo /path/to/repo --dry-run
 | **C/C++, Java, Kotlin, Ruby, GDScript, LotusScript** | Native Rust (in-process) | Declarations, imports/includes, inheritance, call resolution, conservative dataflow, Pitlord AST complexity (excluding LotusScript) |
 | **Go** | Native Rust + `go-semantic` helper | Full `go/packages` + SSA/VTA type-checked resolution |
 | **C#** | Native Rust + packaged Roslyn binary | Full Roslyn compiler symbol & call semantics |
-| **TypeScript, JavaScript, Svelte** | Native Rust + Node/TS bridge | TypeScript compiler-backed symbols, imports & calls |
+| **TypeScript, JavaScript, Svelte** | Native Rust + Node/TS bridge | TypeScript compiler-backed symbols, imports, calls, and `semantic-facts-v1` |
 | **Cross-stack (`interstack`)** | Native Rust (built-in) | Links HTTP routes ↔ clients, message queues, CLI/process spawns, and shared config keys across languages |
 | **Generic fallback** | Native Rust | Conservative structural surface for other text/source files |
 

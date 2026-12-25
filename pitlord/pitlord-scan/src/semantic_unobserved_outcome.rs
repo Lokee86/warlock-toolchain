@@ -8,6 +8,7 @@ use crate::semantic_capability::SemanticCapability;
 use crate::semantic_swallowed_error::{
     semantic_capability_paths, semantic_node_scope_key, source_span_from_arcana,
 };
+use crate::source_role::{SourceRole, classify_source_role};
 
 pub const ANALYZER_UNOBSERVED_OUTCOME: &str = "unobserved-outcome";
 
@@ -39,7 +40,11 @@ impl Analyzer for UnobservedOutcomeAnalyzer {
             if node.kind != "protocol" || !node.name.starts_with("outcome-operation:") {
                 continue;
             }
-            if !supported_paths.contains(&normalized_unit_path(&node.path)) {
+            let unit_path = normalized_unit_path(&node.path);
+            if classify_source_role(&unit_path) != SourceRole::Production {
+                continue;
+            }
+            if !supported_paths.contains(&unit_path) {
                 continue;
             }
             if outcome_is_consumed(ctx.graph, node.node_id) {

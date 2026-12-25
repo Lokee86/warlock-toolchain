@@ -102,9 +102,10 @@ scribe sync --repo /path/to/repo --dry-run
 | Surface | Engine | Semantics |
 | --- | --- | --- |
 | **Rust, Python, Blood** | Native Rust (in-process) | Full declarations, imports, `implements`/`overrides`, calls, dataflow, Pitlord AST complexity, and `semantic-facts-v1` (error handlers + fallible/async outcomes) |
-| **C/C++, Java, Kotlin, Ruby, GDScript, LotusScript** | Native Rust (in-process) | Declarations, imports/includes, inheritance, call resolution, conservative dataflow, Pitlord AST complexity (excluding LotusScript) |
-| **Go** | Native Rust + `go-semantic` helper | Full `go/packages` + SSA/VTA type-checked resolution |
-| **C#** | Native Rust + packaged Roslyn binary | Full Roslyn compiler symbol & call semantics |
+| **Java, Kotlin, Ruby** | Native Rust (in-process) | Declarations, imports, inheritance, calls, dataflow, Pitlord AST complexity, and `semantic-facts-v1` (Java/Kotlin: error handlers + outcome obligations; Ruby: error-handling only) |
+| **C/C++, GDScript, LotusScript** | Native Rust (in-process) | Declarations, imports/includes, inheritance, call resolution, conservative dataflow, Pitlord AST complexity (excluding LotusScript) |
+| **Go** | Native Rust + `go-semantic` helper | Full `go/packages` + SSA/VTA type-checked resolution and `semantic-facts-v1` (error handlers + fallible outcomes) |
+| **C#** | Native Rust + packaged Roslyn binary | Full Roslyn compiler symbol & call semantics and `semantic-facts-v1` (error handlers + async outcomes) |
 | **TypeScript, JavaScript, Svelte** | Native Rust + Node/TS bridge | TypeScript compiler-backed symbols, imports, calls, and `semantic-facts-v1` |
 | **Cross-stack (`interstack`)** | Native Rust (built-in) | Links HTTP routes ↔ clients, message queues, CLI/process spawns, and shared config keys across languages |
 | **Generic fallback** | Native Rust | Conservative structural surface for other text/source files |

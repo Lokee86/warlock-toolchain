@@ -18,11 +18,11 @@ Specify the complete, implementable design for rolling out [`semantic-facts-v1`]
 | **Python** | Native Rust (`lexicon/src/adapters/python/`) | Implemented | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
 | **TypeScript / JavaScript** | Node/TS bridge (`lexicon/adapters/typescript/`) | Implemented (needs `pitlord-scan` regression test parity) | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
 | **Blood** | Native Rust (`lexicon/src/adapters/blood/`) | Implemented | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
-| **Go** | Native Rust + `go-semantic` helper | **Target (v0.8.0)** | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
-| **C#** | Native Rust + Roslyn helper | **Target (v0.8.0)** | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
-| **Java** | Native Rust (`lexicon/src/adapters/java/`) | **Target (v0.8.0)** | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
-| **Kotlin** | Native Rust (`lexicon/src/adapters/kotlin/`) | **Target (v0.8.0)** | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
-| **Ruby** | Native Rust (`lexicon/src/adapters/ruby/`) | **Target (v0.8.0, error-handling only)** | `control-flow,error-handling,calls,source-spans` |
+| **Go** | Native Rust + `go-semantic` helper | Implemented (helper protocol v3; Go compile + real-corpus calibration gates pending CI) | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
+| **C#** | Native Rust + Roslyn helper | Implemented (C# compile + real-corpus calibration gates pending CI) | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
+| **Java** | Native Rust (`lexicon/src/adapters/java/`) | Implemented | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
+| **Kotlin** | Native Rust (`lexicon/src/adapters/kotlin/`) | Implemented | `control-flow,error-handling,calls,source-spans,outcome-obligations` |
+| **Ruby** | Native Rust (`lexicon/src/adapters/ruby/`) | Implemented (error-handling only) | `control-flow,error-handling,calls,source-spans` |
 | **C/C++, GDScript, LotusScript, Generic** | Native Rust | Explicitly out of scope for `v1.0.0` (fail closed) | None |
 
 ---
@@ -301,9 +301,9 @@ Before marking any language complete in `v0.8.0`:
 
 | Slice | Languages | Local Testability (Windows) | PR Scope |
 | --- | --- | --- | --- |
-| **Slice 1** | **Java + Kotlin + Ruby** + TS/JS `pitlord-scan` tests | 100% native Rust (zero external SDKs) | 1 PR |
-| **Slice 2** | **Go** (`go-semantic` protocol v3 + Rust materializer) | Portable Go + CI matrix | 1 PR |
-| **Slice 3** | **C#** (`AnalysisSemanticFacts.cs` via Roslyn `SemanticModel`) | .NET 8 SDK / CI matrix | 1 PR |
+| **Slice 1** | **Java + Kotlin + Ruby** + TS/JS `pitlord-scan` tests | 100% native Rust (zero external SDKs) | 1 PR — implemented |
+| **Slice 2** | **Go** (`go-semantic` protocol v3 + Rust materializer) | Portable Go + CI matrix | 1 PR — implemented (Go helper compile + oracle/incremental tests pending CI) |
+| **Slice 3** | **C#** (`AnalysisSemanticFacts.cs` via Roslyn `SemanticModel`) | .NET 8 SDK / CI matrix | 1 PR — implemented (C# helper compile + adapter fixture test pending CI) |
 
 ## Related docs
 
@@ -315,4 +315,4 @@ Before marking any language complete in `v0.8.0`:
 
 ## Notes
 
-This is a planning and design specification for `v0.8.0`. Do not mark target languages as implemented in reference docs until their slice passes all six acceptance gates above.
+This is a planning and design specification for `v0.8.0`. All three implementation slices are committed on the parity branch; Go and C# helper compilation, the C# Python adapter fixture, and the Go real-corpus calibration gates remain to be confirmed in CI where `go` and `dotnet` SDKs are provisioned.

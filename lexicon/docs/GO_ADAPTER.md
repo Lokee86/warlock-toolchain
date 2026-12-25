@@ -95,6 +95,10 @@ The retired implementation is intentionally not retained. The immutable goldens 
 
 Phase 16 additionally calibrated the native adapter against pinned Demon Docs, Space Rocks, and Lexicon self-hosting repositories before cutover.
 
+## Semantic facts
+
+Adapter `0.2.0` / helper `0.16.0` (observation protocol v3) emit `semantic-facts-v1` protocol nodes alongside ordinary facts. The helper collects error-handler evidence (`if err != nil` / `errors.Is` / `errors.As` guards and deferred `recover()` guards, classified `propagate`/`record`/`recover` actions plus `fallback`/`enclosing-propagation`/`intentional-suppression`/`continuation` flows for empty handlers) and `fallible` outcome obligations for error-returning calls with proven `consume` evidence, then ships a `semantic-file` observation per file. Rust materializes the `semantic-capabilities`, `error-handler`, `error-action`/`error-flow`, `outcome-operation`, and `outcome-action` protocol nodes and validates every observed kind and owner fail-closed. Generated sources (header markers plus `*_gen.go`, `*.pb.go`, `*_string.go`, `zz_generated.*.go`) emit no semantic protocol nodes while keeping all structural facts.
+
 ## Incremental behavior
 
 Go's minimum safe incremental unit is a package. Lexicon expands a changed-file scope to the required package and dependency context, runs native Go analysis, restricts emitted ownership, and falls back to complete-language analysis when topology or prior state makes narrowing unsafe.
@@ -113,6 +117,7 @@ Incremental output must remain semantically equivalent to the corresponding full
 | Runtime helper execution | `src/adapters/frontend/runner.rs`, `src/adapters/go/mod.rs`, `adapters/go-semantic/runtime.go` | frontend/helper/runtime/doctor tests |
 | Packaging | `../scripts/workflow.py` | `../scripts/test_workflow.py`, `tests/go_packaged_runtime.rs` |
 | Frozen semantic oracle | `testdata/go_oracle/` | `src/adapters/go/oracle_parity_tests.rs` |
+| Semantic-facts protocol nodes | `adapters/go-semantic/semantic_protocol.go`, `src/adapters/go/semantic_protocol_facts.rs` | `semantic_protocol_test.go`, `semantic_protocol_tests.rs` |
 
 ## Tests
 

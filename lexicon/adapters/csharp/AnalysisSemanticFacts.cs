@@ -351,62 +351,101 @@ internal sealed partial class Analysis
             && type.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks";
     }
 
+    private enum ConsumeDisposition
+    {
+        Observed,
+        Discarded,
+        Climb,
+        Opaque,
+    }
+
+    private static readonly Type[] ObservingContexts =
+    {
+        typeof(AwaitExpressionSyntax),
+        typeof(ReturnStatementSyntax),
+        typeof(ArrowExpressionClauseSyntax),
+        typeof(EqualsValueClauseSyntax),
+        typeof(AssignmentExpressionSyntax),
+        typeof(ArgumentSyntax),
+    };
+
+    private static readonly Type[] ClimbingContexts =
+    {
+        typeof(MemberBindingExpressionSyntax),
+        typeof(ParenthesizedExpressionSyntax),
+        typeof(CastExpressionSyntax),
+    };
+
+    private static readonly HashSet<string> ObservingMembers = new(StringComparer.Ordinal)
+    {
+        // .GetAwaiter() / .Wait() / .Result / .ContinueWith(...)
+        "GetAwaiter",
+        "Wait",
+        "Result",
+        "ContinueWith",
+    };
+
     private static SpanRecord? ConsumeSpan(
         string path,
         InvocationExpressionSyntax invocation)
     {
         SyntaxNode node = invocation;
-        while (true)
+        while (node.Parent is { } parent)
         {
-            var parent = node.Parent;
-            if (parent is null)
+            switch (ConsumeContext(parent, node))
             {
-                return null;
-            }
-            switch (parent)
-            {
-                case AwaitExpressionSyntax:
-                case ReturnStatementSyntax:
-                case ArrowExpressionClauseSyntax:
-                case EqualsValueClauseSyntax:
-                case AssignmentExpressionSyntax:
-                case ArgumentSyntax:
+                case ConsumeDisposition.Observed:
                     return Span(path, parent.GetLocation());
-                case ExpressionStatementSyntax:
-                    // Bare `DoWorkAsync();` discards the task.
+                case ConsumeDisposition.Discarded:
                     return null;
-                case MemberAccessExpressionSyntax access when access.Expression == node:
-                    // .GetAwaiter() / .Wait() / .Result / .ContinueWith(...)
-                    if (access.Name.Identifier.Text
-                        is "GetAwaiter" or "Wait" or "Result" or "ContinueWith")
-                    {
-                        return Span(path, parent.GetLocation());
-                    }
-                    node = parent;
-                    continue;
-                case InvocationExpressionSyntax chained
-                    when chained.Expression is MemberAccessExpressionSyntax member
-                        && member.Expression == node:
-                    node = chained;
-                    continue;
-                case ConditionalAccessExpressionSyntax conditional
-                    when conditional.Expression == node:
-                    node = conditional;
-                    continue;
-                case MemberBindingExpressionSyntax:
-                case ParenthesizedExpressionSyntax:
-                case CastExpressionSyntax:
+                case ConsumeDisposition.Climb:
                     node = parent;
                     continue;
                 default:
                     // Any other expression or non-expression statement context
                     // observes the result (conditions, loops, interpolations...).
-                    if (parent is ExpressionSyntax or StatementSyntax)
-                    {
-                        return Span(path, parent.GetLocation());
-                    }
-                    return null;
+                    return parent is ExpressionSyntax or StatementSyntax
+                        ? Span(path, parent.GetLocation())
+                        : null;
             }
         }
+        return null;
+    }
+
+    private static ConsumeDisposition ConsumeContext(SyntaxNode parent, SyntaxNode node)
+    {
+        if (ObservingContexts.Contains(parent.GetType()))
+        {
+            return ConsumeDisposition.Observed;
+        }
+        if (parent is ExpressionStatementSyntax)
+        {
+            // Bare `DoWorkAsync();` discards the task.
+            return ConsumeDisposition.Discarded;
+        }
+        if (parent is MemberAccessExpressionSyntax access && access.Expression == node)
+        {
+            return ObservingMembers.Contains(access.Name.Identifier.Text)
+                ? ConsumeDisposition.Observed
+                : ConsumeDisposition.Climb;
+        }
+        if (IsConsumeChain(parent, node) || ClimbingContexts.Contains(parent.GetType()))
+        {
+            return ConsumeDisposition.Climb;
+        }
+        return ConsumeDisposition.Opaque;
+    }
+
+    private static bool IsConsumeChain(SyntaxNode parent, SyntaxNode node)
+    {
+        return parent switch
+        {
+            InvocationExpressionSyntax chained =>
+                chained.Expression is MemberAccessExpressionSyntax member
+                    && member.Expression == node,
+            ConditionalAccessExpressionSyntax conditional =>
+                conditional.Expression == node,
+            _ => false,
+        };
     }
 }

@@ -412,48 +412,8 @@ impl AnalysisState {
             return;
         }
         let arity = invocation.arity.unwrap_or(0);
-        let (mut candidates, reason) = {
-            let callable = &self.callables[callable_index];
-            match invocation.kind {
-                "unqualified" => self.unqualified_call_candidates(callable, &invocation, arity),
-                "qualified" => {
-                    self.qualified_call_candidates(callable, &invocation, receivers, arity)
-                }
-                "constructor" => {
-                    let types = self.resolve_type_declarations(
-                        &invocation.qualifier,
-                        &callable.owner_qualified_name,
-                        &callable.context,
-                    );
-                    match types.len() {
-                        0 => (Vec::new(), "external-target"),
-                        1 => (
-                            self.callable_candidates(&types[0].id, "", arity, true, false),
-                            "unsupported-form",
-                        ),
-                        _ => (Vec::new(), "ambiguous-target"),
-                    }
-                }
-                "this-constructor" => {
-                    let mut list =
-                        self.callable_candidates(&callable.owner_id, "", arity, true, false);
-                    list.retain(|&idx| self.callables[idx].id != callable.id);
-                    (list, "unsupported-form")
-                }
-                "super-constructor" => {
-                    let parents = self.direct_superclasses(&callable.owner_id);
-                    match parents.len() {
-                        0 => (Vec::new(), "external-target"),
-                        1 => (
-                            self.callable_candidates(&parents[0], "", arity, true, false),
-                            "unsupported-form",
-                        ),
-                        _ => (Vec::new(), "ambiguous-target"),
-                    }
-                }
-                _ => (Vec::new(), "dynamic-target"),
-            }
-        };
+        let (mut candidates, reason) =
+            self.invocation_candidates(callable_index, &invocation, receivers, arity);
 
         if candidates.len() >= 2 {
             let callable = &self.callables[callable_index];
@@ -505,6 +465,52 @@ impl AnalysisState {
                 invocation_span.clone(),
                 Some(edge_attrs.clone()),
             );
+        }
+    }
+
+    fn invocation_candidates(
+        &self,
+        callable_index: usize,
+        invocation: &InvocationEvidence,
+        receivers: &ReceiverTypes,
+        arity: usize,
+    ) -> (Vec<usize>, &'static str) {
+        let callable = &self.callables[callable_index];
+        match invocation.kind {
+            "unqualified" => self.unqualified_call_candidates(callable, invocation, arity),
+            "qualified" => self.qualified_call_candidates(callable, invocation, receivers, arity),
+            "constructor" => {
+                let types = self.resolve_type_declarations(
+                    &invocation.qualifier,
+                    &callable.owner_qualified_name,
+                    &callable.context,
+                );
+                match types.len() {
+                    0 => (Vec::new(), "external-target"),
+                    1 => (
+                        self.callable_candidates(&types[0].id, "", arity, true, false),
+                        "unsupported-form",
+                    ),
+                    _ => (Vec::new(), "ambiguous-target"),
+                }
+            }
+            "this-constructor" => {
+                let mut list = self.callable_candidates(&callable.owner_id, "", arity, true, false);
+                list.retain(|&idx| self.callables[idx].id != callable.id);
+                (list, "unsupported-form")
+            }
+            "super-constructor" => {
+                let parents = self.direct_superclasses(&callable.owner_id);
+                match parents.len() {
+                    0 => (Vec::new(), "external-target"),
+                    1 => (
+                        self.callable_candidates(&parents[0], "", arity, true, false),
+                        "unsupported-form",
+                    ),
+                    _ => (Vec::new(), "ambiguous-target"),
+                }
+            }
+            _ => (Vec::new(), "dynamic-target"),
         }
     }
 

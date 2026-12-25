@@ -30,96 +30,124 @@ pub fn run_validate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
     let json = resolve_format(&parsed)? == "json";
 
     if let Some(path) = policy {
-        let doc = pitlord_policy::load(Path::new(path))?;
-        if json {
-            write_pretty_stdout(stdout, |w| {
-                serde_json::to_writer_pretty(
-                    w,
-                    &serde_json::json!({
-                        "valid": true,
-                        "kind": "policy",
-                        "areas": doc.areas.len(),
-                        "rules": doc.rules.len(),
-                    }),
-                )
-            })?;
-        } else {
-            writeln!(
-                stdout,
-                "policy valid: {} area(s), {} rule(s)",
-                doc.areas.len(),
-                doc.rules.len()
-            )?;
-        }
+        validate_policy(path, json, stdout)?;
     } else if let Some(path) = baseline {
-        let doc = pitlord_policy::baseline::load(Path::new(path))?;
-        if json {
-            write_pretty_stdout(stdout, |w| {
-                serde_json::to_writer_pretty(
-                    w,
-                    &serde_json::json!({
-                        "valid": true,
-                        "kind": "baseline",
-                        "entries": doc.entries.len(),
-                    }),
-                )
-            })?;
-        } else {
-            writeln!(
-                stdout,
-                "baseline valid: {} entry/entries",
-                doc.entries.len()
-            )?;
-        }
+        validate_baseline(path, json, stdout)?;
     } else if let Some(path) = manifest {
-        let (doc, expected) = pitlord_policy::from_homunculus(Path::new(path))?;
-        if json {
-            write_pretty_stdout(stdout, |w| {
-                serde_json::to_writer_pretty(
-                    w,
-                    &serde_json::json!({
-                        "valid": true,
-                        "kind": "homunculus-manifest",
-                        "areas": doc.areas.len(),
-                        "rules": doc.rules.len(),
-                        "expected_diagnostics": expected.len(),
-                    }),
-                )
-            })?;
-        } else {
-            writeln!(
-                stdout,
-                "homunculus manifest valid: {} area(s), {} rule(s), {} expected diagnostic(s)",
-                doc.areas.len(),
-                doc.rules.len(),
-                expected.len()
-            )?;
-        }
+        validate_homunculus_manifest(path, json, stdout)?;
     } else if let Some(path) = mutation {
-        let m = pitlord_calibrate::load_mutation_manifest(Path::new(path))?;
-        if json {
-            write_pretty_stdout(stdout, |w| {
-                serde_json::to_writer_pretty(
-                    w,
-                    &serde_json::json!({
-                        "valid": true,
-                        "kind": "homunculus-mutation",
-                        "added": m.expected_added_relationships.len(),
-                        "removed": m.expected_removed_relationships.len(),
-                    }),
-                )
-            })?;
-        } else {
-            writeln!(
-                stdout,
-                "homunculus mutation valid: {} added, {} removed",
-                m.expected_added_relationships.len(),
-                m.expected_removed_relationships.len()
-            )?;
-        }
+        validate_homunculus_mutation(path, json, stdout)?;
     }
     stdout.flush()?;
     Ok(0)
+}
+
+fn validate_policy(path: &str, json: bool, stdout: &mut dyn Write) -> Result<(), PitlordError> {
+    let doc = pitlord_policy::load(Path::new(path))?;
+    if json {
+        write_pretty_stdout(stdout, |w| {
+            serde_json::to_writer_pretty(
+                w,
+                &serde_json::json!({
+                    "valid": true,
+                    "kind": "policy",
+                    "areas": doc.areas.len(),
+                    "rules": doc.rules.len(),
+                }),
+            )
+        })?;
+    } else {
+        writeln!(
+            stdout,
+            "policy valid: {} area(s), {} rule(s)",
+            doc.areas.len(),
+            doc.rules.len()
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_baseline(path: &str, json: bool, stdout: &mut dyn Write) -> Result<(), PitlordError> {
+    let doc = pitlord_policy::baseline::load(Path::new(path))?;
+    if json {
+        write_pretty_stdout(stdout, |w| {
+            serde_json::to_writer_pretty(
+                w,
+                &serde_json::json!({
+                    "valid": true,
+                    "kind": "baseline",
+                    "entries": doc.entries.len(),
+                }),
+            )
+        })?;
+    } else {
+        writeln!(
+            stdout,
+            "baseline valid: {} entry/entries",
+            doc.entries.len()
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_homunculus_manifest(
+    path: &str,
+    json: bool,
+    stdout: &mut dyn Write,
+) -> Result<(), PitlordError> {
+    let (doc, expected) = pitlord_policy::from_homunculus(Path::new(path))?;
+    if json {
+        write_pretty_stdout(stdout, |w| {
+            serde_json::to_writer_pretty(
+                w,
+                &serde_json::json!({
+                    "valid": true,
+                    "kind": "homunculus-manifest",
+                    "areas": doc.areas.len(),
+                    "rules": doc.rules.len(),
+                    "expected_diagnostics": expected.len(),
+                }),
+            )
+        })?;
+    } else {
+        writeln!(
+            stdout,
+            "homunculus manifest valid: {} area(s), {} rule(s), {} expected diagnostic(s)",
+            doc.areas.len(),
+            doc.rules.len(),
+            expected.len()
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_homunculus_mutation(
+    path: &str,
+    json: bool,
+    stdout: &mut dyn Write,
+) -> Result<(), PitlordError> {
+    let m = pitlord_calibrate::load_mutation_manifest(Path::new(path))?;
+    if json {
+        write_pretty_stdout(stdout, |w| {
+            serde_json::to_writer_pretty(
+                w,
+                &serde_json::json!({
+                    "valid": true,
+                    "kind": "homunculus-mutation",
+                    "added": m.expected_added_relationships.len(),
+                    "removed": m.expected_removed_relationships.len(),
+                }),
+            )
+        })?;
+    } else {
+        writeln!(
+            stdout,
+            "homunculus mutation valid: {} added, {} removed",
+            m.expected_added_relationships.len(),
+            m.expected_removed_relationships.len()
+        )?;
+    }
+    Ok(())
 }
 
 pub fn run_schema(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
@@ -196,12 +224,7 @@ pub fn run_check(
         }
     }
 
-    match format.as_str() {
-        "text" => pitlord_report::write_check_text(&mut *stdout, &result.report)?,
-        "json" => pitlord_report::write_check_json(&mut *stdout, &result.report)?,
-        "sarif" => pitlord_report::write_check_sarif(&mut *stdout, &result.report, version)?,
-        _ => unreachable!(),
-    }
+    write_check_report(&format, stdout, &result.report, version)?;
 
     let blocked = !result.report.diagnostics.is_empty()
         || result
@@ -361,12 +384,7 @@ pub fn run_diff(
         pitlord_policy::snapshotdiff::compare(policy_path, &before_label, &after_label, &[], &[])
     };
 
-    match format.as_str() {
-        "text" => pitlord_report::write_diff_text(&mut *stdout, &diff)?,
-        "json" => pitlord_report::write_diff_json(&mut *stdout, &diff)?,
-        "sarif" => pitlord_report::write_diff_sarif(&mut *stdout, &diff, version)?,
-        _ => unreachable!(),
-    }
+    write_diff_report(&format, stdout, &diff, version)?;
 
     Ok(u8::from(!diff.introduced.is_empty()))
 }
@@ -434,12 +452,7 @@ pub fn run_analyze(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlor
         },
     );
 
-    match format.as_str() {
-        "text" => pitlord_report::write_area_analysis_text(&mut *stdout, &analysis)?,
-        "json" => pitlord_report::write_area_analysis_json(&mut *stdout, &analysis)?,
-        "dot" => pitlord_report::write_area_analysis_dot(&mut *stdout, &analysis)?,
-        _ => unreachable!(),
-    }
+    write_area_analysis(&format, stdout, &analysis)?;
     Ok(0)
 }
 
@@ -467,6 +480,50 @@ pub fn run_generate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
         }
     }
     Ok(0)
+}
+
+fn write_check_report(
+    format: &str,
+    stdout: &mut dyn Write,
+    report: &pitlord_policy::Report,
+    version: &str,
+) -> Result<(), PitlordError> {
+    match format {
+        "text" => pitlord_report::write_check_text(&mut *stdout, report)?,
+        "json" => pitlord_report::write_check_json(&mut *stdout, report)?,
+        "sarif" => pitlord_report::write_check_sarif(&mut *stdout, report, version)?,
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn write_diff_report(
+    format: &str,
+    stdout: &mut dyn Write,
+    diff: &pitlord_policy::snapshotdiff::DiffResult,
+    version: &str,
+) -> Result<(), PitlordError> {
+    match format {
+        "text" => pitlord_report::write_diff_text(&mut *stdout, diff)?,
+        "json" => pitlord_report::write_diff_json(&mut *stdout, diff)?,
+        "sarif" => pitlord_report::write_diff_sarif(&mut *stdout, diff, version)?,
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn write_area_analysis(
+    format: &str,
+    stdout: &mut dyn Write,
+    analysis: &pitlord_policy::AreaAnalysis,
+) -> Result<(), PitlordError> {
+    match format {
+        "text" => pitlord_report::write_area_analysis_text(&mut *stdout, analysis)?,
+        "json" => pitlord_report::write_area_analysis_json(&mut *stdout, analysis)?,
+        "dot" => pitlord_report::write_area_analysis_dot(&mut *stdout, analysis)?,
+        _ => unreachable!(),
+    }
+    Ok(())
 }
 
 fn write_pretty_stdout(

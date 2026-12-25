@@ -11,6 +11,7 @@ The C# adapter uses Roslyn syntax trees, semantic models, and optional MSBuild p
 - definite and bounded candidate call edges
 - explicit unresolved and ambiguous call records
 - field, property, parameter, and local-variable reads and writes
+- `semantic-facts-v1` protocol nodes: `error-handler:csharp` for `catch` clauses with classified `propagate`/`record`/`recover` actions and `intentional-suppression`/`fallback`/`continuation` flows on empty catches, and `outcome-operation:csharp:async` for `Task`/`ValueTask`-returning invocations with a contained `outcome-action:consume` when the result is provably observed (awaited, `.Result`/`.Wait()`/`.GetAwaiter()`/`.ContinueWith(...)`, returned, assigned, passed as an argument, or explicitly discarded via `_ =`); generated sources (`.g.cs`, `.g.i.cs`, `.designer.cs`, `.generated.cs`, or generated-marker headers) emit no semantic protocol nodes
 - deterministic full and owner-filtered incremental output
 
 ## Project loading
@@ -45,6 +46,7 @@ Incremental scope uses repeated `--changed-file` and `--removed-file` arguments 
 | CLI and project-loading selection | `Program.cs`, `Discovery.cs`, `MsBuildDiscovery.cs` | `tests/test_adapter.py` |
 | Roslyn declarations and symbols | `Analysis.cs`, `AnalysisSymbols.cs`, `Facts.cs` | smoke and project-graph fixtures |
 | Calls, inheritance, overrides, reads, and writes | `AnalysisRelations.cs`, `AnalysisDataflow.cs` | relation and endpoint assertions |
+| `semantic-facts-v1` protocol nodes | `AnalysisSemanticFacts.cs` | `testdata/semantic/` fixture + `tests/test_adapter.py` |
 | Rust host bridge | `lexicon/src/adapters/csharp/` | `lexicon/tests/csharp_adapter.rs`, `lexicon/tests/doctor_report.rs` |
 | Packaged runtime | `Lexicon.CSharp.csproj`, `tools/package_release.py` | release workflow tests |
 

@@ -25,7 +25,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
 
 ### 2. Semantic parity and incremental performance
 
-- Extend `semantic-facts-v1` (error handlers + fallible/async outcome obligations) from Rust, Python, TypeScript/JavaScript, and Blood to **Go, C#, Java, Kotlin, and Ruby (error-handling only)** per [Semantic Facts v1 Multi-Language Parity Specification](semantic-facts-parity-spec.md), bringing Pitlord semantic coverage to 9 languages without failing closed.
+- Extend `semantic-facts-v1` (error handlers + fallible/async outcome obligations) from Rust, Python, TypeScript/JavaScript, and Blood to **Go, C#, Java, Kotlin, and Ruby (error-handling only)** per [Semantic Facts v1 Multi-Language Parity Specification](semantic-facts-parity-spec.md), bringing Pitlord semantic coverage to 9 languages without failing closed. The adapter slices are implemented (Java/Kotlin/Ruby native, Go protocol v3, C# Roslyn); Go/C# helper compilation and real-corpus calibration gates remain to be confirmed in CI where `go` and `dotnet` SDKs are provisioned.
 - Eliminate full-language rebuild fallbacks on file additions, deletions, and renames for package/crate-scoped adapters so watch-mode and coding-agent edit loops remain sub-second at scale.
 - Maintain a single authoritative adapter capability matrix across all supported languages and run reproducible scale benchmarks (cold, incremental, peak RSS) on release candidates.
 

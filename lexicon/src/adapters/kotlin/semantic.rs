@@ -457,44 +457,8 @@ fn empty_flows(file: &ParsedFile, handler: &Handler) -> Vec<(String, SourceSpan)
         ));
         return flows;
     }
-    let mut next = next_token(tokens, handler.close + 1, tokens.len());
     // Sibling `catch`/`finally` clauses belong to the same try statement.
-    loop {
-        if next >= tokens.len() {
-            return flows;
-        }
-        match tokens[next].text.as_str() {
-            "catch" => {
-                let paren = next_token(tokens, next + 1, tokens.len());
-                if paren >= tokens.len() || tokens[paren].text != "(" {
-                    break;
-                }
-                let Some(close_paren) = matching_delimiter(tokens, paren, tokens.len(), "(", ")")
-                else {
-                    break;
-                };
-                let brace = next_token(tokens, close_paren + 1, tokens.len());
-                if brace >= tokens.len() || tokens[brace].text != "{" {
-                    break;
-                }
-                let Some(close) = matching_delimiter(tokens, brace, tokens.len(), "{", "}") else {
-                    break;
-                };
-                next = next_token(tokens, close + 1, tokens.len());
-            }
-            "finally" => {
-                let brace = next_token(tokens, next + 1, tokens.len());
-                if brace >= tokens.len() || tokens[brace].text != "{" {
-                    break;
-                }
-                let Some(close) = matching_delimiter(tokens, brace, tokens.len(), "{", "}") else {
-                    break;
-                };
-                next = next_token(tokens, close + 1, tokens.len());
-            }
-            _ => break,
-        }
-    }
+    let next = skip_try_siblings(tokens, next_token(tokens, handler.close + 1, tokens.len()));
     let flow = match tokens.get(next).map(|t| t.text.as_str()) {
         None | Some("}") => return flows,
         Some("throw") => "flow:enclosing-propagation",
@@ -506,6 +470,37 @@ fn empty_flows(file: &ParsedFile, handler: &Handler) -> Vec<(String, SourceSpan)
         token_span(&file.path, &tokens[next], &tokens[next]),
     ));
     flows
+}
+
+/// Advance past any sibling `catch`/`finally` clauses that belong to the
+/// same `try` statement, returning the position of the first token after
+/// the whole statement.
+fn skip_try_siblings(tokens: &[Token], mut next: usize) -> usize {
+    while let Some(clause) = tokens.get(next).map(|token| token.text.as_str()) {
+        let brace = match clause {
+            "catch" => {
+                let paren = next_token(tokens, next + 1, tokens.len());
+                if tokens.get(paren).is_none_or(|token| token.text != "(") {
+                    break;
+                }
+                let Some(close_paren) = matching_delimiter(tokens, paren, tokens.len(), "(", ")")
+                else {
+                    break;
+                };
+                next_token(tokens, close_paren + 1, tokens.len())
+            }
+            "finally" => next_token(tokens, next + 1, tokens.len()),
+            _ => break,
+        };
+        if tokens.get(brace).is_none_or(|token| token.text != "{") {
+            break;
+        }
+        let Some(close) = matching_delimiter(tokens, brace, tokens.len(), "{", "}") else {
+            break;
+        };
+        next = next_token(tokens, close + 1, tokens.len());
+    }
+    next
 }
 
 /// `catch (_: Exception)` or an explicit suppression comment inside the

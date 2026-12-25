@@ -113,12 +113,7 @@ func scanStructuralWithProfile(value request, profile *performanceProfile) (resp
 	fallback := scanner.collectFallbackCalls(resolvedCalls)
 	scanner.observations = append(scanner.observations, callsitesAsObservations(fallback)...)
 
-	sort.SliceStable(semanticFiles, func(left, right int) bool {
-		return semanticFiles[left].Owner < semanticFiles[right].Owner
-	})
-	for _, value := range semanticFiles {
-		scanner.observations = append(scanner.observations, value)
-	}
+	appendSemanticFileObservations(scanner, semanticFiles)
 
 	sort.Slice(diagnostics, func(i, j int) bool {
 		if diagnostics[i].Code != diagnostics[j].Code {
@@ -130,6 +125,15 @@ func scanStructuralWithProfile(value request, profile *performanceProfile) (resp
 		scanner.observations = append(scanner.observations, value)
 	}
 	return response{ProtocolVersion: protocolVersion, Observations: scanner.observations}, nil
+}
+
+func appendSemanticFileObservations(scanner *structuralScanner, semanticFiles []semanticFileObservation) {
+	sort.SliceStable(semanticFiles, func(left, right int) bool {
+		return semanticFiles[left].Owner < semanticFiles[right].Owner
+	})
+	for _, value := range semanticFiles {
+		scanner.observations = append(scanner.observations, value)
+	}
 }
 
 func callsitesAsObservations(values []callsiteObservation) []observation {

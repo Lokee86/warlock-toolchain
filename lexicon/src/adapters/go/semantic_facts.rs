@@ -38,87 +38,12 @@ pub(crate) fn add(
         if semantic_protocol_facts::add(observation, inventory, records, &mut index)? {
             continue;
         }
-        let Observation::Declaration {
-            semantic_key,
-            kind,
-            name,
-            owner,
-            span,
-            metadata,
-        } = observation
-        else {
+        let Observation::Declaration { .. } = observation else {
             return Err(AdapterError::new(
                 "unsupported Go semantic observation reached materialization",
             ));
         };
-        let location = source_span(owner, span);
-        let id = index.semantic_node_id_for_kind(semantic_key, fact_kind(*kind))?;
-        let (path, qualified_name) = node_location(*kind, name, owner, metadata)?;
-
-        index.push_node(
-            records,
-            NodeRecord {
-                attributes: None,
-                content_id: None,
-                id: id.clone(),
-                kind: fact_kind(*kind).into(),
-                name: name.clone(),
-                owner: Some(owner.clone()),
-                path,
-                qualified_name,
-                span: Some(location.clone()),
-            },
-        );
-
-        match kind {
-            DeclarationKind::Package => {
-                let parent = parent_id(owner, inventory, &mut index)?;
-                push_edge(
-                    records,
-                    &mut index,
-                    parent,
-                    id.clone(),
-                    "contains",
-                    None,
-                    None,
-                );
-                let file = index.node_id(&identities::file(owner))?;
-                push_edge(
-                    records,
-                    &mut index,
-                    id,
-                    file,
-                    "contains",
-                    Some(owner.clone()),
-                    Some(location),
-                );
-            }
-            DeclarationKind::Import => {
-                let container = container_id(metadata, &mut index)?;
-                push_edge(
-                    records,
-                    &mut index,
-                    container,
-                    id,
-                    "imports",
-                    Some(owner.clone()),
-                    Some(location),
-                );
-            }
-            DeclarationKind::Namespace => {}
-            _ => {
-                let container = container_id(metadata, &mut index)?;
-                push_edge(
-                    records,
-                    &mut index,
-                    container,
-                    id,
-                    "defines",
-                    Some(owner.clone()),
-                    Some(location),
-                );
-            }
-        }
+        add_declaration(observation, inventory, records, &mut index)?;
     }
     let dependency_started = crate::perf::start();
     dependencies::add(request, inventory, semantic, records, &mut index)?;
@@ -130,6 +55,86 @@ pub(crate) fn add(
         );
     }
     Ok(index.identity_cache_stats())
+}
+
+fn add_declaration(
+    observation: &Observation,
+    inventory: &Inventory,
+    records: &mut Vec<FactRecord>,
+    index: &mut FactIndex,
+) -> Result<(), AdapterError> {
+    let Observation::Declaration {
+        semantic_key,
+        kind,
+        name,
+        owner,
+        span,
+        metadata,
+    } = observation
+    else {
+        return Ok(());
+    };
+    let location = source_span(owner, span);
+    let id = index.semantic_node_id_for_kind(semantic_key, fact_kind(*kind))?;
+    let (path, qualified_name) = node_location(*kind, name, owner, metadata)?;
+
+    index.push_node(
+        records,
+        NodeRecord {
+            attributes: None,
+            content_id: None,
+            id: id.clone(),
+            kind: fact_kind(*kind).into(),
+            name: name.clone(),
+            owner: Some(owner.clone()),
+            path,
+            qualified_name,
+            span: Some(location.clone()),
+        },
+    );
+
+    match kind {
+        DeclarationKind::Package => {
+            let parent = parent_id(owner, inventory, index)?;
+            push_edge(records, index, parent, id.clone(), "contains", None, None);
+            let file = index.node_id(&identities::file(owner))?;
+            push_edge(
+                records,
+                index,
+                id,
+                file,
+                "contains",
+                Some(owner.clone()),
+                Some(location),
+            );
+        }
+        DeclarationKind::Import => {
+            let container = container_id(metadata, index)?;
+            push_edge(
+                records,
+                index,
+                container,
+                id,
+                "imports",
+                Some(owner.clone()),
+                Some(location),
+            );
+        }
+        DeclarationKind::Namespace => {}
+        _ => {
+            let container = container_id(metadata, index)?;
+            push_edge(
+                records,
+                index,
+                container,
+                id,
+                "defines",
+                Some(owner.clone()),
+                Some(location),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn fact_kind(kind: DeclarationKind) -> &'static str {

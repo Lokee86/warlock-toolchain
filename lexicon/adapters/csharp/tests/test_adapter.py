@@ -9,6 +9,7 @@ from pathlib import Path
 
 ADAPTER = Path(__file__).resolve().parents[1]
 SMOKE_FIXTURE = ADAPTER / "testdata" / "smoke"
+SEMANTIC_FIXTURE = ADAPTER / "testdata" / "semantic"
 PROJECT_FIXTURE = ADAPTER / "testdata" / "project-graph"
 PROJECT = ADAPTER / "Lexicon.CSharp.csproj"
 REQUIRED_RELATIONS = {"calls", "reads", "writes", "depends-on", "extends", "implements", "overrides"}
@@ -158,6 +159,78 @@ def assert_hidden_compile_input_is_excluded(directory: Path) -> None:
         assert result == clean[mode], f"explicit bundle input changed {mode} graph"
 
 
+def nodes_named(nodes: list[dict[str, object]], name: str) -> list[dict[str, object]]:
+    return [node for node in nodes if node["name"] == name]
+
+
+def contained_targets(
+    records: list[dict[str, object]], source_id: object
+) -> set[object]:
+    return {
+        record["target"]
+        for record in records
+        if record.get("record") == "edge"
+        and record.get("relation") == "contains"
+        and record.get("source") == source_id
+    }
+
+
+def assert_chained_async_outcome(
+    nodes: list[dict[str, object]], records: list[dict[str, object]]
+) -> None:
+    # `LoadAsync().ContinueWith(t => Process(t));` shares one start position;
+    # the outer operation's identity anchors at the `ContinueWith` member
+    # name while its span covers the full invocation expression.
+    lines = (SEMANTIC_FIXTURE / "Program.cs").read_text(encoding="utf-8").splitlines()
+    line = next(index + 1 for index, text in enumerate(lines) if ".ContinueWith(" in text)
+    inner_column = lines[line - 1].index("LoadAsync") + 1
+    outer_column = lines[line - 1].index("ContinueWith") + 1
+    inner_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{inner_column}"
+    outer_id = f"@semantic/outcome-operation/csharp/Program.cs:{line}:{outer_column}"
+
+    outcomes = {
+        node["qualified_name"]: node
+        for node in nodes_named(nodes, "outcome-operation:csharp:async")
+    }
+    inner = outcomes.get(inner_id)
+    outer = outcomes.get(outer_id)
+    assert inner is not None, (inner_id, sorted(outcomes))
+    assert outer is not None, (outer_id, sorted(outcomes))
+    assert inner["id"] != outer["id"]
+
+    span = outer["span"]
+    assert (span["start_line"], span["start_column"]) == (line, inner_column), span
+    assert span["end_column"] > lines[line - 1].index("Process(t)"), span
+
+    consume_ids = {node["id"] for node in nodes_named(nodes, "outcome-action:consume")}
+    assert contained_targets(records, inner["id"]) & consume_ids
+    assert not contained_targets(records, outer["id"]) & consume_ids
+
+
+def assert_semantic_facts(records: list[dict[str, object]]) -> None:
+    nodes = [
+        record
+        for record in records
+        if record.get("record") == "node" and record.get("kind") == "protocol"
+    ]
+    assert not any(node.get("path") == "Generated.g.cs" for node in nodes)
+
+    names = [node["name"] for node in nodes]
+    assert "semantic-capabilities:csharp:control-flow,error-handling,calls,source-spans,outcome-obligations" in names
+    assert len(nodes_named(nodes, "error-handler:csharp")) == 3
+    assert "error-action:propagate" in names
+    assert "error-action:record" in names
+    assert "error-flow:continuation" in names
+
+    outcomes = nodes_named(nodes, "outcome-operation:csharp:async")
+    consumes = nodes_named(nodes, "outcome-action:consume")
+    assert len(outcomes) >= 4, outcomes
+    # Bare `DoWorkAsync();` and the discarded `LoadAsync().ContinueWith(...)`
+    # continuation are the only unobserved outcomes.
+    assert len(consumes) == len(outcomes) - 2, (len(outcomes), len(consumes))
+    assert_chained_async_outcome(nodes, records)
+
+
 def main() -> int:
     prepare_adapter()
     prepare_project_fixture()
@@ -248,6 +321,10 @@ def main() -> int:
         sharded_attributes = repository_node(sharded)["attributes"]
         assert sharded_attributes["analysis_mode"] == "files"
         assert sharded_attributes["compilation_count"] == 2, sharded_attributes
+
+        semantic = run_adapter(SEMANTIC_FIXTURE, directory / "semantic.jsonl")
+        assert_valid(semantic)
+        assert_semantic_facts(semantic)
 
     print("C# adapter smoke, MSBuild graph, sharding, determinism, relation, and incremental checks passed")
     return 0

@@ -140,7 +140,7 @@ fn stable_target_keeps_untouched_cross_file_shared_edge() {
 }
 
 #[test]
-fn removed_or_changed_target_requires_full_analysis() {
+fn removed_or_changed_target_merges_incremental_shared_facts() {
     for replacement in [None, Some(node("module-a", "module", "a.py", None))] {
         let dir = TestDirectory::new("shared-unstable-target");
         let store = Store::new(&dir.path);
@@ -151,22 +151,51 @@ fn removed_or_changed_target_requires_full_analysis() {
             }
             record
         });
-        let result = store.build_incremental_language(
-            &previous,
-            &scoped(replacement.unwrap_or_else(|| node("new-module", "module", "a.py", None))),
-            &[SourceFile {
-                path: "a.py".into(),
-                content: b"changed\n".to_vec(),
-            }],
-            "cfg",
-            "fp",
-            &["a.py".into()],
-            &[],
-            true,
-        );
+        let removed = replacement.is_none();
+        let updated = store
+            .build_incremental_language(
+                &previous,
+                &scoped(replacement.unwrap_or_else(|| node("new-module", "module", "a.py", None))),
+                &[SourceFile {
+                    path: "a.py".into(),
+                    content: b"changed\n".to_vec(),
+                }],
+                "cfg",
+                "fp",
+                &["a.py".into()],
+                &[],
+                true,
+            )
+            .unwrap();
+        let shared = store.load_object(&updated.shared_object_id).unwrap();
+        // The invalidated module-a target and edges pointing at it are dropped;
+        // untouched shared records are retained and updates applied.
         assert!(
-            result.is_err(),
-            "unstable shared target must trigger safe full retry"
+            !shared
+                .records
+                .contains(&node("module-a", "module", "a.py", None))
         );
+        assert!(!shared.records.contains(&edge()));
+        assert!(!shared.records.contains(&alternate_edge()));
+        assert!(
+            shared
+                .records
+                .contains(&node("module-b", "module", "b.py", None))
+        );
+        assert!(shared.records.contains(&unresolved("candidate_x")));
+        assert!(shared.records.contains(&unresolved("candidate_y")));
+        if removed {
+            assert!(
+                shared
+                    .records
+                    .contains(&node("new-module", "module", "a.py", None))
+            );
+        } else {
+            let mut changed = node("module-a", "module", "a.py", None);
+            if let FactRecord::Node(node) = &mut changed {
+                node.attributes = Some(serde_json::json!({"different":true}));
+            }
+            assert!(shared.records.contains(&changed));
+        }
     }
 }

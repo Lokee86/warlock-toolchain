@@ -4,7 +4,7 @@ use crate::{AdapterRequest, Analysis, FactHeader, LanguageAdapter};
 
 use super::{
     GoAdapter,
-    oracle_compare::{compare_records, format_differences},
+    oracle_compare::{compare_records, format_differences, strip_protocol_records},
     tests::real_helper,
 };
 
@@ -42,7 +42,8 @@ fn canonical_frontend_seam_matches_frozen_oracle_without_exceptions() {
             "semantic header mismatch for {name}"
         );
 
-        let differences = compare_records(&expected.records, &actual.records);
+        let differences =
+            compare_records(&expected.records, &strip_protocol_records(&actual.records));
         assert!(
             differences.is_empty(),
             "Go frontend seam regression for {name}; Phase 1 has no approved oracle              exceptions, intentional contract changes, or obsolete expectations:

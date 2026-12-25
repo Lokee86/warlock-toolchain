@@ -111,6 +111,8 @@ fn scripted_frontend(root: &Path, stdout: &str, stderr: &str, exit_code: i32) ->
             program,
             vec![
                 OsString::from("-NoProfile"),
+                OsString::from("-ExecutionPolicy"),
+                OsString::from("Bypass"),
                 OsString::from("-File"),
                 script.into_os_string(),
             ],

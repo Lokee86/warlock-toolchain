@@ -10,7 +10,7 @@ use std::{
 
 use crate::{AdapterError, AdapterMode, AdapterRequest, Analysis, LanguageAdapter};
 
-pub const ADAPTER_VERSION: &str = "0.2.0";
+pub const ADAPTER_VERSION: &str = "0.3.0";
 
 const EXECUTABLE_ENVIRONMENT: &str = "LEXICON_CSHARP_ADAPTER";
 

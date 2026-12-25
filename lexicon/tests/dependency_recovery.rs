@@ -82,7 +82,7 @@ fn interrupted_publication_preserves_current_and_recovers_index_atomically() {
 }
 
 #[test]
-fn complete_shared_replacement_rejects_incremental_index() {
+fn complete_shared_replacement_merges_incremental_index() {
     let directory = TestDirectory::new("delta-shared-hard-cut");
     let store = Store::new(&directory.path);
     let state = State::initial();
@@ -94,18 +94,31 @@ fn complete_shared_replacement_rejects_incremental_index() {
         header("incremental", &["a.py"], &[]),
         state.files["a.py"].clone(),
     );
-    assert!(
-        store
-            .build_incremental_language(
-                &prior,
-                &scoped,
-                &state.changed("a.py"),
-                "cfg",
-                "fp",
-                &["a.py".into()],
-                &[],
-                true,
-            )
-            .is_err()
-    );
+    // `replace_shared` replaces the previous shared object by merging the
+    // emitted shared records: records touched by the changed path are dropped
+    // unless re-emitted, untouched shared records are retained.
+    let entry = store
+        .build_incremental_language(
+            &prior,
+            &scoped,
+            &state.changed("a.py"),
+            "cfg",
+            "fp",
+            &["a.py".into()],
+            &[],
+            true,
+        )
+        .unwrap();
+    let shared = store.load_object(&entry.shared_object_id).unwrap();
+    let names: Vec<&str> = shared
+        .records
+        .iter()
+        .map(|record| match record {
+            lexicon::FactRecord::Node(node) => node.id.as_str(),
+            _ => panic!("unexpected record in shared object"),
+        })
+        .collect();
+    // `shared-a` lived on the touched path a.py and was not re-emitted;
+    // `shared-e` on untouched e.py is retained.
+    assert_eq!(names, ["shared-e"]);
 }

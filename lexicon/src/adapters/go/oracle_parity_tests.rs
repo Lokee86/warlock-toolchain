@@ -7,7 +7,7 @@ use crate::{AdapterRequest, Analysis, FactHeader, LanguageAdapter};
 
 use super::{
     GoAdapter,
-    oracle_compare::{compare_records, format_differences},
+    oracle_compare::{compare_records, format_differences, strip_protocol_records},
     tests::real_helper,
 };
 
@@ -72,7 +72,7 @@ fn assert_case(name: &str, execution: Execution) {
         execution_label(execution)
     );
 
-    let differences = compare_records(&expected.records, &native.records);
+    let differences = compare_records(&expected.records, &strip_protocol_records(&native.records));
     assert!(
         differences.is_empty(),
         "Go frozen-oracle parity failed for {name} at {}:\n{}",

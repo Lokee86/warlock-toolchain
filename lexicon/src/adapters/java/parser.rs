@@ -18,6 +18,7 @@ use super::relationships::{
     AnalysisState, CallableDeclaration, FieldDeclaration, ImportEvidence, RelationshipEvidence,
     ResolutionContext, TypeReferenceEvidence,
 };
+use super::semantic;
 
 struct JavaParser<'a> {
     module_id: String,
@@ -95,6 +96,7 @@ pub(super) fn parse_java_source_tokens(
     };
     parser.parse_imports();
     parser.parse_top_level(header_end);
+    semantic::emit_file(parser.state, path, parser.source.as_str(), &parser.tokens);
 }
 
 fn parse_package_header(tokens: &[Token]) -> (String, usize, Vec<&'static str>) {
@@ -821,6 +823,7 @@ impl JavaParser<'_> {
             parameter_receiver_types,
             parameter_types,
             path: self.path.clone(),
+            return_type: return_receiver_type.clone(),
             signature,
             source: Arc::clone(&self.source),
             tokens: Arc::clone(&self.tokens),

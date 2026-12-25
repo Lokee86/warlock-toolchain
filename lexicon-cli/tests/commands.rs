@@ -236,7 +236,9 @@ fn check_repeat_rust_scans(state: Option<&str>, tools: &str) {
     run(&["scan"]);
     let after = fs::read(&current).unwrap();
     assert_ne!(first, after);
-    let scope = state_dir.join("tmp/scopes/rust/source");
+    let scope = state_dir
+        .join("tmp/scopes/rust")
+        .join(repo.path().file_name().unwrap());
     assert_eq!(
         fs::read(scope.join("src/lib.rs")).unwrap(),
         fs::read(entry).unwrap()

@@ -48,6 +48,8 @@ Callsite spans are retained, so repeated calls from the same source method remai
 
 The adapter emits repository, directory, file, module, type, method, constructor, function, constant, and import nodes. Relationships include `contains`, `defines`, `imports`, `extends`, `includes`, `calls`, and `possible-calls`.
 
+The adapter also emits `semantic-facts-v1` error-handling protocol nodes: a `semantic-capabilities:ruby:control-flow,error-handling,calls,source-spans` node per non-generated file and `error-handler:ruby` nodes for `rescue` clauses and `rescue` modifiers with classified `propagate`/`record`/`recover` actions plus `fallback`/`intentional-suppression`/`continuation` flows on empty handlers. The scope is error-handling only: no `outcome-operation` nodes and no `outcome-obligations` capability, so `unobserved-outcome` analysis fails closed for Ruby. Generated sources (marker headers) emit no semantic protocol nodes.
+
 Inheritance and mixin resolution also emits `overrides` from concrete methods to inherited repository-local methods. `include`, `prepend`, `extend`, and explicit concern installation are represented as mixin relationships and participate in method lookup. A single proven dispatch target is `calls`; multiple concrete runtime candidates are `possible-calls`. Modules and mixins are contracts/lookup owners, not fabricated runtime targets for unrelated calls.
 
 File content IDs are SHA-256 identities of the original bytes. Node IDs use the Lexicon v1 canonical identity contract. Output records and JSON object keys are deterministically sorted.

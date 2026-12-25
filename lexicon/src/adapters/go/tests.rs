@@ -48,7 +48,7 @@ fn native_go_adapter_owns_full_and_incremental_scan_path() {
     )
     .unwrap();
 
-    let helper = synthetic_helper(&root.path, r#"{"protocol_version":2,"observations":[]}"#);
+    let helper = synthetic_helper(&root.path, r#"{"protocol_version":3,"observations":[]}"#);
     let mut host = AdapterHost::new(&adapter_root);
     host.register("go", Arc::new(GoAdapter::with_frontend(helper)));
     let git = StateRepository::ensure(&state_root).unwrap();
@@ -112,7 +112,7 @@ fn minimal_helper_response_produces_valid_native_analysis() {
         "module example.com/phase2\n\ngo 1.22\n",
     )
     .unwrap();
-    let helper = synthetic_helper(&root.path, r#"{"protocol_version":2,"observations":[]}"#);
+    let helper = synthetic_helper(&root.path, r#"{"protocol_version":3,"observations":[]}"#);
     let adapter = GoAdapter::with_frontend(helper);
     let request = AdapterRequest {
         language: "go".into(),
@@ -126,7 +126,7 @@ fn minimal_helper_response_produces_valid_native_analysis() {
     let analysis = adapter.analyze(&request).unwrap();
     analysis.validate().unwrap();
     assert_eq!(analysis.header.language, "go");
-    assert_eq!(analysis.header.adapter_version, "0.1.0");
+    assert_eq!(analysis.header.adapter_version, "0.2.0");
     assert_eq!(analysis.header.repository, "example.com/phase2");
     assert!(!analysis.records.is_empty());
 }
@@ -141,7 +141,7 @@ fn structured_helper_diagnostics_do_not_change_fact_materialization() {
     .unwrap();
     let helper = synthetic_helper(
         &root.path,
-        r#"{"protocol_version":2,"observations":[{"observation":"diagnostic","severity":"error","code":"go-package","message":"type-check failed"}]}"#,
+        r#"{"protocol_version":3,"observations":[{"observation":"diagnostic","severity":"error","code":"go-package","message":"type-check failed"}]}"#,
     );
     let adapter = GoAdapter::with_frontend(helper);
     let analysis = adapter
@@ -197,7 +197,7 @@ fn helper_invocation_is_deterministic() {
         helper_arguments(),
         vec![
             OsString::from("--protocol-version"),
-            OsString::from("2"),
+            OsString::from("3"),
             OsString::from("--helper-version"),
             OsString::from(super::protocol::HELPER_VERSION),
         ]
@@ -208,7 +208,7 @@ fn helper_invocation_is_deterministic() {
             (OsString::from("LEXICON_HELPER"), OsString::from("go")),
             (
                 OsString::from("LEXICON_HELPER_PROTOCOL"),
-                OsString::from("2")
+                OsString::from("3")
             ),
         ]
     );
@@ -266,6 +266,8 @@ pub(super) fn synthetic_helper(root: &Path, response: &str) -> FrontendRunner {
             program,
             vec![
                 OsString::from("-NoProfile"),
+                OsString::from("-ExecutionPolicy"),
+                OsString::from("Bypass"),
                 OsString::from("-File"),
                 script.into_os_string(),
             ],

@@ -1,6 +1,7 @@
 """Process-tree memory sampling shared by the local profilers."""
 
 import subprocess
+import threading
 import time
 
 try:
@@ -59,3 +60,41 @@ def sample_tree_rss(
             return peak, complete and peak is not None, True
         time.sleep(interval)
     return peak, complete and peak is not None, False
+
+
+class TreeRssSampler:
+    """Sample a running subprocess tree's peak RSS on a background thread.
+
+    Unlike `sample_tree_rss`, which polls on the caller's thread and can add up
+    to one polling interval of dead time after the subprocess exits, `stop()`
+    wakes the sampler immediately via a `threading.Event`, so wall-clock
+    measured before `stop()` is not inflated by sampling.
+    """
+
+    def __init__(self, process: subprocess.Popen, *, interval: float = 0.05) -> None:
+        self.peak: int | None = None
+        self.complete = True
+        self._stop = threading.Event()
+        self._thread = threading.Thread(
+            target=self._sample, args=(process,), kwargs={"interval": interval}, daemon=True
+        )
+        self._thread.start()
+
+    def _sample(self, process: subprocess.Popen, *, interval: float) -> None:
+        try:
+            root = psutil.Process(process.pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            root = None
+        while not self._stop.is_set():
+            if root is not None:
+                total, sampled = read_tree(root)
+                self.complete &= sampled
+                if total is not None:
+                    self.peak = max(self.peak or 0, total)
+            self._stop.wait(interval)
+
+    def stop(self) -> tuple[int | None, bool]:
+        """Stop sampling, join the thread, return (peak bytes, completeness)."""
+        self._stop.set()
+        self._thread.join()
+        return self.peak, self.complete and self.peak is not None

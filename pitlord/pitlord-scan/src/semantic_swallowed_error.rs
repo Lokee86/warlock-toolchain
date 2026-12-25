@@ -390,6 +390,138 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            Node {
+                node_id: 18,
+                kind: "protocol".to_owned(),
+                path: "src/App.java".to_owned(),
+                name: caps("java"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 19,
+                kind: "protocol".to_owned(),
+                path: "src/App.java".to_owned(),
+                name: "error-handler:java".to_owned(),
+                identity: "java-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "src/App.java".to_owned(),
+                    start_line: 12,
+                    start_column: 9,
+                    end_line: 14,
+                    end_column: 10,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 20,
+                kind: "protocol".to_owned(),
+                path: "src/App.kt".to_owned(),
+                name: caps("kotlin"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 21,
+                kind: "protocol".to_owned(),
+                path: "src/App.kt".to_owned(),
+                name: "error-handler:kotlin".to_owned(),
+                identity: "kotlin-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "src/App.kt".to_owned(),
+                    start_line: 9,
+                    start_column: 5,
+                    end_line: 11,
+                    end_column: 6,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 22,
+                kind: "protocol".to_owned(),
+                path: "src/app.rb".to_owned(),
+                name: caps("ruby"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 23,
+                kind: "protocol".to_owned(),
+                path: "src/app.rb".to_owned(),
+                name: "error-handler:ruby".to_owned(),
+                identity: "ruby-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "src/app.rb".to_owned(),
+                    start_line: 3,
+                    start_column: 5,
+                    end_line: 4,
+                    end_column: 8,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 24,
+                kind: "protocol".to_owned(),
+                path: "src/app.js".to_owned(),
+                name: caps("javascript"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 25,
+                kind: "protocol".to_owned(),
+                path: "src/app.js".to_owned(),
+                name: "error-handler:javascript".to_owned(),
+                identity: "js-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "src/app.js".to_owned(),
+                    start_line: 6,
+                    start_column: 9,
+                    end_line: 8,
+                    end_column: 10,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 26,
+                kind: "protocol".to_owned(),
+                path: "main.go".to_owned(),
+                name: caps("go"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 27,
+                kind: "protocol".to_owned(),
+                path: "main.go".to_owned(),
+                name: "error-handler:go".to_owned(),
+                identity: "go-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "main.go".to_owned(),
+                    start_line: 5,
+                    start_column: 2,
+                    end_line: 6,
+                    end_column: 3,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 28,
+                kind: "protocol".to_owned(),
+                path: "src/Program.cs".to_owned(),
+                name: caps("csharp"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 29,
+                kind: "protocol".to_owned(),
+                path: "src/Program.cs".to_owned(),
+                name: "error-handler:csharp".to_owned(),
+                identity: "csharp-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "src/Program.cs".to_owned(),
+                    start_line: 12,
+                    start_column: 9,
+                    end_line: 14,
+                    end_column: 10,
+                }),
+                ..Default::default()
+            },
         ];
         let mut outgoing = BTreeMap::new();
         outgoing.insert(
@@ -433,7 +565,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 5);
+        assert_eq!(result.findings.len(), 11);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -443,6 +575,12 @@ mod tests {
         assert!(languages.contains("typescript"));
         assert!(languages.contains("python"));
         assert!(languages.contains("blood"));
+        assert!(languages.contains("java"));
+        assert!(languages.contains("kotlin"));
+        assert!(languages.contains("ruby"));
+        assert!(languages.contains("javascript"));
+        assert!(languages.contains("go"));
+        assert!(languages.contains("csharp"));
         for finding in &result.findings {
             assert_eq!(finding.rule_id, ANALYZER_SWALLOWED_ERROR);
             assert!(finding.location.is_some());

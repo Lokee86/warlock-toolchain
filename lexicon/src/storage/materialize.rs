@@ -195,11 +195,6 @@ impl Store {
         } else {
             previous.shared_object_id.clone()
         };
-        if shared_object_id != previous.shared_object_id {
-            return Err(StorageError::UnsafeIndexDelta(
-                "shared fact replacement requires full analysis".into(),
-            ));
-        }
         let mut materialized = LanguageEntry {
             files: Some(files.into_values().collect()),
             shared_object_id,

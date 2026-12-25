@@ -1,6 +1,6 @@
 internal static class Program
 {
-    private const string AdapterVersion = "0.2.0";
+    private const string AdapterVersion = "0.3.0";
     private const string Language = "csharp";
 
     private static async Task<int> Main(string[] args)

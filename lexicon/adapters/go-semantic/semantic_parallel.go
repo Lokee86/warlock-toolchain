@@ -18,14 +18,16 @@ type semanticFileJob struct {
 }
 
 type semanticShardResult struct {
-	calls        directCallAccumulator
-	dataflow     dataflowAccumulator
-	callsiteKeys map[string]string
+	calls         directCallAccumulator
+	dataflow      dataflowAccumulator
+	callsiteKeys  map[string]string
+	semanticFiles []semanticFileObservation
 }
 
 type semanticCollection struct {
-	calls    directCallAccumulator
-	dataflow dataflowAccumulator
+	calls         directCallAccumulator
+	dataflow      dataflowAccumulator
+	semanticFiles []semanticFileObservation
 }
 
 func (index *semanticIndex) collectParallelSemantics(
@@ -56,6 +58,8 @@ func (index *semanticIndex) collectParallelSemantics(
 					result.dataflow.addObservations(
 						local.collectDataflowForFile(job.pkg, job.file, job.owner),
 					)
+					result.semanticFiles = append(result.semanticFiles,
+						local.collectSemanticFile(job.pkg, job.file, job.owner))
 				}
 				results[shardIndex] = result
 			}
@@ -73,8 +77,9 @@ func (index *semanticIndex) collectParallelSemantics(
 	}
 	index.callsiteKeys = root.callsiteKeys
 	return semanticCollection{
-		calls:    root.calls,
-		dataflow: root.dataflow,
+		calls:         root.calls,
+		dataflow:      root.dataflow,
+		semanticFiles: root.semanticFiles,
 	}, nil
 }
 
@@ -191,6 +196,7 @@ func mergeSemanticShard(destination, source *semanticShardResult) error {
 	}
 	destination.calls.merge(source.calls)
 	destination.dataflow.merge(source.dataflow)
+	destination.semanticFiles = append(destination.semanticFiles, source.semanticFiles...)
 	for key, incoming := range source.callsiteKeys {
 		if existing, exists := destination.callsiteKeys[key]; exists && existing != incoming {
 			return fmt.Errorf("semantic shard callsite conflict for %s", key)

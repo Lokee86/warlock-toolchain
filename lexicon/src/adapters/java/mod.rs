@@ -9,6 +9,7 @@ mod runtime;
 mod runtime_arguments;
 mod runtime_calls;
 mod runtime_dataflow;
+mod semantic;
 
 use std::collections::BTreeMap;
 
@@ -27,7 +28,7 @@ use relationships::AnalysisState;
 const MAX_LEX_WORKERS: usize = 8;
 const PARALLEL_LEX_THRESHOLD: usize = 64;
 
-pub const ADAPTER_VERSION: &str = "0.2.0";
+pub const ADAPTER_VERSION: &str = "0.3.0";
 
 #[derive(Debug, Default)]
 pub struct JavaAdapter;
@@ -56,6 +57,7 @@ impl LanguageAdapter for JavaAdapter {
                 ),
                 ("runtime_calls.rs", include_bytes!("runtime_calls.rs")),
                 ("runtime_dataflow.rs", include_bytes!("runtime_dataflow.rs")),
+                ("semantic.rs", include_bytes!("semantic.rs")),
             ],
         )
     }

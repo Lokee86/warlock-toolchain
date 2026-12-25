@@ -1262,3 +1262,130 @@ fn maven_decodes_numeric_references_and_reports_unclosed_containers() {
     );
     assert_eq!(records.iter().filter(|r|matches!(r,FactRecord::Unresolved(u) if u.expression=="malformed Maven XML: unexpected EOF")).count(),1);
 }
+
+// --- semantic-facts-v1 (catch handlers + async outcome obligations) ----------
+
+fn write_source(root: &Path, path: &str, content: &str) {
+    let full = root.join(path);
+    fs::create_dir_all(full.parent().unwrap()).unwrap();
+    fs::write(full, content).unwrap();
+}
+
+fn protocol_nodes(records: &[FactRecord]) -> Vec<&NodeRecord> {
+    records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.kind == "protocol" => Some(node),
+            _ => None,
+        })
+        .collect()
+}
+
+fn protocol_names(records: &[FactRecord]) -> BTreeMap<&str, usize> {
+    let mut names = BTreeMap::new();
+    for node in protocol_nodes(records) {
+        *names.entry(node.name.as_str()).or_insert(0) += 1;
+    }
+    names
+}
+
+const SEMANTIC_JAVA: &str = r#"package demo;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+
+public class App {
+    private final ExecutorService pool;
+
+    void work() {
+        CompletableFuture.runAsync(() -> {});
+        CompletableFuture.runAsync(() -> {}).join();
+        pool.submit(() -> {});
+        fetch();
+    }
+
+    CompletableFuture<String> fetch() {
+        return CompletableFuture.supplyAsync(() -> "x");
+    }
+
+    void handlers() {
+        try { risky(); } catch (Exception e) { }
+        try { risky(); } catch (Exception ignored) { }
+        try { risky(); } catch (Exception e) { throw e; }
+        try { risky(); } catch (Exception e) { logger.error("failed", e); }
+        cleanup();
+    }
+
+    void risky() { }
+    void cleanup() { }
+}
+"#;
+
+#[test]
+fn java_semantic_catch_handlers_and_async_outcomes() {
+    let root = TestDirectory::new("java-semantic");
+    write_source(&root.path, "src/App.java", SEMANTIC_JAVA);
+    let records = analyze(&root.path).records;
+    let names = protocol_names(&records);
+
+    assert_eq!(
+        names["semantic-capabilities:java:control-flow,error-handling,calls,source-spans,outcome-obligations"],
+        1
+    );
+    assert_eq!(names["error-handler:java"], 4);
+    assert_eq!(names["error-action:propagate"], 1);
+    assert_eq!(names["error-action:record"], 1);
+    assert_eq!(names["error-flow:intentional-suppression"], 1);
+    assert_eq!(names["error-flow:continuation"], 1);
+    assert_eq!(names.get("error-action:recover").copied().unwrap_or(0), 0);
+
+    // runAsync bare, runAsync().join(), submit bare, fetch() bare,
+    // supplyAsync returned => 5 operations, 2 provably consumed.
+    assert_eq!(names["outcome-operation:java:async"], 5);
+    assert_eq!(names["outcome-action:consume"], 2);
+
+    // Handler containment edges must resolve to existing nodes.
+    let ids: BTreeSet<&str> = records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) => Some(node.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for record in &records {
+        let FactRecord::Edge(edge) = record else {
+            continue;
+        };
+        if edge.relation == "contains" && ids.contains(edge.source.as_str()) {
+            assert!(ids.contains(edge.target.as_str()));
+        }
+    }
+}
+
+#[test]
+fn java_semantic_suppresses_generated_sources_and_is_deterministic() {
+    let root = TestDirectory::new("java-semantic-generated");
+    write_source(
+        &root.path,
+        "src/Gen.java",
+        "package demo;\n// AUTO-GENERATED FILE -- do not edit\npublic class Gen {\n    void work() {\n        try { risky(); } catch (Exception e) { }\n        CompletableFuture.runAsync(() -> {});\n    }\n    void risky() { }\n}\n",
+    );
+    write_source(&root.path, "src/App.java", SEMANTIC_JAVA);
+    let first = analyze(&root.path).records;
+    let generated: Vec<_> = protocol_nodes(&first)
+        .into_iter()
+        .filter(|node| node.path == "src/Gen.java")
+        .collect();
+    assert!(
+        generated.is_empty(),
+        "generated sources emit no protocol nodes"
+    );
+    assert_eq!(
+        protocol_nodes(&first)
+            .iter()
+            .filter(|node| node.path == "src/App.java")
+            .count(),
+        protocol_nodes(&analyze(&root.path).records).len()
+    );
+    assert_eq!(first, analyze(&root.path).records);
+}

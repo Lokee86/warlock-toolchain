@@ -769,3 +769,123 @@ fn assert_runtime_unresolved(
         source.qualified_name
     );
 }
+
+// --- semantic-facts-v1 (catch handlers + async/fallible outcome obligations) -
+
+fn semantic_protocol_names(
+    analysis: &lexicon::Analysis,
+) -> std::collections::BTreeMap<String, usize> {
+    let mut names = std::collections::BTreeMap::new();
+    for record in &analysis.records {
+        if let FactRecord::Node(node) = record
+            && node.kind == "protocol"
+        {
+            *names.entry(node.name.clone()).or_insert(0) += 1;
+        }
+    }
+    names
+}
+
+#[test]
+fn kotlin_semantic_handlers_and_outcome_obligations() {
+    let analysis = analyze("semantic");
+    let names = semantic_protocol_names(&analysis);
+
+    assert_eq!(
+        names["semantic-capabilities:kotlin:control-flow,error-handling,calls,source-spans,outcome-obligations"],
+        1,
+        "capability node only on the non-generated file"
+    );
+
+    // 5 catch clauses + 1 recover handler lambda (Gen.kt is suppressed).
+    assert_eq!(names["error-handler:kotlin"], 6);
+    assert_eq!(names["error-action:propagate"], 1);
+    assert_eq!(names["error-action:record"], 1);
+    // The expression-form catch yields a fallback value.
+    assert_eq!(names["error-action:recover"], 1);
+    assert_eq!(names["error-flow:fallback"], 2);
+    assert_eq!(names["error-flow:intentional-suppression"], 1);
+    assert_eq!(names["error-flow:continuation"], 2);
+
+    // async { 1 } bare, val d = async { 2 }, fetch() -> Deferred bare;
+    // runCatching bare, .getOrThrow() fluent, .recover { } fluent.
+    assert_eq!(names["outcome-operation:kotlin:async"], 3);
+    assert_eq!(names["outcome-operation:kotlin:fallible"], 3);
+    assert_eq!(names["outcome-action:consume"], 3);
+}
+
+#[test]
+fn kotlin_semantic_nested_if_and_receiver_builders() {
+    let analysis = analyze("semantic_scopes");
+    let names = semantic_protocol_names(&analysis);
+
+    // `if (fatal) { throw e }`, `if (...) { } else { throw e }`, and nested
+    // condition parens inside catch blocks must descend, not be skipped as
+    // lambdas: all three catches see their propagated throw.
+    assert_eq!(names["error-handler:kotlin"], 3);
+    assert_eq!(names["error-action:propagate"], 3);
+    assert_eq!(names["error-action:recover"], 2);
+
+    // `scope.async { }` bare is unconsumed; `.await()` chained and
+    // `val deferred = scope.async { }` assigned are consumed. The
+    // semicolon-terminated `runCatching { }` builder is unconsumed.
+    assert_eq!(names["outcome-operation:kotlin:async"], 5);
+    assert_eq!(names["outcome-operation:kotlin:fallible"], 1);
+    assert_eq!(names["outcome-action:consume"], 3);
+
+    // `fun load() = scope.async { }` implicitly returns the builder (consume),
+    // while `fun launch() { scope.async { } }` discards it (no consume).
+    let source =
+        std::fs::read_to_string(fixture("semantic_scopes").join("src/main/kotlin/demo/Scopes.kt"))
+            .unwrap();
+    let lines: Vec<&str> = source.lines().collect();
+    let load_line = lines
+        .iter()
+        .position(|line| line.contains("fun load() = scope.async"))
+        .map(|index| index + 1)
+        .unwrap();
+    let launch_fn = lines
+        .iter()
+        .position(|line| line.contains("fun launch()"))
+        .unwrap();
+    let launch_line = launch_fn
+        + 2
+        + lines[launch_fn + 1..]
+            .iter()
+            .position(|line| line.contains("scope.async"))
+            .unwrap();
+    let load_col = lines[load_line - 1].find("async").unwrap() + 1;
+    let launch_col = lines[launch_line - 1].find("async").unwrap() + 1;
+    let operation = |line: usize, column: usize| {
+        format!("@semantic/outcome-operation/kotlin/src/main/kotlin/demo/Scopes.kt:{line}:{column}")
+    };
+    let consumed: Vec<String> = analysis
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.name == "outcome-action:consume" => {
+                Some(node.qualified_name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let load_operation = operation(load_line, load_col);
+    let launch_operation = operation(launch_line, launch_col);
+    assert!(
+        consumed
+            .iter()
+            .any(|name| name.starts_with(&format!("{load_operation}/consume:"))),
+        "load() builder must be consumed: {consumed:?}"
+    );
+    assert!(
+        !consumed
+            .iter()
+            .any(|name| name.starts_with(&format!("{launch_operation}/consume:"))),
+        "launch() builder must stay unconsumed: {consumed:?}"
+    );
+}
+
+#[test]
+fn kotlin_semantic_analysis_is_deterministic() {
+    assert_eq!(analyze("semantic").records, analyze("semantic").records);
+}

@@ -17,6 +17,7 @@ mod semantic_facts;
 mod semantic_facts_support;
 mod semantic_identity_policy;
 mod semantic_policy;
+mod semantic_protocol_facts;
 mod semantic_relationship_facts;
 mod semantic_ssa_target_support;
 
@@ -49,6 +50,8 @@ mod seam_reconciliation_tests;
 #[cfg(test)]
 mod semantic_identity_policy_tests;
 #[cfg(test)]
+mod semantic_protocol_tests;
+#[cfg(test)]
 mod ssa_tests;
 #[cfg(test)]
 mod tests;
@@ -59,7 +62,7 @@ use crate::{AdapterError, AdapterRequest, Analysis, LanguageAdapter};
 
 use super::frontend::FrontendRunner;
 
-pub const ADAPTER_VERSION: &str = "0.1.0";
+pub const ADAPTER_VERSION: &str = "0.2.0";
 
 const HELPER_DIRECTORY: &str = "go-semantic";
 const HELPER_EXECUTABLE: &str = "lexicon-go-semantic";
@@ -164,6 +167,10 @@ impl LanguageAdapter for GoAdapter {
                     include_bytes!("semantic_identity_policy.rs"),
                 ),
                 ("semantic_policy.rs", include_bytes!("semantic_policy.rs")),
+                (
+                    "semantic_protocol_facts.rs",
+                    include_bytes!("semantic_protocol_facts.rs"),
+                ),
                 (
                     "semantic_ssa_target_support.rs",
                     include_bytes!("semantic_ssa_target_support.rs"),

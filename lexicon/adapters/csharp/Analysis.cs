@@ -44,6 +44,7 @@ internal sealed partial class Analysis
         analysis.EmitRelationships();
         analysis.EmitCalls();
         analysis.EmitDataflow();
+        analysis.EmitSemanticFacts();
         return analysis.facts;
     }
 

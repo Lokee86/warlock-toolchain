@@ -78,6 +78,15 @@ pub(crate) enum Observation {
         #[serde(default)]
         span: Option<Span>,
     },
+    SemanticFile {
+        owner: String,
+        #[serde(default)]
+        generated: bool,
+        #[serde(default)]
+        handlers: Vec<SemanticErrorHandler>,
+        #[serde(default)]
+        outcomes: Vec<SemanticOutcomeOperation>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -163,4 +172,32 @@ pub(crate) struct Span {
     pub start_column: u64,
     pub end_line: u64,
     pub end_column: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SemanticTag {
+    pub kind: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SemanticErrorHandler {
+    pub key: String,
+    pub span: Span,
+    #[serde(default)]
+    pub actions: Vec<SemanticTag>,
+    #[serde(default)]
+    pub flows: Vec<SemanticTag>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SemanticOutcomeOperation {
+    pub key: String,
+    pub obligation: String,
+    pub span: Span,
+    #[serde(default)]
+    pub consume_span: Option<Span>,
 }

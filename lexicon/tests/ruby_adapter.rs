@@ -1264,3 +1264,88 @@ fn relative_dependency_keeps_non_utf8_discovered_target() {
     assert!(records.iter().any(|r| matches!(r, FactRecord::Edge(e)
         if e.relation=="depends-on" && e.target==lexicon::node_id("ruby","file","support.rb"))));
 }
+
+// --- semantic-facts-v1 (rescue handlers; no outcome-obligations) ------------
+
+fn semantic_names(records: &[FactRecord]) -> BTreeMap<String, usize> {
+    let mut names = BTreeMap::new();
+    for record in records {
+        if let FactRecord::Node(n) = record
+            && n.kind == "protocol"
+        {
+            *names.entry(n.name.clone()).or_insert(0) += 1;
+        }
+    }
+    names
+}
+
+const SEMANTIC_RUBY: &str = r#"class App
+  def work
+    begin
+      risky
+    rescue => e
+    end
+    next_work
+  end
+
+  def handlers
+    begin
+      risky
+    rescue => e
+      raise
+    end
+
+    begin
+      risky
+    rescue => e
+      Rails.logger.error("failed")
+    end
+
+    begin
+      risky
+    rescue => e
+      retry
+    end
+
+    foo rescue nil
+    foo rescue :default
+  end
+end
+"#;
+
+#[test]
+fn ruby_semantic_rescue_handlers_and_no_outcome_obligations() {
+    let records = analyze(&[("app.rb", SEMANTIC_RUBY)]);
+    let names = semantic_names(&records);
+
+    // Capability excludes outcome-obligations (fail closed for dynamic typing).
+    assert_eq!(
+        names["semantic-capabilities:ruby:control-flow,error-handling,calls,source-spans"],
+        1
+    );
+    assert!(names.keys().all(|k| !k.contains("outcome")));
+    assert!(names.keys().all(|k| !k.contains("outcome-obligations")));
+
+    // 4 rescue clauses + 2 rescue modifiers.
+    assert_eq!(names["error-handler:ruby"], 6);
+    assert_eq!(names["error-action:propagate"], 1);
+    assert_eq!(names["error-action:record"], 1);
+    // retry + `rescue :default` fallback.
+    assert_eq!(names["error-action:recover"], 2);
+    assert_eq!(names["error-flow:fallback"], 1);
+    assert_eq!(names["error-flow:continuation"], 1);
+}
+
+#[test]
+fn ruby_semantic_generated_source_emits_nothing_and_is_deterministic() {
+    let generated = analyze(&[(
+        "gen.rb",
+        "# AUTO-GENERATED FILE -- do not edit\nbegin\n  risky\nrescue => e\nend\n",
+    )]);
+    assert_eq!(semantic_names(&generated).len(), 0);
+
+    let root = repository(&[("app.rb", SEMANTIC_RUBY)]);
+    let first = analyze_root(&root.path);
+    let second = analyze_root(&root.path);
+    assert_eq!(first, second);
+}

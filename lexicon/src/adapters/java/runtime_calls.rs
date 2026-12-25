@@ -12,6 +12,7 @@ use super::parser_helpers::{
     token_span,
 };
 use super::relationships::{AnalysisState, CallableDeclaration};
+use super::semantic;
 
 const NON_CALL_KEYWORDS: &[&str] = &[
     "assert",
@@ -458,6 +459,15 @@ impl AnalysisState {
             let callable = &self.callables[callable_index];
             candidates =
                 self.narrow_argument_candidates(callable, &invocation, receivers, candidates);
+        }
+
+        let owner_id = self.callables[callable_index].owner_id.clone();
+        let async_operation =
+            semantic::async_invocation_shape(&invocation, receivers, self, &owner_id)
+                || (candidates.len() == 1
+                    && semantic::async_return_type(&self.callables[candidates[0]].return_type));
+        if async_operation {
+            semantic::emit_outcome(self, callable_index, &invocation);
         }
 
         let source_id = self.callables[callable_index].id.clone();

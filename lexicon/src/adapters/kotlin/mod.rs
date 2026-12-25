@@ -23,6 +23,7 @@ mod runtime_receiver;
 mod runtime_resolution;
 mod runtime_tokens;
 mod runtime_values;
+mod semantic;
 mod state;
 mod tokens;
 
@@ -39,7 +40,7 @@ use parser::parse_file;
 use repository::{base_name, whole_file_span};
 use state::AnalysisState;
 
-pub const ADAPTER_VERSION: &str = "0.4.0";
+pub const ADAPTER_VERSION: &str = "0.5.0";
 
 #[derive(Debug, Default)]
 pub struct KotlinAdapter;
@@ -100,6 +101,7 @@ impl LanguageAdapter for KotlinAdapter {
                 ),
                 ("runtime_tokens.rs", include_bytes!("runtime_tokens.rs")),
                 ("runtime_values.rs", include_bytes!("runtime_values.rs")),
+                ("semantic.rs", include_bytes!("semantic.rs")),
                 ("state.rs", include_bytes!("state.rs")),
                 ("tokens.rs", include_bytes!("tokens.rs")),
             ],
@@ -198,6 +200,7 @@ impl LanguageAdapter for KotlinAdapter {
 
         for file in &parsed {
             state.emit_imports(file);
+            semantic::emit_file(&mut state, file);
             let owner_id = state.module_by_path[&file.path].clone();
             let package = if file.package_name.is_empty() {
                 "<default>"

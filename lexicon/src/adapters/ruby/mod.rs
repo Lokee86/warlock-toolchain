@@ -7,7 +7,7 @@ mod semantic;
 
 use crate::{AdapterError, AdapterRequest, Analysis, LanguageAdapter};
 
-pub const ADAPTER_VERSION: &str = "0.3.0";
+pub const ADAPTER_VERSION: &str = "0.4.0";
 
 #[derive(Debug, Default)]
 pub struct RubyAdapter;
@@ -38,6 +38,7 @@ impl LanguageAdapter for RubyAdapter {
                     include_bytes!("semantic_resolution.rs"),
                 ),
                 ("semantic_syntax.rs", include_bytes!("semantic_syntax.rs")),
+                ("semantic_facts.rs", include_bytes!("semantic_facts.rs")),
                 ("semantic_support.rs", include_bytes!("semantic_support.rs")),
                 ("dependencies.rs", include_bytes!("dependencies.rs")),
             ],

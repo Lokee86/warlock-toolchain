@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
@@ -9,6 +9,7 @@ use super::runtime::RuntimeIndex;
 
 pub struct AnalysisState {
     pub facts: Facts,
+    pub generated_files: BTreeSet<String>,
     pub module_by_path: BTreeMap<String, String>,
     pub namespace_by_qn: BTreeMap<String, String>,
     pub pending_relations: Vec<PendingRelationship>,
@@ -33,6 +34,7 @@ impl AnalysisState {
         );
         Self {
             facts,
+            generated_files: BTreeSet::new(),
             module_by_path: BTreeMap::new(),
             namespace_by_qn: BTreeMap::new(),
             pending_relations: Vec::new(),

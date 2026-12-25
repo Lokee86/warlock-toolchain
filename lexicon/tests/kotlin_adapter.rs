@@ -769,3 +769,52 @@ fn assert_runtime_unresolved(
         source.qualified_name
     );
 }
+
+// --- semantic-facts-v1 (catch handlers + async/fallible outcome obligations) -
+
+fn semantic_protocol_names(
+    analysis: &lexicon::Analysis,
+) -> std::collections::BTreeMap<String, usize> {
+    let mut names = std::collections::BTreeMap::new();
+    for record in &analysis.records {
+        if let FactRecord::Node(node) = record
+            && node.kind == "protocol"
+        {
+            *names.entry(node.name.clone()).or_insert(0) += 1;
+        }
+    }
+    names
+}
+
+#[test]
+fn kotlin_semantic_handlers_and_outcome_obligations() {
+    let analysis = analyze("semantic");
+    let names = semantic_protocol_names(&analysis);
+
+    assert_eq!(
+        names["semantic-capabilities:kotlin:control-flow,error-handling,calls,source-spans,outcome-obligations"],
+        1,
+        "capability node only on the non-generated file"
+    );
+
+    // 5 catch clauses + 1 recover handler lambda (Gen.kt is suppressed).
+    assert_eq!(names["error-handler:kotlin"], 6);
+    assert_eq!(names["error-action:propagate"], 1);
+    assert_eq!(names["error-action:record"], 1);
+    // The expression-form catch yields a fallback value.
+    assert_eq!(names["error-action:recover"], 1);
+    assert_eq!(names["error-flow:fallback"], 2);
+    assert_eq!(names["error-flow:intentional-suppression"], 1);
+    assert_eq!(names["error-flow:continuation"], 2);
+
+    // async { 1 } bare, val d = async { 2 }, fetch() -> Deferred bare;
+    // runCatching bare, .getOrThrow() fluent, .recover { } fluent.
+    assert_eq!(names["outcome-operation:kotlin:async"], 3);
+    assert_eq!(names["outcome-operation:kotlin:fallible"], 3);
+    assert_eq!(names["outcome-action:consume"], 3);
+}
+
+#[test]
+fn kotlin_semantic_analysis_is_deterministic() {
+    assert_eq!(analyze("semantic").records, analyze("semantic").records);
+}

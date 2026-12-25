@@ -242,6 +242,113 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            Node {
+                node_id: 10,
+                kind: "protocol".to_owned(),
+                path: "src/App.java".to_owned(),
+                name: caps("java"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 11,
+                kind: "protocol".to_owned(),
+                path: "src/App.java".to_owned(),
+                name: "outcome-operation:java:async".to_owned(),
+                identity: "java-discarded".to_owned(),
+                span: Some(Span {
+                    path: "src/App.java".to_owned(),
+                    start_line: 8,
+                    start_column: 9,
+                    end_line: 8,
+                    end_column: 40,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 12,
+                kind: "protocol".to_owned(),
+                path: "src/App.kt".to_owned(),
+                name: caps("kotlin"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 13,
+                kind: "protocol".to_owned(),
+                path: "src/App.kt".to_owned(),
+                name: "outcome-operation:kotlin:fallible".to_owned(),
+                identity: "kotlin-discarded".to_owned(),
+                span: Some(Span {
+                    path: "src/App.kt".to_owned(),
+                    start_line: 6,
+                    start_column: 5,
+                    end_line: 6,
+                    end_column: 28,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 14,
+                kind: "protocol".to_owned(),
+                path: "src/app.ts".to_owned(),
+                name: "outcome-operation:typescript:async".to_owned(),
+                identity: "ts-discarded".to_owned(),
+                span: Some(Span {
+                    path: "src/app.ts".to_owned(),
+                    start_line: 11,
+                    start_column: 5,
+                    end_line: 11,
+                    end_column: 22,
+                }),
+                ..Default::default()
+            },
+            Node {
+                node_id: 15,
+                kind: "protocol".to_owned(),
+                path: "src/app.js".to_owned(),
+                name: caps("javascript"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 16,
+                kind: "protocol".to_owned(),
+                path: "src/app.js".to_owned(),
+                name: "outcome-operation:javascript:async".to_owned(),
+                identity: "js-discarded".to_owned(),
+                span: Some(Span {
+                    path: "src/app.js".to_owned(),
+                    start_line: 5,
+                    start_column: 5,
+                    end_line: 5,
+                    end_column: 19,
+                }),
+                ..Default::default()
+            },
+            // Ruby advertises only control-flow,error-handling,calls,source-spans
+            // (no outcome-obligations): it must fail closed even if an
+            // outcome-operation node exists.
+            Node {
+                node_id: 17,
+                kind: "protocol".to_owned(),
+                path: "src/app.rb".to_owned(),
+                name: "semantic-capabilities:ruby:control-flow,error-handling,calls,source-spans"
+                    .to_owned(),
+                ..Default::default()
+            },
+            Node {
+                node_id: 18,
+                kind: "protocol".to_owned(),
+                path: "src/app.rb".to_owned(),
+                name: "outcome-operation:ruby:async".to_owned(),
+                identity: "ruby-discarded".to_owned(),
+                span: Some(Span {
+                    path: "src/app.rb".to_owned(),
+                    start_line: 4,
+                    start_column: 5,
+                    end_line: 4,
+                    end_column: 15,
+                }),
+                ..Default::default()
+            },
         ];
         let mut outgoing = BTreeMap::new();
         outgoing.insert(
@@ -267,7 +374,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 3);
+        assert_eq!(result.findings.len(), 7);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -276,7 +383,12 @@ mod tests {
         assert!(languages.contains("rust"));
         assert!(languages.contains("python"));
         assert!(languages.contains("blood"));
-        assert!(!languages.contains("typescript"));
+        assert!(languages.contains("java"));
+        assert!(languages.contains("kotlin"));
+        assert!(languages.contains("typescript"));
+        assert!(languages.contains("javascript"));
+        // Ruby fails closed: no outcome-obligations capability.
+        assert!(!languages.contains("ruby"));
         for finding in &result.findings {
             assert_eq!(finding.rule_id, ANALYZER_UNOBSERVED_OUTCOME);
             assert!(finding.location.is_some());

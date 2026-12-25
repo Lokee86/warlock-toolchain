@@ -4,6 +4,7 @@ use super::runtime::RuntimeCallable;
 use super::runtime_resolution::{classify_callables, unique_callables};
 use super::runtime_tokens::{RuntimeInvocation, invocations};
 use super::runtime_values::shadowed_names;
+use super::semantic;
 use super::state::AnalysisState;
 
 impl AnalysisState {
@@ -28,6 +29,7 @@ impl AnalysisState {
                 callable.declaration.body.clone(),
             ],
         );
+        semantic::emit_callable_outcomes(self, callable);
         for invocation in invocations {
             let (targets, reason) = self.resolve_invocation(callable, &invocation, &shadowed);
             match targets.as_slice() {
@@ -40,14 +42,21 @@ impl AnalysisState {
                     Some(invocation.span),
                     None,
                 ),
-                [target] => self.facts.add_edge(
-                    &callable.id,
-                    &target.id,
-                    "calls",
-                    Some(&callable.file.path),
-                    Some(invocation.span),
-                    None,
-                ),
+                [target] => {
+                    if let Some(kind) =
+                        semantic::invocation_outcome_kind(&target.declaration.return_type)
+                    {
+                        semantic::emit_invocation_outcome(self, callable, &invocation, kind);
+                    }
+                    self.facts.add_edge(
+                        &callable.id,
+                        &target.id,
+                        "calls",
+                        Some(&callable.file.path),
+                        Some(invocation.span),
+                        None,
+                    );
+                }
                 targets => {
                     for target in targets {
                         self.facts.add_edge(

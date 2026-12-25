@@ -370,8 +370,10 @@ fn parse_file(
         &mut lines,
         pending_superclasses,
     );
+    emit_semantic_facts(tree.root_node(), &rel, source.as_bytes(), out);
     Ok(lines)
 }
 
 include!("parser_visit.rs");
 include!("parser_support.rs");
+include!("semantic_facts.rs");

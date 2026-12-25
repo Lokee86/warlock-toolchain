@@ -1,0 +1,658 @@
+//! Contract tests for the native Blood adapter.
+
+mod support;
+
+use std::collections::BTreeMap;
+
+use lexicon::adapters::blood::BloodAdapter;
+use lexicon::{AdapterHost, AdapterMode, AdapterRequest, FactRecord, FactStream, LanguageAdapter};
+
+use support::TestDirectory;
+use support::scan_adapter::write;
+
+fn fixture_workspace(root: &support::TestDirectory) {
+    fixture_workspace_at(&root.path);
+}
+
+fn fixture_workspace_at(root: &std::path::Path) {
+    write(
+        root,
+        "workspace.blood",
+        "Workspace {\n    members: [\"pkg-a\", \"pkg-b\"],\n}\n",
+    );
+    write(
+        root,
+        "pkg-a/package.blood",
+        "Package {\n    name: \"pkg-a\",\n    entry: \"main.blood\",\n    deps: [\"pkg-b\"],\n    test_deps: [\"pkg-test\"],\n}\n",
+    );
+    write(
+        root,
+        "pkg-a/main.blood",
+        concat!(
+            "namespace demo.core;\n",
+            "\n",
+            "@derive(Debug)\n",
+            "struct Point {\n",
+            "    x: f64,\n",
+            "    y: f64,\n",
+            "}\n",
+            "\n",
+            "enum Shape {\n",
+            "    Circle,\n",
+            "    Square,\n",
+            "}\n",
+            "\n",
+            "const ORIGIN: Point = Point { x: 0.0, y: 0.0 };\n",
+            "\n",
+            "trait Drawable {\n",
+            "    fn draw(self);\n",
+            "}\n",
+            "\n",
+            "impl Drawable for Point {\n",
+            "    fn draw(self) { }\n",
+            "}\n",
+            "\n",
+            "impl Drawable for Shape {\n",
+            "    fn draw(self) { }\n",
+            "}\n",
+            "\n",
+            "service Auth {\n",
+            "    fn login(user: string) -> bool;\n",
+            "}\n",
+            "\n",
+            "layer App: Auth {\n",
+            "    fn login(user: string) -> bool {\n",
+            "        true\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "fn helper(p: Point) -> f64 needs { Auth } fails { NetError } {\n",
+            "    let mut total: f64 = p.x;\n",
+            "    total = total + p.y;\n",
+            "    total\n",
+            "}\n",
+            "\n",
+            "fn Point.area(self) -> f64 {\n",
+            "    self.x * self.y\n",
+            "}\n",
+            "\n",
+            "test \"helpers work\" provide { App } {\n",
+            "    let p: Point = Point { x: 1.0, y: 2.0 };\n",
+            "    helper(p);\n",
+            "    demo.core.helper(p);\n",
+            "    Point.area(p);\n",
+            "    p.area();\n",
+            "    let d: dyn Drawable = p;\n",
+            "    d.draw();\n",
+            "    p.debug();\n",
+            "    let r = helper;\n",
+            "    r(p);\n",
+            "    stdlib.print(p);\n",
+            "}\n",
+        ),
+    );
+    // A .blood/ directory is the language's local compiler store: never scanned.
+    write(
+        root,
+        "pkg-a/.blood/cache.blood",
+        "namespace cached;\nfn ignored() {}\n",
+    );
+    // Plain subfolders without package.blood stay in the parent package.
+    write(
+        root,
+        "pkg-a/sub/extra.blood",
+        "namespace demo.extra;\nfn extra_fn() {}\n",
+    );
+    write(
+        root,
+        "pkg-b/package.blood",
+        "Package {\n    name: \"pkg-b\",\n}\n",
+    );
+    write(
+        root,
+        "pkg-b/lib.blood",
+        "namespace demo.lib;\nfn lib_fn() {}\n",
+    );
+}
+
+fn analyze(root: &TestDirectory, workers: usize, shards: usize) -> lexicon::Analysis {
+    analyze_repository(&root.path, &root.path.join("adapters"), workers, shards)
+}
+
+fn analyze_dir(repository: &std::path::Path) -> lexicon::Analysis {
+    analyze_repository(repository, &repository.join("adapters"), 1, 1)
+}
+
+fn analyze_repository(
+    repository: &std::path::Path,
+    adapter_dir: &std::path::Path,
+    workers: usize,
+    shards: usize,
+) -> lexicon::Analysis {
+    let host = AdapterHost::new(adapter_dir.to_path_buf());
+    host.analyze(&AdapterRequest {
+        language: "blood".into(),
+        repository: repository.to_path_buf(),
+        workers,
+        shards,
+        merge_fan_in: 2,
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+fn node_ids_by_name(records: &[FactRecord], kind: &str, name: &str) -> Vec<String> {
+    records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.kind == kind && node.qualified_name == name => {
+                Some(node.id.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn node_id(records: &[FactRecord], kind: &str, qualified_name: &str) -> String {
+    let ids = node_ids_by_name(records, kind, qualified_name);
+    assert_eq!(
+        ids.len(),
+        1,
+        "expected one {kind} node named {qualified_name:?}, found {ids:?}"
+    );
+    ids.into_iter().next().unwrap()
+}
+
+fn has_edge(records: &[FactRecord], source: &str, target: &str, relation: &str) -> bool {
+    records.iter().any(|record| {
+        matches!(
+            record,
+            FactRecord::Edge(edge)
+                if edge.source == source && edge.target == target && edge.relation == relation
+        )
+    })
+}
+
+fn edges_from<'a>(
+    records: &'a [FactRecord],
+    source: &str,
+    relation: &str,
+) -> Vec<&'a lexicon::EdgeRecord> {
+    records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Edge(edge) if edge.source == source && edge.relation == relation => {
+                Some(edge)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_unresolved(records: &[FactRecord], source: &str, relation: &str, reason: &str) -> bool {
+    records.iter().any(|record| {
+        matches!(
+            record,
+            FactRecord::Unresolved(value)
+                if value.source == source
+                    && value.relation == relation
+                    && value.reason == reason
+        )
+    })
+}
+
+fn file_node(records: &[FactRecord], path: &str) -> Option<String> {
+    records.iter().find_map(|record| match record {
+        FactRecord::Node(node) if node.kind == "file" && node.path == path => Some(node.id.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn host_registers_blood_with_stable_fingerprint() {
+    let root = TestDirectory::new("blood-register");
+    let host = AdapterHost::new(root.path.join("adapters"));
+    assert!(host.has_adapter("blood"));
+    let first = host.fingerprint("blood").unwrap();
+    let second = host.fingerprint("blood").unwrap();
+    assert_eq!(first, second);
+    assert!(first.starts_with("sha256:"));
+    let adapter = BloodAdapter::new();
+    assert_eq!(adapter.implementation_version(), "0.1.0");
+}
+
+#[test]
+fn discovery_packages_files_and_dot_blood_exclusion() {
+    let root = TestDirectory::new("blood-discovery");
+    fixture_workspace(&root);
+    let analysis = analyze(&root, 1, 1);
+
+    assert!(file_node(&analysis.records, "pkg-a/main.blood").is_some());
+    assert!(file_node(&analysis.records, "pkg-a/package.blood").is_some());
+    assert!(file_node(&analysis.records, "workspace.blood").is_some());
+    assert!(file_node(&analysis.records, "pkg-b/lib.blood").is_some());
+    // `.blood/` compiler store contents are excluded entirely.
+    for record in &analysis.records {
+        if let FactRecord::Node(node) = record {
+            assert!(
+                !node.path.contains(".blood/"),
+                "unexpected .blood/ path in record {node:?}"
+            );
+        }
+    }
+    // Package modules exist and own their files, including plain subfolders.
+    let pkg_a = node_id(&analysis.records, "module", "pkg-a");
+    let main_file = file_node(&analysis.records, "pkg-a/main.blood").unwrap();
+    let sub_file = file_node(&analysis.records, "pkg-a/sub/extra.blood").unwrap();
+    assert!(has_edge(&analysis.records, &pkg_a, &main_file, "contains"));
+    assert!(has_edge(&analysis.records, &pkg_a, &sub_file, "contains"));
+    let pkg_b = node_id(&analysis.records, "module", "pkg-b");
+    let lib_file = file_node(&analysis.records, "pkg-b/lib.blood").unwrap();
+    assert!(has_edge(&analysis.records, &pkg_b, &lib_file, "contains"));
+}
+
+#[test]
+fn package_deps_emit_depends_on_edges() {
+    let root = TestDirectory::new("blood-deps");
+    fixture_workspace(&root);
+    let analysis = analyze(&root, 1, 1);
+
+    let pkg_a = node_id(&analysis.records, "module", "pkg-a");
+    let pkg_b = node_id(&analysis.records, "module", "pkg-b");
+    assert!(has_edge(&analysis.records, &pkg_a, &pkg_b, "depends-on"));
+    // test_deps targets without a local package get a synthetic external node.
+    let external = node_id(&analysis.records, "module", "pkg-test");
+    assert!(has_edge(&analysis.records, &pkg_a, &external, "depends-on"));
+    let dep_edges = edges_from(&analysis.records, &pkg_a, "depends-on");
+    assert_eq!(dep_edges.len(), 2);
+    let attr = |edge: &&lexicon::EdgeRecord, key: &str| {
+        edge.attributes
+            .as_ref()
+            .and_then(|attrs| attrs.get(key))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let categories: Vec<String> = dep_edges
+        .iter()
+        .map(|edge| attr(edge, "category"))
+        .collect();
+    let sources: Vec<String> = dep_edges.iter().map(|edge| attr(edge, "source")).collect();
+    assert!(categories.iter().any(|kind| kind == "local"));
+    assert!(categories.iter().any(|kind| kind == "test"));
+    assert!(sources.iter().any(|kind| kind == "deps"));
+    assert!(sources.iter().any(|kind| kind == "test_deps"));
+}
+
+#[test]
+fn declarations_namespaces_and_stable_ids_across_checkout_paths() {
+    let first_root = TestDirectory::new("blood-ids-a");
+    let second_root = TestDirectory::new("blood-ids-b");
+    // Same layout and basename under different absolute checkout paths.
+    let first_dir = first_root.path.join("checkout-a").join("repo");
+    let second_dir = second_root.path.join("checkout-b").join("repo");
+    fixture_workspace_at(&first_dir);
+    fixture_workspace_at(&second_dir);
+    let first = analyze_dir(&first_dir);
+    let second = analyze_dir(&second_dir);
+
+    for analysis in [&first, &second] {
+        // Namespaces, types, functions, methods, tests, constants.
+        node_id(&analysis.records, "namespace", "demo.core");
+        node_id(&analysis.records, "type", "demo.core.Point");
+        node_id(&analysis.records, "type", "demo.core.Shape");
+        node_id(&analysis.records, "trait", "demo.core.Drawable");
+        node_id(&analysis.records, "interface", "demo.core.Auth");
+        node_id(&analysis.records, "module", "demo.core.App");
+        node_id(&analysis.records, "function", "demo.core.helper");
+        node_id(&analysis.records, "method", "demo.core.Point.area");
+        node_id(&analysis.records, "method", "demo.core.Point.draw");
+        node_id(&analysis.records, "test", "demo.core.test.helpers work");
+        node_id(&analysis.records, "constant", "demo.core.ORIGIN");
+        node_id(&analysis.records, "constant", "demo.core.Shape.Circle");
+        node_id(&analysis.records, "field", "demo.core.Point.x");
+    }
+
+    // Canonical identity must not include the checkout path: same relative
+    // layout produces identical node IDs and identical serialized facts.
+    let canonical = |analysis: &lexicon::Analysis| {
+        let mut header = analysis.header.clone();
+        header.repository = "repo".into();
+        FactStream {
+            header,
+            records: analysis.records.clone(),
+        }
+        .canonical_jsonl()
+        .unwrap()
+    };
+    assert_eq!(canonical(&first), canonical(&second));
+}
+
+#[test]
+fn implements_references_and_call_shapes() {
+    let root = TestDirectory::new("blood-calls");
+    fixture_workspace(&root);
+    let analysis = analyze(&root, 1, 1);
+    let records = &analysis.records;
+
+    // `impl Drawable for Point` / `impl Drawable for Shape`.
+    let point = node_id(records, "type", "demo.core.Point");
+    let shape = node_id(records, "type", "demo.core.Shape");
+    let drawable = node_id(records, "trait", "demo.core.Drawable");
+    assert!(has_edge(records, &point, &drawable, "implements"));
+    assert!(has_edge(records, &shape, &drawable, "implements"));
+    // `layer App: Auth` implements the service.
+    let app = node_id(records, "module", "demo.core.App");
+    let auth = node_id(records, "interface", "demo.core.Auth");
+    assert!(has_edge(records, &app, &auth, "implements"));
+
+    let helper = node_id(records, "function", "demo.core.helper");
+    let test = node_id(records, "test", "demo.core.test.helpers work");
+    // needs { Auth } references the service; fails { NetError } is honest
+    // unresolved evidence (NetError is not declared).
+    assert!(has_edge(records, &helper, &auth, "references"));
+    assert!(has_unresolved(
+        records,
+        &helper,
+        "references",
+        "external-symbol"
+    ));
+    // provide { App } references the layer.
+    assert!(has_edge(records, &test, &app, "references"));
+
+    // Definite calls: in-namespace `helper(p)`, qualified `demo.core.helper`,
+    // static `Point.area(p)`, typed receiver `p.area()`.
+    let area = node_id(records, "method", "demo.core.Point.area");
+    let calls: Vec<&String> = edges_from(records, &test, "calls")
+        .iter()
+        .map(|edge| &edge.target)
+        .collect();
+    assert!(calls.contains(&&helper), "expected definite call to helper");
+    assert!(
+        calls.contains(&&area),
+        "expected definite call to Point.area"
+    );
+
+    // `d.draw()` with `d: dyn Drawable` fans out to every local implementor
+    // (plus the trait declaration) as possible-calls.
+    let possible: Vec<&String> = edges_from(records, &test, "possible-calls")
+        .iter()
+        .map(|edge| &edge.target)
+        .collect();
+    let point_draw = node_id(records, "method", "demo.core.Point.draw");
+    let shape_draw = node_id(records, "method", "demo.core.Shape.draw");
+    assert!(possible.contains(&&point_draw));
+    assert!(possible.contains(&&shape_draw));
+    // possible-calls never overlap with definite calls for this call site.
+    assert!(!calls.contains(&&point_draw));
+}
+
+#[test]
+fn reads_writes_and_unresolved_honesty() {
+    let root = TestDirectory::new("blood-flow");
+    fixture_workspace(&root);
+    let analysis = analyze(&root, 1, 1);
+    let records = &analysis.records;
+
+    // `total = total + p.y` writes the local, reads the local and the field.
+    let helper = node_id(records, "function", "demo.core.helper");
+    let writes = edges_from(records, &helper, "writes");
+    let reads = edges_from(records, &helper, "reads");
+    assert!(!writes.is_empty(), "expected writes from helper");
+    let field_y = node_id(records, "field", "demo.core.Point.y");
+    assert!(reads.iter().any(|edge| edge.target == field_y));
+
+    // Unannotated receivers and external calls produce unresolved records.
+    let test = node_id(records, "test", "demo.core.test.helpers work");
+    assert!(has_unresolved(records, &test, "calls", "closure-call"));
+    assert!(has_unresolved(records, &test, "calls", "external-symbol"));
+    // `p.debug()` hits a @derive-generated member of Point.
+    assert!(has_unresolved(records, &test, "calls", "derive-generated"));
+}
+
+#[test]
+fn malformed_sources_remain_resilient_unresolved_evidence() {
+    let root = TestDirectory::new("blood-malformed");
+    write(
+        &root.path,
+        "package.blood",
+        "Package {\n    name: \"bad\",\n}\n",
+    );
+    write(
+        &root.path,
+        "good.blood",
+        "namespace demo.good;\nfn ok() {}\n",
+    );
+    write(
+        &root.path,
+        "bad.blood",
+        "namespace demo.bad;\nfn broken( {\n    let x = ;\n",
+    );
+
+    let analysis = analyze(&root, 1, 1);
+    // The scan completes, good items still resolve, and the broken file
+    // records explicit unresolved evidence instead of aborting the run.
+    node_id(&analysis.records, "function", "demo.good.ok");
+    let bad_file = file_node(&analysis.records, "bad.blood").unwrap();
+    assert!(
+        analysis.records.iter().any(|record| matches!(
+            record,
+            FactRecord::Unresolved(value) if value.source == bad_file
+        )),
+        "expected unresolved evidence for bad.blood"
+    );
+}
+
+#[test]
+fn deterministic_across_worker_and_shard_counts() {
+    let root = TestDirectory::new("blood-determinism");
+    fixture_workspace(&root);
+    let serial = analyze(&root, 1, 1);
+    let parallel = analyze(&root, 4, 4);
+    let canonical = |analysis: &lexicon::Analysis| {
+        FactStream {
+            header: analysis.header.clone(),
+            records: analysis.records.clone(),
+        }
+        .canonical_jsonl()
+        .unwrap()
+    };
+    assert_eq!(canonical(&serial), canonical(&parallel));
+}
+
+#[test]
+fn incremental_records_match_full_analysis_for_changed_file() {
+    let root = TestDirectory::new("blood-incremental");
+    fixture_workspace(&root);
+    let host = AdapterHost::new(root.path.join("adapters"));
+    let request = |mode: AdapterMode, changed: Vec<String>, removed: Vec<String>| AdapterRequest {
+        language: "blood".into(),
+        mode,
+        repository: root.path.clone(),
+        changed_files: changed,
+        removed_files: removed,
+        workers: 1,
+        shards: 1,
+        merge_fan_in: 2,
+    };
+
+    let full = host
+        .analyze(&request(AdapterMode::Full, Vec::new(), Vec::new()))
+        .unwrap();
+    let incremental = host
+        .analyze(&request(
+            AdapterMode::Incremental,
+            vec!["pkg-a/main.blood".into()],
+            vec!["pkg-b/lib.blood".into()],
+        ))
+        .unwrap();
+
+    assert_eq!(incremental.header.mode.as_deref(), Some("incremental"));
+    assert_eq!(
+        incremental.header.changed_files,
+        Some(vec!["pkg-a/main.blood".to_string()])
+    );
+    assert_eq!(
+        incremental.header.removed_files,
+        Some(vec!["pkg-b/lib.blood".to_string()])
+    );
+    assert_eq!(incremental.header.shared_complete, Some(true));
+
+    // Every surviving file-owned record belongs to the changed file.
+    for record in &incremental.records {
+        let owner = match record {
+            FactRecord::Node(node) => node.owner.as_deref(),
+            FactRecord::Edge(edge) => edge.owner.as_deref(),
+            FactRecord::Unresolved(value) => value.owner.as_deref(),
+        };
+        assert!(
+            owner.is_none() || owner == Some("pkg-a/main.blood"),
+            "unexpected record owner {owner:?} in incremental analysis"
+        );
+    }
+
+    // Records owned by the changed file are identical to the full analysis.
+    let owned = |analysis: &lexicon::Analysis| -> BTreeMap<String, String> {
+        analysis
+            .records
+            .iter()
+            .filter_map(|record| {
+                let (key, owner) = match record {
+                    FactRecord::Node(node) => (format!("node:{}", node.id), node.owner.as_deref()),
+                    FactRecord::Edge(edge) => (
+                        format!("edge:{}:{}:{}", edge.source, edge.relation, edge.target),
+                        edge.owner.as_deref(),
+                    ),
+                    FactRecord::Unresolved(value) => (
+                        format!(
+                            "unresolved:{}:{}:{}",
+                            value.source, value.relation, value.expression
+                        ),
+                        value.owner.as_deref(),
+                    ),
+                };
+                (owner == Some("pkg-a/main.blood")).then_some(key)
+            })
+            .map(|key| (key.clone(), key))
+            .collect()
+    };
+    assert_eq!(owned(&full), owned(&incremental));
+}
+#[test]
+fn qualified_layers_variant_ctors_and_pattern_bindings() {
+    // Real-corpus idioms (undermind/bsoup): dotted layer names, layer/service
+    // constructor calls, qualified enum-variant constructors, destructuring
+    // patterns, `is` patterns, and `let x = Type.method(..)` type inference.
+    let root = TestDirectory::new("blood-qualified");
+    write(
+        &root.path,
+        "package.blood",
+        "Package {\n    name: \"svc\",\n}\n",
+    );
+    write(
+        &root.path,
+        "src/main.blood",
+        concat!(
+            "namespace demo.svc;\n",
+            "\n",
+            "service PortProbe {\n",
+            "    fn probe(port: u16) -> Probe;\n",
+            "}\n",
+            "\n",
+            "enum Probe { Taken, Free }\n",
+            "\n",
+            "layer PortProbe.Taken(move ports: Vec<u16>): PortProbe {\n",
+            "    fn probe(port: u16) -> Probe { .Taken }\n",
+            "}\n",
+            "\n",
+            "enum Rule {\n",
+            "    Exactly { text: str }\n",
+            "}\n",
+            "\n",
+            "struct Soup {\n",
+            "    html: str,\n",
+            "}\n",
+            "\n",
+            "fn Soup.parse(html: str) -> Soup { Soup { html } }\n",
+            "fn Soup.root(self) -> u64 { 0 }\n",
+            "fn bounds(c: u8, i: u8) -> u8 { c + i }\n",
+            "fn read() -> Probe { .Free }\n",
+            "\n",
+            "fn exercise(html: str, maybe: Probe) -> u64 needs { PortProbe } {\n",
+            "    let s = Soup.parse(html)?\n",
+            "    let root = s.root()\n",
+            "    let (from, to) = bounds(1, 2)\n",
+            "    let total = from + to\n",
+            "    let .Some(m) = maybe else { return 0 }\n",
+            "    if read() is .Some(v) { m == v }\n",
+            "    match root {\n",
+            "        .Data { count } => count,\n",
+            "        Wrapper { inner: i } => i,\n",
+            "        other => 0,\n",
+            "    }\n",
+            "    for (k, v2) in entries { }\n",
+            "    let probe = PortProbe.Taken([])\n",
+            "    let rule = Rule.Exactly(\"x\".clone())\n",
+            "    let matched = match rule {\n",
+            "        Rule.Exactly => 1,\n",
+            "        _ => 0,\n",
+            "    }\n",
+            "    let p = PortProbe.probe(8080)\n",
+            "    root\n",
+            "}\n",
+        ),
+    );
+    let analysis = analyze_dir(&root.path);
+    let records = &analysis.records;
+
+    // The layer keeps its qualified declared name, including methods.
+    let layer = node_id(records, "module", "demo.svc.PortProbe.Taken");
+    let layer_probe = node_id(records, "method", "demo.svc.PortProbe.Taken.probe");
+    let service_probe = node_id(records, "method", "demo.svc.PortProbe.probe");
+    let service = node_id(records, "interface", "demo.svc.PortProbe");
+    assert!(has_edge(records, &layer, &service, "implements"));
+
+    let exercise = node_id(records, "function", "demo.svc.exercise");
+    let calls: Vec<String> = edges_from(records, &exercise, "calls")
+        .iter()
+        .map(|edge| edge.target.clone())
+        .collect();
+    let possible: Vec<String> = edges_from(records, &exercise, "possible-calls")
+        .iter()
+        .map(|edge| edge.target.clone())
+        .collect();
+
+    // `PortProbe.Taken([])` is a constructor call to the dotted layer name.
+    assert!(calls.contains(&layer), "expected calls -> PortProbe.Taken");
+    // `Rule.Exactly(..)` constructs the enum variant.
+    let variant = node_id(records, "constant", "demo.svc.Rule.Exactly");
+    assert!(calls.contains(&variant), "expected calls -> Rule.Exactly");
+    // `Rule.Exactly` in pattern position references the same variant.
+    assert!(has_edge(records, &exercise, &variant, "references"));
+    // `let s = Soup.parse(html)?` infers `s: Soup` from the declared return
+    // type, so `s.root()` is a definite call.
+    let soup_root = node_id(records, "method", "demo.svc.Soup.root");
+    let soup_parse = node_id(records, "method", "demo.svc.Soup.parse");
+    assert!(calls.contains(&soup_root), "expected calls -> Soup.root");
+    assert!(calls.contains(&soup_parse), "expected calls -> Soup.parse");
+    // `PortProbe.probe(8080)` dispatches to the service declaration and its
+    // only local provider.
+    assert!(possible.contains(&service_probe));
+    assert!(possible.contains(&layer_probe));
+
+    // Destructuring/`is`/`match`/`for` patterns bind real locals.
+    for name in ["from", "to", "m", "v", "count", "i", "other", "k", "v2"] {
+        assert!(
+            !node_ids_by_name(records, "variable", name).is_empty(),
+            "expected variable node for pattern binding {name}"
+        );
+        assert!(
+            !records.iter().any(|record| matches!(
+                record,
+                FactRecord::Unresolved(record)
+                    if record.expression == name && record.reason == "external-symbol"
+            )),
+            "pattern binding {name} must not read as external-symbol"
+        );
+    }
+}

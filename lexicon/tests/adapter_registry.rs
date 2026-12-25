@@ -6,7 +6,18 @@ use lexicon::{
 #[test]
 fn definitions_match_language_directories_and_capabilities() {
     let definitions = definitions();
-    assert_eq!(definitions.len(), 12);
+    assert_eq!(definitions.len(), 13);
+
+    let blood = lookup("blood").unwrap();
+    assert_eq!(blood.directory, "blood");
+    assert!(blood.partitioned_execution);
+    assert!(blood.extensions.contains(&".blood".into()));
+    assert!(
+        blood
+            .config_files
+            .iter()
+            .any(|name| name == "package.blood")
+    );
 
     let go = lookup("go").unwrap();
     assert_eq!(go.directory, "go");

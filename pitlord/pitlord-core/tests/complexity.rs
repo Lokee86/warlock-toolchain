@@ -182,3 +182,96 @@ fn ruby_blocks_do_not_own_the_enclosing_method_decisions() {
         assert_eq!(cc(&source, "rb"), 2, "{block}");
     }
 }
+
+#[test]
+fn blood_functions_score_decisions() {
+    for (source, expected) in [
+        ("fn f(x: i64) -> i64 { if x > 0 { return 1; } 0 }", 2),
+        ("fn f(x: i64) -> i64 { match x { 1 => 1, _ => 0 } }", 2),
+        (
+            "fn f(x: i64) -> i64 { match x { 1 => 1, 2 => 2, _ => 0 } }",
+            3,
+        ),
+        ("fn f() -> i64 fails { E } { g()? }", 2),
+        ("fn f() -> i64 { try { g() } catch { _ => 0 } }", 2),
+        (
+            "fn f() -> i64 { try { g() } catch { Err(e) => 1, _ => 0 } }",
+            3,
+        ),
+        (
+            "fn f(a: bool, b: bool, c: bool) -> i64 { if a && b || c { return 1; } 0 }",
+            4,
+        ),
+        ("fn f(x: Option<i64>) -> i64 { let v = x ?? 0; v }", 2),
+        (
+            "fn f(o: Option<i64>) -> i64 { let .Some(v) = o else { return 0 }; v }",
+            2,
+        ),
+        ("fn f(xs: [i64]) -> i64 { for x in xs { } 0 }", 2),
+        ("fn f(a: i64, b: i64) -> bool { a == b }", 1),
+        ("fn f() -> str { \"a && b || c\" }", 1),
+    ] {
+        assert_eq!(cc(source, "blood"), expected, "{source}");
+    }
+}
+
+#[test]
+fn blood_closures_and_tests_own_their_decisions() {
+    // A nested closure's `if` belongs to the closure, not the outer fn.
+    let source = concat!(
+        "fn f(xs: [i64]) -> i64 {\n",
+        "    let g = |x: i64| if x > 0 { 1 } else { 0 }\n",
+        "    if xs.len() > 0 { 1 } else { 0 }\n",
+        "}\n",
+    );
+    assert_eq!(cc(source, "blood"), 2);
+    // A `test` body is its own callable scope.
+    let source = "test \"works\" { if ok { pass() } }\n";
+    assert_eq!(cc(source, "blood"), 2);
+}
+
+#[test]
+fn blood_graph_spans_score_the_matching_function() {
+    let root =
+        std::env::temp_dir().join(format!("pitlord-blood-complexity-{}", std::process::id()));
+    let source = concat!(
+        "namespace demo;\n",
+        "\n",
+        "fn flat(x: i64) -> i64 { x }\n",
+        "\n",
+        "fn branched(x: i64) -> i64 {\n",
+        "    if x > 0 { return 1; }\n",
+        "    match x { 1 => 1, _ => 0 }\n",
+        "}\n",
+    );
+    let dir = root.join("src");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.blood"), source).unwrap();
+    let node = |name: &str, start: u32, end: u32| pitlord_core::Node {
+        kind: "function".to_owned(),
+        path: "src/a.blood".to_owned(),
+        name: name.to_owned(),
+        identity: format!("demo.{name}"),
+        span: Some(pitlord_core::Span {
+            path: "src/a.blood".to_owned(),
+            start_line: start,
+            start_column: 0,
+            end_line: end,
+            end_column: 1,
+        }),
+        ..Default::default()
+    };
+    let graph = pitlord_core::Graph {
+        sources: vec![node("flat", 3, 3), node("branched", 5, 8)],
+        ..Default::default()
+    };
+    let results = pitlord_core::measure_graph_complexity(&graph, &root, "");
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(
+        results
+            .iter()
+            .map(|m| (m.symbol.as_str(), m.complexity))
+            .collect::<Vec<_>>(),
+        [("flat", 1), ("branched", 3)]
+    );
+}

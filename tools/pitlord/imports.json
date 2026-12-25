@@ -8,7 +8,9 @@
   "lexicon-rust-adapter": [],
   "tree-sitter-blood": [],
   "arcana": [],
-  "pitlord-core": [],
+  "pitlord-core": [
+    "tree-sitter-blood"
+  ],
   "pitlord-arcana": [
     "arcana",
     "pitlord-core"

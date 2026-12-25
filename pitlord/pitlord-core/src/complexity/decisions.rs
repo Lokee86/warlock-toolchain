@@ -2,7 +2,7 @@ use tree_sitter::Node;
 
 /// Only executable syntax counts. In particular, the same token may appear
 /// in types, patterns, macros, comments, strings or regular expressions.
-pub(super) fn decisions(node: Node<'_>, source: &str) -> usize {
+pub(super) fn decisions(node: Node<'_>, source: &str, ext: &str) -> usize {
     match node.kind() {
         "if_statement"
         | "if_expression"
@@ -53,7 +53,7 @@ pub(super) fn decisions(node: Node<'_>, source: &str) -> usize {
                 .count()
                 .saturating_sub(1)
         }
-        _ => other_decisions(node, source),
+        _ => other_decisions(node, source, ext),
     }
 }
 
@@ -64,7 +64,7 @@ fn logical_operator(node: Node<'_>, source: &str) -> usize {
     usize::from(op.is_some_and(|op| matches!(&source[op.byte_range()], "&&" | "||" | "and" | "or")))
 }
 
-fn other_decisions(node: Node<'_>, source: &str) -> usize {
+fn other_decisions(node: Node<'_>, source: &str, ext: &str) -> usize {
     match node.kind() {
         "switch_case" | "expression_case" | "type_case" | "communication_case" | "in_clause"
         | "when" | "rescue" | "rescue_modifier" | "if_modifier" | "unless_modifier"
@@ -80,6 +80,35 @@ fn other_decisions(node: Node<'_>, source: &str) -> usize {
                 .is_some_and(|pattern| &source[pattern.byte_range()] != "_"),
         ),
         "case_clause" => usize::from(!python_catch_all(node, source)),
+        _ if ext == "blood" => blood_decisions(node, source),
+        _ => 0,
+    }
+}
+
+/// Blood decision nodes (see `lexicon/tree-sitter-blood/node-types.json`):
+/// every `if`/`while`/`for`/`?`/`catch` arm and `let ... else` fallback adds
+/// one path, an exhaustive `match` adds arms - 1, and each logical `&&`,
+/// `||` or `??` binary operator adds one.
+fn blood_decisions(node: Node<'_>, source: &str) -> usize {
+    match node.kind() {
+        "if_expr" | "while_expr" | "for_expr" | "catch_arm" | "question_expr" => 1,
+        "let_statement" => usize::from(node.child_by_field_name("otherwise").is_some()),
+        // A Blood match is exhaustive. N possible arms add N - 1 paths.
+        "match_expr" => {
+            let mut cursor = node.walk();
+            node.named_children(&mut cursor)
+                .filter(|child| child.kind() == "match_arm")
+                .count()
+                .saturating_sub(1)
+        }
+        // `binary_expr` carries its operator as an unnamed token between the
+        // `left` and `right` fields.
+        "binary_expr" => {
+            let mut cursor = node.walk();
+            usize::from(node.children(&mut cursor).any(|child| {
+                !child.is_named() && matches!(&source[child.byte_range()], "&&" | "||" | "??")
+            }))
+        }
         _ => 0,
     }
 }

@@ -76,14 +76,24 @@ class Imports(unittest.TestCase):
 
     def test_tool_boundaries(self):
         allowed = json.loads((gate.POLICIES / "imports.json").read_text())
-        for leaf in ("lexicon", "arcana", "pitlord-core", "lexicon-rust-adapter"):
+        self.assertEqual(allowed["tree-sitter-blood"], [])
+        for leaf in ("arcana", "lexicon-rust-adapter"):
             self.assertEqual(allowed[leaf], [])
+        self.assertEqual(allowed["lexicon"], ["tree-sitter-blood"])
+        self.assertEqual(allowed["pitlord-core"], ["tree-sitter-blood"])
         self.assertEqual(allowed["lexicon-cli"], ["lexicon"])
         self.assertEqual(allowed["warlock-mcp"], ["warlock-operations"])
         for name, targets in allowed.items():
             if name.startswith("pitlord-"):
                 external = [t for t in targets if not t.startswith("pitlord-")]
-                self.assertEqual(external, ["arcana"] if name == "pitlord-arcana" else [])
+                expected = (
+                    ["arcana"]
+                    if name == "pitlord-arcana"
+                    else ["tree-sitter-blood"]
+                    if name == "pitlord-core"
+                    else []
+                )
+                self.assertEqual(external, expected)
             if name != "warlock-operations":
                 self.assertFalse(set(targets) & {"lexicon-cli", "pitlord-cli", "warlock-mcp"})
 

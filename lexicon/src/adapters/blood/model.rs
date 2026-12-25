@@ -26,6 +26,9 @@ pub(crate) struct ParsedFile {
     /// `namespace a.b.c;` text; empty when the file declares none.
     pub(crate) namespace: String,
     pub(crate) has_error: bool,
+    /// Generated/machine-owned source — structural facts still emit, but
+    /// `semantic-facts-v1` protocol nodes are omitted.
+    pub(crate) generated: bool,
     pub(crate) items: Vec<Item>,
 }
 
@@ -195,6 +198,11 @@ pub(crate) struct Evidence {
     pub(crate) provides: Vec<TypeRef>,
     /// `.Variant` implicit enum references.
     pub(crate) implicit_variants: Vec<TypeRef>,
+    /// `semantic-facts-v1` error handlers (`catch_arm`, `Err` match arms,
+    /// `let ... else` fallback blocks) observed during extraction.
+    pub(crate) handlers: Vec<SemanticHandler>,
+    /// `try` expressions — statically fallible `outcome-operation` sites.
+    pub(crate) outcomes: Vec<OutcomeSite>,
 }
 
 #[derive(Debug)]
@@ -202,6 +210,33 @@ pub(crate) struct CallSite {
     pub(crate) callee: Callee,
     pub(crate) text: String,
     pub(crate) span: Span,
+    /// Whether the call's result is provably consumed (bound, returned,
+    /// passed, propagated, caught, or chained) — feeds `outcome-action:consume`.
+    pub(crate) consumed: bool,
+}
+
+/// One observed `semantic-facts-v1` error-handling construct.
+#[derive(Debug)]
+pub(crate) struct SemanticHandler {
+    pub(crate) span: Span,
+    /// First evidence span per action class.
+    pub(crate) actions: Vec<(SemanticAction, Span)>,
+    /// Proven downstream disposition when the handler is semantically empty.
+    pub(crate) flows: Vec<(&'static str, Span)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SemanticAction {
+    Propagate,
+    Record,
+    Recover,
+}
+
+/// A `try` expression — a statically fallible `outcome-operation` site.
+#[derive(Debug)]
+pub(crate) struct OutcomeSite {
+    pub(crate) span: Span,
+    pub(crate) consumed: bool,
 }
 
 #[derive(Debug)]

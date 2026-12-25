@@ -368,6 +368,28 @@ mod tests {
                 name: "error-flow:continuation".to_owned(),
                 ..Default::default()
             },
+            Node {
+                node_id: 16,
+                kind: "protocol".to_owned(),
+                path: "src/sem.blood".to_owned(),
+                name: caps("blood"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 17,
+                kind: "protocol".to_owned(),
+                path: "src/sem.blood".to_owned(),
+                name: "error-handler:blood".to_owned(),
+                identity: "blood-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "src/sem.blood".to_owned(),
+                    start_line: 5,
+                    start_column: 8,
+                    end_line: 5,
+                    end_column: 30,
+                }),
+                ..Default::default()
+            },
         ];
         let mut outgoing = BTreeMap::new();
         outgoing.insert(
@@ -411,7 +433,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 4);
+        assert_eq!(result.findings.len(), 5);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -420,6 +442,7 @@ mod tests {
         assert!(languages.contains("rust"));
         assert!(languages.contains("typescript"));
         assert!(languages.contains("python"));
+        assert!(languages.contains("blood"));
         for finding in &result.findings {
             assert_eq!(finding.rule_id, ANALYZER_SWALLOWED_ERROR);
             assert!(finding.location.is_some());

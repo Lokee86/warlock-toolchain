@@ -15,6 +15,7 @@ mod model;
 mod parser;
 mod paths;
 mod resolve;
+mod semantic;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -56,6 +57,7 @@ impl LanguageAdapter for BloodAdapter {
                 ("parser.rs", include_bytes!("parser.rs")),
                 ("paths.rs", include_bytes!("paths.rs")),
                 ("resolve.rs", include_bytes!("resolve.rs")),
+                ("semantic.rs", include_bytes!("semantic.rs")),
                 // Pinned upstream revision of the vendored tree-sitter-blood C
                 // grammar, so grammar updates change the fingerprint.
                 ("UPSTREAM_REV", tree_sitter_blood::UPSTREAM_REV.as_bytes()),

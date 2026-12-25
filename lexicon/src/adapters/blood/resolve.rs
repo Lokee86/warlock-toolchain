@@ -60,6 +60,9 @@ pub(crate) struct Index {
     /// `canonical` → node kind; resolves `Self` references to the enclosing
     /// type node id.
     pub(crate) by_canonical: BTreeMap<String, &'static str>,
+    /// Node ids of callables declared with a non-empty `fails { }` clause —
+    /// proven-fallible targets for `outcome-operation:blood:fallible`.
+    pub(crate) fallible: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -794,6 +797,9 @@ fn declare_function(
         Default::default(),
     );
     push_symbol(index, package, ns, &decl.name, canon, "function");
+    if !decl.fails.is_empty() {
+        index.fallible.insert(id.clone());
+    }
     let span = Some(source_span(decl.span, file));
     facts.add_edge(file_id, &id, "contains", span.clone(), Some(file));
     facts.add_edge(file_id, &id, "defines", span, Some(file));
@@ -1026,6 +1032,9 @@ fn method_node(
         .entry((owner_canonical.to_string(), method.name.clone()))
         .or_default()
         .push(id.clone());
+    if !method.fails.is_empty() {
+        index.fallible.insert(id.clone());
+    }
     if let Some(trait_canonical) = trait_canonical {
         index
             .trait_methods
@@ -1091,6 +1100,7 @@ fn attach_impl(
             (canon, qn, id)
         }
     };
+    let mut implemented_trait = None;
     match trait_outcome {
         Outcome::Unique(trait_symbol) if matches!(type_outcome, Outcome::Unique(_)) => {
             let trait_id = trait_symbol.id();
@@ -1109,9 +1119,10 @@ fn attach_impl(
                 .push(trait_canonical.clone());
             index
                 .implementors
-                .entry(trait_canonical)
+                .entry(trait_canonical.clone())
                 .or_default()
                 .push(type_canonical.clone());
+            implemented_trait = Some(trait_canonical);
         }
         _ => {
             let (text, missing_outcome, ref_span) = match trait_outcome {
@@ -1144,6 +1155,19 @@ fn attach_impl(
             &type_id,
             None,
         );
+        // `impl Trait for Type` — the impl method overrides the trait's
+        // declared method of the same name.
+        if let Some(trait_canonical) = &implemented_trait {
+            for contract_id in index.trait_methods_on(trait_canonical, &method.name) {
+                facts.add_edge(
+                    &method_id,
+                    &contract_id,
+                    "overrides",
+                    span(method.span),
+                    Some(file),
+                );
+            }
+        }
         if let Some(return_type) = &method.return_type {
             index.returns.insert(
                 method_id,
@@ -1274,11 +1298,30 @@ pub(crate) fn finalize_links(
                                     Some(source_span(service.span, &file.relative)),
                                     Some(&file.relative),
                                 );
+                                let service_canonical = symbol.canonical.clone();
                                 index
                                     .providers
-                                    .entry(symbol.canonical.clone())
+                                    .entry(service_canonical.clone())
                                     .or_default()
                                     .push(layer_canonical.clone());
+                                // A layer method providing a service
+                                // operation overrides that operation.
+                                for method in &layer.methods {
+                                    for op_id in index.methods_on(&service_canonical, &method.name)
+                                    {
+                                        for method_id in
+                                            index.methods_on(&layer_canonical, &method.name)
+                                        {
+                                            facts.add_edge(
+                                                &method_id,
+                                                &op_id,
+                                                "overrides",
+                                                Some(source_span(method.span, &file.relative)),
+                                                Some(&file.relative),
+                                            );
+                                        }
+                                    }
+                                }
                             }
                             outcome => facts.add_unresolved(
                                 &layer_id,
@@ -1484,6 +1527,9 @@ pub(crate) struct FileScope {
     pub(crate) namespace: String,
     pub(crate) file_id: String,
     pub(crate) has_error: bool,
+    /// Deterministic machine-owned source marker (`semantic-facts-v1`
+    /// suppression — generated files are not analyzed code).
+    pub(crate) generated: bool,
     pub(crate) scopes: Vec<Scope>,
 }
 
@@ -1509,6 +1555,7 @@ pub(crate) fn collect_scopes(
             namespace: ns,
             file_id,
             has_error: file.has_error,
+            generated: file.generated,
             scopes,
         });
     }
@@ -1799,6 +1846,9 @@ fn resolve_file(index: &Index, file: &FileScope, facts: &mut Facts) {
             None,
         );
     }
+    // `semantic-facts-v1` protocol surface: capabilities, error handlers,
+    // and `try` outcome sites observed during extraction.
+    super::semantic::emit_file(facts, file);
     for scope in &file.scopes {
         // Parameters and let bindings become local symbols. A repeated binding
         // name (shadowing) conservatively loses its static type.
@@ -2397,6 +2447,24 @@ fn emit_call(
     }
 }
 
+/// Emits a definite `calls` edge, plus a `semantic-facts-v1`
+/// `outcome-operation:blood:fallible` node when the target is proven fallible
+/// by its own `fails { }` clause (unproven callees never get one).
+fn emit_calls_edge(
+    index: &Index,
+    file: &FileScope,
+    scope: &Scope,
+    facts: &mut Facts,
+    call: &CallSite,
+    target: &str,
+    span: Option<crate::SourceSpan>,
+) {
+    facts.add_edge(&scope.node_id, target, "calls", span, Some(&file.relative));
+    if index.fallible.contains(target) {
+        super::semantic::emit_outcome(facts, file, call.span, call.consumed);
+    }
+}
+
 /// Bare-name call `f(...)`: `self`/`Self` skip, local-closure call, or a
 /// symbol lookup emitting an edge or an unresolved record.
 #[allow(clippy::too_many_arguments)]
@@ -2429,7 +2497,7 @@ fn emit_bare_call(
     }
     match index.symbol(&file.package, &file.namespace, name) {
         Outcome::Unique(symbol) if symbol.kind == "function" => {
-            facts.add_edge(&scope.node_id, &symbol.id(), "calls", span, owner);
+            emit_calls_edge(index, file, scope, facts, call, &symbol.id(), span);
         }
         Outcome::Unique(symbol) => {
             facts.add_edge(&scope.node_id, &symbol.id(), "references", span, owner);
@@ -2475,7 +2543,7 @@ fn emit_qualified_call(
     let owner = Some(file.relative.as_str());
     match index.symbol(&file.package, &file.namespace, &segments.join(".")) {
         Outcome::Unique(symbol) if symbol.kind == "function" => {
-            facts.add_edge(&scope.node_id, &symbol.id(), "calls", span, owner);
+            emit_calls_edge(index, file, scope, facts, call, &symbol.id(), span);
         }
         Outcome::Unique(symbol) => {
             facts.add_edge(&scope.node_id, &symbol.id(), "references", span, owner);
@@ -2592,7 +2660,7 @@ fn resolve_single_receiver(
         index.symbol(&file.package, &file.namespace, &format!("{name}.{method}"))
         && matches!(symbol.kind, "module" | "type" | "interface" | "trait")
     {
-        facts.add_edge(&scope.node_id, &symbol.id(), "calls", span, owner);
+        emit_calls_edge(index, file, scope, facts, call, &symbol.id(), span);
         return;
     }
     // 3) Static `Type.method(...)`, `Service.op(...)`, `layer.op(...)`.
@@ -2618,7 +2686,7 @@ fn resolve_single_receiver(
             {
                 match index.symbol(&file.package, name, method) {
                     Outcome::Unique(symbol) if symbol.kind == "function" => {
-                        facts.add_edge(&scope.node_id, &symbol.id(), "calls", span, owner);
+                        emit_calls_edge(index, file, scope, facts, call, &symbol.id(), span);
                     }
                     _ => facts.add_unresolved(
                         &scope.node_id,
@@ -2871,7 +2939,7 @@ fn resolve_qualified_receiver(
             // The receiver may itself be a namespace: `demo.core.helper()`.
             match index.symbol(&file.package, &text, method) {
                 Outcome::Unique(symbol) if symbol.kind == "function" => {
-                    facts.add_edge(&scope.node_id, &symbol.id(), "calls", span, owner);
+                    emit_calls_edge(index, file, scope, facts, call, &symbol.id(), span);
                 }
                 _ => facts.add_unresolved(
                     &scope.node_id,
@@ -2921,7 +2989,7 @@ fn emit_method_dispatch(
     let direct = index.methods_on(type_canonical, method);
     match direct.len() {
         1 => {
-            facts.add_edge(&scope.node_id, &direct[0], "calls", span, owner);
+            emit_calls_edge(index, file, scope, facts, call, &direct[0], span);
         }
         n if n > 1 => {
             for target in direct {
@@ -3053,7 +3121,7 @@ fn emit_indirect_dispatch(
                 span,
                 type_canonical,
             ),
-            [single] => facts.add_edge(&scope.node_id, single, "calls", span, owner),
+            [single] => emit_calls_edge(index, file, scope, facts, call, single, span),
             many => {
                 for target in many {
                     facts.add_edge(

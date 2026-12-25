@@ -130,6 +130,7 @@ fn parse_file(repo: &Path, path: &Path, parser: &mut Parser) -> Result<ParsedFil
         content_id: super::facts::content_id(text.as_bytes()),
         namespace,
         has_error,
+        generated: super::semantic::is_generated(&text),
         items,
     })
 }

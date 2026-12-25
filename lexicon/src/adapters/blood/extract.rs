@@ -498,28 +498,87 @@ impl Extract<'_> {
     }
 
     fn block(&self, block: Node, evidence: &mut Evidence) {
-        let mut cursor = block.walk();
-        for child in block.named_children(&mut cursor) {
+        let children: Vec<Node> = {
+            let mut cursor = block.walk();
+            block.named_children(&mut cursor).collect()
+        };
+        for (index, child) in children.iter().enumerate() {
+            let before = evidence.handlers.len();
             match child.kind() {
-                "block_params" => {
-                    let mut inner = child.walk();
-                    for param in child.named_children(&mut inner) {
-                        if matches!(param.kind(), "identifier" | "raw_identifier") {
-                            evidence.locals.push(MemberDecl {
-                                name: self.node_text(param),
-                                type_ref: self.field(param, "type").map(|t| self.type_ref(t)),
-                                init_call: None,
-                                iter_source: None,
-                                iter_call: None,
-                                alias_source: None,
-                                container: None,
-                                coalesce: false,
-                                span: self.span(param),
-                            });
-                        }
-                    }
-                }
-                _ => self.expr(child, evidence),
+                "block_params" => self.block_params(*child, evidence),
+                _ => self.expr(*child, evidence),
+            }
+            // `semantic-facts-v1` statement pairing: the statement following a
+            // handler-bearing one classifies the handled errors' disposition.
+            if let Some(next) = children.get(index + 1) {
+                self.attach_handler_flow(*child, *next, evidence, before);
+            }
+        }
+    }
+
+    fn block_params(&self, node: Node, evidence: &mut Evidence) {
+        let mut cursor = node.walk();
+        for param in node.named_children(&mut cursor) {
+            if matches!(param.kind(), "identifier" | "raw_identifier") {
+                evidence.locals.push(MemberDecl {
+                    name: self.node_text(param),
+                    type_ref: self.field(param, "type").map(|t| self.type_ref(t)),
+                    init_call: None,
+                    iter_source: None,
+                    iter_call: None,
+                    alias_source: None,
+                    container: None,
+                    coalesce: false,
+                    span: self.span(param),
+                });
+            }
+        }
+    }
+
+    /// Attaches `error-flow:*` evidence to handlers recorded on `current`'s
+    /// own arms (nested handlers belong to their own blocks' pairings).
+    fn attach_handler_flow(
+        &self,
+        current: Node,
+        next: Node,
+        evidence: &mut Evidence,
+        before: usize,
+    ) {
+        let Some(flow) = super::semantic::flow_after(next, self.text) else {
+            return;
+        };
+        let inner = if current.kind() == "statement" {
+            current.named_child(0).unwrap_or(current)
+        } else {
+            current
+        };
+        if !matches!(
+            inner.kind(),
+            "try_expr" | "catch_expr" | "match_expr" | "let_statement"
+        ) {
+            return;
+        }
+        let mut cursor = inner.walk();
+        let mut starts = Vec::new();
+        for child in inner.named_children(&mut cursor) {
+            if matches!(child.kind(), "catch_arm" | "match_arm") {
+                let span = self.span(child);
+                starts.push((span.start_line, span.start_column));
+            }
+        }
+        if let Some(otherwise) = self.field(inner, "otherwise") {
+            let span = self.span(otherwise);
+            starts.push((span.start_line, span.start_column));
+        }
+        if starts.is_empty() {
+            return;
+        }
+        let evidence_span = self.span(next);
+        for handler in &mut evidence.handlers[before..] {
+            if handler.actions.is_empty()
+                && starts.contains(&(handler.span.start_line, handler.span.start_column))
+            {
+                handler.flows.push((flow, evidence_span));
             }
         }
     }
@@ -552,6 +611,9 @@ impl Extract<'_> {
                 self.expr(value, evidence);
             }
             if let Some(otherwise) = self.field(node, "otherwise") {
+                evidence
+                    .handlers
+                    .push(super::semantic::handler(node, Some(otherwise), self.text));
                 self.block(otherwise, evidence);
             }
             return;
@@ -569,6 +631,9 @@ impl Extract<'_> {
             self.expr(value, evidence);
         }
         if let Some(otherwise) = self.field(node, "otherwise") {
+            evidence
+                .handlers
+                .push(super::semantic::handler(node, Some(otherwise), self.text));
             self.block(otherwise, evidence);
         }
     }
@@ -1183,7 +1248,12 @@ impl Extract<'_> {
             },
             None => Callee::Dynamic,
         };
-        evidence.calls.push(CallSite { callee, text, span });
+        evidence.calls.push(CallSite {
+            callee,
+            text,
+            span,
+            consumed: super::semantic::consumed_use(node, self.text),
+        });
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             match child.kind() {
@@ -1216,6 +1286,7 @@ impl Extract<'_> {
             "let_statement" => self.let_statement(node, evidence),
             "match_expr" => self.match_expr(node, evidence),
             "try_expr" => self.try_expr(node, evidence),
+            "catch_expr" => self.catch_expr(node, evidence),
             "match_arm" | "catch_arm" => self.match_arm(node, evidence, None),
             "binary_expr" => self.binary_expr(node, evidence),
             "statement"
@@ -1243,6 +1314,15 @@ impl Extract<'_> {
             "construct_expr" => self.construct_expr(node, evidence),
             "provide_expr" => self.provide_expr(node, evidence),
             "implicit_variant" => self.implicit_variant_expr(node, evidence),
+            "try_result_expr" => {
+                // `try expr` (non-block form): proven-fallible `Result`
+                // construction — a `semantic-facts-v1` outcome operation.
+                self.visit_children(node, evidence);
+                evidence.outcomes.push(OutcomeSite {
+                    span: self.span(node),
+                    consumed: super::semantic::consumed_use(node, self.text),
+                });
+            }
             "closure" => self.closure_expr(node, evidence),
             "assignment_expr" => self.assignment_expr(node, evidence),
             "cast_expr" => self.cast_expr(node, evidence),
@@ -1269,20 +1349,51 @@ impl Extract<'_> {
     /// `try { .. } catch { arms }` — catch bindings draw the enclosing
     /// function's `fails` clause type (`Err(e)`, bare `e`).
     fn try_expr(&self, node: Node, evidence: &mut Evidence) {
-        let fails = Some(Scrutinee::Fails);
+        let has_catch = self.catch_arms(node, evidence);
+        // `try` is a proven-fallible `semantic-facts-v1` outcome operation.
+        evidence.outcomes.push(OutcomeSite {
+            span: self.span(node),
+            consumed: has_catch || super::semantic::consumed_use(node, self.text),
+        });
+    }
+
+    fn catch_expr(&self, node: Node, evidence: &mut Evidence) {
+        self.catch_arms(node, evidence);
+    }
+
+    /// Visits `try`/`catch` bodies and arms, binding catch patterns against
+    /// the `fails` type and recording `error-handler:blood` observations.
+    /// Returns whether any catch arms were present.
+    fn catch_arms(&self, node: Node, evidence: &mut Evidence) -> bool {
+        let fails = Scrutinee::Fails;
+        let mut has_catch = false;
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             if child.kind() == "catch_arm" {
-                self.match_arm(child, evidence, fails.as_ref());
+                has_catch = true;
+                self.match_arm(child, evidence, Some(&fails));
+                evidence.handlers.push(super::semantic::handler(
+                    child,
+                    self.field(child, "value"),
+                    self.text,
+                ));
             } else {
                 self.expr(child, evidence);
             }
         }
+        has_catch
     }
 
     fn match_arm(&self, node: Node, evidence: &mut Evidence, scrutinee: Option<&Scrutinee>) {
         if let Some(pattern) = self.field(node, "pattern") {
             self.bind_pattern(pattern, evidence, scrutinee);
+            if node.kind() == "match_arm" && super::semantic::is_err_pattern(pattern, self.text) {
+                evidence.handlers.push(super::semantic::handler(
+                    node,
+                    self.field(node, "value"),
+                    self.text,
+                ));
+            }
         }
         if let Some(guard) = self.field(node, "guard") {
             self.expr(guard, evidence);

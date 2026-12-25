@@ -121,6 +121,19 @@ jobs:
           echo "tag=v${version}" >> "${GITHUB_OUTPUT}"
       - name: Create checksums
         run: cd dist && sha256sum *.zip > SHA256SUMS.txt
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Generate package-manager manifests
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --out-dir dist/packaging
+          cd dist && zip -qr "warlock-packaging-${VERSION}.zip" packaging && rm -rf packaging
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

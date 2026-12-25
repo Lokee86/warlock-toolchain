@@ -53,7 +53,19 @@ while preserving full answer quality and source grounding. *(Task-specific bench
 
 ### 1. Install
 
-**Pre-built binaries (Windows and Linux x86-64, macOS Apple Silicon and Intel):** download the latest release archive from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and `skills/lexicon-arcana/SKILL.md` included), verify `SHA256SUMS.txt`, and run `python install.py`.
+**Pre-built binaries (Windows and Linux x86-64, macOS Apple Silicon and Intel):**
+
+```bash
+# Linux / macOS — one command: download, verify SHA-256, install
+curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh
+```
+
+```powershell
+# Windows PowerShell
+irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
+```
+
+Or download the latest release archive from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and `skills/lexicon-arcana/SKILL.md` included), verify `SHA256SUMS.txt`, and run `python install.py`. Homebrew (`packaging/homebrew/warlock-toolchain.rb`), Scoop (`packaging/scoop/warlock-toolchain.json`), and winget (`packaging/winget/Lokee86.WarlockToolchain.yaml`) manifests ship in every release's `warlock-packaging-<VERSION>.zip` asset.
 
 **Or build from source** (single Rust Cargo workspace):
 

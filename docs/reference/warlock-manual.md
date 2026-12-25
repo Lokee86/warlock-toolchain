@@ -28,7 +28,14 @@ Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never r
 
 ### Installing the toolchain
 
-[Installation](installation.md) covers the v0.6.0 bundle, including all five executables, packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`). To build from source in the root Rust workspace:
+[Installation](installation.md) covers the v0.6.0 bundle, including all five executables, packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`). One-command installers download the matching release bundle, verify `SHA256SUMS.txt`, and run `install.py`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh   # Linux/macOS
+irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex        # Windows
+```
+
+Homebrew, Scoop, and winget manifests ship per release in `warlock-packaging-<version>.zip`. To build from source in the root Rust workspace:
 
 ```bash
 cargo build --release --locked --workspace

@@ -35,6 +35,7 @@ The parsers read manifest text or JSON/TOML data only. They never execute manife
 - Ruby: literal `Gemfile` `gem` calls, literal gemspec runtime/development dependency calls, `require_relative`, and `load`/`require` remain conservative for non-local targets.
 - TypeScript/JavaScript/Svelte: `package.json` runtime/dev/peer/optional sections, `file:`/`link:` paths, relative imports, and unique `tsconfig`/`jsconfig` path-mapped imports.
 - GDScript/Godot: enabled editor plugins, autoload entries, explicit `res://` resource/script paths in `project.godot`, and literal local `preload`/`load` references.
+- Blood: literal `deps` and `test_deps` entries in `package.blood` manifests; package names resolving uniquely to a scanned workspace package emit `local` `depends-on` edges, and other names emit synthetic `dependency:blood:<name>` package modules. Manifests are parsed with the tree-sitter grammar, never evaluated.
 - Rust: Cargo normal/development/build/target/path dependencies through Cargo metadata, plus resolved local Rust module imports.
 
 Unsupported forms include dynamic manifest construction, dependency execution, unresolved package-manager aliases, non-literal Ruby dependency calls, computed Godot paths, and unresolved Rust/Cargo metadata entries. These are not treated as proven dependency edges.
@@ -48,6 +49,7 @@ Unsupported forms include dynamic manifest construction, dependency execution, u
 | Java dependencies | `src/adapters/java/dependencies.rs` | `tests/java_adapter.rs` |
 | Kotlin dependencies | `src/adapters/kotlin/dependencies.rs` | `tests/kotlin_adapter.rs` |
 | Python dependencies | `src/adapters/python/` (oracle: `adapters/python/lexicon_python/dependencies.py`) | `tests/python_adapter.rs` |
+| Blood dependencies | `src/adapters/blood/discovery.rs`, `manifest.rs` | `tests/blood_adapter.rs` |
 | Ruby dependencies | `src/adapters/ruby/` (oracle: `adapters/ruby/dependencies.rb`) | `tests/ruby_adapter.rs` |
 | Rust dependencies | `src/adapters/rust/discovery.rs`, `imports.rs`, `paths.rs` | `tests/rust_adapter.rs` |
 | JavaScript/TypeScript/Svelte dependencies | `adapters/typescript/src/dependencies.ts`, `ast-imports.ts`, `svelte.ts` | TypeScript adapter tests |

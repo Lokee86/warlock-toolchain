@@ -8,6 +8,7 @@ pub const IGNORE_FILE_NAME: &str = ".lexiconignore";
 const IGNORED_DIRECTORIES: &[&str] = &[
     ".ddocs",
     ".demon-docs",
+    ".blood",
     ".archivist",
     ".lexicon",
     ".arcana",

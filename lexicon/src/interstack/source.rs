@@ -204,6 +204,7 @@ fn ignored_directory(name: &str) -> bool {
             | ".worktrees"
             | ".workingtrees"
             | ".ddocs"
+            | ".blood"
             | ".obsidian"
             | "node_modules"
             | "vendor"
@@ -226,6 +227,7 @@ fn ignored_source_path(path: &str) -> bool {
 
 fn source_language(extension: &str) -> Option<&'static str> {
     match extension {
+        ".blood" => Some("blood"),
         ".go" => Some("go"),
         ".rb" => Some("ruby"),
         ".gd" => Some("gdscript"),

@@ -5,3 +5,9 @@
 # MSBuild outputs from the C# adapter and its project fixtures.
 /lexicon/adapters/csharp/**/bin/
 /lexicon/adapters/csharp/**/obj/
+
+# Vendored upstream tree-sitter grammar output. The generated parser and
+# scanner are pinned artifacts, not authored sources of this repository.
+/lexicon/tree-sitter-blood/src/parser.c
+/lexicon/tree-sitter-blood/src/scanner.c
+/lexicon/tree-sitter-blood/src/tree_sitter/

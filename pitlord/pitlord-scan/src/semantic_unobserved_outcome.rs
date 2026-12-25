@@ -220,6 +220,28 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            Node {
+                node_id: 8,
+                kind: "protocol".to_owned(),
+                path: "src/sem.blood".to_owned(),
+                name: caps("blood"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 9,
+                kind: "protocol".to_owned(),
+                path: "src/sem.blood".to_owned(),
+                name: "outcome-operation:blood:fallible".to_owned(),
+                identity: "blood-discarded".to_owned(),
+                span: Some(Span {
+                    path: "src/sem.blood".to_owned(),
+                    start_line: 9,
+                    start_column: 4,
+                    end_line: 9,
+                    end_column: 12,
+                }),
+                ..Default::default()
+            },
         ];
         let mut outgoing = BTreeMap::new();
         outgoing.insert(
@@ -245,7 +267,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 2);
+        assert_eq!(result.findings.len(), 3);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -253,6 +275,7 @@ mod tests {
             .collect();
         assert!(languages.contains("rust"));
         assert!(languages.contains("python"));
+        assert!(languages.contains("blood"));
         assert!(!languages.contains("typescript"));
         for finding in &result.findings {
             assert_eq!(finding.rule_id, ANALYZER_UNOBSERVED_OUTCOME);

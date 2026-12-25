@@ -5,29 +5,42 @@ use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser, Point, Tree};
 
 fn parse(source: &str, ext: &str) -> Option<Tree> {
-    let grammar = match ext {
-        "rs" => tree_sitter_rust::LANGUAGE,
-        "py" | "pyi" => tree_sitter_python::LANGUAGE,
-        "ts" | "mts" | "cts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
-        "js" | "jsx" | "cjs" | "mjs" => tree_sitter_javascript::LANGUAGE,
-        "go" => tree_sitter_go::LANGUAGE,
-        "rb" => tree_sitter_ruby::LANGUAGE,
-        "c" | "h" => tree_sitter_c::LANGUAGE,
-        "cpp" | "cxx" | "cc" | "hh" | "hpp" | "hxx" => tree_sitter_cpp::LANGUAGE,
-        "cs" => tree_sitter_c_sharp::LANGUAGE,
-        "java" => tree_sitter_java::LANGUAGE,
-        "kt" | "kts" => tree_sitter_kotlin_ng::LANGUAGE,
-        "gd" => tree_sitter_gdscript::LANGUAGE,
-        _ => return None,
-    };
+    static GRAMMARS: &[(&[&str], tree_sitter_language::LanguageFn)] = &[
+        (&["rs"], tree_sitter_rust::LANGUAGE),
+        (&["py", "pyi"], tree_sitter_python::LANGUAGE),
+        (
+            &["ts", "mts", "cts"],
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        ),
+        (&["tsx"], tree_sitter_typescript::LANGUAGE_TSX),
+        (
+            &["js", "jsx", "cjs", "mjs"],
+            tree_sitter_javascript::LANGUAGE,
+        ),
+        (&["go"], tree_sitter_go::LANGUAGE),
+        (&["rb"], tree_sitter_ruby::LANGUAGE),
+        (&["c", "h"], tree_sitter_c::LANGUAGE),
+        (
+            &["cpp", "cxx", "cc", "hh", "hpp", "hxx"],
+            tree_sitter_cpp::LANGUAGE,
+        ),
+        (&["cs"], tree_sitter_c_sharp::LANGUAGE),
+        (&["java"], tree_sitter_java::LANGUAGE),
+        (&["kt", "kts"], tree_sitter_kotlin_ng::LANGUAGE),
+        (&["gd"], tree_sitter_gdscript::LANGUAGE),
+        (&["blood"], tree_sitter_blood::LANGUAGE),
+    ];
+    let grammar = GRAMMARS
+        .iter()
+        .find(|(extensions, _)| extensions.contains(&ext))
+        .map(|(_, language)| *language)?;
     let mut parser = Parser::new();
     parser.set_language(&grammar.into()).ok()?;
     parser.parse(source, None)
 }
 
 // Lexicon uses Unicode scalar columns for several native adapters, UTF-16
-// for TypeScript and Roslyn, and byte columns for Ruby and Go.
+// for TypeScript and Roslyn, and byte columns for Ruby, Go and Blood.
 fn graph_point(mut point: Point, byte: usize, source: &str, ext: &str) -> Point {
     let prefix = &source[byte - point.column..byte];
     point.column = match ext {
@@ -75,6 +88,9 @@ fn callable(node: Node<'_>, ext: &str) -> bool {
             | "lambda_literal"
             | "secondary_constructor"
             | "constructor_definition"
+            | "fn_item"
+            | "closure"
+            | "test_item"
     )
 }
 
@@ -146,7 +162,7 @@ impl Syntax {
             });
             return Some(self.scopes.len() - 1);
         }
-        let points = decisions(node, source);
+        let points = decisions(node, source, ext);
         if let Some(i) = current {
             self.scopes[i].decisions += points;
         } else {

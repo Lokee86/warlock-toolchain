@@ -26,71 +26,7 @@ pub fn plan_scan(
     let mut analyses = Vec::with_capacity(plans.len());
     for (_, mut plan) in plans {
         if !plan.full {
-            let removed = unique_sorted(&plan.removed_files);
-            let mut roots = plan.changed_files.clone();
-            roots.extend(removed.iter().cloned());
-            let added = unique_sorted(&plan.added_files);
-            if plan.language == "go" {
-                // Every `.go` file in a directory is one package: expand the
-                // roots to surviving same-package siblings so package-node
-                // ownership, cross-file unqualified references, and reverse
-                // dependents stay accurate when any sibling file changes.
-                expand_go_siblings(&manifest, &mut roots, &added, &removed);
-                // `go-semantic` does not record `missing-target` for import
-                // paths whose package directory did not exist, so a
-                // brand-new package directory could silently satisfy
-                // unrecorded imports; fail closed instead.
-                if go_addition_opens_package(&manifest, &added) {
-                    plan.full = true;
-                }
-            }
-            if matches!(plan.language.as_str(), "typescript" | "javascript") {
-                // An added `util.ts` shadows a surviving `util/index.*` or a
-                // same-stem sibling like `util.js`: pull the shadowed file
-                // into roots so its importers re-resolve through emit.
-                expand_script_shadowed_roots(&manifest, &plan.language, &mut roots, &added);
-            }
-            let roots = unique_sorted(&roots);
-            let scope_started = crate::perf::start();
-            let scope = if plan.full {
-                None
-            } else {
-                Some(store.incremental_scope_with_additions(&plan.language, &roots, &added))
-            };
-            if let Some(scope_started) = scope_started {
-                // Explicit diagnostics distinguish a legitimate full-scope
-                // decision from invalid topology or failed legacy migration.
-                let reason = match &scope {
-                    Some(Ok(scope)) if scope.full_required => 1,
-                    Some(Ok(_)) => 0,
-                    Some(Err(StorageError::Verification(_) | StorageError::InvalidId(_))) => 2,
-                    Some(Err(_)) => 3,
-                    None => 1,
-                };
-                crate::perf::emit(
-                    "scan.planner_dependency_lookup",
-                    scope_started.elapsed(),
-                    &[
-                        ("roots", roots.len() as u64),
-                        ("additions", added.len() as u64),
-                        ("full_fallback", u64::from(reason != 0)),
-                        ("fallback_reason", reason),
-                    ],
-                );
-            }
-            match scope {
-                Some(Ok(scope)) if !scope.full_required => {
-                    let mut changed = scope.emit;
-                    changed.extend(added.iter().cloned());
-                    plan.changed_files = without_paths(unique_sorted(&changed), &removed);
-                    plan.added_files = added.clone();
-                    plan.removed_files = removed.clone();
-                    let mut context = scope.context;
-                    context.extend(added);
-                    plan.context_files = without_paths(unique_sorted(&context), &removed);
-                }
-                _ => plan.full = true,
-            }
+            plan_incremental_scope(store, &manifest, &mut plan);
         }
         if plan.full {
             plan.changed_files.clear();
@@ -184,6 +120,72 @@ fn full_plan(language: String) -> AnalysisPlan {
         added_files: Vec::new(),
         removed_files: Vec::new(),
         context_files: Vec::new(),
+    }
+}
+
+/// Compute the dependency-index scope for a partial-language plan and apply
+/// it to `plan.changed_files`/`added_files`/`removed_files`/`context_files`;
+/// sets `plan.full` when the scope is not provably safe.
+fn plan_incremental_scope(store: &Store, manifest: &SnapshotManifest, plan: &mut AnalysisPlan) {
+    let removed = unique_sorted(&plan.removed_files);
+    let mut roots = plan.changed_files.clone();
+    roots.extend(removed.iter().cloned());
+    let added = unique_sorted(&plan.added_files);
+    if plan.language == "go" {
+        // Every `.go` file in a directory is one package: expand the roots
+        // to surviving same-package siblings so package-node ownership,
+        // cross-file unqualified references, and reverse dependents stay
+        // accurate when any sibling file changes.
+        expand_go_siblings(manifest, &mut roots, &added, &removed);
+        // `go-semantic` does not record `missing-target` for import paths
+        // whose package directory did not exist, so a brand-new package
+        // directory could silently satisfy unrecorded imports; fail closed.
+        if go_addition_opens_package(manifest, &added) {
+            plan.full = true;
+            return;
+        }
+    }
+    if matches!(plan.language.as_str(), "typescript" | "javascript") {
+        // An added `util.ts` shadows a surviving `util/index.*` or a
+        // same-stem sibling like `util.js`: pull the shadowed file into
+        // roots so its importers re-resolve through emit.
+        expand_script_shadowed_roots(manifest, &plan.language, &mut roots, &added);
+    }
+    let roots = unique_sorted(&roots);
+    let scope_started = crate::perf::start();
+    let scope = store.incremental_scope_with_additions(&plan.language, &roots, &added);
+    if let Some(scope_started) = scope_started {
+        // Explicit diagnostics distinguish a legitimate full-scope decision
+        // from invalid topology or failed legacy migration.
+        let reason = match &scope {
+            Ok(scope) if scope.full_required => 1,
+            Ok(_) => 0,
+            Err(StorageError::Verification(_) | StorageError::InvalidId(_)) => 2,
+            Err(_) => 3,
+        };
+        crate::perf::emit(
+            "scan.planner_dependency_lookup",
+            scope_started.elapsed(),
+            &[
+                ("roots", roots.len() as u64),
+                ("additions", added.len() as u64),
+                ("full_fallback", u64::from(reason != 0)),
+                ("fallback_reason", reason),
+            ],
+        );
+    }
+    match scope {
+        Ok(scope) if !scope.full_required => {
+            let mut changed = scope.emit;
+            changed.extend(added.iter().cloned());
+            plan.changed_files = without_paths(unique_sorted(&changed), &removed);
+            plan.added_files = added.clone();
+            plan.removed_files = removed.clone();
+            let mut context = scope.context;
+            context.extend(added);
+            plan.context_files = without_paths(unique_sorted(&context), &removed);
+        }
+        _ => plan.full = true,
     }
 }
 

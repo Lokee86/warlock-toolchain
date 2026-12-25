@@ -147,20 +147,7 @@ fn execute_plan(
     } else {
         let planned = plan.changed_files.iter().chain(&plan.context_files);
         let mut context: BTreeSet<String> = planned.clone().cloned().collect();
-        if plan.language == "python" && !plan.changed_files.is_empty() {
-            context.extend(super::python_scope::changed_context(
-                source_root,
-                &plan.changed_files,
-            )?);
-        }
-        if matches!(plan.language.as_str(), "typescript" | "javascript")
-            && !plan.changed_files.is_empty()
-        {
-            context.extend(super::script_scope::changed_context(
-                source_root,
-                &plan.changed_files,
-            )?);
-        }
+        expand_language_context(source_root, plan, &mut context)?;
         let context = context.into_iter().collect::<Vec<_>>();
         let scope = build_analysis_scope(
             source_root,
@@ -435,6 +422,32 @@ fn apply_full(
     result.map_err(ScanExecutionError::from)
 }
 
+/// Language-specific context expansion: local imports of changed files must
+/// be staged into the scoped repository so scoped adapters can re-derive
+/// resolved edges (`python_scope`/`script_scope` walks).
+fn expand_language_context(
+    source_root: &Path,
+    plan: &AnalysisPlan,
+    context: &mut BTreeSet<String>,
+) -> Result<(), ScanExecutionError> {
+    if plan.changed_files.is_empty() {
+        return Ok(());
+    }
+    if plan.language == "python" {
+        context.extend(super::python_scope::changed_context(
+            source_root,
+            &plan.changed_files,
+        )?);
+    }
+    if matches!(plan.language.as_str(), "typescript" | "javascript") {
+        context.extend(super::script_scope::changed_context(
+            source_root,
+            &plan.changed_files,
+        )?);
+    }
+    Ok(())
+}
+
 /// Source-content guards the dependency index cannot see: a Go `interface`
 /// declaration in an added file reshapes cross-package `implements` edges,
 /// and tsconfig `paths`/`package.json#imports` aliases make any added
@@ -472,40 +485,49 @@ fn go_declares_interface(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
-        match bytes[index] {
-            b'/' if bytes.get(index + 1) == Some(&b'/') => {
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    index += 1;
-                }
-            }
-            b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                index += 2;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
-                {
-                    index += 1;
-                }
-                index = (index + 2).min(bytes.len());
-            }
-            b'"' | b'`' => {
-                let quote = bytes[index];
-                index += 1;
-                while index < bytes.len() && bytes[index] != quote {
-                    index += usize::from(quote == b'"' && bytes[index] == b'\\') + 1;
-                }
-                index += 1;
-            }
-            _ => {
-                if bytes[index..].starts_with(b"interface")
-                    && !ident_byte(index.checked_sub(1).map(|i| bytes[i]))
-                    && !ident_byte(bytes.get(index + 9).copied())
-                {
-                    return true;
-                }
-                index += 1;
-            }
+        if let Some(next) = skip_go_non_code(bytes, index) {
+            index = next;
+            continue;
         }
+        if bytes[index..].starts_with(b"interface")
+            && !ident_byte(index.checked_sub(1).map(|i| bytes[i]))
+            && !ident_byte(bytes.get(index + 9).copied())
+        {
+            return true;
+        }
+        index += 1;
     }
     false
+}
+
+/// Skip a `//`/`/* */` comment or a quoted/raw string starting at `index`;
+/// `None` when `index` is regular code.
+fn skip_go_non_code(bytes: &[u8], index: usize) -> Option<usize> {
+    match bytes[index] {
+        b'/' if bytes.get(index + 1) == Some(&b'/') => {
+            let mut end = index;
+            while end < bytes.len() && bytes[end] != b'\n' {
+                end += 1;
+            }
+            Some(end)
+        }
+        b'/' if bytes.get(index + 1) == Some(&b'*') => {
+            let mut end = index + 2;
+            while end + 1 < bytes.len() && !(bytes[end] == b'*' && bytes[end + 1] == b'/') {
+                end += 1;
+            }
+            Some((end + 2).min(bytes.len()))
+        }
+        b'"' | b'`' => {
+            let quote = bytes[index];
+            let mut end = index + 1;
+            while end < bytes.len() && bytes[end] != quote {
+                end += usize::from(quote == b'"' && bytes[end] == b'\\') + 1;
+            }
+            Some(end + 1)
+        }
+        _ => None,
+    }
 }
 
 fn ident_byte(byte: Option<u8>) -> bool {

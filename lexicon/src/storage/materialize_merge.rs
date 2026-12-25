@@ -73,42 +73,14 @@ impl Store {
         // re-derives every record a changed file emitted (and a removed file
         // can never emit again), so such records must be invalidated even
         // when both endpoint nodes survive.
-        let mut source_paths = HashMap::<String, String>::new();
-        for record in &shared.records {
-            if let FactRecord::Node(node) = record
-                && let Some(path) = normalize_owner_cow(&node.path)
-            {
-                source_paths.insert(node.id.clone(), path.into_owned());
-            }
-        }
-        for file in previous.files.as_deref().unwrap_or_default() {
-            if !invalidated.contains(&file.path) {
-                continue;
-            }
-            let object = self.load_object(&file.object_id)?;
-            changed_file_objects += 1;
-            if let Some(path) = normalize_owner_cow(&file.path) {
-                for record in &object.records {
-                    if let FactRecord::Node(node) = record {
-                        source_paths
-                            .entry(node.id.clone())
-                            .or_insert_with(|| path.clone().into_owned());
-                    }
-                }
-            }
-            invalidated_nodes.extend(object.records.iter().filter_map(|record| {
-                match record {
-                    FactRecord::Node(node)
-                        if !replacement_nodes
-                            .get(node.id.as_str())
-                            .is_some_and(|new| stable_dependency_target(node, new)) =>
-                    {
-                        Some(node.id.clone())
-                    }
-                    _ => None,
-                }
-            }));
-        }
+        let source_paths = self.collect_source_paths(
+            &shared.records,
+            previous,
+            &invalidated,
+            &replacement_nodes,
+            &mut invalidated_nodes,
+            &mut changed_file_objects,
+        )?;
 
         // Deduplicate `updates` with last-wins semantics for nodes sharing
         // `(id, kind, path, qualified_name)` and exact deduplication for edges/unresolved.
@@ -213,6 +185,58 @@ impl Store {
             );
         }
         Ok(id)
+    }
+
+    /// Map every node id to the normalized path of the file that produced
+    /// it: shared nodes by their own `path`, plus nodes owned by changed or
+    /// removed files. Stale node ids from those file objects are also
+    /// invalidated unless the scoped stream emits a stable replacement.
+    fn collect_source_paths(
+        &self,
+        shared_records: &[FactRecord],
+        previous: &LanguageEntry,
+        invalidated: &HashSet<String>,
+        replacement_nodes: &HashMap<&str, &crate::NodeRecord>,
+        invalidated_nodes: &mut HashSet<String>,
+        changed_file_objects: &mut u64,
+    ) -> Result<HashMap<String, String>, StorageError> {
+        let mut source_paths = HashMap::<String, String>::new();
+        for record in shared_records {
+            if let FactRecord::Node(node) = record
+                && let Some(path) = normalize_owner_cow(&node.path)
+            {
+                source_paths.insert(node.id.clone(), path.into_owned());
+            }
+        }
+        for file in previous.files.as_deref().unwrap_or_default() {
+            if !invalidated.contains(&file.path) {
+                continue;
+            }
+            let object = self.load_object(&file.object_id)?;
+            *changed_file_objects += 1;
+            if let Some(path) = normalize_owner_cow(&file.path) {
+                for record in &object.records {
+                    if let FactRecord::Node(node) = record {
+                        source_paths
+                            .entry(node.id.clone())
+                            .or_insert_with(|| path.clone().into_owned());
+                    }
+                }
+            }
+            invalidated_nodes.extend(object.records.iter().filter_map(|record| {
+                match record {
+                    FactRecord::Node(node)
+                        if !replacement_nodes
+                            .get(node.id.as_str())
+                            .is_some_and(|new| stable_dependency_target(node, new)) =>
+                    {
+                        Some(node.id.clone())
+                    }
+                    _ => None,
+                }
+            }));
+        }
+        Ok(source_paths)
     }
 }
 

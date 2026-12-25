@@ -103,7 +103,7 @@ A normal scan:
 1. resolves the repository and configuration;
 2. scans the relevant working tree against `.warlock/lexicon/source-state-v1` (skipping racy-stat-verified clean files under monotonic clocks, graduating settled stamps on no-op scans, and hashing changed or explicitly targeted candidates in parallel while enforcing best-effort lexical and symlink/reparse repository boundaries for local non-adversarial working trees, not kernel-enforced `openat2` isolation against concurrent symlink races);
 3. calculates source/configuration changes (`A`/`M`/`D`/`R100`);
-4. selects complete or safely scoped analysis;
+4. selects complete or safely scoped analysis (including incremental `A`/`D`/`R` without full rebuilds for scoped adapters, staging under the repository basename);
 5. executes the registered native Rust and external language adapters;
 6. validates and materializes immutable fact objects;
 7. publishes or confirms the immutable snapshot;

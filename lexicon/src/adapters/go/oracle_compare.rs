@@ -35,6 +35,30 @@ pub(super) struct Difference {
     pub(super) detail: String,
 }
 
+/// Drops semantic-facts-v1 `protocol` nodes (and edges incident to them) so
+/// the frozen pre-v3 goldens keep validating the unchanged record surface.
+pub(super) fn strip_protocol_records(records: &[FactRecord]) -> Vec<FactRecord> {
+    let mut removed = BTreeSet::new();
+    for record in records {
+        if let FactRecord::Node(node) = record
+            && node.kind == "protocol"
+        {
+            removed.insert(node.id.clone());
+        }
+    }
+    records
+        .iter()
+        .filter(|record| match record {
+            FactRecord::Node(node) => !removed.contains(&node.id),
+            FactRecord::Edge(edge) => {
+                !removed.contains(&edge.source) && !removed.contains(&edge.target)
+            }
+            FactRecord::Unresolved(_) => true,
+        })
+        .cloned()
+        .collect()
+}
+
 pub(super) fn compare_records(expected: &[FactRecord], actual: &[FactRecord]) -> Vec<Difference> {
     let mut differences = Vec::new();
     let id_map = compare_nodes(expected, actual, &mut differences);

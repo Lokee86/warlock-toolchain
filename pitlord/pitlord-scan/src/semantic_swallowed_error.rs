@@ -478,6 +478,28 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            Node {
+                node_id: 26,
+                kind: "protocol".to_owned(),
+                path: "main.go".to_owned(),
+                name: caps("go"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 27,
+                kind: "protocol".to_owned(),
+                path: "main.go".to_owned(),
+                name: "error-handler:go".to_owned(),
+                identity: "go-swallowed".to_owned(),
+                span: Some(Span {
+                    path: "main.go".to_owned(),
+                    start_line: 5,
+                    start_column: 2,
+                    end_line: 6,
+                    end_column: 3,
+                }),
+                ..Default::default()
+            },
         ];
         let mut outgoing = BTreeMap::new();
         outgoing.insert(
@@ -521,7 +543,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 9);
+        assert_eq!(result.findings.len(), 10);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -535,6 +557,7 @@ mod tests {
         assert!(languages.contains("kotlin"));
         assert!(languages.contains("ruby"));
         assert!(languages.contains("javascript"));
+        assert!(languages.contains("go"));
         for finding in &result.findings {
             assert_eq!(finding.rule_id, ANALYZER_SWALLOWED_ERROR);
             assert!(finding.location.is_some());

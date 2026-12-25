@@ -323,6 +323,28 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            Node {
+                node_id: 19,
+                kind: "protocol".to_owned(),
+                path: "main.go".to_owned(),
+                name: caps("go"),
+                ..Default::default()
+            },
+            Node {
+                node_id: 20,
+                kind: "protocol".to_owned(),
+                path: "main.go".to_owned(),
+                name: "outcome-operation:go:fallible".to_owned(),
+                identity: "go-discarded".to_owned(),
+                span: Some(Span {
+                    path: "main.go".to_owned(),
+                    start_line: 7,
+                    start_column: 2,
+                    end_line: 7,
+                    end_column: 9,
+                }),
+                ..Default::default()
+            },
             // Ruby advertises only control-flow,error-handling,calls,source-spans
             // (no outcome-obligations): it must fail closed even if an
             // outcome-operation node exists.
@@ -374,7 +396,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(result.findings.len(), 7);
+        assert_eq!(result.findings.len(), 8);
         let languages: HashSet<&str> = result
             .findings
             .iter()
@@ -387,6 +409,7 @@ mod tests {
         assert!(languages.contains("kotlin"));
         assert!(languages.contains("typescript"));
         assert!(languages.contains("javascript"));
+        assert!(languages.contains("go"));
         // Ruby fails closed: no outcome-obligations capability.
         assert!(!languages.contains("ruby"));
         for finding in &result.findings {

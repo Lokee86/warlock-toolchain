@@ -8,7 +8,7 @@ use super::{
     semantic_call_facts, semantic_capture_facts, semantic_dataflow_facts,
     semantic_fact_index::FactIndex,
     semantic_facts_support::{container_id, parent_id, push_edge, required},
-    semantic_relationship_facts,
+    semantic_protocol_facts, semantic_relationship_facts,
 };
 
 pub(crate) fn add(
@@ -33,6 +33,9 @@ pub(crate) fn add(
             continue;
         }
         if semantic_dataflow_facts::add(observation, records, &mut index)? {
+            continue;
+        }
+        if semantic_protocol_facts::add(observation, inventory, records, &mut index)? {
             continue;
         }
         let Observation::Declaration {
@@ -173,7 +176,7 @@ fn node_location(
     }
 }
 
-fn source_span(owner: &str, span: &Span) -> SourceSpan {
+pub(super) fn source_span(owner: &str, span: &Span) -> SourceSpan {
     SourceSpan {
         path: owner.to_owned(),
         start_line: span.start_line,

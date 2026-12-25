@@ -116,7 +116,7 @@ func TestSemanticProtocolResponseEmitsObservationShapeDirectly(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
-		`"protocol_version":2`,
+		`"protocol_version":3`,
 		`"observations"`,
 		`"observation":"callsite"`,
 		`"resolution":"resolved"`,

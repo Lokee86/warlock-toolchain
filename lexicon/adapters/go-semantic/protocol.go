@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const protocolVersion uint32 = 2
+const protocolVersion uint32 = 3
 
 type request struct {
 	ProtocolVersion uint32    `json:"protocol_version"`

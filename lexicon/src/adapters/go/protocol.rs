@@ -4,7 +4,7 @@ use crate::adapters::frontend::ProtocolResponse;
 
 use super::observations::Observation;
 
-pub(crate) const PROTOCOL_VERSION: u32 = 2;
+pub(crate) const PROTOCOL_VERSION: u32 = 3;
 pub(crate) const HELPER_VERSION: &str = include_str!("../../../adapters/go-semantic/VERSION");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

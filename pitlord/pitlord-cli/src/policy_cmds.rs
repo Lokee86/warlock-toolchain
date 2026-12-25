@@ -7,10 +7,12 @@ use pitlord_core::{GraphSource, LoadOptions, PitlordError};
 use pitlord_policy::checker::CheckRequest;
 use pitlord_policy::{AreaAnalysisOptions, Document};
 
-use crate::args::{ParsedArgs, parse_go_duration, split_comma_list, validate_format};
+use crate::args::{
+    ParsedArgs, parse_go_duration, resolve_format, split_comma_list, validate_format,
+};
 
 pub fn run_validate(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let policy = parsed.opt_non_empty("policy");
     let baseline = parsed.opt_non_empty("baseline");
     let manifest = parsed.opt_non_empty("homunculus-manifest");
@@ -25,46 +27,103 @@ pub fn run_validate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
             "exactly one of --policy, --baseline, --homunculus-manifest, or --homunculus-mutation is required",
         ));
     }
+    let json = resolve_format(&parsed)? == "json";
 
     if let Some(path) = policy {
         let doc = pitlord_policy::load(Path::new(path))?;
-        writeln!(
-            stdout,
-            "policy valid: {} area(s), {} rule(s)",
-            doc.areas.len(),
-            doc.rules.len()
-        )?;
+        if json {
+            write_pretty_stdout(stdout, |w| {
+                serde_json::to_writer_pretty(
+                    w,
+                    &serde_json::json!({
+                        "valid": true,
+                        "kind": "policy",
+                        "areas": doc.areas.len(),
+                        "rules": doc.rules.len(),
+                    }),
+                )
+            })?;
+        } else {
+            writeln!(
+                stdout,
+                "policy valid: {} area(s), {} rule(s)",
+                doc.areas.len(),
+                doc.rules.len()
+            )?;
+        }
     } else if let Some(path) = baseline {
         let doc = pitlord_policy::baseline::load(Path::new(path))?;
-        writeln!(
-            stdout,
-            "baseline valid: {} entry/entries",
-            doc.entries.len()
-        )?;
+        if json {
+            write_pretty_stdout(stdout, |w| {
+                serde_json::to_writer_pretty(
+                    w,
+                    &serde_json::json!({
+                        "valid": true,
+                        "kind": "baseline",
+                        "entries": doc.entries.len(),
+                    }),
+                )
+            })?;
+        } else {
+            writeln!(
+                stdout,
+                "baseline valid: {} entry/entries",
+                doc.entries.len()
+            )?;
+        }
     } else if let Some(path) = manifest {
         let (doc, expected) = pitlord_policy::from_homunculus(Path::new(path))?;
-        writeln!(
-            stdout,
-            "homunculus manifest valid: {} area(s), {} rule(s), {} expected diagnostic(s)",
-            doc.areas.len(),
-            doc.rules.len(),
-            expected.len()
-        )?;
+        if json {
+            write_pretty_stdout(stdout, |w| {
+                serde_json::to_writer_pretty(
+                    w,
+                    &serde_json::json!({
+                        "valid": true,
+                        "kind": "homunculus-manifest",
+                        "areas": doc.areas.len(),
+                        "rules": doc.rules.len(),
+                        "expected_diagnostics": expected.len(),
+                    }),
+                )
+            })?;
+        } else {
+            writeln!(
+                stdout,
+                "homunculus manifest valid: {} area(s), {} rule(s), {} expected diagnostic(s)",
+                doc.areas.len(),
+                doc.rules.len(),
+                expected.len()
+            )?;
+        }
     } else if let Some(path) = mutation {
         let m = pitlord_calibrate::load_mutation_manifest(Path::new(path))?;
-        writeln!(
-            stdout,
-            "homunculus mutation valid: {} added, {} removed",
-            m.expected_added_relationships.len(),
-            m.expected_removed_relationships.len()
-        )?;
+        if json {
+            write_pretty_stdout(stdout, |w| {
+                serde_json::to_writer_pretty(
+                    w,
+                    &serde_json::json!({
+                        "valid": true,
+                        "kind": "homunculus-mutation",
+                        "added": m.expected_added_relationships.len(),
+                        "removed": m.expected_removed_relationships.len(),
+                    }),
+                )
+            })?;
+        } else {
+            writeln!(
+                stdout,
+                "homunculus mutation valid: {} added, {} removed",
+                m.expected_added_relationships.len(),
+                m.expected_removed_relationships.len()
+            )?;
+        }
     }
     stdout.flush()?;
     Ok(0)
 }
 
 pub fn run_schema(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let kind = parsed.get_or("kind", "policy");
     let bytes = pitlord_policy::schema_bytes(&kind)?;
     stdout.write_all(bytes)?;
@@ -80,7 +139,7 @@ pub fn run_check(
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["no-tighten", "ratchet"])?;
+    let parsed = ParsedArgs::parse(args, &["json", "no-tighten", "ratchet"])?;
     let repo = parsed.get_or("repo", ".");
     let snapshot = parsed.opt_non_empty("snapshot").map(PathBuf::from);
     let policy = parsed.opt_non_empty("policy").map(PathBuf::from);
@@ -88,7 +147,7 @@ pub fn run_check(
         .opt_non_empty("homunculus-manifest")
         .map(PathBuf::from);
     let baseline = parsed.opt_non_empty("baseline").map(PathBuf::from);
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let _arcana = parsed.opt_non_empty("arcana");
     let _timeout = parse_go_duration(&parsed.get_or("timeout", "2m"))?;
 
@@ -154,7 +213,7 @@ pub fn run_check(
 }
 
 pub fn run_baseline(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let repo = parsed.get_or("repo", ".");
     let snapshot = parsed.opt_non_empty("snapshot").map(PathBuf::from);
     let policy = parsed.opt_non_empty("policy").map(PathBuf::from);
@@ -164,6 +223,9 @@ pub fn run_baseline(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
     let output = parsed.opt_non_empty("output");
     let _arcana = parsed.opt_non_empty("arcana");
     let _timeout = parse_go_duration(&parsed.get_or("timeout", "2m"))?;
+    // Baseline output is always JSON; resolve_format only rejects
+    // conflicting --json/--format combinations.
+    let _format = resolve_format(&parsed)?;
 
     if policy.is_some() == manifest.is_some() {
         return Err(PitlordError::invalid(
@@ -202,14 +264,14 @@ pub fn run_diff(
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["full"])?;
+    let parsed = ParsedArgs::parse(args, &["full", "json"])?;
     let before_raw = parsed.opt_non_empty("before-snapshot");
     let repo = parsed.get_or("repo", ".");
     let after_raw = parsed
         .opt_non_empty("after-snapshot")
         .or_else(|| parsed.opt_non_empty("snapshot"));
     let policy_raw = parsed.opt_non_empty("policy");
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let full = parsed.flag_bool("full");
     let _arcana = parsed.opt_non_empty("arcana");
     let _timeout = parse_go_duration(&parsed.get_or("timeout", "2m"))?;
@@ -310,7 +372,7 @@ pub fn run_diff(
 }
 
 pub fn run_analyze(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let policy_raw = parsed.opt_non_empty("policy");
@@ -319,7 +381,7 @@ pub fn run_analyze(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlor
     let ownership_kinds_raw = parsed.get_or("ownership-kinds", "file");
     let relations_raw = parsed.get_or("relations", "");
     let example_limit = parsed.positive_usize("example-limit", 20)?;
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let _arcana = parsed.opt_non_empty("arcana");
     let _timeout = parse_go_duration(&parsed.get_or("timeout", "4m"))?;
 
@@ -382,7 +444,7 @@ pub fn run_analyze(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlor
 }
 
 pub fn run_generate(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let manifest_raw = parsed.opt_non_empty("homunculus-manifest");
     let output = parsed.opt_non_empty("output");
 

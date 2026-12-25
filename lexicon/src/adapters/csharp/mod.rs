@@ -99,13 +99,13 @@ impl LanguageAdapter for CSharpAdapter {
             return Err(AdapterError::new("C# adapter received another language"));
         }
         self.verify_executable()?;
-        let output = Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        command
             .args(self.command_arguments(request))
-            .current_dir(&request.repository)
-            .output()
-            .map_err(|error| {
-                AdapterError::new(format!("start C# adapter {:?}: {error}", self.executable))
-            })?;
+            .current_dir(&request.repository);
+        let output = run_command(&mut command).map_err(|error| {
+            AdapterError::new(format!("start C# adapter {:?}: {error}", self.executable))
+        })?;
         if !output.status.success() {
             return Err(AdapterError::new(format!(
                 "C# adapter exited with {}{}",
@@ -117,6 +117,32 @@ impl LanguageAdapter for CSharpAdapter {
             AdapterError::new(format!("C# adapter output is not UTF-8: {error}"))
         })?;
         decode_output(&stdout)
+    }
+}
+
+#[cfg(not(unix))]
+fn run_command(command: &mut Command) -> std::io::Result<std::process::Output> {
+    command.output()
+}
+
+/// A just-written executable can briefly report ETXTBSY on Unix while a
+/// sibling thread still holds the file open for writing; retry a few times.
+#[cfg(unix)]
+fn run_command(command: &mut Command) -> std::io::Result<std::process::Output> {
+    const ATTEMPTS: usize = 5;
+    let mut attempt = 1;
+    loop {
+        match command.output() {
+            Err(error)
+                if attempt < ATTEMPTS
+                    && (error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                        || error.raw_os_error() == Some(26)) =>
+            {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result,
+        }
     }
 }
 

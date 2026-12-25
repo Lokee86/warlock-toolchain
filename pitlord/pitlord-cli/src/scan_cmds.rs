@@ -18,14 +18,16 @@ use pitlord_scan::{
     Analyzer, AnalyzerGroup, AnalyzerRegistry, ScanEngine, ScanInput, analyzers_require_graph,
 };
 
-use crate::args::{ParsedArgs, parse_go_duration, split_comma_list, validate_format};
+use crate::args::{
+    ParsedArgs, parse_go_duration, resolve_format, split_comma_list, validate_format,
+};
 
 pub fn run_scan(
     args: &[String],
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["ratchet-tighten", "ratchet-seed"])?;
+    let parsed = ParsedArgs::parse(args, &["json", "ratchet-tighten", "ratchet-seed"])?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let path_prefix = parsed.get_or("path-prefix", ".");
@@ -38,7 +40,7 @@ pub fn run_scan(
     let ratchet_file = parsed.opt_non_empty("ratchet").map(PathBuf::from);
     let ratchet_tighten = parsed.flag_bool("ratchet-tighten");
     let ratchet_seed = parsed.flag_bool("ratchet-seed");
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let default_jobs = std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1)
@@ -108,7 +110,7 @@ pub fn run_scan(
 }
 
 pub fn run_inspect(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let path_prefix = parsed.get_or("path-prefix", ".");
@@ -118,7 +120,7 @@ pub fn run_inspect(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlor
         .unwrap_or_default();
     let min_community_size = parsed.positive_usize("min-community-size", 2)?;
     let limit = parsed.positive_usize("limit", 20)?;
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let _arcana = parsed.opt_non_empty("arcana");
     let _timeout = parse_go_duration(&parsed.get_or("timeout", "2m"))?;
 
@@ -146,7 +148,7 @@ pub fn run_inspect(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlor
 
 #[cfg(feature = "docs")]
 pub fn run_docs(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let docs_root = parsed
@@ -154,7 +156,7 @@ pub fn run_docs(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordEr
         .or_else(|| parsed.opt_non_empty("ddocs-root"))
         .map(Path::new);
     let changed_from = parsed.opt_non_empty("changed-from");
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let ddocs_cmd = parsed.opt_non_empty("ddocs").map(PathBuf::from);
     let arcana_override = parsed.opt_non_empty("arcana").map(Path::new);
     let timeout = parse_go_duration(&parsed.get_or("timeout", "2m"))?;
@@ -183,13 +185,13 @@ pub fn run_docs(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordEr
 }
 
 pub fn run_calibrate(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["fail-on-mismatch", "skip-revision-check"])?;
+    let parsed = ParsedArgs::parse(args, &["fail-on-mismatch", "json", "skip-revision-check"])?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let reference_raw = parsed.opt_non_empty("reference");
     let fail_on_mismatch = parsed.flag_bool("fail-on-mismatch");
     let skip_revision_check = parsed.flag_bool("skip-revision-check");
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let _arcana = parsed.opt_non_empty("arcana");
     let timeout = parse_go_duration(&parsed.get_or("timeout", "4m"))?;
 
@@ -248,14 +250,14 @@ pub fn run_calibrate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitl
 }
 
 pub fn run_verify_mutation(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &[])?;
+    let parsed = ParsedArgs::parse(args, &["json"])?;
     let manifest_raw = parsed.opt_non_empty("manifest");
     let baseline_raw = parsed.opt_non_empty("baseline-snapshot");
     let mutated_raw = parsed
         .opt_non_empty("mutated-snapshot")
         .or_else(|| parsed.opt_non_empty("snapshot"));
     let repo = parsed.get_or("repo", ".");
-    let format = parsed.get_or("format", "text");
+    let format = resolve_format(&parsed)?;
     let _arcana = parsed.opt_non_empty("arcana");
     let _timeout = parse_go_duration(&parsed.get_or("timeout", "2m"))?;
 

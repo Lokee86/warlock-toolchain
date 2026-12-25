@@ -322,6 +322,124 @@ mod tests {
     }
 
     #[test]
+    fn json_shorthand_selects_json_and_conflicts_with_other_formats() {
+        let root = workspace_root();
+        let policy = root.join("tools").join("pitlord").join("policy.json");
+
+        // --json is equivalent to --format json on check
+        let (code, out, _) = run_capture(&[
+            "check",
+            "--repo",
+            root.to_str().unwrap(),
+            "--policy",
+            policy.to_str().unwrap(),
+            "--json",
+        ])
+        .unwrap();
+        let report: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(report["schema"], "pitlord.report.v1");
+        let has_diags = !report["diagnostics"].as_array().unwrap().is_empty();
+        assert_eq!(code, u8::from(has_diags));
+
+        // --json agrees with an explicit --format json
+        let (code, out, _) = run_capture(&[
+            "check",
+            "--repo",
+            root.to_str().unwrap(),
+            "--policy",
+            policy.to_str().unwrap(),
+            "--json",
+            "--format",
+            "json",
+        ])
+        .unwrap();
+        assert_eq!(code, u8::from(has_diags));
+        let _: Value = serde_json::from_str(&out).unwrap();
+
+        // --json conflicts with a non-json --format
+        let (e, _) = run_capture(&[
+            "check",
+            "--policy",
+            policy.to_str().unwrap(),
+            "--json",
+            "--format",
+            "sarif",
+        ])
+        .unwrap_err();
+        assert!(e.to_string().contains("--json"));
+        let (e, _) = run_capture(&["scan", "--json", "--format", "sarif"]).unwrap_err();
+        assert!(e.to_string().contains("--json"));
+        let (e, _) = run_capture(&["inspect", "--json", "--format", "text"]).unwrap_err();
+        assert!(e.to_string().contains("--json"));
+
+        // --json on scan emits the JSON scan report (clippy is graph-free)
+        let dir = temp_dir("json-scan");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"scan-json-fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src").join("lib.rs"), "pub fn ok() {}\n").unwrap();
+        let (code, out, _) = run_capture(&[
+            "scan",
+            "--repo",
+            dir.to_str().unwrap(),
+            "--analyzers",
+            "clippy",
+            "--json",
+        ])
+        .unwrap();
+        assert_eq!(code, 0);
+        let report: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(report["schema"], "pitlord.scan.v1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_json_shorthand_emits_structured_result() {
+        let dir = temp_dir("validate-json");
+        let policy_path = dir.join("policy.json");
+        std::fs::write(
+            &policy_path,
+            r#"{
+              "version": 1,
+              "areas": [{ "id": "api", "paths": ["api"] }],
+              "rules": [
+                { "id": "api-exists", "type": "require_path", "path": "api" }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let (code, out, _) = run_capture(&[
+            "validate",
+            "--policy",
+            policy_path.to_str().unwrap(),
+            "--json",
+        ])
+        .unwrap();
+        assert_eq!(code, 0);
+        let report: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(report["valid"], true);
+        assert_eq!(report["kind"], "policy");
+        assert_eq!(report["areas"], 1);
+
+        let (e, _) = run_capture(&[
+            "validate",
+            "--policy",
+            policy_path.to_str().unwrap(),
+            "--json",
+            "--format",
+            "sarif",
+        ])
+        .unwrap_err();
+        assert!(e.to_string().contains("--json"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn subcommand_flag_validation_returns_errors() {
         let (e, _) = run_capture(&["diff"]).unwrap_err();
         assert!(

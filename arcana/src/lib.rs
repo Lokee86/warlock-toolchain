@@ -9,6 +9,7 @@ mod cli_compile;
 mod cli_compile_compact;
 mod cli_protocol;
 mod cli_query;
+mod cli_status;
 mod cli_sync;
 mod cli_sync_build;
 mod cli_sync_state;
@@ -16,6 +17,8 @@ mod cli_update;
 mod cli_vectors;
 mod repository_state;
 
+#[cfg(test)]
+mod cli_status_tests;
 #[cfg(test)]
 mod cli_sync_boundary_tests;
 #[cfg(test)]

@@ -44,6 +44,12 @@ func TestSemanticProtocolRejectsMalformedRepositoryPaths(t *testing.T) {
 	assertRequestErrorContains(t, value, "repository-relative")
 
 	value = validProtocolRequest(t)
+	value.IgnoredGoFiles = []string{"../escape.go"}
+	assertRequestErrorContains(t, value, "ignored_go_files")
+	value.IgnoredGoFiles = []string{"go.mod"}
+	assertRequestErrorContains(t, value, "ignored_go_files[0]: unsupported semantic input")
+
+	value = validProtocolRequest(t)
 	value.RepositoryRoot += string(filepath.Separator) + "."
 	assertRequestErrorContains(t, value, "absolute cleaned")
 }

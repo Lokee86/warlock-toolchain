@@ -14,6 +14,8 @@ pub(crate) struct Request {
     pub repository_root: String,
     pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_go_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modules: Vec<Module>,
     pub execution: Execution,
 }
@@ -51,6 +53,7 @@ impl Request {
     pub(crate) fn new(
         repository_root: String,
         files: Vec<String>,
+        ignored_go_files: Vec<String>,
         modules: Vec<Module>,
         workers: usize,
         shards: usize,
@@ -60,6 +63,7 @@ impl Request {
             protocol_version: PROTOCOL_VERSION,
             repository_root,
             files,
+            ignored_go_files,
             modules,
             execution: Execution {
                 workers: workers.max(1),

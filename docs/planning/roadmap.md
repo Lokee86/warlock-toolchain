@@ -12,7 +12,7 @@ Grimoire's discovery runtime, MCP surface, repository state, installed skill, an
 
 ## Current status
 
-Grimoire retirement is complete. Active build/test/install/release targets Lexicon + Arcana only, the retired runtime/MCP/discovery source is absent from the active tree, the canonical repository is now `Lokee86/lexicon-arcana`, and historical benchmark evidence and ADRs remain preserved.
+Grimoire retirement is complete. Active build/test/install/release targets Lexicon + Arcana only, the retired runtime/MCP/discovery source is absent from the active tree, the canonical repository is now `Lokee86/warlock-toolchain`, and historical benchmark evidence and ADRs remain preserved.
 
 ## Expected ownership
 
@@ -161,7 +161,7 @@ Follow-up:
 
 ## Distribution and compatibility
 
-- Use `Lokee86/lexicon-arcana` as the canonical repository identity and Lexicon + Arcana naming for the combined bundle.
+- Use `Lokee86/warlock-toolchain` as the canonical repository identity and Warlock Toolchain naming for the combined bundle.
 - Define canonical install/discovery locations for Lexicon executable, adapters, and Arcana executable.
 - Decide whether former component repositories become mirrors or redirects.
 - Define stable migration policy for `.lexicon/` and `.arcana/` before a stable release.

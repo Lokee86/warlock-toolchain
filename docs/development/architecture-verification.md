@@ -4,7 +4,7 @@ Parent index: [Development](INDEX.md)
 
 ## Purpose
 
-Define the executable policy and focused test gates that protect Lexicon + Arcana ownership, component independence, active release boundaries, and documentation contracts.
+Define the executable policy and focused test gates that protect Warlock Toolchain ownership, component independence, active release boundaries, and documentation contracts.
 
 ## Overview
 

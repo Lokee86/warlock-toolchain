@@ -16,7 +16,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
 
 ### 1. Contract freeze and CLI consistency (pre-1.0 breaking-change window)
 
-- Standardize CLI ergonomics across all five binaries (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`):
+- Standardize CLI ergonomics across all six binaries (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, `warlock`):
   - uniform `--repo <PATH>` support (including `arcana sync --repo` and `arcana status`);
   - uniform `--json` shorthand alongside `--format json|text|sarif`;
   - uniform `version` / `--version` and structured `warlock.diagnostic.v1` exit codes.

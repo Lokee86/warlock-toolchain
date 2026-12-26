@@ -110,7 +110,43 @@ pub fn run_init(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     if !init_out.status.success() {
         return report_step_failure("lexicon init", &init_out, flags.json);
     }
+    if let Some(exit) = maybe_run_scribe_init(&effective, &flags.repo, flags.json) {
+        return exit;
+    }
     run_sync_steps(&effective, &flags.repo, flags.json)
+}
+
+/// Runs `scribe init` during `warlock init` only when the repository has a
+/// `docs/` tree and no Archivist config yet. A missing `scribe` binary is
+/// recorded gracefully rather than failing the init flow.
+fn maybe_run_scribe_init(resolver: &ToolResolver, repo: &Path, as_json: bool) -> Option<ExitCode> {
+    if !repo.join("docs").is_dir()
+        || repo.join("archivist.toml").is_file()
+        || repo.join("demon-docs.toml").is_file()
+    {
+        return None;
+    }
+    if let Err(message) = resolver.resolve("scribe") {
+        if as_json {
+            println!(
+                "{}",
+                json!({ "archivist": { "skipped": true, "reason": message } })
+            );
+        } else {
+            println!("  archivist: skipped (scribe unavailable: {message})");
+        }
+        return None;
+    }
+    let scribe_args = [
+        OsString::from("init"),
+        OsString::from("--repo"),
+        repo.as_os_str().to_owned(),
+    ];
+    match resolver.run_capture("scribe", &scribe_args) {
+        Ok(out) if out.status.success() => None,
+        Ok(out) => Some(report_step_failure("scribe init", &out, as_json)),
+        Err(message) => Some(runtime_error(&message)),
+    }
 }
 
 pub fn run_sync(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {

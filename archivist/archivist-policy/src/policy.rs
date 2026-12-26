@@ -4,7 +4,7 @@ use std::path::Path;
 
 use archivist_core::config::Config;
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
-use archivist_core::markdown::parse_markdown;
+use archivist_core::markdown::{ParsedDocument, parse_markdown};
 use archivist_core::pathutil::{normalize_rel_path, verify_no_symlink_components};
 use globset::Glob;
 use serde::{Deserialize, Serialize};
@@ -122,12 +122,43 @@ impl DocumentPolicy {
     }
 }
 
+/// Selects which evaluation passes `evaluate_document_scoped` runs. Used by
+/// `scribe check --frontmatter/--format` selectors; `EvalScope::all()`
+/// reproduces the default behavior exactly.
+#[derive(Debug, Clone, Copy)]
+pub struct EvalScope {
+    pub frontmatter: bool,
+    pub rules: bool,
+    pub drift: bool,
+}
+
+impl EvalScope {
+    pub fn all() -> Self {
+        Self {
+            frontmatter: true,
+            rules: true,
+            drift: true,
+        }
+    }
+}
+
 /// Evaluates frontmatter and declarative document policy rules against one Markdown file.
 pub fn evaluate_document(
     rel_path: &Path,
     text: &str,
     config: &Config,
     policy: &DocumentPolicy,
+) -> Vec<Diagnostic> {
+    evaluate_document_scoped(rel_path, text, config, policy, &EvalScope::all())
+}
+
+/// Scoped variant of `evaluate_document`.
+pub fn evaluate_document_scoped(
+    rel_path: &Path,
+    text: &str,
+    config: &Config,
+    policy: &DocumentPolicy,
+    scope: &EvalScope,
 ) -> Vec<Diagnostic> {
     let rel_str = normalize_rel_path(rel_path);
     for pat in &policy.exclude_patterns {
@@ -138,7 +169,11 @@ pub fn evaluate_document(
         }
     }
 
-    let (fm, mut diags) = validate_frontmatter(rel_path, text, &config.frontmatter);
+    let (fm, fm_diags) = validate_frontmatter(rel_path, text, &config.frontmatter);
+    let mut diags = Vec::new();
+    if scope.frontmatter {
+        diags.extend(fm_diags);
+    }
 
     if is_policy_exempt(fm.as_ref()) {
         return diags;
@@ -149,8 +184,40 @@ pub fn evaluate_document(
         .and_then(|s| s.to_str())
         .unwrap_or("document");
     let parsed = parse_markdown(text, stem);
+    if scope.rules {
+        evaluate_policy_rules(
+            rel_path,
+            &rel_str,
+            text,
+            config,
+            policy,
+            &parsed,
+            fm.as_ref(),
+            &mut diags,
+        );
+    }
+
+    if scope.drift {
+        diags.extend(evaluate_drift_guards(
+            rel_path, &rel_str, text, config, &parsed,
+        ));
+    }
+
+    diags
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_policy_rules(
+    rel_path: &Path,
+    rel_str: &str,
+    text: &str,
+    config: &Config,
+    policy: &DocumentPolicy,
+    parsed: &ParsedDocument,
+    fm: Option<&ParsedFrontmatter>,
+    diags: &mut Vec<Diagnostic>,
+) {
     let doc_type = fm
-        .as_ref()
         .and_then(|f| f.fields.get("document_type"))
         .and_then(|v| v.as_str());
 
@@ -165,7 +232,7 @@ pub fn evaluate_document(
             let Ok(glob) = Glob::new(&pat.replace('\\', "/")) else {
                 continue;
             };
-            if !glob.compile_matcher().is_match(&rel_str) {
+            if !glob.compile_matcher().is_match(rel_str) {
                 continue;
             }
         }
@@ -227,7 +294,44 @@ pub fn evaluate_document(
             }
         }
     }
+}
 
+/// Declarative drift guards: flags configured `drift.retired_patterns` in the
+/// prose of active documents, skipping historical docs, `docs/decisions/`, and
+/// `drift.ignore_paths` globs.
+fn evaluate_drift_guards(
+    rel_path: &Path,
+    rel_str: &str,
+    text: &str,
+    config: &Config,
+    parsed: &ParsedDocument,
+) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    if config.drift.retired_patterns.is_empty()
+        || archivist_core::is_historical_document(rel_path, &parsed.title)
+    {
+        return diags;
+    }
+    for pattern in &config.drift.ignore_paths {
+        if let Ok(glob) = Glob::new(&pattern.replace('\\', "/"))
+            && glob.compile_matcher().is_match(rel_str)
+        {
+            return diags;
+        }
+    }
+    for (line_no, line) in archivist_core::prose_lines(text) {
+        for pattern in &config.drift.retired_patterns {
+            if line.contains(pattern.as_str()) {
+                diags.push(
+                    Diagnostic::error(
+                        "DRIFT_RETIRED_PATTERN",
+                        format!("retired pattern '{pattern}' appears in active documentation"),
+                    )
+                    .with_location(rel_path, Some(line_no + 1)),
+                );
+            }
+        }
+    }
     diags
 }
 

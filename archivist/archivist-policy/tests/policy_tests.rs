@@ -343,3 +343,57 @@ default = 'A: "quoted" # value'
         );
     }
 }
+
+#[test]
+fn drift_retired_patterns_flag_active_doc_prose_only() {
+    let config = Config::parse(
+        "[drift]\nretired_patterns = [\"grimoire runtime\"]\nignore_paths = [\"docs/exempt/**\"]\n",
+    )
+    .unwrap();
+    let policy = DocumentPolicy::default();
+
+    // Active doc: pattern in prose flags DRIFT_RETIRED_PATTERN; the fenced
+    // code block occurrence is ignored.
+    let diags = evaluate_document(
+        Path::new("docs/active.md"),
+        "# Active\n\nmentions grimoire runtime here\n\n```\ngrimoire runtime in code\n```\n",
+        &config,
+        &policy,
+    );
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, "DRIFT_RETIRED_PATTERN");
+    assert_eq!(diags[0].line, Some(3));
+
+    // docs/decisions/ is historical evidence and never drifts.
+    assert!(
+        evaluate_document(
+            Path::new("docs/decisions/0001.md"),
+            "# ADR\n\ngrimoire runtime was retired.\n",
+            &config,
+            &policy,
+        )
+        .is_empty()
+    );
+
+    // ignore_paths globs exempt matching docs.
+    assert!(
+        evaluate_document(
+            Path::new("docs/exempt/legacy.md"),
+            "# Legacy\n\ngrimoire runtime reference.\n",
+            &config,
+            &policy,
+        )
+        .is_empty()
+    );
+
+    // Historical-titled docs are skipped.
+    assert!(
+        evaluate_document(
+            Path::new("docs/old.md"),
+            "# Historical Grimoire notes\n\ngrimoire runtime reference.\n",
+            &config,
+            &policy,
+        )
+        .is_empty()
+    );
+}

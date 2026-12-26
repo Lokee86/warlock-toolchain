@@ -144,3 +144,52 @@ fn generated_code_targets_round_trip() {
         assert_eq!(parse_code_target(&target.display_token()), Some(target));
     }
 }
+
+#[test]
+fn verify_codemap_paths_on_disk_and_workspace_coverage_gate() {
+    let dir = std::env::temp_dir().join(format!("archivist-codemap-paths-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("crates/mapped")).unwrap();
+    fs::create_dir_all(dir.join("crates/unmapped")).unwrap();
+    fs::write(dir.join("src/engine.rs"), "fn run_scan() {}\n").unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/mapped\", \"crates/unmapped\"]\n",
+    )
+    .unwrap();
+
+    let doc = "# Map\n\n## Code map\n\n- `src/engine.rs`\n- `src/dead.rs`\n- `crates/mapped/`\n\n## Historical\n\n### Code map\n\n- `src/ancient.rs`\n";
+    let entries = extract_codemap_entries(Path::new("docs/map.md"), doc, &CodemapConfig::default());
+    // The Historical section's code map is skipped entirely.
+    assert_eq!(entries.len(), 3, "{entries:?}");
+
+    let diags = archivist_codemap::verify_codemap_paths_on_disk(&dir, &entries);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, "CODEMAP_MISSING_PATH");
+    assert!(diags[0].message.contains("src/dead.rs"));
+
+    let config = archivist_core::config::CoverageConfig {
+        enabled: true,
+        manifest: "Cargo.toml".into(),
+        ignore_members: Vec::new(),
+    };
+    let cov = archivist_codemap::check_workspace_coverage(&dir, &entries, &config).unwrap();
+    assert_eq!(cov.len(), 1, "{cov:?}");
+    assert_eq!(cov[0].code, "COV_UNMAPPED_BOUNDARY");
+    assert!(cov[0].message.contains("crates/unmapped"));
+
+    // ignore_members suppresses the member-specific diagnostic.
+    let config = archivist_core::config::CoverageConfig {
+        enabled: true,
+        manifest: "Cargo.toml".into(),
+        ignore_members: vec!["crates/unmapped".into()],
+    };
+    assert!(
+        archivist_codemap::check_workspace_coverage(&dir, &entries, &config)
+            .unwrap()
+            .is_empty()
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}

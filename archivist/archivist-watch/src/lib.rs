@@ -69,6 +69,26 @@ fn unix_now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Selects which reconciliation subsystems a `sync`/`watch` cycle runs.
+#[derive(Debug, Clone, Copy)]
+pub struct ReconcileScope {
+    pub indexes: bool,
+    pub links: bool,
+    pub search: bool,
+    pub review: bool,
+}
+
+impl ReconcileScope {
+    pub fn all() -> Self {
+        Self {
+            indexes: true,
+            links: true,
+            search: true,
+            review: true,
+        }
+    }
+}
+
 /// Runs one fail-closed reconciliation cycle: updates recursive `INDEX.md` files,
 /// repairs uniquely relocated broken links, records undo receipts, refreshes the
 /// BM25 search index, and validates remaining links.
@@ -78,16 +98,77 @@ pub fn reconcile_once(
     ignore: &IgnoreMatcher,
     state_root: &Path,
 ) -> Result<WatchCycleReport, ArchivistError> {
+    reconcile_once_scoped(
+        repo_root,
+        config,
+        ignore,
+        state_root,
+        &ReconcileScope::all(),
+    )
+}
+
+/// Runs one fail-closed reconciliation cycle limited to the subsystems in
+/// `scope`. `ReconcileScope::all()` reproduces `reconcile_once` exactly.
+pub fn reconcile_once_scoped(
+    repo_root: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    state_root: &Path,
+    scope: &ReconcileScope,
+) -> Result<WatchCycleReport, ArchivistError> {
     let _lock = lock_documents(repo_root, config, state_root)?;
     let options = WriteOptions::from_io_config(&config.io);
     let mut ledger = ReviewLedger::load(state_root)?;
     let mut report = WatchCycleReport::default();
+    if scope.indexes {
+        reconcile_indexes(
+            repo_root,
+            config,
+            ignore,
+            state_root,
+            &options,
+            &mut ledger,
+            &mut report,
+        )?;
+    }
+    if scope.links {
+        reconcile_links(
+            repo_root,
+            config,
+            ignore,
+            state_root,
+            &options,
+            &mut ledger,
+            &mut report,
+        )?;
+    }
+    if scope.search {
+        reconcile_search(repo_root, config, ignore, state_root, &mut report)?;
+    }
+    if scope.review {
+        reconcile_review(repo_root, config, ignore, state_root, &mut report)?;
+    }
+    if scope.links {
+        let tree = scan_docs_tree(repo_root, config, ignore)?;
+        report.diagnostics = validate_links(&tree)?;
+    }
+    Ok(report)
+}
 
+fn reconcile_indexes(
+    repo_root: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    state_root: &Path,
+    options: &WriteOptions,
+    ledger: &mut ReviewLedger,
+    report: &mut WatchCycleReport,
+) -> Result<(), ArchivistError> {
     let tree = scan_docs_tree(repo_root, config, ignore)?;
     let idx_plan = plan_indexes(&tree, config)?;
     if !idx_plan.updates.is_empty() {
         let receipts =
-            apply_updates_with_options(repo_root, &idx_plan.updates, &options, Some(state_root))?;
+            apply_updates_with_options(repo_root, &idx_plan.updates, options, Some(state_root))?;
         report.indexes_updated = receipts.len();
         ledger.record(
             "watch: reconcile indexes",
@@ -97,16 +178,23 @@ pub fn reconcile_once(
         );
         ledger.save(state_root)?;
     }
+    Ok(())
+}
 
+fn reconcile_links(
+    repo_root: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    state_root: &Path,
+    options: &WriteOptions,
+    ledger: &mut ReviewLedger,
+    report: &mut WatchCycleReport,
+) -> Result<(), ArchivistError> {
     let tree = scan_docs_tree(repo_root, config, ignore)?;
     let repair_plan = plan_link_repairs(&tree)?;
     if !repair_plan.updates.is_empty() {
-        let receipts = apply_updates_with_options(
-            repo_root,
-            &repair_plan.updates,
-            &options,
-            Some(state_root),
-        )?;
+        let receipts =
+            apply_updates_with_options(repo_root, &repair_plan.updates, options, Some(state_root))?;
         report.links_repaired = receipts.len();
         ledger.record(
             "watch: repair links",
@@ -116,20 +204,37 @@ pub fn reconcile_once(
         );
         ledger.save(state_root)?;
     }
+    Ok(())
+}
 
+fn reconcile_search(
+    repo_root: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    state_root: &Path,
+    report: &mut WatchCycleReport,
+) -> Result<(), ArchivistError> {
     let mut search_index = SearchIndex::load(state_root);
     let stats = search_index.refresh(repo_root, config, ignore)?;
     report.search_reindexed = stats.reindexed;
     if stats.reindexed > 0 || stats.removed > 0 {
         search_index.save(state_root)?;
     }
+    Ok(())
+}
 
+fn reconcile_review(
+    repo_root: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    state_root: &Path,
+    report: &mut WatchCycleReport,
+) -> Result<(), ArchivistError> {
     let tree = scan_docs_tree(repo_root, config, ignore)?;
     let queue = ReviewQueue::collect_ambiguous_links(&tree)?;
     report.review_queued = queue.items.len();
     queue.save(state_root)?;
-    report.diagnostics = validate_links(&tree)?;
-    Ok(report)
+    Ok(())
 }
 
 /// Runs a host-cancellable debounced watch loop over `config.docs_root`.

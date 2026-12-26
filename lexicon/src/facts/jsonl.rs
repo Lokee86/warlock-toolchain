@@ -97,7 +97,7 @@ fn without_record(mut value: Value) -> Value {
     value
 }
 
-fn tagged_record_value(record: &FactRecord) -> Result<Value, ValidationError> {
+pub(crate) fn tagged_record_value(record: &FactRecord) -> Result<Value, ValidationError> {
     match record {
         FactRecord::Node(value) => tagged_value("node", value),
         FactRecord::Edge(value) => tagged_value("edge", value),

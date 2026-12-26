@@ -1,6 +1,7 @@
 mod args;
 mod commands_consumer;
 mod commands_diagnostics;
+mod commands_inspect;
 mod commands_lookup;
 mod commands_scan;
 mod commands_storage;
@@ -22,37 +23,19 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         return ExitClass::UsageError.exit_code();
     };
     let tail = &arguments[1..];
-    let result = match command.as_str() {
-        "init" => commands_scan::init(tail, stdout),
-        "scan" => commands_scan::scan(tail, stdout),
-        "demon" => commands_scan::demon(tail, stdout, stderr, json_diag),
-        "rebuild" => commands_scan::rebuild(tail, stdout),
-        "export" => commands_storage::export(tail, stdout),
-        "gc" => commands_storage::gc(tail, stdout),
-        "languages" => commands_storage::languages(tail, stdout),
-        "consumer" => commands_consumer::consumer(tail, stdout),
-        "status" => commands_diagnostics::status(tail, stdout),
-        "doctor" => commands_diagnostics::doctor(tail, stdout),
-        "find" => commands_lookup::find(tail, stdout),
-        "show" => commands_lookup::show(tail, stdout),
-        "refs" => commands_lookup::refs(tail, stdout),
-        "calls" => commands_lookup::calls(tail, stdout),
-        "grep" => commands_lookup::grep(tail, stdout),
-        "version" => version(stdout),
-        "help" | "-h" | "--help" => {
-            usage(stdout);
-            return 0;
+    if matches!(command.as_str(), "help" | "-h" | "--help") {
+        usage(stdout);
+        return 0;
+    }
+    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag) else {
+        let message = format!("unknown command {command:?}");
+        if json_diag {
+            let name = (!command.starts_with('-')).then_some(command.as_str());
+            return emit_error(stderr, name, ExitClass::UsageError, &message, true);
         }
-        _ => {
-            let message = format!("unknown command {command:?}");
-            if json_diag {
-                let name = (!command.starts_with('-')).then_some(command.as_str());
-                return emit_error(stderr, name, ExitClass::UsageError, &message, true);
-            }
-            let _ = writeln!(stderr, "{message}");
-            usage(stderr);
-            return ExitClass::UsageError.exit_code();
-        }
+        let _ = writeln!(stderr, "{message}");
+        usage(stderr);
+        return ExitClass::UsageError.exit_code();
     };
     match result {
         Ok(()) => 0,
@@ -63,6 +46,60 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
     }
 }
 
+fn dispatch_command(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> Option<Result<(), String>> {
+    if let Some(result) = dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag) {
+        return Some(result);
+    }
+    dispatch_query_and_info(command, tail, stdout)
+}
+
+fn dispatch_scan_and_storage(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> Option<Result<(), String>> {
+    let result = match command {
+        "init" => commands_scan::init(tail, stdout),
+        "scan" => commands_scan::scan(tail, stdout),
+        "demon" => commands_scan::demon(tail, stdout, stderr, json_diag),
+        "rebuild" => commands_scan::rebuild(tail, stdout),
+        "export" => commands_storage::export(tail, stdout),
+        "gc" => commands_storage::gc(tail, stdout),
+        "languages" => commands_storage::languages(tail, stdout),
+        "consumer" => commands_consumer::consumer(tail, stdout),
+        _ => return None,
+    };
+    Some(result)
+}
+
+fn dispatch_query_and_info(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+) -> Option<Result<(), String>> {
+    let result = match command {
+        "status" => commands_diagnostics::status(tail, stdout),
+        "doctor" => commands_diagnostics::doctor(tail, stdout),
+        "inspect" => commands_inspect::inspect(tail, stdout),
+        "find" => commands_lookup::find(tail, stdout),
+        "show" => commands_lookup::show(tail, stdout),
+        "refs" => commands_lookup::refs(tail, stdout),
+        "calls" => commands_lookup::calls(tail, stdout),
+        "grep" => commands_lookup::grep(tail, stdout),
+        "version" => version(stdout),
+        _ => return None,
+    };
+    Some(result)
+}
+
 fn version(output: &mut dyn Write) -> Result<(), String> {
     let version = env!("LEXICON_VERSION");
     writeln!(output, "lexicon version {version}").map_err(|error| error.to_string())
@@ -71,7 +108,7 @@ fn version(output: &mut dyn Write) -> Result<(), String> {
 fn usage(output: &mut dyn Write) {
     let _ = writeln!(
         output,
-        "Usage: lexicon <init|scan|demon|rebuild|export|gc|languages|consumer|status|doctor|find|show|refs|calls|grep|version> [options]"
+        "Usage: lexicon <init|scan|demon|rebuild|export|gc|languages|consumer|status|doctor|inspect|find|show|refs|calls|grep|version> [options]"
     );
 }
 

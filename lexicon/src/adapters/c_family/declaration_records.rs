@@ -1,4 +1,5 @@
 use super::{
+    declaration_facts,
     declaration_helpers::{add_declaration, declarator_name},
     model::{ExtractionContext, SourceFile},
     syntax::{first_descendant, last_qualified_part, node_text, normalize_space, qualify},
@@ -25,6 +26,10 @@ pub fn handle_typedef(
             if first_descendant(declarator, &["function_declarator"]).is_some() {
                 attributes.insert("function_pointer".into(), json!(true));
             }
+            attributes.insert(
+                "declaration".into(),
+                declaration_facts::variable(node, declarator, context, file, source).to_value(),
+            );
             add_declaration(
                 file,
                 node,
@@ -61,6 +66,10 @@ pub fn handle_alias(
     }
     let mut attributes = Map::new();
     attributes.insert("alias".into(), json!(true));
+    attributes.insert(
+        "declaration".into(),
+        declaration_facts::scoped_type(context, file).to_value(),
+    );
     add_declaration(
         file,
         node,

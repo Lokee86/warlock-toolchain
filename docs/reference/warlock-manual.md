@@ -368,7 +368,7 @@ See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (C
 
 ## Optional native GUI (`warlock-ui`)
 
-[Watch a change propagate through Reliquary (28-second MP4)](../assets/warlock-map.mp4) · [Screenshots and walkthrough](../assets/INDEX.md)
+[Watch a change propagate through Reliquary (28-second MP4)](../assets/warlock-map.mp4) · [Screenshots and walkthrough](../assets/INDEX.md) · [What do the numbers mean?](gui-counts.md)
 
 The native desktop app uses `iced` and the same repository data as the CLI and MCP server. Build the optional crate separately from the standard release bundle. Its Tree-sitter grammars require a C/C++ compiler at build time.
 
@@ -393,6 +393,16 @@ Opening the app or choosing **Refresh** reads the available snapshot. The GUI as
 Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Both `warlock ui --bundle ./build` and `warlock --bundle ./build ui` select the same executable and backend tools in `./build/bin`. Use `warlock-ui --help` for usage and `--version` for the version. Unknown flags and missing option values exit with code `2`.
 
 Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (violet and gold, the default), **Moonlit Tide** (teal and silver) and **Parchment** (light paper and dark ink). On Parchment, solid stars and outlined regions keep their color at a distance. Follow the arrows between regions. A pale border separates overlapping paths. The choice lasts for the current window. Illustrations and the Cinzel title font are embedded and work offline.
+
+### Read the numbers on the map
+
+On the [demo map](../assets/warlock-parameters.jpg), find the gold **owner-session** label in **What if?**. The number after the dot counts possible effects in this region. The diamond counts findings Pitlord already reported in the files represented here.
+
+[![In owner-session, 133 symbols could be affected. The diamond marks seven existing Pitlord findings in three files.](../assets/warlock-region-label.svg)](gui-counts.md#what-does-the-diamond-count)
+
+Select the region to see **66 direct** and **67 downstream**. Choose **Open 7 Pitlord findings** to read the existing issues. For the whole change, use the totals under **Change effects**. If you apply a filter, the banner above the map tells you [how many affected symbols match](gui-counts.md#why-do-i-see-13-of-352).
+
+[Read the illustrated guide](gui-counts.md) for arrow direction, checkbox letters, links, sidebar totals and the difference between zero and unavailable results.
 
 ### Explore the map
 
@@ -439,7 +449,7 @@ These are read-only estimates. The app inspects the current source of up to 64 d
 
 **Pitlord** filters scan findings by severity and text. **Archivist** shows documentation diagnostics. Each search view keeps its own query. **Decisions** reads up to 32 KiB per Markdown file from `docs/decisions/`, falling back to `docs/adr/`.
 
-**Status** shows snapshot details, language counts, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears map pins, filters, selections, navigation history and source previews that refer to the previous graph. Tool failures appear as warnings and unavailable results.
+**Status** shows snapshot details, node counts by language, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears map pins, filters, selections, navigation history and source previews that refer to the previous graph. If **Status** says **Findings Unavailable**, a territory can still display `pitlord 0`. [Check the warning](gui-counts.md#when-can-i-trust-a-zero) before relying on that count.
 
 ---
 

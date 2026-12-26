@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 296" width="920" height="296" role="img" aria-labelledby="title desc">
+  <title id="title">Reading a region label in What if?</title>
+  <desc id="desc">In owner-session, 133 counts potentially affected symbols, 66 direct and 67 downstream. The diamond counts seven existing Pitlord findings across three files, including the target file.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#241b39"/><stop offset="1" stop-color="#100f1d"/>
+    </linearGradient>
+  </defs>
+  <rect width="920" height="296" rx="16" fill="url(#sky)"/>
+  <g fill="none" stroke="#917346" stroke-width="1.5">
+    <path d="M26 62V27H61 M859 27H894V62 M26 234V269H61 M859 269H894V234"/>
+    <path d="M107 64H206 M714 64H813"/>
+  </g>
+  <path fill="#ffda85" d="M96 54L99 61L106 64L99 67L96 74L93 67L86 64L93 61Z M824 54L827 61L834 64L827 67L824 74L821 67L814 64L821 61Z"/>
+  <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle">
+    <rect x="206" y="26" width="508" height="76" rx="38" fill="#0d0c18" stroke="#544368" stroke-width="2"/>
+    <g font-size="36" fill="#ffda85">
+      <text x="370" y="76">owner-session</text>
+      <text x="506" y="76">·</text>
+      <text x="560" y="76" font-weight="bold">133</text>
+      <path fill="#ff93aa" d="M620 50L633 63L620 76L607 63Z"/>
+      <text x="656" y="76" fill="#ff93aa" font-weight="bold">7</text>
+    </g>
+    <g stroke-width="2.5" fill="none">
+      <path stroke="#ffda85" d="M560 92V110Q560 126 544 126H238V154"/>
+      <path stroke="#ff93aa" d="M638 92V110Q638 126 654 126H682V154"/>
+    </g>
+    <circle cx="238" cy="154" r="5" fill="#ffda85"/>
+    <path d="M682 147L689 154L682 161L675 154Z" fill="#ff93aa"/>
+    <g font-size="25" font-weight="bold">
+      <text x="238" y="196" fill="#ffda85">133 affected symbols</text>
+      <text x="682" y="196" fill="#ff93aa">7 existing findings</text>
+    </g>
+    <g font-size="21" fill="#f1eafa">
+      <text x="238" y="229">66 direct + 67 downstream</text>
+      <text x="238" y="256">Excludes the target itself</text>
+      <text x="682" y="229">Pitlord flagged 3 files here</text>
+      <text x="682" y="256">Includes the target file</text>
+    </g>
+  </g>
+</svg>

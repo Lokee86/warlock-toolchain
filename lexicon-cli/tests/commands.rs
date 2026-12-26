@@ -115,6 +115,53 @@ fn gc_dry_run_and_required_option_errors_are_host_owned() {
     assert!(stderr.contains("consumer add requires --name and --command"));
 }
 
+#[test]
+fn inspect_analyzes_loose_rust_artifacts_as_json() {
+    let fixture = Fixture::new("cli-inspect");
+    fs::write(
+        fixture.repository.join("probe.rs"),
+        "pub fn answer() -> u32 { 42 }
+",
+    )
+    .unwrap();
+
+    let (code, stdout, stderr) = invoke([
+        "inspect",
+        "--repo",
+        fixture.repository.to_str().unwrap(),
+        "--language",
+        "rust",
+        "--json",
+        "probe.rs",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["schema"], "lexicon.artifact-inspect.v1");
+    assert_eq!(report["language"], "rust");
+    assert_eq!(report["capabilities"]["effective_exports"], "unknown");
+    assert!(
+        report["context_notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note
+                .as_str()
+                .unwrap()
+                .contains("synthesized ephemeral Cargo.toml")),
+        "expected synthesized-manifest note in {stdout}"
+    );
+    let names: Vec<_> = report["analysis"]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|record| record["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"answer"),
+        "expected function node in {stdout}"
+    );
+}
+
 fn invoke<const N: usize>(arguments: [&str; N]) -> (i32, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();

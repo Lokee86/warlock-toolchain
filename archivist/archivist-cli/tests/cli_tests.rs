@@ -54,6 +54,8 @@ default_from = "frontmatter.default_author"
         "---\nstray: drop\n---\n# Engine\n\n## Code map\n\n- `src/engine.rs#run_scan`\n\n## Details\nIncremental BM25 search and graph verification.\n",
     )
     .unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/engine.rs"), "fn run_scan() {}\n").unwrap();
 
     // 1. sync --fix-frontmatter normalizes frontmatter, creates INDEX.md, builds BM25 index.
     let (code, out, err) = invoke(&["sync", "--repo", &root_s, "--fix-frontmatter", "--json"]);

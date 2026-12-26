@@ -1,4 +1,4 @@
-# Grimoire Maintainer Map
+# Historical Grimoire Maintainer Map
 
 Parent index: [Architecture Documentation](INDEX.md)
 

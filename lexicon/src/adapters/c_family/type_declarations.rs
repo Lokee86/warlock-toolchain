@@ -1,4 +1,5 @@
 use super::{
+    declaration_facts::scoped_type,
     declaration_helpers::add_declaration,
     declarations::walk,
     model::{ExtractionContext, InheritanceObservation, SourceFile},
@@ -60,6 +61,7 @@ pub fn handle_type(
     let qualified = qualify(&context.container_qualified, &name);
     let mut attributes = Map::new();
     attributes.insert("tag".into(), json!(tag));
+    attributes.insert("declaration".into(), scoped_type(context, file).to_value());
     let index = add_declaration(
         file,
         node,
@@ -80,9 +82,16 @@ pub fn handle_type(
     nested.container_qualified = declaration.qualified_name.clone();
     nested.type_id = declaration.id;
     nested.type_name = declaration.name;
+    nested.access_specifier = if tag == "class" {
+        "private".into()
+    } else {
+        "public".into()
+    };
     if let Some(body) = node.child_by_field_name("body") {
         for child in named_children(body) {
-            if child.kind() != "access_specifier" {
+            if child.kind() == "access_specifier" {
+                nested.access_specifier = node_text(child, source).trim_end_matches(':').to_owned();
+            } else {
                 walk(file, child, &nested, source);
             }
         }

@@ -1,10 +1,10 @@
-# Lexicon + Arcana documentation
+# Warlock Toolchain documentation
 
-This tree contains shared architecture, decisions, current release/verification guidance, research evidence, historical Grimoire material, and transition planning. Component-specific current behavior lives under the Lexicon and Arcana source roots.
+This tree contains shared architecture, decisions, current release/verification guidance, research evidence, historical Grimoire material, and transition planning. Component-specific current behavior lives under the Lexicon, Arcana, and Archivist source roots and in the Warlock operations manual.
 
 ## Current architecture and product guidance
 
-- [Architecture](architecture/INDEX.md) — active Lexicon → Arcana ownership, data flow, state, and consumer boundaries.
+- [Architecture](architecture/INDEX.md) — active toolchain ownership, data flow, state, and consumer boundaries.
 - [Architecture decisions](decisions/INDEX.md) — accepted and superseded decisions, including [ADR 0006](decisions/0006-retire-grimoire-lead-with-lexicon-arcana.md).
 - [Reference](reference/INDEX.md) — current installation/Lexicon/Arcana reference plus clearly marked historical Grimoire pages.
 - [Stability and Compatibility Policy](../STABILITY.md) — SemVer tiers and fail-closed guarantees for v1 contracts.
@@ -21,7 +21,7 @@ This tree contains shared architecture, decisions, current release/verification 
 
 - [Development](development/INDEX.md) — active verification/release practice plus retained benchmark/research evidence.
 - [Agent benchmark findings](development/agent-benchmark-findings.md) — historical Grimoire and current Lexicon + Arcana experiment results.
-- [Limits](limits/INDEX.md) — current L+A and transition limitations.
+- [Limits](limits/INDEX.md) — current toolchain and transition limitations.
 - [Planning](planning/INDEX.md) — unfinished retirement and product-family work.
 - [Documentation policy](documentation-policy.md) — current ownership and historical-material rules.
 - [Documentation procedure](documentation-procedure.md) — required documentation/update verification workflow.
@@ -36,14 +36,19 @@ Current ownership is:
 | --- | --- |
 | Lexicon | Language semantics, normalized facts, immutable semantic snapshots |
 | Arcana | Verified Lexicon ingestion, repository/call graph storage and graph queries |
-| Shared root tooling | L+A build, install, release, documentation, policy, and benchmark composition |
+| Pitlord | Architecture checks, complexity, semantic findings, regression comparisons |
+| Archivist (`scribe`) | Markdown governance and graph-backed code maps |
+| Warlock Operations / `warlock-mcp` | Host-facing tool catalog, approvals, stdio MCP server |
+| `warlock` CLI | Unified front-door command composition and pass-throughs |
+| `warlock-ui` | Optional native GUI presentation of component results |
+| Shared root tooling | Toolchain build, install, release, documentation, policy, and benchmark composition |
 | Warlock/consumers | Agent/task/context orchestration and higher-level workflow |
 | Ordinary developer tools | Literal search, direct source inspection, Git/history |
 | Grimoire | Retired; historical evidence only |
 
 ## Documentation rules
 
-1. Current architecture/reference pages describe Lexicon + Arcana, not the retired Grimoire runtime.
+1. Current architecture/reference pages describe the active Warlock Toolchain components, not the retired Grimoire runtime.
 2. Historical benchmark, ADR, and report material retains original names/results where needed for evidence.
 3. Component-specific behavior belongs with the owning component.
 4. Planned work must not be described as implemented.

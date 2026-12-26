@@ -4,7 +4,7 @@ Parent index: [Limits](INDEX.md)
 
 ## Purpose
 
-Record current limitations of the active Lexicon + Arcana product family.
+Record current limitations of the active Warlock Toolchain product family.
 
 ## Overview
 
@@ -28,7 +28,7 @@ The active release does not ship or supervise a Grimoire/Lodestone embedding run
 
 ## Combined distribution is not a third product
 
-The root workflow packages Lexicon and Arcana together for convenience, but there is no umbrella runtime. Consumers that require orchestration, context routing, stopping policy, or probabilistic task decomposition need a downstream owner such as Warlock.
+The root workflow packages the independent tools — `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, and `warlock` — together for convenience, but there is no umbrella runtime. Each tool keeps its own state and can be used standalone; `warlock` composes component commands and `warlock-ui` presents their results without owning component state or semantics. Consumers that require orchestration, context routing, stopping policy, or probabilistic task decomposition need a downstream owner such as the Warlock agent framework.
 
 ## Benchmark evidence is task-shaped
 
@@ -46,9 +46,13 @@ During retirement cleanup, tooling and documentation must distinguish historical
 
 The root workflow defaults to one worker across Go and Cargo. `--jobs N` is an explicit operator choice and can overload a machine when set too high.
 
-## Compatibility is pre-stable
+## Compatibility follows the v0.7.0 stability tiers
 
-Lexicon and Arcana command spelling, state migration policy, and packaging conventions are not yet stable-release promises unless their component documentation states otherwise. CLI exit classes (`0..=7`) and the `warlock.diagnostic.v1` JSON error envelope are documented in [Diagnostics and Exit Classes](../reference/diagnostics.md).
+Pre-1.0 minor releases may refine CLI flags, add languages or analyzers, or tighten contracts, with migration notes when behavior changes. Exact per-surface guarantees and v1.0.0 promises are defined in the [Stability and Compatibility Policy](../../STABILITY.md). CLI exit classes (`0..=7`) and the `warlock.diagnostic.v1` JSON error envelope are documented in [Diagnostics and Exit Classes](../reference/diagnostics.md).
+
+## Release signing certificates are optional
+
+The GitHub release workflow attests build provenance for every published bundle and includes conditional macOS (`codesign` + `notarytool`) and Windows (`signtool`) signing hooks. Provisioning the corresponding certificate secrets remains optional and pending: unsigned bundles publish with a notice rather than a failure, so consumers may see platform trust warnings until signing is configured. See [Build provenance and optional signing](../development/release-workflow.md#build-provenance-and-optional-signing).
 
 ## Related docs
 

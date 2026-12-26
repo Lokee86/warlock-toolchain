@@ -1,5 +1,6 @@
 use super::{
     callables::{function_declarator_is_pointer, handle_function, handle_function_declarator},
+    declaration_facts,
     declaration_helpers::{
         add_declaration, declaration_type, internal_linkage, local_signature,
         top_level_declarators, variable_name,
@@ -190,6 +191,10 @@ fn handle_variable(
             }
         }
     }
+    attributes.insert(
+        "declaration".into(),
+        declaration_facts::variable(node, declarator, context, file, source).to_value(),
+    );
     let index = add_declaration(
         file,
         declarator,

@@ -1,4 +1,5 @@
 use super::{
+    declaration_facts,
     declaration_helpers::{
         add_declaration, declaration_type, declarator_name, internal_linkage,
         is_function_pointer_declarator,
@@ -53,6 +54,10 @@ pub fn handle_function_declarator(
     if !definition && node_text(node, source).contains("virtual") {
         attributes.insert("virtual".into(), json!(true));
     }
+    attributes.insert(
+        "declaration".into(),
+        declaration_facts::callable(node, declarator, context, file, source).to_value(),
+    );
 
     let index = add_declaration(
         file, node, context, kind, name, qualified, signature, true, definition, attributes,

@@ -30,7 +30,7 @@ Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never r
 
 ### Installing the toolchain
 
-The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The v0.7.0 release includes `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, the language adapters and the agent skill.
+The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The v0.7.0 bundle includes all six executables (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, `warlock`), the packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh   # Linux/macOS
@@ -452,6 +452,16 @@ These are read-only estimates. The app inspects the current source of up to 64 d
 **Pitlord** filters scan findings by severity and text. **Archivist** shows documentation diagnostics. Each search view keeps its own query. **Decisions** reads up to 32 KiB per Markdown file from `docs/decisions/`, falling back to `docs/adr/`.
 
 **Status** shows snapshot details, node counts by language, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears map pins, filters, selections, navigation history and source previews that refer to the previous graph. **Territories** shows **Pitlord unavailable** when the scan fails. Choose **Check Status** to [diagnose the problem](desktop-controls.md#status-and-recovery). A count of zero means a successful scan returned no findings for that territory.
+
+While a load or sync runs, the GUI animates a braille spinner in the header status line and on the sync button with a live elapsed timer, and pending probes ("Querying Arcana…", "Scanning for findings…", "Checking documentation…", "Reading source…", "Checking call sites…") carry the animated glyph on every tab.
+
+---
+
+## Interactive progress indicators
+
+Every CLI in the toolchain — `warlock`, `lexicon`, `arcana`, `pitlord`, `scribe`, and the interactive `warlock-mcp doctor`/`init` utilities — renders an animated spinner with a live elapsed timer on **stderr** while work is running, so long scans and syncs never appear hung. `warlock` multi-step commands (`init`, `sync`, `status`, `review`) additionally print one `✓`/`✗` step-result line per completed step on stderr.
+
+Progress indicators appear only on an interactive terminal and never contaminate machine-readable output: they are suppressed automatically for `--json`/`--json-diagnostics`, non-TTY stderr (pipes, redirects, CI capture), and the `warlock-mcp` stdio server mode. `warlock` runs captured child tools with `WARLOCK_NO_PROGRESS=1` so only one spinner renders at a time, while pass-through commands (for example `warlock find` or `warlock doctor`) let the child binary render its own native spinner. Set `WARLOCK_NO_PROGRESS=1` (any non-empty value other than `0`) to opt out explicitly; `TERM=dumb` falls back to ASCII frames.
 
 ---
 

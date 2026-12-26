@@ -4,7 +4,7 @@ Parent index: [Reference](INDEX.md)
 
 ## Purpose
 
-Install the Warlock tools together or choose individual commands.
+Define installation and source-build behavior for the active Warlock Toolchain product family — install the tools together or choose individual commands.
 
 ## Overview
 
@@ -117,13 +117,14 @@ arcana --version
 pitlord version
 scribe --version
 warlock-mcp --version
+warlock --version
 ```
 
 For a full build from `main`, also run `warlock --version`.
 
 ## Expected result
 
-Every installed command should report the same bundle version. A complete installation also includes the Lexicon adapters and can produce a snapshot that Arcana accepts for synchronization and graph queries.
+A complete installation reports the requested version for all six executables — every installed command reports the same bundle version — exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
 For gateway-managed checkouts, use the [approved bundle procedure](#gateway-managed-repositories) above.
 
@@ -157,7 +158,11 @@ cargo test --all-targets --locked --manifest-path lexicon-cli/Cargo.toml
 cargo test --all-targets --locked --manifest-path arcana/Cargo.toml
 ```
 
-For all the command-line tools and adapters, follow the [combined build instructions](#recommended-installation).
+For all the command-line tools and adapters, use the combined workflow (see the [combined build instructions](#recommended-installation)):
+
+```bash
+python scripts/workflow.py build --version 0.7.0-dev
+```
 
 ## Agent integration
 

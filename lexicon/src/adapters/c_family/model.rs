@@ -135,6 +135,8 @@ pub struct ExtractionContext {
     pub type_name: String,
     pub callable_id: String,
     pub callable_scope: String,
+    /// Active C++ access specifier inside a type body (`""` outside types).
+    pub access_specifier: String,
     pub template: bool,
     pub conditional: bool,
 }

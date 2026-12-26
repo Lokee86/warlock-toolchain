@@ -38,10 +38,13 @@ The active command families are:
 | `export` | Reconstruct verified JSONL from an immutable snapshot. |
 | `gc` | Remove unreachable immutable state and orphaned interstack proofs while preserving current, retained and pinned snapshots. Use `--dry-run` to preview proof IDs. |
 | `consumer` | Manage deterministic post-publication consumers such as Arcana. |
+| `inspect` | Analyze loose artifact files statelessly (ephemeral staging, no `.warlock/lexicon/` writes) and emit a `lexicon.artifact-inspect.v1` report with verification capabilities and context notes. |
 | `grep` | Search verified source lines in the selected snapshot and group matches by enclosing symbol. |
 | `version` | Report build identity. |
 
 Lexicon also provides direct bounded semantic lookup commands (`find`, `show`, `refs`, and `calls`) with automatic pre-query freshness refresh and flat snapshot-bound lookup indexes.
+
+Run `lexicon inspect --language <lang> <file>... [--repo PATH] [--json] [--adapters PATH]` for stateless artifact inspection. Rust artifacts without a `Cargo.toml` are staged behind a synthesized ephemeral manifest (reported as a `context_notes` entry with `effective_exports` downgraded to `unknown`), and supplied `.rs` files unreachable from a crate root are reported explicitly.
 
 Run `lexicon grep PATTERN [--repo PATH] [--snapshot ID] [--in PATH] [--fixed] [--ignore-case] [--limit N] [--json]` for regex or literal search. Grep reads the selected manifest (default `CURRENT`) without a refresh. It counts mismatched, unavailable and oversized (over 64 MiB) sources in `truncated.files`. To search edits, scan and use the updated `CURRENT`. An older snapshot still requires matching source bytes. The [search contract](../../lexicon/docs/APPLICATION.md#commands) covers ranking, limits and grouping.
 
@@ -171,6 +174,6 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 
 A missing or ambiguous node selector in `show`, `refs` or `calls` returns exit code 1 (`operational_error`), even if the selector contains text such as `corrupt_file` or `timed out`.
 
-See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes.
+See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes. Interactive non-JSON commands (excluding `demon`) show a stderr spinner with elapsed time unless `WARLOCK_NO_PROGRESS=1` is set.
 
 Direct source inspection remains authoritative for implementation details. Lexicon supplies deterministic semantic evidence; Arcana owns graph traversal; higher-level agent/task orchestration belongs to consumers such as Warlock.

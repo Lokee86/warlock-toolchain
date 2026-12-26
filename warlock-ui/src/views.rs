@@ -187,7 +187,11 @@ fn impact_preview(app: &App) -> Column<'_, Message> {
         .push(hint(text(impact_header).size(11).style(theme::accent),
             "Arcana follows dependencies up to four hops from this symbol, independent of map filters and What if? options."));
     if app.impact_pending {
-        impact_col = impact_col.push(text("Querying Arcana…").size(13).style(theme::muted));
+        impact_col = impact_col.push(
+            text(format!("{} Querying Arcana…", app.spinner_glyph()))
+                .size(13)
+                .style(theme::muted),
+        );
     } else if let Some(error) = &app.impact_error {
         impact_col = impact_col.push(text(error).size(13).color(app.skin.colors().error));
     } else if app.impact.impacted_items.is_empty() {
@@ -348,7 +352,13 @@ fn pitlord_result_label(shown: usize, scope: Option<&crate::FindingScope>, total
 
 fn render_pitlord_view(app: &App) -> Element<'_, Message> {
     if app.busy {
-        return container(text("Scanning for findings…")).padding(22).into();
+        return container(text(format!(
+            "{} Scanning for findings…{}",
+            app.spinner_glyph(),
+            app.busy_elapsed_suffix()
+        )))
+        .padding(22)
+        .into();
     }
     if let Some(error) = &app.snapshot.findings_error {
         return unavailable(error);
@@ -578,9 +588,13 @@ fn render_archivist_view(app: &App) -> Element<'_, Message> {
         return unavailable(error);
     }
     if app.busy {
-        return container(text("Checking documentation…"))
-            .padding(22)
-            .into();
+        return container(text(format!(
+            "{} Checking documentation…{}",
+            app.spinner_glyph(),
+            app.busy_elapsed_suffix()
+        )))
+        .padding(22)
+        .into();
     }
     let needle = app.search_query.to_ascii_lowercase();
     let mut list = Column::new().spacing(8);
@@ -701,7 +715,7 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
 
     let count = |n: usize, failed: bool| {
         if app.busy {
-            "Checking".to_owned()
+            format!("{} Checking", app.spinner_glyph())
         } else if failed {
             "Unavailable".to_owned()
         } else {

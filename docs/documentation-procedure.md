@@ -1,6 +1,6 @@
 # Documentation Procedure
 
-Parent index: [Lexicon + Arcana documentation](INDEX.md)
+Parent index: [Warlock Toolchain documentation](INDEX.md)
 
 ## Purpose
 

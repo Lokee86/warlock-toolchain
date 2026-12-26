@@ -9,7 +9,7 @@ This document defines the stability tiers and semantic-versioning (`SemVer`) pro
 
 ## Stability tiers
 
-| Surface | Contract / Artifact | Current status (v0.6.x) | v1.0.0 guarantee |
+| Surface | Contract / Artifact | Current status (v0.7.x) | v1.0.0 guarantee |
 | --- | --- | --- | --- |
 | **Lexicon normalized facts** | `facts-v1` JSONL & binary object v2 (`lexicon/spec/`) | Stable, schema-versioned | Additive fields only within `v1`; deterministic identities & ordering preserved |
 | **Lexicon semantic protocol facts** | `semantic-facts-v1` (`lexicon/spec/semantic-facts-v1.md`) | Opt-in capability across 9 languages (Rust, Python, TypeScript/JavaScript, Blood, Go, C#, Java, Kotlin, and Ruby — error-handling only) | Fail-closed capability gating; additive capability/action kinds only |

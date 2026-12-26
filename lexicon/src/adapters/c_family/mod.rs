@@ -12,6 +12,7 @@ mod callables;
 mod dataflow;
 mod dataflow_extract;
 mod dataflow_facts;
+mod declaration_facts;
 mod declaration_helpers;
 mod declaration_records;
 mod declarations;

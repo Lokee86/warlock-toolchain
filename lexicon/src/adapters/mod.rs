@@ -1,5 +1,6 @@
 pub mod blood;
 pub mod c_family;
+pub mod capabilities;
 mod contract;
 pub mod csharp;
 mod error;
@@ -18,6 +19,7 @@ pub mod ruby;
 pub mod rust;
 pub mod typescript;
 
+pub use capabilities::{CapabilityLevel, VerificationCapabilities, verification_capabilities};
 pub use contract::{ADAPTER_CONTRACT_VERSION, AdapterContract, LanguageAdapter};
 pub use error::AdapterError;
 pub use host::AdapterHost;

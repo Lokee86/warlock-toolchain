@@ -35,28 +35,60 @@ pub(super) struct Difference {
     pub(super) detail: String,
 }
 
-/// Drops semantic-facts-v1 `protocol` nodes (and edges incident to them) so
-/// the frozen pre-v3 goldens keep validating the unchanged record surface.
+/// Drops additive post-freeze records (`semantic-facts-v1` `protocol` nodes,
+/// `declaration-facts-v1` node attributes, and structural `type -> field`
+/// `contains` edges + unreferenced `field` nodes) so the frozen pre-v3 Go
+/// goldens keep validating the unchanged baseline record surface.
 pub(super) fn strip_protocol_records(records: &[FactRecord]) -> Vec<FactRecord> {
     let mut removed = BTreeSet::new();
+    let mut field_nodes = BTreeSet::new();
+    let mut dataflow_targets = BTreeSet::new();
     for record in records {
-        if let FactRecord::Node(node) = record
-            && node.kind == "protocol"
-        {
-            removed.insert(node.id.clone());
+        match record {
+            FactRecord::Node(node) if node.kind == "protocol" => {
+                removed.insert(node.id.clone());
+            }
+            FactRecord::Node(node) if node.kind == "field" => {
+                field_nodes.insert(node.id.clone());
+            }
+            FactRecord::Edge(edge) if edge.relation == "reads" || edge.relation == "writes" => {
+                dataflow_targets.insert(edge.target.clone());
+            }
+            _ => {}
+        }
+    }
+    for field_id in &field_nodes {
+        if !dataflow_targets.contains(field_id) {
+            removed.insert(field_id.clone());
         }
     }
     records
         .iter()
-        .filter(|record| match record {
-            FactRecord::Node(node) => !removed.contains(&node.id),
-            FactRecord::Edge(edge) => {
-                !removed.contains(&edge.source) && !removed.contains(&edge.target)
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if removed.contains(&node.id) => None,
+            FactRecord::Node(node) => Some(FactRecord::Node(strip_declaration_attr(node))),
+            FactRecord::Edge(edge)
+                if removed.contains(&edge.source)
+                    || removed.contains(&edge.target)
+                    || ((edge.relation == "contains" || edge.relation == "defines")
+                        && field_nodes.contains(&edge.target)) =>
+            {
+                None
             }
-            FactRecord::Unresolved(_) => true,
+            other => Some(other.clone()),
         })
-        .cloned()
         .collect()
+}
+
+fn strip_declaration_attr(node: &NodeRecord) -> NodeRecord {
+    let mut cloned = node.clone();
+    if let Some(serde_json::Value::Object(ref mut map)) = cloned.attributes {
+        map.remove("declaration");
+        if map.is_empty() {
+            cloned.attributes = None;
+        }
+    }
+    cloned
 }
 
 pub(super) fn compare_records(expected: &[FactRecord], actual: &[FactRecord]) -> Vec<Difference> {

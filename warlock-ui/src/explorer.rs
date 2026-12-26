@@ -77,6 +77,10 @@ impl State {
         self.architecture
             .mark(&snapshot.graph.catalog, &snapshot.findings, self.overlay);
     }
+    pub fn is_pending(&self) -> bool {
+        self.pending
+    }
+
     fn modeling(&self) -> bool {
         self.mode == Mode::Effects && !self.picking && self.seed.is_some()
     }
@@ -533,7 +537,7 @@ fn banner(app: &App) -> Element<'_, Message> {
     if s.modeling() {
         let name = &data.nodes[s.seed.unwrap()].name;
         let info = if s.pending {
-            "Checking call sites…".to_owned()
+            format!("{} Checking call sites…", app.spinner_glyph())
         } else if s.effects.affected == 0 {
             "No dependents · target only".to_owned()
         } else if app.finder.filters.active() {
@@ -768,7 +772,9 @@ fn scenario_panel(app: &App) -> Column<'_, Message> {
     let seed = &app.snapshot.graph.catalog.nodes[s.seed.unwrap()];
     let mut panel = change_options(s, seed);
     if s.pending {
-        return panel.push(text("Checking call sites…").style(theme::muted));
+        return panel.push(
+            text(format!("{} Checking call sites…", app.spinner_glyph())).style(theme::muted),
+        );
     }
     let note = if s.scenario.changes.is_empty() {
         "Select changes to trace their effects."

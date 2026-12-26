@@ -64,6 +64,29 @@ fn label(f: &mut Frame, p: Point, s: impl Into<String>, size: f32, ink: Color) {
     });
 }
 
+// Rows can wrap. A connection across intervening cards needs a clear
+// route around them so it cannot look like two unrelated, shorter edges.
+fn outer_route(start: Point, end: Point, width: f32, d: f32) -> Path {
+    let side = if start.x + end.x <= width { -1. } else { 1. };
+    let lane = if side < 0. { 10. } else { width - 16. };
+    let top = start.y + d * 16.;
+    let bottom = end.y - d * 16.;
+    let inward = lane - side * 10.;
+    Path::new(|p| {
+        p.move_to(start);
+        p.quadratic_curve_to(
+            Point::new(start.x, top),
+            Point::new(start.x + side * 16., top),
+        );
+        p.line_to(Point::new(inward, top));
+        p.quadratic_curve_to(Point::new(lane, top), Point::new(lane, top + d * 10.));
+        p.line_to(Point::new(lane, bottom - d * 10.));
+        p.quadratic_curve_to(Point::new(lane, bottom), Point::new(inward, bottom));
+        p.line_to(Point::new(end.x + side * 16., bottom));
+        p.quadratic_curve_to(Point::new(end.x, bottom), end);
+    })
+}
+
 impl Diagram<'_> {
     pub fn height(&self) -> f32 {
         (self.rows.len().max(1) * 104 + 22) as f32
@@ -112,14 +135,19 @@ impl Diagram<'_> {
         } else {
             Vector::new(0., drop * d)
         };
-        let path = Path::new(|p| {
-            p.move_to(start);
-            p.bezier_curve_to(
-                start + ctrl,
-                if same { end + ctrl } else { end - ctrl },
-                end,
-            );
-        });
+        let step = (f.height() - 18.) / self.rows.len().max(1) as f32;
+        let path = if (from.y - to.y).abs() > 1.5 * step {
+            outer_route(start, end, f.width(), d)
+        } else {
+            Path::new(|p| {
+                p.move_to(start);
+                p.bezier_curve_to(
+                    start + ctrl,
+                    if same { end + ctrl } else { end - ctrl },
+                    end,
+                );
+            })
+        };
         f.stroke(
             &path,
             Stroke::default()
@@ -257,7 +285,7 @@ impl canvas::Program<Action> for Diagram<'_> {
                     1 => "Direct effects".into(),
                     n => format!("Downstream · {n} hops"),
                 };
-                label(&mut f, Point::new(80., rect.y - 19.), name, 11., c.muted);
+                label(&mut f, Point::new(86., rect.y - 28.), name, 11., c.muted);
             }
             for i in row {
                 self.block(&mut f, *i, boxes[i]);

@@ -9,7 +9,9 @@ use lexicon::{
     Store, plan_scan,
 };
 
-use graph::{edge, node, publish_language, write_file};
+use graph::{
+    edge, node, publish_language, publish_named_language, write_file, write_language_file,
+};
 use support::TestDirectory;
 
 #[test]
@@ -152,7 +154,7 @@ fn go_exported_api_edit_reanalyzes_dependents_without_full_repository() {
 }
 
 #[test]
-fn go_added_deleted_fail_closed_and_manifest_changes_force_full_analysis() {
+fn go_structural_changes_stay_incremental_and_manifest_changes_force_full_analysis() {
     let directory = TestDirectory::new("scan-plan-go-structural");
     let store = Store::new(&directory.path);
     publish_go_language(
@@ -165,26 +167,57 @@ fn go_added_deleted_fail_closed_and_manifest_changes_force_full_analysis() {
     );
     let (_, manifest) = store.current().unwrap();
 
-    // Scoped A/D/R is proven only for `python`, `rust`, and `blood`; `go`
-    // fails closed to a full-language scan until its known gaps are closed.
-    for change in [
-        change("A", "", "pkg/new.go"),
-        change("D", "pkg/existing.go", ""),
-        change("R100", "pkg/existing.go", "pkg/moved.go"),
-    ] {
-        let plan = plan_scan(
-            &store,
-            &manifest,
-            &PlanningInput {
-                changes: vec![change],
-                present_languages: vec!["go".into()],
-                enabled_languages: vec!["go".into()],
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert!(plan.analyses[0].full);
-    }
+    // A package addition pulls surviving same-directory siblings into the
+    // emit scope so package-level ownership stays consistent.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("A", "", "pkg/new.go")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let go = &plan.analyses[0];
+    assert!(!go.full);
+    assert_eq!(go.changed_files, vec!["pkg/existing.go", "pkg/new.go"]);
+    assert_eq!(go.removed_files, Vec::<String>::new());
+
+    // A deletion keeps its surviving siblings in scope; with none left the
+    // emit scope collapses and only `removed_files` remains.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("D", "pkg/existing.go", "")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let go = &plan.analyses[0];
+    assert!(!go.full);
+    assert_eq!(go.changed_files, Vec::<String>::new());
+    assert_eq!(go.removed_files, vec!["pkg/existing.go"]);
+
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("R100", "pkg/existing.go", "pkg/moved.go")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let go = &plan.analyses[0];
+    assert!(!go.full);
+    assert_eq!(go.changed_files, vec!["pkg/moved.go"]);
+    assert_eq!(go.removed_files, vec!["pkg/existing.go"]);
 
     let plan = plan_scan(
         &store,
@@ -198,6 +231,39 @@ fn go_added_deleted_fail_closed_and_manifest_changes_force_full_analysis() {
     )
     .unwrap();
     assert!(plan.analyses[0].full);
+}
+
+#[test]
+fn go_addition_pulls_same_package_siblings_into_scope() {
+    let directory = TestDirectory::new("scan-plan-go-siblings");
+    let store = Store::new(&directory.path);
+    publish_go_language(
+        &store,
+        vec![
+            write_go_file(&store, "pkg/a.go", vec![node("a", "pkg/a.go")]),
+            write_go_file(&store, "pkg/b.go", vec![node("b", "pkg/b.go")]),
+            write_go_file(&store, "other/c.go", vec![node("c", "other/c.go")]),
+        ],
+    );
+    let (_, manifest) = store.current().unwrap();
+
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("D", "pkg/a.go", "")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let go = &plan.analyses[0];
+    assert!(!go.full);
+    // `pkg/b.go` survives in the deleted file's package directory and must
+    // stay in the emit scope so package-node ownership survives the delete.
+    assert_eq!(go.changed_files, vec!["pkg/b.go"]);
+    assert_eq!(go.removed_files, vec!["pkg/a.go"]);
 }
 
 #[test]
@@ -392,4 +458,97 @@ fn language(language: &str) -> LanguageEntry {
         dependency_index_id: String::new(),
         files: Some(Vec::new()),
     }
+}
+
+#[test]
+fn go_addition_in_new_package_directory_fails_closed() {
+    let directory = TestDirectory::new("scan-plan-go-new-package");
+    let store = Store::new(&directory.path);
+    publish_go_language(
+        &store,
+        vec![
+            write_go_file(&store, "pkg/a.go", vec![node("a", "pkg/a.go")]),
+            write_go_file(&store, "other/c.go", vec![node("c", "other/c.go")]),
+        ],
+    );
+    let (_, manifest) = store.current().unwrap();
+
+    // `go-semantic` records no `missing-target` for a previously absent
+    // package directory, so the addition cannot be proven safe.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("A", "", "brandnew/d.go")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(plan.analyses[0].full);
+
+    // Adding to an existing package directory stays incremental.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("A", "", "other/new.go")],
+            present_languages: vec!["go".into()],
+            enabled_languages: vec!["go".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let go = &plan.analyses[0];
+    assert!(!go.full);
+    assert_eq!(go.changed_files, vec!["other/c.go", "other/new.go"]);
+}
+
+#[test]
+fn typescript_addition_shadowing_directory_index_reemits_importers() {
+    let directory = TestDirectory::new("scan-plan-ts-shadow");
+    let store = Store::new(&directory.path);
+    publish_named_language(
+        &store,
+        "typescript",
+        vec![
+            write_language_file(
+                &store,
+                "typescript",
+                "src/app.ts",
+                vec![
+                    node("app", "src/app.ts"),
+                    edge("app", "util-index", "imports", "src/app.ts"),
+                ],
+            ),
+            write_language_file(
+                &store,
+                "typescript",
+                "src/util/index.ts",
+                vec![node("util-index", "src/util/index.ts")],
+            ),
+        ],
+    );
+    let (_, manifest) = store.current().unwrap();
+
+    // `src/util.ts` shadows `src/util/index.ts` for `./util`: the shadowed
+    // file joins the emit roots and its importer re-resolves through emit.
+    let plan = plan_scan(
+        &store,
+        &manifest,
+        &PlanningInput {
+            changes: vec![change("A", "", "src/util.ts")],
+            present_languages: vec!["typescript".into()],
+            enabled_languages: vec!["typescript".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ts = &plan.analyses[0];
+    assert!(!ts.full);
+    assert_eq!(
+        ts.changed_files,
+        vec!["src/app.ts", "src/util.ts", "src/util/index.ts"]
+    );
 }

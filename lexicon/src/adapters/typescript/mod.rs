@@ -22,7 +22,7 @@ pub struct TypeScriptAdapter {
 }
 
 impl TypeScriptAdapter {
-    pub(crate) fn new(adapter_root: &Path) -> Self {
+    pub fn new(adapter_root: &Path) -> Self {
         let node = std::env::var_os(NODE_ENVIRONMENT).unwrap_or_else(|| OsString::from("node"));
         let entrypoint = std::env::var_os(ENTRYPOINT_ENVIRONMENT)
             .map(PathBuf::from)

@@ -25,6 +25,51 @@ pub fn write_file(store: &Store, path: &str, records: Vec<FactRecord>) -> FileEn
     }
 }
 
+pub fn write_language_file(
+    store: &Store,
+    language: &str,
+    path: &str,
+    records: Vec<FactRecord>,
+) -> FileEntry {
+    let object = FactObject {
+        version: 1,
+        language: language.into(),
+        owner: path.into(),
+        source_content_id: format!("content:{path}"),
+        adapter_version: "test".into(),
+        schema_version: 1,
+        analysis_config_id: "config".into(),
+        records,
+    };
+    let object_id = store.write_object(&object).unwrap();
+    FileEntry {
+        path: path.into(),
+        language: language.into(),
+        content_id: object.source_content_id,
+        object_id,
+    }
+}
+
+pub fn publish_named_language(store: &Store, language: &str, files: Vec<FileEntry>) {
+    store
+        .publish(&SnapshotManifest {
+            version: 1,
+            state_commit: "state".into(),
+            languages: Some(vec![LanguageEntry {
+                language: language.into(),
+                adapter_version: "test".into(),
+                adapter_fingerprint: String::new(),
+                schema_version: 1,
+                repository: "repo".into(),
+                analysis_config_id: "config".into(),
+                shared_object_id: String::new(),
+                dependency_index_id: String::new(),
+                files: Some(files),
+            }]),
+        })
+        .unwrap();
+}
+
 pub fn publish_language(store: &Store, files: Vec<FileEntry>) {
     store
         .publish(&SnapshotManifest {
@@ -74,6 +119,25 @@ pub fn unresolved(source: &str, reason: &str, owner: &str) -> FactRecord {
     FactRecord::Unresolved(UnresolvedRecord {
         attributes: None,
         candidate_name: None,
+        candidate_namespace: None,
+        expression: "missing()".into(),
+        owner: Some(owner.into()),
+        reason: reason.into(),
+        relation: "calls".into(),
+        source: source.into(),
+        span: None,
+    })
+}
+
+pub fn unresolved_candidate(
+    source: &str,
+    reason: &str,
+    owner: &str,
+    candidate: &str,
+) -> FactRecord {
+    FactRecord::Unresolved(UnresolvedRecord {
+        attributes: None,
+        candidate_name: Some(candidate.into()),
         candidate_namespace: None,
         expression: "missing()".into(),
         owner: Some(owner.into()),

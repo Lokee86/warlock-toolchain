@@ -28,16 +28,18 @@ pub(crate) fn execute_analysis_plans_with_state(
     let prepared = plans
         .iter()
         .map(|plan| {
+            let mut plan = plan.clone();
+            apply_source_guards(source_root, &mut plan);
             let execution = if plan.full
                 && let Some(state) = source_state
             {
                 let hashes = state.language_hashes(&plan.language);
                 let bytes = hashes.values().map(|(_, size)| *size).sum();
-                execution_plan_from_counts(plan, hashes.len(), bytes)
+                execution_plan_from_counts(&plan, hashes.len(), bytes)
             } else {
-                execution_plan(source_root, plan)?
+                execution_plan(source_root, &plan)?
             };
-            Ok::<_, std::io::Error>((plan.clone(), execution))
+            Ok::<_, std::io::Error>((plan, execution))
         })
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(started) = exec_plan_started {
@@ -145,12 +147,7 @@ fn execute_plan(
     } else {
         let planned = plan.changed_files.iter().chain(&plan.context_files);
         let mut context: BTreeSet<String> = planned.clone().cloned().collect();
-        if plan.language == "python" && !plan.changed_files.is_empty() {
-            context.extend(super::python_scope::changed_context(
-                source_root,
-                &plan.changed_files,
-            )?);
-        }
+        expand_language_context(source_root, plan, &mut context)?;
         let context = context.into_iter().collect::<Vec<_>>();
         let scope = build_analysis_scope(
             source_root,
@@ -423,4 +420,116 @@ fn apply_full(
         );
     }
     result.map_err(ScanExecutionError::from)
+}
+
+/// Language-specific context expansion: local imports of changed files must
+/// be staged into the scoped repository so scoped adapters can re-derive
+/// resolved edges (`python_scope`/`script_scope` walks).
+fn expand_language_context(
+    source_root: &Path,
+    plan: &AnalysisPlan,
+    context: &mut BTreeSet<String>,
+) -> Result<(), ScanExecutionError> {
+    if plan.changed_files.is_empty() {
+        return Ok(());
+    }
+    if plan.language == "python" {
+        context.extend(super::python_scope::changed_context(
+            source_root,
+            &plan.changed_files,
+        )?);
+    }
+    if matches!(plan.language.as_str(), "typescript" | "javascript") {
+        context.extend(super::script_scope::changed_context(
+            source_root,
+            &plan.changed_files,
+        )?);
+    }
+    Ok(())
+}
+
+/// Source-content guards the dependency index cannot see: a Go `interface`
+/// declaration in an added file reshapes cross-package `implements` edges,
+/// and tsconfig `paths`/`package.json#imports` aliases make any added
+/// TypeScript/JavaScript file a potential unresolved-alias target.
+fn apply_source_guards(source_root: &Path, plan: &mut AnalysisPlan) {
+    if plan.full || plan.added_files.is_empty() {
+        return;
+    }
+    let requires_full = match plan.language.as_str() {
+        "go" => added_go_files_declare_interface(source_root, &plan.added_files),
+        "typescript" | "javascript" => super::script_scope::has_import_aliases(source_root),
+        _ => false,
+    };
+    if requires_full {
+        plan.full = true;
+        plan.changed_files.clear();
+        plan.added_files.clear();
+        plan.removed_files.clear();
+        plan.context_files.clear();
+    }
+}
+
+fn added_go_files_declare_interface(source_root: &Path, added: &[String]) -> bool {
+    added.iter().any(|path| {
+        path.ends_with(".go")
+            && fs::read_to_string(source_root.join(path.split('/').collect::<std::path::PathBuf>()))
+                .map(|text| go_declares_interface(&text))
+                .unwrap_or(false)
+    })
+}
+
+/// Word-boundary `interface` scan over comment- and string-stripped Go
+/// source; over-matching only forces a full scan, never a wrong snapshot.
+fn go_declares_interface(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(next) = skip_go_non_code(bytes, index) {
+            index = next;
+            continue;
+        }
+        if bytes[index..].starts_with(b"interface")
+            && !ident_byte(index.checked_sub(1).map(|i| bytes[i]))
+            && !ident_byte(bytes.get(index + 9).copied())
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Skip a `//`/`/* */` comment or a quoted/raw string starting at `index`;
+/// `None` when `index` is regular code.
+fn skip_go_non_code(bytes: &[u8], index: usize) -> Option<usize> {
+    match bytes[index] {
+        b'/' if bytes.get(index + 1) == Some(&b'/') => {
+            let mut end = index;
+            while end < bytes.len() && bytes[end] != b'\n' {
+                end += 1;
+            }
+            Some(end)
+        }
+        b'/' if bytes.get(index + 1) == Some(&b'*') => {
+            let mut end = index + 2;
+            while end + 1 < bytes.len() && !(bytes[end] == b'*' && bytes[end + 1] == b'/') {
+                end += 1;
+            }
+            Some((end + 2).min(bytes.len()))
+        }
+        b'"' | b'`' => {
+            let quote = bytes[index];
+            let mut end = index + 1;
+            while end < bytes.len() && bytes[end] != quote {
+                end += usize::from(quote == b'"' && bytes[end] == b'\\') + 1;
+            }
+            Some(end + 1)
+        }
+        _ => None,
+    }
+}
+
+fn ident_byte(byte: Option<u8>) -> bool {
+    byte.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
 }

@@ -74,7 +74,7 @@ pub struct GoAdapter {
 }
 
 impl GoAdapter {
-    pub(crate) fn new(adapter_root: &Path) -> Self {
+    pub fn new(adapter_root: &Path) -> Self {
         Self {
             frontend: FrontendRunner::discover(
                 adapter_root,

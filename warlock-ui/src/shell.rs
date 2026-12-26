@@ -125,6 +125,15 @@ pub fn heading(app: &App) -> Element<'_, Message> {
         .unwrap_or("Repository");
     let status = app.status_message.lines().next().unwrap_or("");
     let status = crate::graph_canvas::short(status, 52);
+    let status = if app.busy {
+        format!(
+            "{} {status}{}",
+            app.spinner_glyph(),
+            app.busy_elapsed_suffix()
+        )
+    } else {
+        status.to_owned()
+    };
     let c = app.skin.colors();
     let ink = if app.busy {
         c.accent
@@ -134,11 +143,11 @@ pub fn heading(app: &App) -> Element<'_, Message> {
         c.muted
     };
     let mode = if app.busy {
-        "Working…"
+        format!("{} Working…", app.spinner_glyph())
     } else if app.snapshot.needs_init {
-        "Initialize & sync"
+        "Initialize & sync".to_owned()
     } else {
-        "Sync repository"
+        "Sync repository".to_owned()
     };
     let sync = button(text(mode).size(13))
         .padding([9, 16])

@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use iced::keyboard::{Key, key::Named};
 use iced::widget::canvas::Cache;
@@ -95,6 +95,7 @@ pub enum Message {
     SetPathStart,
     ClearPath,
     Tick,
+    SpinnerTick,
 }
 
 pub struct App {
@@ -136,6 +137,8 @@ pub struct App {
     pub busy: bool,
     pub status_message: String,
     pub graph_cache: Cache,
+    pub spinner_frame: usize,
+    pub busy_since: Option<Instant>,
 }
 
 fn workspace_failure(error: tokio::task::JoinError) -> WorkspaceSnapshot {
@@ -190,6 +193,8 @@ impl App {
             busy: true,
             status_message: "Loading repository snapshot...".to_owned(),
             graph_cache: Cache::default(),
+            spinner_frame: 0,
+            busy_since: Some(Instant::now()),
         };
         let task = app.load_task();
         (app, task)
@@ -207,11 +212,13 @@ impl App {
             Message::RefreshRequested | Message::SyncRequested if self.busy => Task::none(),
             Message::RefreshRequested => {
                 self.busy = true;
+                self.busy_since = Some(Instant::now());
                 self.status_message = "Refreshing snapshot...".to_owned();
                 self.load_task()
             }
             Message::SyncRequested => {
                 self.busy = true;
+                self.busy_since = Some(Instant::now());
                 let initialize = self.snapshot.needs_init;
                 self.status_message = "Updating Lexicon and Arcana…".to_owned();
                 let cfg = self.config.clone();
@@ -231,7 +238,12 @@ impl App {
             Message::SourceLoaded(id, node, result) => self.finish_source(id, node, result),
             Message::SyncCompleted(Err(err)) => {
                 self.busy = false;
+                self.busy_since = None;
                 self.status_message = format!("Sync failed: {err}");
+                Task::none()
+            }
+            Message::SpinnerTick => {
+                self.spinner_frame = self.spinner_frame.wrapping_add(1);
                 Task::none()
             }
             Message::ImpactLoaded(id, result) => self.finish_impact(id, result),
@@ -466,8 +478,29 @@ impl App {
         self.graph_cache.clear();
     }
 
+    /// True while any background work is running so views can show a live
+    /// processing indicator on every tab.
+    pub fn is_processing(&self) -> bool {
+        self.busy || self.impact_pending || self.source_pending || self.explorer.is_pending()
+    }
+
+    /// Current braille spinner glyph, advanced by `Message::SpinnerTick`.
+    pub fn spinner_glyph(&self) -> &'static str {
+        const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+        FRAMES[self.spinner_frame % FRAMES.len()]
+    }
+
+    /// ` (N.Ns)` suffix for the current workspace-wide busy duration.
+    pub fn busy_elapsed_suffix(&self) -> String {
+        match self.busy_since {
+            Some(since) => format!(" ({:.1}s)", since.elapsed().as_secs_f32()),
+            None => String::new(),
+        }
+    }
+
     fn replace_workspace(&mut self, snapshot: WorkspaceSnapshot) {
         self.busy = false;
+        self.busy_since = None;
         self.status_message = if snapshot.warnings.is_empty() {
             if snapshot.snapshot_dir.is_some() {
                 "Snapshot ready"
@@ -576,6 +609,7 @@ impl App {
 
         self.last_mtime = mtime;
         self.busy = true;
+        self.busy_since = Some(Instant::now());
         self.status_message = "Live update detected - refreshing snapshot...".to_owned();
         self.load_task()
     }
@@ -722,6 +756,9 @@ impl App {
         if self.live_watch {
             subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::LiveTick));
         }
+        if self.is_processing() {
+            subs.push(iced::time::every(Duration::from_millis(120)).map(|_| Message::SpinnerTick));
+        }
         if self.active_tab == ViewTab::Graph {
             subs.push(finder::keys(self.finder.searching()));
             let easing = self.camera.goal_target.is_some() || self.camera.goal_distance.is_some();
@@ -824,6 +861,56 @@ mod tests {
             bundle: None,
         })
         .0
+    }
+
+    #[test]
+    fn spinner_tick_advances_glyph_and_busy_transitions_track_elapsed() {
+        let mut app = app();
+        // Boot starts busy so the workspace load shows a live indicator.
+        assert!(app.busy);
+        assert!(app.busy_since.is_some());
+        assert!(app.is_processing());
+        assert!(!app.busy_elapsed_suffix().is_empty());
+
+        let frame = app.spinner_frame;
+        let glyph = app.spinner_glyph();
+        let _ = app.update(Message::SpinnerTick);
+        assert_eq!(app.spinner_frame, frame.wrapping_add(1));
+        assert_ne!(app.spinner_glyph(), glyph);
+        for _ in 0..9 {
+            let _ = app.update(Message::SpinnerTick);
+        }
+        assert_eq!(app.spinner_glyph(), glyph);
+
+        app.replace_workspace(WorkspaceSnapshot::default());
+        assert!(!app.busy);
+        assert!(app.busy_since.is_none());
+        assert_eq!(app.busy_elapsed_suffix(), "");
+        assert!(!app.is_processing());
+
+        let _ = app.update(Message::RefreshRequested);
+        assert!(app.busy);
+        assert!(app.busy_since.is_some());
+        assert!(app.is_processing());
+
+        let _ = app.update(Message::SyncCompleted(Err("boom".to_owned())));
+        assert!(!app.busy);
+        assert!(app.busy_since.is_none());
+        assert!(!app.is_processing());
+    }
+
+    #[test]
+    fn pending_impact_and_source_reads_count_as_processing() {
+        let mut app = app();
+        app.replace_workspace(WorkspaceSnapshot::default());
+        assert!(!app.is_processing());
+        app.impact_pending = true;
+        assert!(app.is_processing());
+        app.impact_pending = false;
+        app.source_pending = true;
+        assert!(app.is_processing());
+        app.source_pending = false;
+        assert!(!app.is_processing());
     }
 
     #[test]

@@ -89,7 +89,8 @@ fn outer_route(start: Point, end: Point, width: f32, d: f32) -> Path {
 
 impl Diagram<'_> {
     pub fn height(&self) -> f32 {
-        (self.rows.len().max(1) * 104 + 22) as f32
+        let step = if self.impact { 114 } else { 104 };
+        (self.rows.len().max(1) * step + 22) as f32
     }
     fn boxes(&self, size: Size) -> BTreeMap<usize, Rectangle> {
         let mut result = BTreeMap::new();
@@ -285,7 +286,16 @@ impl canvas::Program<Action> for Diagram<'_> {
                     1 => "Direct effects".into(),
                     n => format!("Downstream · {n} hops"),
                 };
-                label(&mut f, Point::new(86., rect.y - 28.), name, 11., c.muted);
+                // Keep the label midway between the two horizontal lanes.
+                let step = (b.height - 18.) / self.rows.len() as f32;
+                let mid = Point::new(86., rect.center().y - step * 0.5);
+                let backing = Path::rounded_rectangle(
+                    mid - Vector::new(61., 8.),
+                    Size::new(122., 16.),
+                    5.into(),
+                );
+                f.fill(&backing, c.rail);
+                label(&mut f, mid, name, 11., c.muted);
             }
             for i in row {
                 self.block(&mut f, *i, boxes[i]);

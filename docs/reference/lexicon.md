@@ -174,6 +174,6 @@ Linked hosts can bind scans to an explicit adapter root, suppress automatic subp
 
 A missing or ambiguous node selector in `show`, `refs` or `calls` returns exit code 1 (`operational_error`), even if the selector contains text such as `corrupt_file` or `timed out`.
 
-See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes.
+See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes. Interactive non-JSON commands (excluding `demon`) show a stderr spinner with elapsed time unless `WARLOCK_NO_PROGRESS=1` is set.
 
 Direct source inspection remains authoritative for implementation details. Lexicon supplies deterministic semantic evidence; Arcana owns graph traversal; higher-level agent/task orchestration belongs to consumers such as Warlock.

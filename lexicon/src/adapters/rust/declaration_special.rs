@@ -1,4 +1,5 @@
 use super::ast::{Ast, NodeRef};
+use super::declaration_facts;
 use super::declarations::{add_node, item_expression, item_span, value_type};
 use super::function_index::{self, Registration};
 use super::model::{Context, MethodInfo, SourceFile};
@@ -20,6 +21,7 @@ pub(crate) fn trait_decl(
     let qn = format!("{module}::{name}");
     let span = item_span(item);
     let id = add_node(context, "trait", &qn, name, source, span, "trait");
+    declaration_facts::attach(context, &id, declaration_facts::item(item, "trait_item"));
     context.symbols.insert(qn.clone(), id.clone());
     context.traits.insert(qn.clone(), id.clone());
     context.trait_qn_by_id.insert(id.clone(), qn.clone());
@@ -43,6 +45,7 @@ pub(crate) fn trait_decl(
             span,
             "trait-method",
         );
+        declaration_facts::attach(context, &method_id, declaration_facts::signature(method));
         context.symbols.insert(method_qn.clone(), method_id.clone());
         context.trait_method_ids.insert(method_id.clone());
         context

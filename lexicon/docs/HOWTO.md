@@ -72,6 +72,15 @@ lexicon refs <selector> --repo /path/to/repository [--limit N] [--json] [--no-re
 lexicon calls <selector> --repo /path/to/repository [--limit N] [--json] [--no-refresh]
 ```
 
+Loose files outside an initialized repository can be analyzed statelessly
+with `inspect`, which stages the files in an ephemeral directory and returns a
+`lexicon.artifact-inspect.v1` report (adapter analysis plus verification
+capabilities and context notes):
+
+```text
+lexicon inspect --language <lang> <file>... [--repo /path/to/repository] [--json] [--adapters PATH]
+```
+
 By default, lookup commands against `CURRENT` automatically run a fast pre-query refresh against working-tree edits (and notify registered consumers such as Arcana when a new snapshot is published). Pass `--no-refresh` to inspect the existing snapshot without scanning. `lexicon find` ranks primary declarations first and omits local variables/parameters unless `--all` or `--kind variable`/`--kind parameter` is passed.
 
 For multi-hop traversal, reachability, impact analysis, call chains, and architecture summaries, use Arcana. See [Arcana operator how-to](../../arcana/docs/HOWTO.md).

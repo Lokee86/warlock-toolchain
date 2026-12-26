@@ -1,3 +1,5 @@
+use serde_json::{Value, json};
+
 use crate::{AdapterError, AdapterRequest, FactRecord, NodeRecord, SourceSpan};
 
 use super::{
@@ -81,7 +83,7 @@ fn add_declaration(
     index.push_node(
         records,
         NodeRecord {
-            attributes: None,
+            attributes: declaration_attributes(metadata)?,
             content_id: None,
             id: id.clone(),
             kind: fact_kind(*kind).into(),
@@ -135,6 +137,25 @@ fn add_declaration(
         }
     }
     Ok(())
+}
+
+fn declaration_attributes(
+    metadata: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<Value>, AdapterError> {
+    match metadata.get("declaration") {
+        Some(raw) => {
+            let declaration: Value = serde_json::from_str(raw).map_err(|error| {
+                AdapterError::new(format!("invalid declaration metadata: {error}"))
+            })?;
+            if !declaration.is_object() {
+                return Err(AdapterError::new(
+                    "declaration metadata must be a JSON object",
+                ));
+            }
+            Ok(Some(json!({ "declaration": declaration })))
+        }
+        None => Ok(None),
+    }
 }
 
 fn fact_kind(kind: DeclarationKind) -> &'static str {

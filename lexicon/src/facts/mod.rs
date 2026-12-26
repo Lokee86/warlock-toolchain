@@ -1,3 +1,4 @@
+pub mod declaration;
 mod incremental;
 mod jsonl;
 mod model;
@@ -7,8 +8,9 @@ mod order_tests;
 mod path;
 mod validate;
 
+pub use declaration::{DeclarationFacts, ParameterFact};
 pub use jsonl::FactStream;
-pub(crate) use jsonl::{record_from_value, sort_records};
+pub(crate) use jsonl::{record_from_value, sort_records, tagged_record_value};
 pub use model::{
     EdgeRecord, FACT_SCHEMA_VERSION, FactHeader, FactRecord, NodeRecord, SourceSpan,
     UnresolvedRecord,

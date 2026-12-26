@@ -21,6 +21,24 @@ pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf,
     };
     // Keep the policy input tied to --repo even when the shell configures another Arcana store.
     let state_root = local_store(repo_root, "arcana")?;
+    resolve_current(repo_root, &state_root, None)
+}
+
+/// Check a live view pinned to a particular Arcana store. Unlike historical
+/// --snapshot reads this must have a matching, verifiable source manifest.
+pub fn verify_current_snapshot(repo: &Path, snapshot: &Path) -> Result<PathBuf, PitlordError> {
+    let state_root = snapshot
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| PitlordError::invalid("expected an Arcana snapshots/<id> directory"))?;
+    resolve_current(repo, state_root, Some(snapshot))
+}
+
+fn resolve_current(
+    repo_root: &Path,
+    state_root: &Path,
+    expected: Option<&Path>,
+) -> Result<PathBuf, PitlordError> {
     let current_path = state_root.join("CURRENT");
     let raw = std::fs::read_to_string(&current_path)
         .map_err(|e| PitlordError::snapshot(format!("read Arcana CURRENT: {e}")))?;
@@ -36,9 +54,20 @@ pub fn resolve_snapshot(repo: &Path, explicit: Option<&Path>) -> Result<PathBuf,
         )));
     }
     let snapshot_dir = state_root.join("snapshots").join(digest);
+    if expected.is_some_and(|path| path != snapshot_dir) {
+        return Err(PitlordError::snapshot(
+            "stale snapshot: the selected Arcana store changed. Refresh the graph.",
+        ));
+    }
     require_directory(&snapshot_dir)?;
     let lexicon_root = lexicon_store(repo_root, std::env::var_os("LEXICON_STATE_DIR").as_deref())?;
-    verify_snapshot_freshness(repo_root, &lexicon_root, identity, digest, &snapshot_dir)?;
+    let verified =
+        verify_snapshot_freshness(repo_root, &lexicon_root, identity, digest, &snapshot_dir)?;
+    if expected.is_some() && !verified {
+        return Err(PitlordError::snapshot(
+            "cannot verify indexed sources: sync Lexicon and Arcana before scanning this snapshot",
+        ));
+    }
     Ok(snapshot_dir)
 }
 
@@ -73,13 +102,15 @@ fn lexicon_store(
     }
 }
 
+// Legacy graph-only stores can lack a Lexicon manifest. Report that
+// separately so an explicitly verified live scan cannot silently proceed.
 fn verify_snapshot_freshness(
     repo_root: &Path,
     lexicon_root: &Path,
     arcana_identity: &str,
     digest: &str,
     snapshot_dir: &Path,
-) -> Result<(), PitlordError> {
+) -> Result<bool, PitlordError> {
     let recorded_path = snapshot_dir.join("lexicon.snapshot");
     if exists(&recorded_path)? {
         let recorded = std::fs::read_to_string(&recorded_path)
@@ -91,12 +122,12 @@ fn verify_snapshot_freshness(
         }
     }
     if !exists(lexicon_root)? {
-        return Ok(());
+        return Ok(false);
     }
     require_directory(lexicon_root)?;
     let lexicon_current = lexicon_root.join("CURRENT");
     if !exists(&lexicon_current)? {
-        return Ok(());
+        return Ok(false);
     }
     let lexicon_raw = std::fs::read_to_string(&lexicon_current)
         .map_err(|e| PitlordError::snapshot(format!("read Lexicon CURRENT: {e}")))?;
@@ -109,12 +140,12 @@ fn verify_snapshot_freshness(
 
     let snapshots = lexicon_root.join("snapshots");
     if !exists(&snapshots)? {
-        return Ok(());
+        return Ok(false);
     }
     require_directory(&snapshots)?;
     let manifest_path = snapshots.join(format!("{digest}.json"));
     if !exists(&manifest_path)? {
-        return Ok(());
+        return Ok(false);
     }
     let sources = LexiconSnapshotMetadata::indexed_sources(lexicon_root, lexicon_identity)
         .map_err(|e| {
@@ -129,7 +160,7 @@ fn verify_snapshot_freshness(
     for (path, content_id) in sources {
         verify_source(&root, &path, &content_id)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 fn verify_source(root: &Path, path: &str, content_id: &str) -> Result<(), PitlordError> {
@@ -192,6 +223,10 @@ mod tests {
 
         let explicit = resolve_snapshot(&dir, Some(&snap)).unwrap();
         assert_eq!(explicit, snap);
+
+        // Graph-only stores cannot prove that live source spans still match.
+        let error = verify_current_snapshot(&dir, &snap).unwrap_err();
+        assert!(error.to_string().contains("cannot verify indexed sources"));
 
         std::fs::write(dir.join(".arcana").join("CURRENT"), "bad-id\n").unwrap();
         let err = resolve_snapshot(&dir, None).unwrap_err().to_string();
@@ -362,6 +397,13 @@ mod tests {
         // Matching snapshot + unchanged source passes.
         assert_eq!(resolve_snapshot(&dir, None).unwrap(), snap);
 
+        let store = dir.join("other-arcana");
+        let custom = store.join("snapshots").join(&digest);
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::write(store.join("CURRENT"), format!("sha256:{digest}\n")).unwrap();
+        assert_eq!(verify_current_snapshot(&dir, &custom).unwrap(), custom);
+        assert!(verify_current_snapshot(&dir, &store.join("snapshots/older")).is_err());
+
         // Modified source fails closed.
         std::fs::write(&source_path, b"pub fn changed() {}\n").unwrap();
         let err = resolve_snapshot(&dir, None).unwrap_err().to_string();
@@ -369,6 +411,12 @@ mod tests {
             err.contains("stale snapshot") && err.contains("src/lib.rs"),
             "unexpected error: {err}"
         );
+
+        let custom_err = verify_current_snapshot(&dir, &custom)
+            .unwrap_err()
+            .to_string();
+        assert!(custom_err.contains("stale snapshot") && custom_err.contains("src/lib.rs"));
+        assert_eq!(resolve_snapshot(&dir, Some(&custom)).unwrap(), custom);
 
         // Removed source fails closed.
         std::fs::remove_file(&source_path).unwrap();

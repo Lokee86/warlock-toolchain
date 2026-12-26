@@ -27,7 +27,10 @@ pub fn run_scan(
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json", "ratchet-tighten", "ratchet-seed"])?;
+    let parsed = ParsedArgs::parse(
+        args,
+        &["json", "ratchet-tighten", "ratchet-seed", "verify-current"],
+    )?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let path_prefix = parsed.get_or("path-prefix", ".");
@@ -54,7 +57,11 @@ pub fn run_scan(
     let registry = AnalyzerRegistry::built_in();
     let analyzers = resolve_analyzers(&registry, &analyzers_spec)?;
     let repo_path = Path::new(&repo);
-    let snapshot_path = if analyzers_require_graph(&analyzers) {
+    let snapshot_path = if parsed.flag_bool("verify-current") {
+        let path = explicit_snap
+            .ok_or_else(|| PitlordError::invalid("--verify-current requires --snapshot"))?;
+        pitlord_arcana::snapshot::verify_current_snapshot(repo_path, path)?
+    } else if analyzers_require_graph(&analyzers) {
         resolve_snapshot(repo_path, explicit_snap)?
     } else {
         PathBuf::new()

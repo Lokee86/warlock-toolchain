@@ -220,6 +220,8 @@ pitlord scan --repo /path/to/repo --json
 pitlord scan --repo /path/to/repo --format sarif
 ```
 
+For live analysis of a custom Arcana store, run `pitlord scan --repo /path/to/repo --snapshot /path/to/store/snapshots/<id> --verify-current` with the actual snapshot directory in place of the example. Pitlord checks that the store still points to that snapshot and verifies the matching Lexicon manifest and indexed sources. If the sources changed, scan with Lexicon and sync Arcana again. For intentional historical comparisons, plain `--snapshot` retains its existing behavior.
+
 | Analyzer group | Analyzers included |
 | --- | --- |
 | `architecture` (default) | `dependency-pressure`, `dependency-knots` (SCC cycles), `dependency-depth`, `unstable-dependency-direction`, `hub-bottleneck`, `impact-blast-radius`, `boundary-cohesion`, `boundary-bypass`, `symbol-intermediary-bypass`, `cross-file-intermediary-bypass`, `cyclomatic-complexity` |
@@ -386,7 +388,7 @@ cargo build --release --locked -p warlock-ui
 
 On a fresh checkout, choose **Initialize & sync**. Lexicon publishes its first snapshot, then Arcana syncs it. Lexicon uses `LEXICON_ADAPTERS` when configured. Otherwise it discovers adapters beside the executable or in the bundle’s adapters directory. On subsequent visits, **Sync repository** scans changed files and updates Arcana. If there is already a Lexicon store, the app leaves initialization to you even when the store is damaged. Check the error before attempting repairs.
 
-Opening the app or choosing **Refresh** reads the available snapshot. The GUI asks Archivist for diagnostics with `scribe check --no-write-cache`, so it can browse a read-only checkout. Use a bundle built from the same revision as the GUI. Older versions of Scribe may report an unknown flag. The map and other tools remain available.
+Opening the app or choosing **Refresh** reads the available snapshot. The GUI asks Archivist for diagnostics with `scribe check --no-write-cache`, so it can browse a read-only checkout. Use a bundle built from the same revision as the GUI. Older versions of Scribe or Pitlord may reject the new flags. The map and other tools remain available.
 
 Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Both `warlock ui --bundle ./build` and `warlock --bundle ./build ui` select the same executable and backend tools in `./build/bin`. Use `warlock-ui --help` for usage and `--version` for the version. Unknown flags and missing option values exit with code `2`.
 
@@ -408,7 +410,7 @@ Use **Expand** to give the map the entire window and **Restore** to bring back t
 
 The GUI requests up to 100,000 nodes from Arcana and pins up to 100,000 additional node IDs in the same export to preserve edges across the page boundary. Partial results cannot show links to omitted nodes. The renderer limits labels, stars and lines to keep dense areas readable. Search, call paths and change estimates use the full loaded graph.
 
-The app requests both architecture and semantic checks. With `ARCANA_STATE_DIR` set, the GUI points Pitlord at the same snapshot as the map. An empty custom store reports a missing snapshot. Without an override Pitlord uses its normal repository freshness checks. **Pitlord findings** place diamonds on matching files’ stars and show counts beside region labels. **Blast radius** highlights regions with Pitlord’s `impact-blast-radius` findings. Select one and open its findings to see the files and direct dependent counts reported by Pitlord. These file-level results are separate from the hypothetical changes below.
+The app requests both architecture and semantic checks. With `ARCANA_STATE_DIR` set, the GUI points Pitlord at the same snapshot as the map and passes `--verify-current`. If the snapshot is missing or stale, the app reports the error and withholds findings. Choose **Sync repository** after editing indexed files. Without an override Pitlord uses its normal repository freshness checks. **Pitlord findings** place diamonds on matching files’ stars and show counts beside region labels. **Blast radius** highlights regions with Pitlord’s `impact-blast-radius` findings. Select one and open its findings to see the files and direct dependent counts reported by Pitlord. These file-level results are separate from the hypothetical changes below.
 
 ### Model a function change
 

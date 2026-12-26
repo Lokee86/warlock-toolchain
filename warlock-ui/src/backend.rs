@@ -119,13 +119,13 @@ fn findings_args<'a>(
         repo,
         "--json",
     ];
-    // Pitlord deliberately ignores ARCANA_STATE_DIR. Only override its
-    // repository freshness checks for an explicitly selected external store.
+    // A custom store must describe the displayed graph and the live
+    // checkout. Bare --snapshot would allow historical source spans.
     if custom_store {
         let path = snapshot
             .filter(|s| !s.is_empty())
             .ok_or("No snapshot in the selected Arcana store. Sync the repository first.")?;
-        args.extend(["--snapshot", path]);
+        args.extend(["--snapshot", path, "--verify-current"]);
     }
     Ok(args)
 }
@@ -557,7 +557,7 @@ mod tests {
     fn custom_findings_use_the_loaded_snapshot_or_fail_closed() {
         let path = "/other store/snapshots/abc";
         let custom = findings_args("repo", true, Some(path)).unwrap();
-        assert!(custom.ends_with(&["--snapshot", path]));
+        assert!(custom.ends_with(&["--snapshot", path, "--verify-current"]));
         assert!(
             custom
                 .windows(2)

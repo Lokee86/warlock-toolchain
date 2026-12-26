@@ -4,55 +4,78 @@ use crate::model::{GraphData, TerritoryCluster};
 
 const GOLDEN_ANGLE: f32 = 2.399_963_2;
 
-/// Deterministic 3D territory-cluster layout.
-///
-/// Territory centers are distributed on an outer 3D Fibonacci sphere; each
-/// cluster's member nodes are placed on concentric Fibonacci sub-spheres
-/// around their center, then relaxed by a bounded 3D force pass (short-range
-/// repulsion + spring attraction along edges). `degree` and the final
-/// `territories` bounding spheres are computed from the relaxed positions.
+/// Keep the resting view legible in two dimensions, with depth for orbit.
+/// Larger directories anchor the center. Smaller ones occupy the nearest
+/// free ring, leaving room between the nameplates.
 pub fn compute_layout(graph: &mut GraphData) {
-    let count = graph.nodes.len();
-    if count == 0 {
-        graph.territories.clear();
-        return;
-    }
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (index, node) in graph.nodes.iter().enumerate() {
-        groups.entry(node.cluster.clone()).or_default().push(index);
-    }
-    let outer_radius = 180.0 + (count as f32).sqrt() * 24.0;
-    for (group_index, (_name, members)) in groups.iter().enumerate() {
-        let (cx, cy, cz) = fibonacci_dir(group_index, groups.len());
-        place_cluster(
-            graph,
-            members,
-            (cx * outer_radius, cy * outer_radius, cz * outer_radius),
-        );
+    for (i, node) in graph.nodes.iter_mut().enumerate() {
+        groups.entry(node.cluster.clone()).or_default().push(i);
+        node.degree = 0;
     }
     compute_degrees(graph);
-    relax_edges(graph);
+    let mut ordered: Vec<_> = groups.values_mut().collect();
+    ordered.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    let mut circles = Vec::new();
+    for members in ordered {
+        members.sort_by_key(|&i| std::cmp::Reverse(graph.nodes[i].degree));
+        let r = 13.0 * (members.len() as f32).sqrt() + 26.;
+        let (x, y) = free_center(&circles, r);
+        circles.push((x, y, r));
+        let z = (circles.len() as f32 * GOLDEN_ANGLE).sin() * 20.;
+        for (rank, &i) in members.iter().enumerate() {
+            let a = rank as f32 * GOLDEN_ANGLE + 0.04 * (rank as f32 * 7.6).sin();
+            let d = 13. * (rank as f32).sqrt() + 3. * (i as f32 * 17.).sin();
+            let n = &mut graph.nodes[i];
+            n.x = x + d * a.cos();
+            n.y = y + d * a.sin();
+            n.z = z + (a * 1.7).sin() * r * 0.32;
+        }
+    }
+    if !circles.is_empty() {
+        fit_layout(graph, &circles);
+    }
     graph.territories = compute_territories(graph, &groups);
+    graph
+        .territories
+        .sort_by_key(|t| std::cmp::Reverse(t.count));
 }
 
-/// Even point on a unit Fibonacci sphere for `index` of `total` points.
-fn fibonacci_dir(index: usize, total: usize) -> (f32, f32, f32) {
-    let total = total.max(1) as f32;
-    let y = 1.0 - 2.0 * (index as f32 + 0.5) / total;
-    let r = (1.0 - y * y).sqrt();
-    let theta = GOLDEN_ANGLE * index as f32;
-    (r * theta.cos(), y, r * theta.sin())
+fn free_center(circles: &[(f32, f32, f32)], r: f32) -> (f32, f32) {
+    if circles.is_empty() {
+        return (0., 0.);
+    }
+    // Each trial ring is a fixed 8 world units farther from the center.
+    let mut ring = 1;
+    loop {
+        let distance = ring as f32 * 8.;
+        for step in 0..48 {
+            let a = step as f32 * std::f32::consts::TAU / 48. + 0.35;
+            let (x, y) = (distance * a.cos(), distance * a.sin());
+            if circles
+                .iter()
+                .all(|&(cx, cy, cr)| (x - cx).powi(2) + (y - cy).powi(2) >= (r + cr + 12.).powi(2))
+            {
+                return (x, y);
+            }
+        }
+        ring += 1;
+    }
 }
 
-fn place_cluster(graph: &mut GraphData, members: &[usize], center: (f32, f32, f32)) {
-    let inner_radius = 30.0 + (members.len() as f32).sqrt() * 20.0;
-    for (local_index, &node_index) in members.iter().enumerate() {
-        let (dx, dy, dz) = fibonacci_dir(local_index, members.len());
-        let ring = 0.45 + 0.55 * ((local_index % 3) as f32 / 2.0);
-        let node = &mut graph.nodes[node_index];
-        node.x = center.0 + inner_radius * ring * dx;
-        node.y = center.1 + inner_radius * ring * dy;
-        node.z = center.2 + inner_radius * ring * dz;
+fn fit_layout(graph: &mut GraphData, circles: &[(f32, f32, f32)]) {
+    let (mut left, mut right, mut bottom, mut top) = (0f32, 0f32, 0f32, 0f32);
+    for &(x, y, r) in circles {
+        left = left.min(x - r);
+        right = right.max(x + r);
+        bottom = bottom.min(y - r);
+        top = top.max(y + r);
+    }
+    let scale = (480. / (right - left).max(top - bottom)).min(2.);
+    for n in &mut graph.nodes {
+        n.x = (n.x - (left + right) * 0.5) * scale;
+        n.y = (n.y - (bottom + top) * 0.5) * scale;
+        n.z *= scale;
     }
 }
 
@@ -63,62 +86,6 @@ fn compute_degrees(graph: &mut GraphData) {
         }
         if edge.target < graph.nodes.len() {
             graph.nodes[edge.target].degree += 1;
-        }
-    }
-}
-
-fn relax_edges(graph: &mut GraphData) {
-    let count = graph.nodes.len();
-    if count < 2 {
-        return;
-    }
-    let repulsion = 160.0 / (count as f32).sqrt();
-    let spring = 0.015;
-    for _round in 0..3 {
-        let mut dx = vec![0.0f32; count];
-        let mut dy = vec![0.0f32; count];
-        let mut dz = vec![0.0f32; count];
-        for i in 0..count {
-            for j in (i + 1)..count {
-                let (ax, ay, az) = node_pos(graph, i);
-                let (bx, by, bz) = node_pos(graph, j);
-                let mut ddx = ax - bx;
-                let mut ddy = ay - by;
-                let mut ddz = az - bz;
-                let dist = (ddx * ddx + ddy * ddy + ddz * ddz).sqrt().max(6.0);
-                if dist > 140.0 {
-                    continue;
-                }
-                let force = repulsion / (dist * dist);
-                ddx /= dist;
-                ddy /= dist;
-                ddz /= dist;
-                dx[i] += ddx * force;
-                dy[i] += ddy * force;
-                dz[i] += ddz * force;
-                dx[j] -= ddx * force;
-                dy[j] -= ddy * force;
-                dz[j] -= ddz * force;
-            }
-        }
-        for edge in &graph.edges {
-            let (ax, ay, az) = node_pos(graph, edge.source);
-            let (bx, by, bz) = node_pos(graph, edge.target);
-            let ddx = bx - ax;
-            let ddy = by - ay;
-            let ddz = bz - az;
-            dx[edge.source] += ddx * spring;
-            dy[edge.source] += ddy * spring;
-            dz[edge.source] += ddz * spring;
-            dx[edge.target] -= ddx * spring;
-            dy[edge.target] -= ddy * spring;
-            dz[edge.target] -= ddz * spring;
-        }
-        for i in 0..count {
-            let node = &mut graph.nodes[i];
-            node.x += dx[i].clamp(-18.0, 18.0);
-            node.y += dy[i].clamp(-18.0, 18.0);
-            node.z += dz[i].clamp(-18.0, 18.0);
         }
     }
 }
@@ -143,7 +110,7 @@ fn compute_territories(
                     ((x - cx).powi(2) + (y - cy).powi(2) + (z - cz).powi(2)).sqrt()
                 })
                 .fold(0.0f32, f32::max)
-                + 24.0;
+                + 6.0;
             TerritoryCluster {
                 name: name.clone(),
                 cx,
@@ -194,6 +161,7 @@ mod tests {
             language: "rust".to_owned(),
             path: path.to_owned(),
             line: Some(1),
+            end_line: Some(1),
             x: 0.0,
             y: 0.0,
             z: 0.0,

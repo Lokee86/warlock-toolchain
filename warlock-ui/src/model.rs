@@ -23,6 +23,7 @@ pub struct GraphNode {
     pub language: String,
     pub path: String,
     pub line: Option<u64>,
+    pub end_line: Option<u64>,
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -72,7 +73,7 @@ pub struct DisplaySettings {
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
-            auto_rotate: true,
+            auto_rotate: false,
             show_bloom: true,
             show_territories: true,
             show_edges: true,
@@ -90,16 +91,16 @@ pub struct GraphData {
     pub territories: Vec<TerritoryCluster>,
     pub id_to_index: HashMap<String, usize>,
     pub languages: BTreeMap<String, usize>,
+    pub catalog: std::sync::Arc<crate::catalog::Catalog>,
     pub total_nodes: usize,
-    pub total_edges: usize,
     pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ImpactResult {
-    pub seed_id: String,
     pub impacted_ids: HashSet<String>,
     pub impacted_items: Vec<ImpactItem>,
+    pub total: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +109,7 @@ pub struct ImpactItem {
     pub name: String,
     pub path: String,
     pub depth: u64,
+    pub line: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -145,122 +147,27 @@ pub struct WorkspaceSnapshot {
     pub snapshot_id: Option<String>,
     pub snapshot_dir: Option<String>,
     pub warnings: Vec<String>,
+    pub docs_error: Option<String>,
+    pub findings_error: Option<String>,
+    pub adrs: Vec<AdrDocument>,
 }
 
 pub const MAX_RENDER_NODES: usize = 600;
 
-pub fn parse_graph_export(value: &Value) -> GraphData {
+pub use crate::catalog::parse_graph_export;
+
+#[cfg(test)]
+pub fn test_graph(value: &Value) -> GraphData {
     let root = value.get("result").unwrap_or(value);
-    let raw_nodes = root
-        .get("nodes")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let raw_edges = root
-        .get("edges")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-
-    let mut data = GraphData {
-        total_nodes: raw_nodes.len(),
-        total_edges: raw_edges.len(),
-        truncated: raw_nodes.len() > MAX_RENDER_NODES,
-        ..Default::default()
-    };
-
-    // Prefer file/module/struct/class/function nodes when capping huge graphs.
-    let mut ranked: Vec<(u8, &Value)> = raw_nodes
-        .iter()
-        .map(|node| (node_priority(str_field(node, "kind")), node))
-        .collect();
-    ranked.sort_by_key(|(priority, _)| *priority);
-
-    for (_, node) in ranked.into_iter().take(MAX_RENDER_NODES) {
-        let numeric_id = node.get("node_id").and_then(Value::as_u64);
-        let id = node
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| numeric_id.map(|n| n.to_string()));
-        let Some(id) = id else {
-            continue;
-        };
-        let path = str_field(node, "path").to_owned();
-        let name = non_empty(str_field(node, "name"))
-            .or_else(|| non_empty(str_field(node, "qualified_name")))
-            .or_else(|| path.rsplit('/').next())
-            .unwrap_or(&id)
-            .to_owned();
-        let language = non_empty(str_field(node, "language"))
-            .unwrap_or_else(|| infer_language(&path))
-            .to_owned();
-        *data.languages.entry(language.clone()).or_insert(0) += 1;
-        let idx = data.nodes.len();
-        data.id_to_index.insert(id.clone(), idx);
-        if let Some(n) = numeric_id {
-            data.id_to_index.insert(n.to_string(), idx);
-        }
-        let cluster = node_cluster(&path);
-        data.nodes.push(GraphNode {
-            id,
-            node_id: numeric_id,
-            name,
-            kind: str_field(node, "kind").to_owned(),
-            language,
-            path,
-            line: node.get("line").and_then(Value::as_u64),
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-            degree: 0,
-            cluster,
-        });
+    let mut root = root.clone();
+    if root.get("edges").is_none() {
+        root["edges"] = serde_json::json!([]);
     }
-
-    for edge in raw_edges {
-        let src = edge
-            .get("source")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| {
-                edge.get("source_node_id")
-                    .and_then(Value::as_u64)
-                    .map(|n| n.to_string())
-            });
-        let dst = edge
-            .get("target")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| {
-                edge.get("target_node_id")
-                    .and_then(Value::as_u64)
-                    .map(|n| n.to_string())
-            });
-        let (Some(src), Some(dst)) = (src, dst) else {
-            continue;
-        };
-        if let (Some(&source), Some(&target)) =
-            (data.id_to_index.get(&src), data.id_to_index.get(&dst))
-            && source != target
-        {
-            let kind = non_empty(str_field(edge, "relation"))
-                .or_else(|| non_empty(str_field(edge, "kind")))
-                .unwrap_or("depends")
-                .to_owned();
-            data.edges.push(GraphEdge {
-                source,
-                target,
-                kind,
-            });
-        }
-    }
-
-    crate::layout::compute_layout(&mut data);
-    data
+    let bytes = serde_json::to_vec(&serde_json::json!({"ok":true, "result": root})).unwrap();
+    parse_graph_export(&bytes).unwrap()
 }
 
-pub fn parse_impact(seed_id: &str, value: &Value) -> ImpactResult {
+pub fn parse_impact(value: &Value) -> ImpactResult {
     let root = value.get("result").unwrap_or(value);
     let items_arr = root
         .get("dependents")
@@ -270,10 +177,7 @@ pub fn parse_impact(seed_id: &str, value: &Value) -> ImpactResult {
         .map(Vec::as_slice)
         .unwrap_or(&[]);
 
-    let mut result = ImpactResult {
-        seed_id: seed_id.to_owned(),
-        ..Default::default()
-    };
+    let mut result = ImpactResult::default();
     for item in items_arr {
         let node = item.get("node").unwrap_or(item);
         let id = node
@@ -306,8 +210,13 @@ pub fn parse_impact(seed_id: &str, value: &Value) -> ImpactResult {
             name,
             path,
             depth,
+            line: node.pointer("/span/start_line").and_then(Value::as_u64),
         });
     }
+    result.total = root
+        .get("count")
+        .and_then(Value::as_u64)
+        .map_or(result.impacted_items.len(), |n| n as usize);
     result
         .impacted_items
         .sort_by(|a, b| a.depth.cmp(&b.depth).then_with(|| a.path.cmp(&b.path)));
@@ -398,6 +307,24 @@ pub fn parse_doctor_binaries(value: &Value) -> Vec<DoctorBinary> {
         .collect()
 }
 
+impl GraphEdge {
+    pub fn is_call(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "calls"
+                | "observed-calls"
+                | "possible-calls"
+                | "calls-endpoint"
+                | "handled-by"
+                | "publishes"
+                | "consumes"
+                | "invokes-process"
+                | "produces-message"
+                | "consumes-message"
+        )
+    }
+}
+
 pub fn node_cluster(path: &str) -> String {
     match path.split_once('/') {
         Some((head, _)) if !head.is_empty() => head.to_owned(),
@@ -405,7 +332,7 @@ pub fn node_cluster(path: &str) -> String {
     }
 }
 
-fn node_priority(kind: &str) -> u8 {
+pub fn node_priority(kind: &str) -> u8 {
     match kind {
         "file" | "module" | "package" => 0,
         "struct" | "class" | "interface" | "trait" | "enum" => 1,
@@ -422,7 +349,7 @@ fn non_empty(text: &str) -> Option<&str> {
     (!text.is_empty()).then_some(text)
 }
 
-fn infer_language(path: &str) -> &'static str {
+pub fn infer_language(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
         "rs" => "rust",
         "py" => "python",
@@ -454,7 +381,7 @@ mod tests {
                 {"source": "n1", "target": "n2", "kind": "imports"}
             ]
         });
-        let graph = parse_graph_export(&payload);
+        let graph = test_graph(&payload);
         assert_eq!(graph.nodes.len(), 2);
         assert_eq!(graph.edges.len(), 1);
         assert_eq!(graph.languages.get("rust"), Some(&2));
@@ -493,6 +420,30 @@ mod tests {
     }
 
     #[test]
+    fn map_keeps_links_and_source_spans_when_sampling_large_exports() {
+        let nodes: Vec<_> = (0..=MAX_RENDER_NODES)
+            .map(|id| json!({"node_id": id, "name": "test", "path": "a.rs", "span": {"start_line": 353}}))
+            .collect();
+        let graph = test_graph(&json!({"result": {
+            "count": 90123,
+            "nodes": nodes,
+            "edges": [{"source_node_id": 0, "target_node_id": MAX_RENDER_NODES, "relation": "calls"}]
+        }}));
+        assert!(graph.truncated);
+        assert_eq!(graph.total_nodes, 90123);
+        assert_eq!(graph.nodes.len(), MAX_RENDER_NODES);
+        assert_eq!(graph.edges.len(), 1);
+        assert_eq!(graph.nodes[graph.edges[0].target].line, Some(353));
+
+        let impact = parse_impact(&json!({"result": {
+            "count": 31,
+            "dependents": [{"node": nodes[0], "depth": 3}]
+        }}));
+        assert_eq!(impact.total, 31);
+        assert_eq!(impact.impacted_items[0].line, Some(353));
+    }
+
+    #[test]
     fn parses_arcana_numeric_node_ids_and_impact() {
         let export = json!({
             "result": {
@@ -505,10 +456,11 @@ mod tests {
                 ]
             }
         });
-        let graph = parse_graph_export(&export);
+        let graph = test_graph(&export);
         assert_eq!(graph.nodes.len(), 2);
         assert_eq!(graph.edges.len(), 1);
         assert_eq!(graph.edges[0].kind, "imports");
+        assert_eq!(shortest_path(&graph, 0, 1), None);
         assert_eq!(graph.nodes[0].node_id, Some(1));
 
         let impact_payload = json!({
@@ -518,7 +470,7 @@ mod tests {
                 ]
             }
         });
-        let impact = parse_impact("2", &impact_payload);
+        let impact = parse_impact(&impact_payload);
         assert!(impact.impacted_ids.contains("1"));
         assert_eq!(impact.impacted_items.len(), 1);
         assert_eq!(impact.impacted_items[0].depth, 1);
@@ -552,7 +504,7 @@ pub struct AdrDocument {
     pub content: String,
 }
 
-/// Directed breadth-first shortest path over `graph.edges` (`from` → `to`).
+/// Directed breadth-first shortest call path over the displayed page (`from` → `to`).
 /// Returns the node chain including both endpoints, or `None` when
 /// unreachable.
 pub fn shortest_path(graph: &GraphData, from: usize, to: usize) -> Option<Vec<usize>> {
@@ -568,7 +520,7 @@ pub fn shortest_path(graph: &GraphData, from: usize, to: usize) -> Option<Vec<us
     prev[from] = from;
     while let Some(node) = queue.pop_front() {
         for edge in &graph.edges {
-            if edge.source != node || prev[edge.target] != usize::MAX {
+            if !edge.is_call() || edge.source != node || prev[edge.target] != usize::MAX {
                 continue;
             }
             prev[edge.target] = node;
@@ -602,6 +554,7 @@ mod shortest_path_tests {
             language: "rust".to_owned(),
             path: format!("dir/file{id}.rs"),
             line: Some(1),
+            end_line: Some(1),
             x: 0.0,
             y: 0.0,
             z: 0.0,

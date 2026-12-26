@@ -7,28 +7,46 @@ use crate::App;
 use crate::Message;
 use crate::model::SourceFile;
 use crate::theme::{
-    ACCENT_LIGHT, BG_SELECTED, STATUS_OK, TEXT_MUTED, TEXT_PRIMARY, card_style,
-    primary_button_style, rail_style, severity_color, subtle_button_style,
+    self, card_style, primary_button_style, rail_style, severity_color, subtle_button_style,
 };
+
+const LINE_HEIGHT: f32 = 19.;
+const READER: &str = "source-reader";
+pub fn scroll_to_focus(file: &SourceFile) -> iced::Task<Message> {
+    let row = file.focus_line.unwrap_or(1).saturating_sub(file.start_line);
+    let y = row.saturating_sub(6) as f32 * LINE_HEIGHT;
+    scrollable::scroll_to(
+        scrollable::Id::new(READER),
+        scrollable::AbsoluteOffset { x: 0., y },
+    )
+}
 
 fn code_line<'a>(line_no: u64, content: &'a str, focused: bool) -> Element<'a, Message> {
     let gutter = text(format!("{line_no:>4}"))
-        .size(11.5)
+        .size(13)
         .font(Font::MONOSPACE)
-        .color(if focused { ACCENT_LIGHT } else { TEXT_MUTED })
+        .style(move |t| {
+            if focused {
+                theme::accent(t)
+            } else {
+                theme::muted(t)
+            }
+        })
         .width(Length::Fixed(46.0));
     let body = text(content)
-        .size(11.5)
+        .size(13)
         .font(Font::MONOSPACE)
-        .color(if focused { TEXT_PRIMARY } else { TEXT_MUTED });
-    let line_row = row![gutter, body].spacing(8);
+        .wrapping(text::Wrapping::None);
+    let line_row = row![gutter, body]
+        .spacing(8)
+        .height(LINE_HEIGHT)
+        .align_y(Alignment::Center);
     if focused {
         container(line_row)
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(BG_SELECTED)),
+            .style(|t| iced::widget::container::Style {
+                background: Some(iced::Background::Color(theme::colors(t).hover)),
                 ..Default::default()
             })
-            .width(Length::Fill)
             .into()
     } else {
         line_row.into()
@@ -36,7 +54,7 @@ fn code_line<'a>(line_no: u64, content: &'a str, focused: bool) -> Element<'a, M
 }
 
 fn source_code_pane<'a>(source: &'a SourceFile) -> Element<'a, Message> {
-    let mut lines = Column::new().spacing(1);
+    let mut lines = Column::new();
     for (offset, content) in source.lines.iter().enumerate() {
         let line_no = source.start_line + offset as u64;
         lines = lines.push(code_line(
@@ -46,6 +64,11 @@ fn source_code_pane<'a>(source: &'a SourceFile) -> Element<'a, Message> {
         ));
     }
     scrollable(lines)
+        .id(scrollable::Id::new(READER))
+        .direction(scrollable::Direction::Both {
+            vertical: Default::default(),
+            horizontal: Default::default(),
+        })
         .height(Length::Fill)
         .width(Length::Fill)
         .into()
@@ -63,20 +86,17 @@ fn source_symbol_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
         col = col.push(
             button(
                 row![
-                    text(&node.name)
-                        .size(11)
-                        .color(TEXT_PRIMARY)
-                        .width(Length::Fill),
+                    text(&node.name).size(12).width(Length::Fill),
                     text(format!("{} {line_label}", node.kind))
-                        .size(10)
-                        .color(TEXT_MUTED),
+                        .size(11)
+                        .style(theme::muted),
                 ]
                 .align_y(Alignment::Center),
             )
             .style(subtle_button_style)
             .padding([4, 8])
             .width(Length::Fill)
-            .on_press(Message::OpenSourceLine {
+            .on_press(Message::OpenSource {
                 path: path.to_owned(),
                 line: node.line,
                 node: Some(index),
@@ -88,9 +108,9 @@ fn source_symbol_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
     }
     if count == 0 {
         col = col.push(
-            text("No symbols indexed in this file.")
-                .size(11)
-                .color(TEXT_MUTED),
+            text("No symbols for this file on the map.")
+                .size(12)
+                .style(theme::muted),
         );
     }
     col.into()
@@ -109,23 +129,30 @@ fn file_node_indices(app: &App, path: &str) -> Vec<usize> {
 
 fn source_call_list<'a>(app: &'a App, path: &str, incoming: bool) -> Element<'a, Message> {
     let file_nodes = file_node_indices(app, path);
+    let mut seen = std::collections::HashSet::new();
     let mut rows = Column::new().spacing(3);
     let mut count = 0usize;
-    for edge in &app.snapshot.graph.edges {
+    for edge in app
+        .snapshot
+        .graph
+        .edges
+        .iter()
+        .filter(|edge| edge.is_call())
+    {
         let (inside, outside) = if incoming {
             (edge.target, edge.source)
         } else {
             (edge.source, edge.target)
         };
-        if !file_nodes.contains(&inside) || file_nodes.contains(&outside) {
+        if !file_nodes.contains(&inside) || file_nodes.contains(&outside) || !seen.insert(outside) {
             continue;
         }
         let other = &app.snapshot.graph.nodes[outside];
         rows = rows.push(
             button(
                 column![
-                    text(&other.name).size(11).color(TEXT_PRIMARY),
-                    text(&other.path).size(9).color(TEXT_MUTED),
+                    text(&other.name).size(12),
+                    text(&other.path).size(11).style(theme::muted),
                 ]
                 .spacing(1),
             )
@@ -140,12 +167,18 @@ fn source_call_list<'a>(app: &'a App, path: &str, incoming: bool) -> Element<'a,
         }
     }
     if count == 0 {
-        rows = rows.push(text("None reported.").size(11).color(TEXT_MUTED));
+        rows = rows.push(text("None on this map.").size(12).style(theme::muted));
     }
     rows.into()
 }
 
 fn source_finding_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
+    if app.snapshot.findings_error.is_some() {
+        return text("Findings unavailable")
+            .size(13)
+            .style(theme::muted)
+            .into();
+    }
     let mut col = Column::new().spacing(4);
     let mut count = 0usize;
     for finding in &app.snapshot.findings {
@@ -156,9 +189,9 @@ fn source_finding_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
             container(
                 column![
                     text(&finding.rule_id)
-                        .size(10)
-                        .color(severity_color(&finding.severity)),
-                    text(&finding.summary).size(11).color(TEXT_PRIMARY),
+                        .size(11)
+                        .color(severity_color(&finding.severity, app.skin.colors())),
+                    text(&finding.summary).size(12),
                 ]
                 .spacing(2),
             )
@@ -174,8 +207,8 @@ fn source_finding_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
     if count == 0 {
         col = col.push(
             text("Clean — no findings on this file.")
-                .size(11)
-                .color(STATUS_OK),
+                .size(12)
+                .color(app.skin.colors().ok),
         );
     }
     col.into()
@@ -183,20 +216,20 @@ fn source_finding_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
 
 fn source_side_pane<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
     let content = column![
-        text("SYMBOLS IN THIS FILE").size(10).color(ACCENT_LIGHT),
+        text("FILE SYMBOLS ON MAP").size(11).style(theme::accent),
         source_symbol_list(app, path),
         horizontal_rule(1),
-        text("INCOMING CALLERS").size(10).color(ACCENT_LIGHT),
+        text("INCOMING CALLERS").size(11).style(theme::accent),
         source_call_list(app, path, true),
         horizontal_rule(1),
-        text("OUTGOING CALLS").size(10).color(ACCENT_LIGHT),
+        text("OUTGOING CALLS").size(11).style(theme::accent),
         source_call_list(app, path, false),
         horizontal_rule(1),
-        text("PITLORD").size(10).color(ACCENT_LIGHT),
+        text("PITLORD").size(11).style(theme::accent),
         source_finding_list(app, path),
     ]
     .spacing(8);
-    container(scrollable(content).height(Length::Fill))
+    container(scrollable(content.padding(iced::Padding::default().right(14))).height(Length::Fill))
         .style(rail_style)
         .padding(12)
         .width(Length::Fixed(300.0))
@@ -205,12 +238,15 @@ fn source_side_pane<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
 }
 
 pub fn render_source_view(app: &App) -> Element<'_, Message> {
+    if app.source_pending {
+        return container(text("Reading source…")).padding(24).into();
+    }
     let Some(source) = &app.source else {
         let hint = match &app.source_error {
             Some(err) => format!("Source reader: {err}"),
             None => "Open a file from the Graph, Symbols, or Pitlord views.".to_owned(),
         };
-        return container(text(hint).size(13).color(TEXT_MUTED))
+        return container(text(hint).size(13).style(theme::muted))
             .padding(24)
             .width(Length::Fill)
             .into();
@@ -220,16 +256,16 @@ pub fn render_source_view(app: &App) -> Element<'_, Message> {
         None => source.path.clone(),
     };
     let focus_btn = match app.source_node {
-        Some(index) => button(text("Focus in 3D Graph").size(11))
+        Some(index) => button(text("Focus on map").size(12))
             .style(primary_button_style)
             .padding([6, 12])
             .on_press(Message::FocusNodeIndex(index)),
-        None => button(text("Focus in 3D Graph").size(11))
+        None => button(text("Focus on map").size(12))
             .style(subtle_button_style)
             .padding([6, 12]),
     };
     let header = row![
-        text(breadcrumb).size(13).color(ACCENT_LIGHT),
+        text(breadcrumb).size(13).style(theme::accent),
         Space::with_width(Length::Fill),
         text(format!(
             "lines {}-{} of {}",
@@ -237,8 +273,8 @@ pub fn render_source_view(app: &App) -> Element<'_, Message> {
             source.start_line + source.lines.len() as u64 - 1,
             source.total_lines
         ))
-        .size(10)
-        .color(TEXT_MUTED),
+        .size(11)
+        .style(theme::muted),
         focus_btn,
     ]
     .spacing(12)
@@ -258,13 +294,13 @@ pub fn render_source_view(app: &App) -> Element<'_, Message> {
 
 pub fn render_decisions_view(app: &App) -> Element<'_, Message> {
     let mut list = Column::new().spacing(6);
-    for (index, doc) in app.adr_docs.iter().enumerate() {
+    for (index, doc) in app.snapshot.adrs.iter().enumerate() {
         let active = app.selected_adr == Some(index);
         list = list.push(
             button(
                 column![
-                    text(&doc.title).size(12).color(TEXT_PRIMARY),
-                    text(&doc.filename).size(10).color(TEXT_MUTED),
+                    text(&doc.title).size(13),
+                    text(&doc.filename).size(11).style(theme::muted),
                 ]
                 .spacing(2),
             )
@@ -274,11 +310,11 @@ pub fn render_decisions_view(app: &App) -> Element<'_, Message> {
             .on_press(Message::SelectAdr(index)),
         );
     }
-    if app.adr_docs.is_empty() {
+    if app.snapshot.adrs.is_empty() {
         list = list.push(
             text("No ADRs found under docs/decisions/ or docs/adr/.")
-                .size(12)
-                .color(TEXT_MUTED),
+                .size(13)
+                .style(theme::muted),
         );
     }
     let rail = container(scrollable(list).height(Length::Fill))
@@ -287,29 +323,19 @@ pub fn render_decisions_view(app: &App) -> Element<'_, Message> {
         .width(Length::Fixed(320.0))
         .height(Length::Fill);
 
-    let body: Element<'_, Message> = match app.selected_adr.and_then(|i| app.adr_docs.get(i)) {
-        Some(doc) => scrollable(
-            text(&doc.content)
-                .size(12)
-                .font(Font::MONOSPACE)
-                .color(TEXT_PRIMARY),
-        )
-        .height(Length::Fill)
-        .into(),
+    let body: Element<'_, Message> = match app.selected_adr.and_then(|i| app.snapshot.adrs.get(i)) {
+        Some(doc) => scrollable(text(&doc.content).size(13).font(Font::MONOSPACE))
+            .height(Length::Fill)
+            .into(),
         None => text("Select a decision record to read it.")
             .size(13)
-            .color(TEXT_MUTED)
+            .style(theme::muted)
             .into(),
     };
-    column![
-        text("DECISIONS - ARCHITECTURE RECORDS")
-            .size(12)
-            .color(ACCENT_LIGHT),
-        row![rail, container(body).padding(18).width(Length::Fill)].height(Length::Fill),
-    ]
-    .spacing(10)
-    .padding(16)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    column![row![rail, container(body).padding(18).width(Length::Fill)].height(Length::Fill),]
+        .spacing(10)
+        .padding(16)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }

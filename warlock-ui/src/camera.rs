@@ -19,8 +19,8 @@ pub struct Camera3D {
 impl Default for Camera3D {
     fn default() -> Self {
         Self {
-            yaw: 0.45,
-            pitch: 0.28,
+            yaw: 0.0,
+            pitch: 0.0,
             distance: 580.0,
             target: [0.0; 3],
             fov: 520.0,
@@ -55,7 +55,7 @@ impl Camera3D {
         if z_cam <= NEAR_PLANE {
             return None;
         }
-        let scale = self.fov / z_cam;
+        let scale = self.fov * (bounds.width.min(bounds.height) / 600.0) / z_cam;
         Some(ProjectedPoint {
             screen: Point::new(
                 bounds.x + bounds.width / 2.0 + rx * scale,

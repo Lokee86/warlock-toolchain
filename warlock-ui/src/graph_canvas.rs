@@ -5,12 +5,11 @@ use iced::mouse;
 use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Theme, Vector};
 
+use crate::art::{circle, diamond, line, star};
 use crate::camera::{Camera3D, ProjectedPoint};
 use crate::model::{DisplaySettings, GraphData, GraphNode};
-use crate::theme::{
-    ACCENT, ACCENT_LIGHT, BG_CANVAS, BG_RAIL, SEVERITY_WARN, STATUS_OK, TEXT_MUTED, TEXT_PRIMARY,
-    language_color,
-};
+use crate::theme::{Skin, alpha, colors};
+use iced::{Size, alignment, color};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GraphEvent {
@@ -22,6 +21,9 @@ pub enum GraphEvent {
 }
 
 pub struct GraphCanvas<'a> {
+    pub skin: Skin,
+    pub overlay: crate::network::Overlay,
+    pub findings: &'a [crate::model::PitlordFinding],
     pub graph: &'a GraphData,
     pub selected: Option<usize>,
     pub hovered: Option<usize>,
@@ -30,7 +32,6 @@ pub struct GraphCanvas<'a> {
     pub search_query: &'a str,
     pub camera: &'a Camera3D,
     pub display: &'a DisplaySettings,
-    pub anim_time: f32,
     pub cache: &'a canvas::Cache,
 }
 
@@ -41,25 +42,13 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
         &self,
         _state: &Self::State,
         renderer: &Renderer,
-        _theme: &Theme,
+        theme: &Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let bounds = Rectangle::new(Point::ORIGIN, bounds.size());
-            frame.fill_rectangle(bounds.position(), bounds.size(), BG_CANVAS);
-            if self.graph.nodes.is_empty() {
-                draw_empty_hint(frame, bounds);
-                return;
-            }
-            draw_motes(frame, self, bounds);
-            draw_astrolabe(frame, self, bounds);
-            draw_territories(frame, self, bounds);
-            draw_edges(frame, self, bounds);
-            draw_ley_pulses(frame, self, bounds);
-            draw_nodes(frame, self, bounds);
-            draw_tooltip(frame, self, bounds);
-            draw_hud_hint(frame, bounds);
+            self.paint(frame, bounds, theme);
         });
         vec![geometry]
     }
@@ -73,8 +62,12 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
     ) -> (canvas::event::Status, Option<GraphEvent>) {
         let Some(cursor_position) = cursor.position_in(bounds) else {
             state.drag_button = None;
-            return (canvas::event::Status::Ignored, None);
+            return (
+                canvas::event::Status::Ignored,
+                self.hovered.map(|_| GraphEvent::HoverNode(None)),
+            );
         };
+        let bounds = Rectangle::new(Point::ORIGIN, bounds.size());
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 button_pressed(state, button, cursor_position)
@@ -245,17 +238,22 @@ impl GraphCanvas<'_> {
     /// Nearest projected node to `cursor`, preferring the front-most hits.
     fn hit_test(&self, cursor: Point, bounds: Rectangle) -> Option<usize> {
         let mut best: Option<(usize, f32, f32)> = None; // (index, dist_px, depth)
+        let query = self.search_query.trim().to_lowercase();
+        let isolated = self.isolated_set();
         for (index, proj) in self.project_nodes(bounds) {
             let dx = proj.screen.x - cursor.x;
             let dy = proj.screen.y - cursor.y;
             let dist = (dx * dx + dy * dy).sqrt();
             let node = &self.graph.nodes[index];
-            let radius = node_radius(node, proj.scale) + 5.0;
+            if !self.visible(index, &query, &isolated) {
+                continue;
+            }
+            let radius = node_radius(node, proj.scale) + 3.0;
             if dist > radius.max(10.0) {
                 continue;
             }
             let better = best
-                .map(|(_, d, depth)| depth > proj.depth || (depth == proj.depth && dist < d))
+                .map(|(_, d, depth)| dist < d || (dist == d && depth > proj.depth))
                 .unwrap_or(true);
             if better {
                 best = Some((index, dist, proj.depth));
@@ -265,450 +263,409 @@ impl GraphCanvas<'_> {
     }
 }
 
-fn node_radius(node: &GraphNode, scale: f32) -> f32 {
-    ((4.0 + (node.degree.min(8) as f32) * 0.8) * scale).clamp(2.0, 26.0)
-}
+const STARS: [Color; 7] = [
+    color!(0xc89aff),
+    color!(0x72dafa),
+    color!(0xffbc71),
+    color!(0x7fefc0),
+    color!(0xff95be),
+    color!(0x90aaff),
+    color!(0xede399),
+];
 
-fn node_matches(node: &GraphNode, query: &str) -> bool {
-    query.is_empty()
-        || node.name.to_lowercase().contains(query)
-        || node.path.to_lowercase().contains(query)
-}
-
-fn node_color(node: &GraphNode, selected: bool, impacted: bool) -> Color {
-    if selected {
-        ACCENT_LIGHT
-    } else if impacted {
-        SEVERITY_WARN
+pub fn constellation(index: usize, skin: Skin) -> Color {
+    let base = STARS[(index + usize::from(skin == Skin::Tide)) % STARS.len()];
+    if skin == Skin::Parchment {
+        Color::from_rgb(base.r * 0.5, base.g * 0.42, base.b * 0.55)
     } else {
-        language_color(&node.language)
+        base
     }
 }
 
-fn with_alpha(color: Color, alpha: f32) -> Color {
-    Color { a: alpha, ..color }
+fn node_radius(node: &GraphNode, scale: f32) -> f32 {
+    ((1.30 + (node.degree.min(7) as f32) * 0.42) * scale.sqrt()).clamp(1.2, 10.)
 }
 
-/// Deterministic low-alpha background motes in 3D space — they parallax with
-/// the camera to make orbit/zoom depth legible.
-fn draw_motes(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
-    for i in 0..45usize {
-        let angle = i as f32 * 2.399_963;
-        let band = (i * 7 % 5) as f32;
-        let y = ((i * 31 % 97) as f32 - 48.0) * 6.0;
-        let r = 300.0 + band * 120.0;
-        let Some(proj) = canvas
-            .camera
-            .project(r * angle.cos(), y, r * angle.sin(), bounds)
-        else {
-            continue;
+impl GraphCanvas<'_> {
+    fn visible(&self, i: usize, query: &str, isolated: &Option<HashSet<usize>>) -> bool {
+        let node = &self.graph.nodes[i];
+        self.display
+            .language_filter
+            .as_ref()
+            .is_none_or(|l| l == &node.language)
+            && (query.is_empty()
+                || node.name.to_lowercase().contains(query)
+                || node.path.to_lowercase().contains(query))
+            && isolated.as_ref().is_none_or(|set| set.contains(&i))
+    }
+
+    fn paint(&self, f: &mut Frame, b: Rectangle, t: &Theme) {
+        let c = colors(t);
+        let veil = match self.skin {
+            Skin::Warlock => 0.,
+            Skin::Tide => 0.53,
+            Skin::Parchment => 0.96,
         };
-        let radius = 1.2 + ((i * 13) % 3) as f32;
-        frame.fill(
-            &Path::circle(proj.screen, radius),
-            with_alpha(ACCENT_LIGHT, 0.04 + band * 0.018),
-        );
+        if veil > 0. {
+            f.fill_rectangle(Point::ORIGIN, b.size(), alpha(c.bg, veil));
+        }
+        crate::art::compass(f, b.size(), c.gold);
+        let isolated = self.isolated_set();
+        let query = self.search_query.trim().to_lowercase();
+        let visible: Vec<_> = (0..self.graph.nodes.len())
+            .map(|i| self.visible(i, &query, &isolated))
+            .collect();
+        let projections: Vec<_> = self
+            .graph
+            .nodes
+            .iter()
+            .map(|n| self.project(n, b))
+            .collect();
+        let mut occupied = Vec::new();
+        if self.display.show_territories {
+            self.territories(f, b, &mut occupied, false);
+        }
+        if self.display.show_edges {
+            self.edges(f, &projections, &visible);
+        }
+        let mut ranked: Vec<_> = projections
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.filter(|p| b.contains(p.screen)).map(|p| (i, p)))
+            .collect();
+        ranked.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
+        let hues: std::collections::HashMap<_, _> = self
+            .graph
+            .territories
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.name.as_str(), constellation(i, self.skin)))
+            .collect();
+        for &(i, p) in &ranked {
+            let n = &self.graph.nodes[i];
+            let hue = hues.get(n.cluster.as_str()).copied().unwrap_or(c.accent);
+            self.draw_node(f, i, p, visible[i], hue);
+        }
+        self.mark_findings(f, &ranked, &visible);
+        if self.display.show_labels {
+            if self.display.show_territories {
+                self.territories(f, b, &mut occupied, true);
+            }
+            self.labels(f, &ranked, &visible, &mut occupied);
+        }
+        if let Some(i) = self
+            .hovered
+            .filter(|&i| visible.get(i) == Some(&true) && self.selected != Some(i))
+            && let Some(p) = self.project(&self.graph.nodes[i], b)
+        {
+            self.tooltip(f, &self.graph.nodes[i], p.screen, b);
+        }
     }
-}
 
-/// Two faint perspective-projected equatorial rings with cardinal ticks — a
-/// Warlock astrolabe that makes 3D orbit rotation readable.
-fn draw_astrolabe(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
-    let ring_color = with_alpha(ACCENT, 0.09);
-    let tick_color = with_alpha(ACCENT, 0.18);
-    for radius in [220.0f32, 380.0] {
-        let mut prev: Option<Point> = None;
-        for i in 0..=48usize {
-            let angle = i as f32 / 48.0 * std::f32::consts::TAU;
-            let point = canvas
-                .camera
-                .project(radius * angle.cos(), 0.0, radius * angle.sin(), bounds)
-                .map(|p| p.screen);
-            if let (Some(a), Some(b)) = (prev, point) {
-                frame.stroke(
-                    &Path::line(a, b),
-                    Stroke::default().with_color(ring_color).with_width(1.0),
+    fn mark_findings(&self, f: &mut Frame, ranked: &[(usize, ProjectedPoint)], visible: &[bool]) {
+        if self.overlay == crate::network::Overlay::Off {
+            return;
+        }
+        let c = self.skin.colors();
+        let mut flagged = std::collections::HashMap::<&str, bool>::new();
+        for issue in self
+            .findings
+            .iter()
+            .filter(|issue| self.overlay.shows(issue))
+        {
+            let high = crate::views::severity_class(&issue.severity) == "high";
+            *flagged.entry(issue.path.as_str()).or_default() |= high;
+        }
+        for &(i, p) in ranked {
+            if let Some(&high) = flagged.get(self.graph.nodes[i].path.as_str())
+                && visible[i]
+            {
+                diamond(
+                    f,
+                    p.screen + Vector::new(4., -4.),
+                    3.,
+                    if high { c.error } else { c.warn },
                 );
             }
-            prev = point;
         }
-        for tick in 0..4usize {
-            let angle = tick as f32 * std::f32::consts::FRAC_PI_2;
-            let (c, sn) = (angle.cos(), angle.sin());
-            let inner = canvas
-                .camera
-                .project((radius - 9.0) * c, 0.0, (radius - 9.0) * sn, bounds);
-            let outer = canvas
-                .camera
-                .project((radius + 9.0) * c, 0.0, (radius + 9.0) * sn, bounds);
-            if let (Some(a), Some(b)) = (inner, outer) {
-                frame.stroke(
-                    &Path::line(a.screen, b.screen),
-                    Stroke::default().with_color(tick_color).with_width(1.4),
-                );
+    }
+
+    fn territories(
+        &self,
+        f: &mut Frame,
+        b: Rectangle,
+        occupied: &mut Vec<Rectangle>,
+        label_pass: bool,
+    ) {
+        for (i, group) in self.graph.territories.iter().enumerate() {
+            let Some(p) = self.camera.project(group.cx, group.cy, group.cz, b) else {
+                continue;
+            };
+            let color = constellation(i, self.skin);
+            let r = (group.radius * p.scale).max(8.);
+            if r > b.width.max(b.height) {
+                continue;
+            }
+            if !label_pass {
+                f.fill(&Path::circle(p.screen, r), alpha(color, 0.04));
+                circle(f, p.screen, r, alpha(color, 0.24), 1.15);
+                if self.display.show_bloom {
+                    circle(f, p.screen, r + 3., alpha(color, 0.11), 1.05);
+                    for a in [0., std::f32::consts::PI] {
+                        diamond(
+                            f,
+                            p.screen + Vector::new(a.cos() * r, 0.),
+                            2.8,
+                            alpha(color, 0.9),
+                        );
+                    }
+                }
+                continue;
+            }
+            if (r >= 18. || self.graph.territories.len() < 8) && occupied.len() < 16 {
+                let text = short(&group.name, 21);
+                let at = p.screen - Vector::new(0., r + 5.);
+                tag(f, at, text, color, occupied, true);
             }
         }
     }
-}
 
-/// Ambient violet energy motes flowing along the highest-degree edges.
-fn draw_ley_pulses(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
-    if !canvas.display.show_bloom || !canvas.display.show_edges {
-        return;
+    fn edges(&self, f: &mut Frame, projected: &[Option<ProjectedPoint>], visible: &[bool]) {
+        let c = self.skin.colors();
+        for edge in &self.graph.edges {
+            let (s, d) = (edge.source, edge.target);
+            let (Some(a), Some(b)) = (projected[s], projected[d]) else {
+                continue;
+            };
+            let traced = self.traced_edge(s, d);
+            let selected = self.selected.is_some_and(|i| s == i || d == i);
+            if !traced && !selected && !(visible[s] && visible[d]) {
+                continue;
+            }
+            let (color, width) = if traced {
+                (c.ok, 2.2)
+            } else if selected {
+                (c.gold, 1.65)
+            } else {
+                (
+                    alpha(c.accent, if self.selected.is_some() { 0.12 } else { 0.32 }),
+                    1.,
+                )
+            };
+            line(f, a.screen, b.screen, color, width);
+            if traced || selected {
+                diamond(f, a.screen + (b.screen - a.screen) * 0.7, 3.5, color);
+            }
+        }
     }
-    let nodes = &canvas.graph.nodes;
-    let mut scored: Vec<(usize, usize)> = canvas
-        .graph
-        .edges
-        .iter()
+
+    fn star_color(&self, i: usize, hue: Color, impacted: bool) -> Color {
+        let c = self.skin.colors();
+        if self.traced_node(i) {
+            c.ok
+        } else if self.selected == Some(i) {
+            c.gold
+        } else if impacted {
+            c.warn
+        } else {
+            hue
+        }
+    }
+
+    fn draw_node(&self, f: &mut Frame, i: usize, p: ProjectedPoint, visible: bool, hue: Color) {
+        let node = &self.graph.nodes[i];
+        let selected = self.selected == Some(i);
+        let focus = selected || self.hovered == Some(i);
+        let impacted = self.impacted.contains(&node.id);
+        let point = p.screen;
+        let r = node_radius(node, p.scale);
+        if !visible && !focus {
+            f.fill(&Path::circle(point, r), alpha(hue, 0.115));
+            return;
+        }
+        let color = self.star_color(i, hue, impacted);
+        let bright = focus || impacted || node.degree >= 4;
+        let r = if focus { r.max(6.) } else { r };
+        if self.display.show_bloom {
+            if bright {
+                f.fill(&Path::circle(point, 3.9 * r), alpha(color, 0.09));
+            }
+            f.fill(&Path::circle(point, 2.1 * r), alpha(color, 0.13));
+        }
+        if focus || self.traced_node(i) {
+            circle(f, point, r + 5., color, 1.35);
+        }
+        if bright {
+            star(f, point, r * 2.25, color);
+        }
+        f.fill(&Path::circle(point, r), color);
+        if bright {
+            f.fill(&Path::circle(point, r * 0.5), Color::WHITE);
+        }
+    }
+
+    fn labels(
+        &self,
+        f: &mut Frame,
+        ranked: &[(usize, ProjectedPoint)],
+        visible: &[bool],
+        used: &mut Vec<Rectangle>,
+    ) {
+        let mut shown = 0;
+        for &(i, p) in ranked.iter().rev() {
+            let node = &self.graph.nodes[i];
+            if !visible[i] || self.hovered == Some(i) {
+                continue;
+            }
+            let focus = self.selected == Some(i) || self.traced_node(i);
+            if !(focus
+                || !self.search_query.is_empty()
+                || p.scale > 1.65
+                || self.graph.nodes.len() < 32)
+            {
+                continue;
+            }
+            if shown < 14 || focus {
+                let label = short(&node.name, 26);
+                let pos = p.screen + Vector::new(0., node_radius(node, p.scale) + 17.);
+                if tag(f, pos, label, self.skin.colors().text, used, false) {
+                    shown += 1;
+                }
+            }
+        }
+    }
+
+    fn tooltip(&self, f: &mut Frame, node: &GraphNode, p: Point, b: Rectangle) {
+        let c = self.skin.colors();
+        let w = b.width.min(285.);
+        let at = Point::new((p.x + 14.).min(b.width - w), (p.y - 83.).max(0.));
+        let panel = Path::rounded_rectangle(at, Size::new(w, 71.), Radius::from(6.));
+        f.fill(&panel, c.rail);
+        f.stroke(&panel, Stroke::default().with_color(c.gold).with_width(1.));
+        let location = match node.line {
+            Some(n) => format!("{}:{n}", node.path),
+            None => node.path.clone(),
+        };
+        for (j, (label, color)) in [
+            (short(&node.name, 33), c.gold),
+            (format!("{}  ·  {}", node.kind, node.language), c.text),
+            (short(&location, 39), c.muted),
+        ]
+        .into_iter()
         .enumerate()
-        .map(|(i, e)| (nodes[e.source].degree + nodes[e.target].degree, i))
-        .collect();
-    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
-    for (rank, (_, edge_index)) in scored.into_iter().take(16).enumerate() {
-        let edge = &canvas.graph.edges[edge_index];
-        let (na, nb) = (&nodes[edge.source], &nodes[edge.target]);
-        let (Some(pa), Some(pb)) = (
-            canvas.camera.project(na.x, na.y, na.z, bounds),
-            canvas.camera.project(nb.x, nb.y, nb.z, bounds),
-        ) else {
-            continue;
-        };
-        let t = (canvas.anim_time * 0.35 + rank as f32 * 0.23).fract();
-        let pos = Point::new(
-            pa.screen.x + (pb.screen.x - pa.screen.x) * t,
-            pa.screen.y + (pb.screen.y - pa.screen.y) * t,
-        );
-        frame.fill(&Path::circle(pos, 4.5), with_alpha(ACCENT, 0.10));
-        frame.fill(&Path::circle(pos, 1.8), with_alpha(ACCENT_LIGHT, 0.45));
+        {
+            f.fill_text(Text {
+                content: label,
+                color,
+                position: at + Vector::new(10., 8. + 18. * j as f32),
+                size: 12.0.into(),
+                ..Default::default()
+            });
+        }
     }
 }
 
-fn draw_hud_hint(frame: &mut Frame, bounds: Rectangle) {
-    frame.fill_text(Text {
-        content: "Left-drag: Orbit · Right-drag: Pan · Scroll: Zoom · Click: Blast Radius"
-            .to_owned(),
-        position: Point::new(14.0, bounds.height - 24.0),
-        color: with_alpha(TEXT_MUTED, 0.55),
-        size: 10.5.into(),
-        ..Text::default()
-    });
-}
-
-fn draw_empty_hint(frame: &mut Frame, bounds: Rectangle) {
-    frame.fill_text(Text {
-        content:
-            "No graph snapshot loaded yet. Run `warlock-ui --repo <path>` or sync a workspace."
-                .to_owned(),
-        position: Point::new(bounds.width / 2.0, bounds.height / 2.0),
-        color: TEXT_MUTED,
-        size: 14.0.into(),
-        ..Text::default()
-    });
-}
-
-fn draw_territories(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
-    if !canvas.display.show_territories {
-        return;
-    }
-    for territory in &canvas.graph.territories {
-        let Some(proj) = canvas
-            .camera
-            .project(territory.cx, territory.cy, territory.cz, bounds)
-        else {
-            continue;
-        };
-        let radius = territory.radius * proj.scale;
-        let center = proj.screen;
-        frame.fill(&Path::circle(center, radius), with_alpha(ACCENT, 0.045));
-        frame.stroke(
-            &Path::circle(center, radius),
-            Stroke::default()
-                .with_color(with_alpha(ACCENT, 0.22))
-                .with_width(1.4),
-        );
-        frame.fill_text(Text {
-            content: format!("{} ({})", territory.name, territory.count),
-            position: Point::new(center.x - radius, center.y - radius - 16.0),
-            color: with_alpha(TEXT_PRIMARY, 0.6),
-            size: 11.0.into(),
-            ..Text::default()
-        });
+pub fn short(value: &str, limit: usize) -> String {
+    if value.chars().count() > limit {
+        format!("{}…", value.chars().take(limit - 1).collect::<String>())
+    } else {
+        value.into()
     }
 }
 
-fn draw_edges(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
-    if !canvas.display.show_edges {
-        return;
-    }
-    let isolated = canvas.isolated_set();
-    let mut proj_map = vec![None; canvas.graph.nodes.len()];
-    for (index, proj) in canvas.project_nodes(bounds) {
-        proj_map[index] = Some(proj);
-    }
-    for (edge_index, edge) in canvas.graph.edges.iter().enumerate() {
-        let (Some(pa), Some(pb)) = (proj_map[edge.source], proj_map[edge.target]) else {
-            continue;
-        };
-        draw_single_edge(frame, canvas, edge_index, edge, pa, pb, &isolated);
-    }
-}
-
-fn draw_single_edge(
-    frame: &mut Frame,
-    canvas: &GraphCanvas<'_>,
-    edge_index: usize,
-    edge: &crate::model::GraphEdge,
-    pa: ProjectedPoint,
-    pb: ProjectedPoint,
-    isolated: &Option<HashSet<usize>>,
-) {
-    let is_traced = canvas.traced_edge(edge.source, edge.target);
-    if let Some(set) = isolated
-        && !(set.contains(&edge.source) && set.contains(&edge.target))
-        && !is_traced
+fn tag(
+    f: &mut Frame,
+    p: Point,
+    label: String,
+    ink: Color,
+    used: &mut Vec<Rectangle>,
+    territory: bool,
+) -> bool {
+    let w = label.chars().count() as f32 * 6.8 + 16.;
+    let rect = Rectangle::new(p - Vector::new(w / 2., 10.), Size::new(w, 20.));
+    if rect.x < 2.
+        || rect.y < 2.
+        || rect.x + w > f.width() - 2.
+        || rect.y + 20. > f.height() - 2.
+        || used.iter().any(|r| r.intersects(&rect))
     {
-        return;
-    }
-    let (a, b) = (pa.screen, pb.screen);
-    let touches_selected = canvas
-        .selected
-        .is_some_and(|s| s == edge.source || s == edge.target);
-    let touches_impacted = canvas
-        .impacted
-        .contains(&canvas.graph.nodes[edge.source].id)
-        || canvas
-            .impacted
-            .contains(&canvas.graph.nodes[edge.target].id);
-    let (color, width) = edge_style(is_traced, touches_selected, touches_impacted, pa, pb);
-    frame.stroke(
-        &Path::line(a, b),
-        Stroke::default().with_color(color).with_width(width),
-    );
-    if is_traced || touches_selected || touches_impacted {
-        draw_edge_pulse(frame, a, b, edge_index, canvas.anim_time, color);
-    }
-}
-
-fn edge_style(
-    is_traced: bool,
-    touches_selected: bool,
-    touches_impacted: bool,
-    pa: ProjectedPoint,
-    pb: ProjectedPoint,
-) -> (Color, f32) {
-    if is_traced {
-        return (with_alpha(STATUS_OK, 0.9), 1.9);
-    }
-    if touches_selected {
-        return (with_alpha(ACCENT_LIGHT, 0.85), 1.7);
-    }
-    if touches_impacted {
-        return (with_alpha(SEVERITY_WARN, 0.7), 1.4);
-    }
-    let avg_scale = (pa.scale + pb.scale) / 2.0;
-    (
-        with_alpha(ACCENT, (0.30 * avg_scale).clamp(0.04, 0.35)),
-        1.0,
-    )
-}
-
-fn draw_edge_pulse(
-    frame: &mut Frame,
-    a: Point,
-    b: Point,
-    edge_index: usize,
-    anim_time: f32,
-    color: Color,
-) {
-    let t = (anim_time * 0.45 + edge_index as f32 * 0.37).fract();
-    let pos = Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-    frame.fill(&Path::circle(pos, 6.5), with_alpha(color, 0.18));
-    frame.fill(&Path::circle(pos, 2.6), with_alpha(TEXT_PRIMARY, 0.9));
-}
-
-fn draw_nodes(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
-    let mut projected = canvas.project_nodes(bounds);
-    projected.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
-    let query = canvas.search_query.trim().to_lowercase();
-    let isolated = canvas.isolated_set();
-    for (index, proj) in projected {
-        let node = &canvas.graph.nodes[index];
-        let hidden = isolated.as_ref().is_some_and(|set| !set.contains(&index));
-        draw_projected_node(frame, canvas, index, node, proj, &query, hidden);
-    }
-}
-
-struct NodeView<'a> {
-    canvas: &'a GraphCanvas<'a>,
-    node: &'a GraphNode,
-    index: usize,
-    proj: ProjectedPoint,
-    dimmed: bool,
-    query: &'a str,
-}
-
-fn draw_projected_node(
-    frame: &mut Frame,
-    canvas: &GraphCanvas<'_>,
-    index: usize,
-    node: &GraphNode,
-    proj: ProjectedPoint,
-    query: &str,
-    hidden: bool,
-) {
-    let dimmed = node_dimmed(canvas, node, query) || hidden;
-    let view = NodeView {
-        canvas,
-        node,
-        index,
-        proj,
-        dimmed,
-        query,
-    };
-    if canvas.display.show_bloom && !dimmed && node_glows(canvas, index) {
-        draw_bloom(frame, &view);
-    }
-    if canvas.traced_node(index) {
-        draw_trace_ring(frame, &view);
-    }
-    draw_node_core(frame, &view);
-    if should_label(&view) {
-        draw_label(frame, &view);
-    }
-}
-
-fn draw_trace_ring(frame: &mut Frame, view: &NodeView<'_>) {
-    let radius = node_radius(view.node, view.proj.scale) + 3.0;
-    frame.stroke(
-        &Path::circle(view.proj.screen, radius),
-        Stroke::default()
-            .with_color(with_alpha(STATUS_OK, 0.8))
-            .with_width(1.6),
-    );
-}
-
-fn node_dimmed(canvas: &GraphCanvas<'_>, node: &GraphNode, query: &str) -> bool {
-    let language_miss = canvas
-        .display
-        .language_filter
-        .as_deref()
-        .is_some_and(|f| !node.language.eq_ignore_ascii_case(f));
-    let search_miss = !query.is_empty() && !node_matches(node, query);
-    language_miss || search_miss
-}
-
-fn node_glows(canvas: &GraphCanvas<'_>, index: usize) -> bool {
-    canvas.selected == Some(index)
-        || canvas.hovered == Some(index)
-        || canvas.impacted.contains(&canvas.graph.nodes[index].id)
-        || canvas.graph.nodes[index].degree >= 4
-}
-
-fn node_base_color(view: &NodeView<'_>) -> Color {
-    node_color(
-        view.node,
-        view.canvas.selected == Some(view.index),
-        view.canvas.impacted.contains(&view.node.id),
-    )
-}
-
-fn draw_bloom(frame: &mut Frame, view: &NodeView<'_>) {
-    let base = node_base_color(view);
-    let radius = node_radius(view.node, view.proj.scale);
-    for (scale, alpha) in [(2.6, 0.05), (1.9, 0.08), (1.4, 0.12)] {
-        frame.fill(
-            &Path::circle(view.proj.screen, radius * scale),
-            with_alpha(base, alpha),
-        );
-    }
-}
-
-fn draw_node_core(frame: &mut Frame, view: &NodeView<'_>) {
-    let base = node_base_color(view);
-    let radius = node_radius(view.node, view.proj.scale);
-    let alpha = if view.dimmed { 0.12 } else { 1.0 };
-    frame.fill(
-        &Path::circle(view.proj.screen, radius),
-        with_alpha(base, alpha),
-    );
-    let specular = Point::new(
-        view.proj.screen.x - radius * 0.35,
-        view.proj.screen.y - radius * 0.35,
-    );
-    let spec_alpha = if view.dimmed { 0.10 } else { 0.55 };
-    frame.fill(
-        &Path::circle(specular, radius * 0.28),
-        with_alpha(TEXT_PRIMARY, spec_alpha),
-    );
-}
-
-fn should_label(view: &NodeView<'_>) -> bool {
-    if !view.canvas.display.show_labels || view.dimmed {
         return false;
     }
-    view.canvas.selected == Some(view.index)
-        || view.canvas.hovered == Some(view.index)
-        || (!view.query.is_empty() && node_matches(view.node, view.query))
-        || view.node.degree >= 4
-        || view.proj.scale > 1.15
-}
-
-fn draw_label(frame: &mut Frame, view: &NodeView<'_>) {
-    let radius = node_radius(view.node, view.proj.scale);
-    frame.fill_text(Text {
-        content: view.node.name.clone(),
-        position: Point::new(view.proj.screen.x + radius + 4.0, view.proj.screen.y - 6.0),
-        color: TEXT_PRIMARY,
-        size: 11.0.into(),
-        ..Text::default()
+    used.push(rect);
+    let panel = Path::rounded_rectangle(rect.position(), rect.size(), Radius::from(4.));
+    let dark = ink.r + ink.g + ink.b > 1.65;
+    let fill = if dark {
+        color!(0x110f21)
+    } else {
+        color!(0xfbf4e5)
+    };
+    f.fill(&panel, alpha(fill, 0.94));
+    if territory {
+        f.stroke(
+            &panel,
+            Stroke::default().with_color(alpha(ink, 0.5)).with_width(1.),
+        );
+    }
+    f.fill_text(Text {
+        content: label,
+        position: p,
+        color: ink,
+        size: 12.0.into(),
+        horizontal_alignment: alignment::Horizontal::Center,
+        vertical_alignment: alignment::Vertical::Center,
+        ..Default::default()
     });
+    true
 }
 
-fn draw_tooltip(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
-    let Some(index) = canvas.hovered else {
-        return;
-    };
-    let Some(node) = canvas.graph.nodes.get(index) else {
-        return;
-    };
-    let Some(proj) = canvas.project(node, bounds) else {
-        return;
-    };
-    let lines = [
-        node.name.clone(),
-        format!("{} · {}", node.kind, node.language),
-        node.path.clone(),
-    ];
-    let width = lines.iter().map(|l| l.len()).max().unwrap_or(8) as f32 * 6.3 + 20.0;
-    let width = width.clamp(120.0, 380.0);
-    let height = 60.0;
-    let x = (proj.screen.x + 14.0).clamp(4.0, (bounds.width - width - 4.0).max(4.0));
-    let y = (proj.screen.y - height - 12.0).clamp(4.0, (bounds.height - height - 4.0).max(4.0));
-    let rect = Path::rounded_rectangle(
-        Point::new(x, y),
-        iced::Size::new(width, height),
-        Radius::from(6.0),
-    );
-    frame.fill(&rect, with_alpha(BG_RAIL, 0.96));
-    frame.stroke(
-        &rect,
-        Stroke::default()
-            .with_color(with_alpha(ACCENT, 0.7))
-            .with_width(1.2),
-    );
-    for (row, line) in lines.iter().enumerate() {
-        let (color, size) = if row == 0 {
-            (TEXT_PRIMARY, 12.5)
-        } else {
-            (TEXT_MUTED, 10.5)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::canvas::Program;
+
+    #[test]
+    fn click_uses_canvas_origin_once_and_ignores_filtered_stars() {
+        let graph = crate::model::test_graph(&serde_json::json!({
+            "nodes": [{"node_id": 7, "name": "example", "path": "a.rs"}]
+        }));
+        let camera = Camera3D::default();
+        let bounds = Rectangle::new(Point::new(218., 142.), Size::new(700., 600.));
+        let n = &graph.nodes[0];
+        let cursor =
+            mouse::Cursor::Available(camera.project(n.x, n.y, n.z, bounds).unwrap().screen);
+        let mut map = GraphCanvas {
+            skin: Skin::Warlock,
+            overlay: crate::network::Overlay::Off,
+            findings: &[],
+            graph: &graph,
+            selected: None,
+            hovered: None,
+            impacted: &HashSet::new(),
+            traced: &[],
+            search_query: "",
+            camera: &camera,
+            display: &DisplaySettings::default(),
+            cache: &canvas::Cache::default(),
         };
-        frame.fill_text(Text {
-            content: line.clone(),
-            position: Point::new(x + 10.0, y + 8.0 + row as f32 * 17.0),
-            color,
-            size: size.into(),
-            ..Text::default()
-        });
+        let click = |map: &GraphCanvas<'_>| {
+            let mut state = CanvasInteraction::default();
+            let left = mouse::Button::Left;
+            map.update(
+                &mut state,
+                Event::Mouse(mouse::Event::ButtonPressed(left)),
+                bounds,
+                cursor,
+            );
+            map.update(
+                &mut state,
+                Event::Mouse(mouse::Event::ButtonReleased(left)),
+                bounds,
+                cursor,
+            )
+            .1
+        };
+        assert_eq!(click(&map), Some(GraphEvent::SelectNode(Some(0))));
+        map.search_query = "absent";
+        assert_eq!(click(&map), Some(GraphEvent::SelectNode(None)));
     }
 }

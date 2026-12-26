@@ -19,7 +19,7 @@ Warlock consists of five independently usable executables:
 | **`pitlord`** | Architecture diagnostics, cyclomatic complexity, `semantic-facts-v1` safety checks, declarative CI policies, baselines, universal ratcheting | `.warlock/pitlord/` | CLI (`scan`, `inspect`, `check`, `diff`, `baseline`, `analyze`, …) |
 | **`scribe`** | Archivist Markdown governance, frontmatter & link validation, atomic moves, hash-guarded undo, codemaps, Okapi BM25 doc search | `.warlock/archivist/` | CLI (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `undo`, …) |
 | **`warlock-mcp`** | Approval-gated stdio JSON-RPC MCP server exposing 67 linked tools and 6 workflow skill guides across all four engines | Operator data dir + `.warlock/` | MCP stdio (`warlock-mcp --repo … --data-dir …`) |
-| **`warlock-ui`** *(optional)* | Native `iced` GUI for exploring the Arcana graph, blast radius, Pitlord findings, Archivist diagnostics, and doctor parity | none (read-only) | GUI (`warlock-ui [--repo …] [--bundle …]`) |
+| **`warlock-ui`** *(optional)* | Native `iced` GUI for exploring the Arcana graph, blast radius, Pitlord findings, Archivist diagnostics, and doctor parity | Sync updates Lexicon and Arcana state | GUI (`warlock-ui [--repo …] [--bundle …]`) |
 | **`warlock`** | Unified front-door CLI composing Lexicon + Arcana + Pitlord + Archivist into single commands and forwarding per-tool pass-throughs | None (drives each tool's own state) | CLI (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`) |
 
 Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never replaces them. Every claim traces back to a source file and span, and unprovable relationships remain explicit `unresolved` evidence rather than guesses.
@@ -302,7 +302,7 @@ Core commands:
 - `warlock doctor [...]` forwards to `warlock-mcp doctor`, injecting `--bundle` when set.
 - `warlock review [--repo <path>] [--json] [--policy <file>]` runs `pitlord check --policy <file>` when a policy exists — an explicit `--policy` argument wins over auto-detected files (`tools/pitlord/policy.{json,toml}`, `.warlock/pitlord/policy.{json,toml}`, `pitlord.{json,toml}`) — `pitlord scan` otherwise, plus `scribe check`, under `warlock.review.v1`. Conflicting `--policy` values are rejected with a usage error.
 - `warlock watch` → `lexicon demon`; `warlock find` → `lexicon find`; `warlock impact`/`query` → `arcana impact`/`query`.
-- `warlock ui` launches the optional `warlock-ui` local Web UI when installed (a planned v1.0.0 component); exits `1` with a clear message when absent.
+- `warlock ui` launches the [optional native GUI](#optional-native-gui-warlock-ui) when installed. It exits `1` with a clear message when the component is missing.
 - `warlock lexicon|arcana|pitlord|scribe|mcp [args...]` pass-throughs forward every argument and the child's exit code unchanged.
 
 Unknown commands exit `2`; `--help`/`-h`/`help` and a bare `warlock` print usage; `--version`/`-V`/`version` prints `warlock <version>`.
@@ -366,35 +366,49 @@ See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (C
 
 ## Optional native GUI (`warlock-ui`)
 
-`warlock-ui` is an optional native desktop GUI built on `iced` — a read-only explorer over the same state the CLIs and MCP server expose. It ships as a separate crate (`warlock-ui`, `publish = false`) and is **not** part of the default release bundle; build it explicitly:
+The native desktop app uses `iced` and the same repository data as the CLI and MCP server. Build the optional crate separately from the standard release bundle. Its Tree-sitter grammars require a C/C++ compiler at build time.
 
 ```bash
-cargo build --release -p warlock-ui
+cargo build --release --locked -p warlock-ui
+./target/release/warlock-ui --repo . --bundle ./build
 ```
 
-Launch it directly or through the unified front door (`warlock ui` when the `warlock` CLI is installed):
+Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Use `warlock-ui --help` for usage and `--version` for the version. Unknown flags and missing option values exit with code `2`.
 
-```bash
-warlock-ui [--repo <path>] [--bundle <path>]
-```
+Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (violet and gold, the default), **Moonlit Tide** (teal and silver) and **Parchment** (light paper and dark ink). The choice lasts for the current window. Illustrations and the Cinzel title font are embedded and work offline.
 
-- `--repo <path>` selects the repository to inspect (defaults to the current working directory); `--bundle <path>` resolves the backend binaries (`arcana`, `pitlord`, `scribe`, `warlock-mcp`, `lexicon`) strictly from `<path>/bin` — `WARLOCK_BUNDLE` is honored as well.
-- `--version` / `-V` prints `warlock-ui <version>`; `--help` / `-h` prints usage; unknown or incomplete flags exit `2` with a `warlock-ui:` error.
+### Explore the map
 
-The left rail provides eight views:
+**Architecture** opens first. Each box groups indexed nodes by top-level directory, with separate components for each project under `crates`, `packages`, `services` or `apps`. Single-directory projects use the next path component. Arrows run from a user of a dependency to that dependency. Select a box to see counts by relation, open an example source file or choose a function. The **Dependencies** view includes resolved and observed calls, imports, dependencies, inheritance and references. **Calls** narrows it to resolved and observed calls. **Interstack** shows connections to shared contracts such as configuration keys or state paths. These are indexed links, not a count of language boundaries.
 
-1. **Arcana · 3D Graph** — deterministic 3D territory-cluster layout of the `export_graph` snapshot (capped at 600 renderable nodes) under an orbiting perspective camera: left-drag orbits, right/middle-drag pans, scroll zooms, arrow keys orbit and `+`/`-` zoom, and clicking a node selects it and runs the Arcana `impact` op for the blast radius. Toggle chips control auto-orbit, bloom halos, territory rings, edges, labels, and a per-language filter.
-2. **Territories · Clusters** — a card per top-level-directory cluster (dominant language, node count, internal vs cross-territory edges, Pitlord finding count) with a fly-to camera transition back to the graph.
-3. **Lexicon · Symbols** — searchable, kind-filterable symbol/file explorer across the graph; "Focus in 3D" flies the camera to the node and opens its blast radius, and each row can open the file in the source reader.
-4. **Explore · Source** — a built-in, traversal-safe source reader: breadcrumb with line focus, a line-numbered window (up to 400 lines centered on the focus line), a "Focus in 3D Graph" jump, and a side pane listing the file's symbols, incoming callers / outgoing calls, and Pitlord findings. Reachable from the inspector, symbol rows, and finding cards.
-5. **Pitlord · Hotspots** — `pitlord scan --json` findings with severity filter chips, a per-severity summary bar, and path links that fly the camera back to the graph (plus direct "Source" jumps).
-6. **Archivist · Codex** — `scribe check --json` diagnostics with a health summary card and live filtering.
-7. **Decisions · ADRs** — a two-pane browser over `docs/decisions/*.md` (falling back to `docs/adr/*.md`): decision list on the left, bounded 32 KB document view on the right.
-8. **Sanctum · Status** — aggregated `arcana status`, proportional per-language bars, the `warlock-mcp doctor` six-binary parity matrix, repository telemetry, and the live auto-reload toggle.
+The GUI queries an Arcana export of up to 100,000 nodes and pages through node IDs and pins up to 100,000 additional nodes in the same response to retain edges across the page boundary. A partial export cannot show relationships to omitted nodes. Diagrams prioritize 30 connected groups and summarize larger results. File-level **Pitlord findings** appear as count badges on groups and as diamonds on stars. Choose **Blast radius** to isolate Pitlord's `impact-blast-radius` findings. Select a group and open its findings to review individual files.
 
-While the window is open, a 2-second live watch checks the on-disk `.warlock/arcana` snapshot marker and reloads automatically when an external `arcana sync` lands (toggleable from Sanctum · Status); camera focus transitions (node select, "Fly to Territory", "Focus in 3D", "View in Graph") glide via exponential easing rather than snapping. The graph toolbar also carries a Back/Forward history of inspected nodes, an **Isolate** toggle that dims everything outside the selected node's neighborhood (direct neighbors, impacted nodes, traced path), and the inspector offers a **call-path tracer**: pin "Set Path Start", select another node, and the directed shortest path over the call graph is highlighted in emerald with a hop-by-hop chain in the inspector.
+### Model a function change
 
-All backend work runs on a blocking Tokio pool so the UI stays responsive; every tool failure degrades to a listed warning instead of aborting the snapshot load.
+Select **What if?** to find a function or method by name or path. You can also start from a component or the constellation inspector. Check one or more changes. The diagram points outward from the target to potential dependents, over up to four hops. Each hop shows individual functions for up to six dependents and groups larger sets by file. The number beside each checkbox counts direct dependents for that change alone. Matching letters mean the same set of direct dependents, even if other options have the same count. Inspect any group to narrow the source links. The checkboxes combine matching evidence and each dependent counts once. Clearing every checkbox leaves the target alone.
+
+- **Number of parameters** checks direct calls and signature references. **Parameter type** considers supplied arguments. **Rename a parameter** checks matching named arguments and forwarded keywords when possible. Positional-only calls do not depend on parameter names.
+- **Rename the function** includes calls, imports and references. **Remove the function** also checks reads. **Behavior** follows calls and reads.
+- **Return values** looks for callers that consume results. **Number of return values** looks for destructuring, indexing and forwarded results. **Return type** also includes signature references. The same caller may need review for multiple reasons.
+
+These are read-only estimates. The app inspects the current source of up to 64 direct caller files using Rust, Python, Go, JavaScript, TypeScript and C# grammars. It labels missing call-site evidence and inferred calls for review. It cannot prove type compatibility or predict runtime behavior. Sync after source edits and verify results with focused tests. Arcana's unfiltered symbol impact and Pitlord's file-level findings remain separate checks.
+
+### Explore the constellation
+
+**Constellation** is an interactive 3D sample of up to 600 stars. It prioritizes linked symbols and keeps endpoints of cross-component relationships together. Directory clusters and the spiral within each cluster are layout choices. A line is an indexed relationship, which can include definitions and reads. The symbol index, territory cards and call-path tracer use this sample.
+
+- Choose a territory in the overview to zoom in. Drag to orbit, right-drag or middle-drag to pan, and scroll to zoom. The arrow keys rotate the map and `+` and `-` adjust zoom. **Fit** resets the camera. **Orbit** starts or stops automatic rotation.
+- Search by symbol or path and filter by language. **Display** controls glow, region outlines, edges, labels and neighborhood isolation. At narrow widths the language selector moves into **Display**.
+- Click a star to inspect its source location and query Arcana for dependents up to four levels deep. The inspector shows up to 24 dependents. Entries outside the sample can open in **Source**. Use the bottom arrows to revisit selections.
+- Choose **Set Path Start** and select another star to trace the shortest directed call path on the map. **Isolate** keeps the selected symbol, adjacent nodes, impacted nodes and the traced path in focus.
+
+### Read code and diagnostics
+
+**Territories** summarizes languages, edges and findings by directory. **Symbols** filters the map by symbol kind and text. Select a row to focus the map or choose **Source** to read the file. The reader highlights the requested line and shows up to 400 lines from a UTF-8 file of at most 4 MiB inside the repository. Its side panel lists mapped symbols, callers, outgoing calls and Pitlord findings.
+
+**Pitlord** filters scan findings by severity and text. **Archivist** shows documentation diagnostics. Each search view keeps its own query. **Decisions** reads up to 32 KiB per Markdown file from `docs/decisions/`, falling back to `docs/adr/`.
+
+**Status** shows snapshot details, language counts, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears selections, navigation history and source previews that refer to the previous graph. Tool failures appear as warnings and unavailable results.
 
 ---
 

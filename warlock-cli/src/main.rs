@@ -33,7 +33,7 @@ Core commands:
   find       Search symbols via Lexicon
   impact     Inspect blast radius via Arcana
   query      Run structured Arcana graph queries
-  ui         Launch the optional local Web UI (`warlock-ui` when installed)
+  ui         Launch the optional native GUI (`warlock-ui` when installed)
 
 Tool pass-throughs:
   lexicon    Forward all arguments directly to `lexicon`

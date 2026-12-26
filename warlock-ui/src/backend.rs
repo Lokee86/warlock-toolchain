@@ -1,4 +1,5 @@
 use std::env;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -35,10 +36,9 @@ impl BackendConfig {
     pub fn resolve_tool(&self, name: &str) -> Result<PathBuf, String> {
         let file = executable_name(name);
         if let Some(bundle) = &self.bundle {
-            for candidate in [bundle.join("bin").join(&file), bundle.join(&file)] {
-                if candidate.is_file() {
-                    return Ok(candidate);
-                }
+            let candidate = bundle.join("bin").join(&file);
+            if candidate.is_file() {
+                return Ok(candidate);
             }
             return Err(format!(
                 "missing bundled `{name}` under `{}`",
@@ -63,7 +63,10 @@ impl BackendConfig {
 }
 
 pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
-    let mut snapshot = WorkspaceSnapshot::default();
+    let mut snapshot = WorkspaceSnapshot {
+        adrs: load_adrs(&config.repo),
+        ..Default::default()
+    };
     let repo_arg = config.repo.to_string_lossy().into_owned();
 
     // 1. Arcana status (current snapshot directory + lexicon snapshot id)
@@ -84,14 +87,8 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
 
     // 2. Arcana protocol export_graph
     if let Some(snapshot_dir) = snapshot.snapshot_dir.as_deref() {
-        let export_req = format!("{}\n", json!({"op": "export_graph", "limit": 600}));
-        match run_json_stdin(
-            config,
-            "arcana",
-            &["protocol", "--snapshot", snapshot_dir],
-            &export_req,
-        ) {
-            Ok(value) => snapshot.graph = parse_graph_export(&value),
+        match load_map(config, snapshot_dir) {
+            Ok(graph) => snapshot.graph = graph,
             Err(err) => snapshot.warnings.push(format!("Arcana graph: {err}")),
         }
     }
@@ -99,13 +96,19 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
     // 3. Pitlord scan findings
     match run_json(config, "pitlord", &["scan", "--repo", &repo_arg, "--json"]) {
         Ok(value) => snapshot.findings = parse_pitlord_findings(&value),
-        Err(err) => snapshot.warnings.push(format!("Pitlord scan: {err}")),
+        Err(err) => {
+            snapshot.findings_error = Some(err.clone());
+            snapshot.warnings.push(format!("Pitlord scan: {err}"));
+        }
     }
 
     // 4. Archivist docs check
     match run_json(config, "scribe", &["check", "--repo", &repo_arg, "--json"]) {
         Ok(value) => snapshot.docs = parse_archivist_diagnostics(&value),
-        Err(err) => snapshot.warnings.push(format!("Archivist check: {err}")),
+        Err(err) => {
+            snapshot.docs_error = Some(err.clone());
+            snapshot.warnings.push(format!("Archivist check: {err}"));
+        }
     }
 
     // 5. Doctor binary parity
@@ -118,8 +121,9 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
         doctor_args.push("--bundle");
         doctor_args.push(bundle_str);
     }
-    if let Ok(value) = run_json(config, "warlock-mcp", &doctor_args) {
-        snapshot.binaries = parse_doctor_binaries(&value);
+    match run_json(config, "warlock-mcp", &doctor_args) {
+        Ok(value) => snapshot.binaries = parse_doctor_binaries(&value),
+        Err(err) => snapshot.warnings.push(format!("Doctor: {err}")),
     }
 
     snapshot
@@ -134,23 +138,10 @@ pub fn load_impact(
     let Some(snapshot_dir) = snapshot_dir else {
         return Err("no Arcana snapshot synced yet".to_owned());
     };
-    let req = match numeric_id {
-        Some(n) => format!(
-            "{}\n",
-            json!({"op": "impact", "node_id": n, "max_depth": 4})
-        ),
-        None => format!(
-            "{}\n",
-            json!({"op": "impact", "node_id": node_id, "max_depth": 4})
-        ),
-    };
-    let value = run_json_stdin(
-        config,
-        "arcana",
-        &["protocol", "--snapshot", snapshot_dir],
-        &req,
-    )?;
-    Ok(parse_impact(node_id, &value))
+    let id = numeric_id.map_or_else(|| json!(node_id), |n| json!(n));
+    let request = json!({"op": "impact", "node_id": id, "max_depth": 4});
+    let value = arcana_query(config, snapshot_dir, request, &["dependents"])?;
+    Ok(parse_impact(&value))
 }
 
 pub fn run_sync(config: &BackendConfig) -> Result<WorkspaceSnapshot, String> {
@@ -186,43 +177,132 @@ fn run_json(config: &BackendConfig, tool: &str, args: &[&str]) -> Result<Value, 
     parse_stdout_json(tool, &output)
 }
 
-fn run_json_stdin(
+const EXPORT_PAGE: usize = 100_000;
+const ID_PAGE: usize = 10_000;
+
+// Separate exports lose edges at page boundaries. Retrieve the real IDs from
+// this same immutable snapshot, then pin them in the first page's export.
+// Bound the extra page because Arcana materializes all its edges in memory.
+fn overflow_ids(mut page: impl FnMut(usize) -> Result<Value, String>) -> Result<Vec<u64>, String> {
+    let mut pins = Vec::new();
+    let mut offset = EXPORT_PAGE;
+    while pins.len() < EXPORT_PAGE {
+        let result = page(offset)?;
+        let nodes = result["nodes"].as_array().ok_or("Missing Arcana nodes")?;
+        for n in nodes.iter().take(EXPORT_PAGE - pins.len()) {
+            pins.push(n["node_id"].as_u64().ok_or("Missing Arcana node ID")?);
+        }
+        let Some(next) = result["next_offset"].as_u64() else {
+            break;
+        };
+        if nodes.is_empty() || next != (offset + nodes.len()) as u64 {
+            return Err("Invalid Arcana page boundary".into());
+        }
+        offset = next as usize;
+    }
+    Ok(pins)
+}
+
+fn load_map(config: &BackendConfig, snapshot: &str) -> Result<crate::model::GraphData, String> {
+    let pins = overflow_ids(|offset| {
+        let mut page = arcana_query(
+            config,
+            snapshot,
+            json!({"op":"list_nodes", "offset":offset, "limit":ID_PAGE}),
+            &["nodes"],
+        )?;
+        Ok(page["result"].take())
+    })?;
+    let request = json!({"op":"export_graph", "limit":EXPORT_PAGE, "pinned_node_ids": pins});
+    let bytes = protocol(config, snapshot, request)?;
+    parse_graph_export(&bytes)
+}
+
+fn arcana_query(
     config: &BackendConfig,
-    tool: &str,
-    args: &[&str],
-    stdin_payload: &str,
+    snapshot: &str,
+    query: Value,
+    fields: &[&str],
 ) -> Result<Value, String> {
+    let bytes = protocol(config, snapshot, query)?;
+    let value = validate_response(
+        "arcana",
+        true,
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+    )?;
+    if !fields.iter().all(|key| value["result"][*key].is_array()) {
+        return Err("Arcana returned incomplete graph data".to_owned());
+    }
+    Ok(value)
+}
+
+fn protocol(config: &BackendConfig, snapshot: &str, query: Value) -> Result<Vec<u8>, String> {
     use std::io::Write;
     use std::process::Stdio;
-
-    let bin = config.resolve_tool(tool)?;
-    let mut child = Command::new(&bin)
-        .args(args)
+    let mut child = Command::new(config.resolve_tool("arcana")?)
+        .args(["protocol", "--snapshot", snapshot])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("failed to launch `{tool}`: {err}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_payload.as_bytes());
+        .map_err(|err| format!("failed to launch Arcana: {err}"))?;
+    let sent = writeln!(child.stdin.take().expect("piped stdin"), "{query}");
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "Arcana exited with {}. {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|err| format!("failed waiting on `{tool}`: {err}"))?;
-    parse_stdout_json(tool, &output)
+    sent.map_err(|e| e.to_string())?;
+    Ok(output.stdout)
 }
 
 fn parse_stdout_json(tool: &str, output: &std::process::Output) -> Result<Value, String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     if let Ok(value) = serde_json::from_str::<Value>(stdout.trim()) {
-        return Ok(value);
+        return validate_response(tool, output.status.success(), value);
     }
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if let Ok(error) = serde_json::from_str::<Value>(&stderr)
+        && let Some(message) = error["message"].as_str()
+    {
+        return Err(message.to_owned());
+    }
     Err(if stderr.is_empty() {
         format!("`{tool}` returned non-JSON output (exit {})", output.status)
     } else {
         stderr
     })
+}
+
+// A check with diagnostics or a doctor report with missing binaries can
+// legitimately return a nonzero exit code. An error object is never a report.
+fn validate_response(tool: &str, success: bool, value: Value) -> Result<Value, String> {
+    let array = |field: &str| value.get(field).and_then(Value::as_array);
+    let valid = match tool {
+        "scribe" => {
+            array("diagnostics").is_some_and(|a| !a.is_empty() || (success && value["ok"] == true))
+        }
+        "pitlord" => success && array("findings").is_some(),
+        "warlock-mcp" => array("binaries").is_some_and(|a| !a.is_empty()),
+        "arcana" if value.get("ok").is_some() => {
+            success && value["ok"] == true && value["result"].is_object()
+        }
+        "arcana" => success && value["synced"].is_boolean(),
+        _ => success,
+    };
+    if valid {
+        return Ok(value);
+    }
+    let reason = value
+        .pointer("/error/message")
+        .or_else(|| value.get("message"))
+        .or_else(|| value.get("error"))
+        .and_then(Value::as_str)
+        .unwrap_or("missing or invalid results");
+    Err(format!("{tool}: {reason}"))
 }
 
 fn executable_name(name: &str) -> String {
@@ -243,14 +323,7 @@ fn find_on_path(file: &str) -> Option<PathBuf> {
 const SOURCE_PREVIEW_LINES: u64 = 400;
 const ADR_MAX_BYTES: usize = 32 * 1024;
 
-/// Read a bounded, line-numbered slice of `repo/<rel_path>` for the Explore
-/// pane. Path traversal is rejected fail-closed; when `focus_line` is given
-/// for a large file, the window is centered on it.
-pub fn read_source_preview(
-    repo: &std::path::Path,
-    rel_path: &str,
-    focus_line: Option<u64>,
-) -> Result<SourceFile, String> {
+pub fn source_text(repo: &std::path::Path, rel_path: &str) -> Result<String, String> {
     let rel = std::path::Path::new(rel_path);
     if rel.is_absolute()
         || rel
@@ -264,15 +337,32 @@ pub fn read_source_preview(
     let full = repo.join(rel);
     let canonical =
         std::fs::canonicalize(&full).map_err(|e| format!("cannot read `{rel_path}`: {e}"))?;
-    if let Ok(repo_root) = std::fs::canonicalize(repo)
-        && !canonical.starts_with(&repo_root)
-    {
+    let repo_root = std::fs::canonicalize(repo).map_err(|err| err.to_string())?;
+    if !canonical.starts_with(&repo_root) || !canonical.is_file() {
         return Err(format!(
             "refusing to read `{rel_path}` outside the repository"
         ));
     }
-    let text = std::fs::read_to_string(&canonical)
-        .map_err(|e| format!("cannot read `{rel_path}`: {e}"))?;
+    const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&canonical)
+        .and_then(|file| file.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("Cannot read {rel_path}: {e}"))?;
+    if bytes.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(format!("{rel_path} exceeds the 4 MiB preview limit"));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{rel_path} is not a UTF-8 text file"))
+}
+
+/// Read a bounded, line-numbered slice of `repo/<rel_path>` for the source
+/// reader. Path traversal is rejected fail-closed; when `focus_line` is given
+/// for a large file, the window is centered on it.
+pub fn read_source_preview(
+    repo: &std::path::Path,
+    rel_path: &str,
+    focus_line: Option<u64>,
+) -> Result<SourceFile, String> {
+    let text = source_text(repo, rel_path)?;
     let all: Vec<&str> = text.lines().collect();
     let total = all.len();
     let start = match focus_line {
@@ -300,12 +390,23 @@ pub fn read_source_preview(
 /// `docs/adr/`), each bounded to 32 KB.
 pub fn load_adrs(repo: &std::path::Path) -> Vec<AdrDocument> {
     let mut docs = Vec::new();
+    let Ok(root) = repo.canonicalize() else {
+        return docs;
+    };
     for dir in [repo.join("docs/decisions"), repo.join("docs/adr")] {
+        let Ok(dir) = dir.canonicalize() else {
+            continue;
+        };
+        if !dir.starts_with(&root) {
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         let mut paths: Vec<_> = entries
-            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "md"))
             .collect();
         paths.sort();
@@ -323,9 +424,13 @@ pub fn load_adrs(repo: &std::path::Path) -> Vec<AdrDocument> {
 
 fn read_adr(path: &std::path::Path) -> Option<AdrDocument> {
     let filename = path.file_name()?.to_string_lossy().into_owned();
-    let bytes = std::fs::read(path).ok()?;
-    let truncated = &bytes[..bytes.len().min(ADR_MAX_BYTES)];
-    let content = String::from_utf8_lossy(truncated).into_owned();
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(ADR_MAX_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let content = String::from_utf8_lossy(&bytes).into_owned();
     let title = content
         .lines()
         .find_map(|line| line.strip_prefix("# ").map(str::trim))
@@ -352,6 +457,44 @@ mod tests {
         let dir = env::temp_dir().join(format!("warlock-ui-{name}-{}-{stamp}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn graph_load_follows_overflow_pages_without_guessing_ids_or_looping() {
+        let ids = overflow_ids(|offset| {
+            Ok(match offset {
+                100_000 => json!({"nodes":[{"node_id":71},{"node_id":92}], "next_offset":100002}),
+                100_002 => json!({"nodes":[{"node_id":480}], "next_offset":null}),
+                _ => panic!("unexpected offset"),
+            })
+        })
+        .unwrap();
+        assert_eq!(ids, [71, 92, 480]);
+        assert!(overflow_ids(|_| Ok(json!({"nodes":[], "next_offset":100000}))).is_err());
+        assert!(
+            overflow_ids(|_| Ok(json!({"nodes":[]})))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn tool_errors_are_distinct_from_valid_reports_with_diagnostics() {
+        let error = json!({"ok": false, "error": {"message": "stale graph"}});
+        let message = validate_response("arcana", true, error).unwrap_err();
+        assert!(message.contains("stale graph"));
+        assert!(validate_response("pitlord", false, json!({"findings": []})).is_err());
+        assert!(validate_response("scribe", false, json!({"diagnostics": []})).is_err());
+        let report = json!({"ok": false, "diagnostics": [{"message": "broken link"}]});
+        assert_eq!(
+            validate_response("scribe", false, report.clone()),
+            Ok(report)
+        );
+        let doctor = json!({"binaries": [{"name": "arcana", "found": false}]});
+        assert_eq!(
+            validate_response("warlock-mcp", false, doctor.clone()),
+            Ok(doctor)
+        );
     }
 
     #[test]

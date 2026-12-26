@@ -373,7 +373,7 @@ fn explicit_policy(extra: &[OsString]) -> Result<(Option<PathBuf>, Vec<OsString>
 pub fn run_ui(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "Usage: warlock ui [--repo <path>] [--port <n>]\nLaunches the optional `warlock-ui` local Web UI when installed."
+            "Usage: warlock ui [--repo <path>] [--bundle <path>]\nLaunches the optional `warlock-ui` native GUI when installed."
         );
         return ExitCode::SUCCESS;
     }
@@ -381,7 +381,7 @@ pub fn run_ui(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         Ok(_) => run_passthrough(resolver, "warlock-ui", args),
         Err(_) => {
             eprintln!(
-                "warlock ui: optional `warlock-ui` component is not installed.\nThe local Web UI is an optional v1.0.0 component; all CLI and MCP commands work without it."
+                "warlock ui: optional `warlock-ui` component is not installed.\nThe native GUI is optional. All CLI and MCP commands work without it."
             );
             ExitCode::from(1)
         }

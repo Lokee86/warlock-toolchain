@@ -11,3 +11,8 @@ from `anomalyco/tree-sitter-blood`, pinned at commit
 `53868306130cb4039580b2d12bf9d57684f93ab8` (see `lexicon/tree-sitter-blood/UPSTREAM_REV`).
 It is distributed under the MIT License; the complete license text is retained at
 `lexicon/tree-sitter-blood/LICENSE`.
+
+The optional native GUI embeds [Cinzel](https://github.com/NDISCOVER/Cinzel),
+copyright 2020 The Cinzel Project Authors. It is distributed under the
+[SIL Open Font License 1.1](warlock-ui/assets/Cinzel-OFL.txt). Include that
+notice and license when redistributing the GUI.

@@ -672,6 +672,14 @@ fn ui_reports_optional_component_and_forwards_when_present() {
         stderr_text(&output)
     );
 
+    let help = warlock()
+        .args(["ui", "--help"])
+        .output()
+        .expect("spawn warlock");
+    assert!(help.status.success());
+    let usage = String::from_utf8_lossy(&help.stdout);
+    assert!(usage.contains("native GUI") && !usage.contains("--port"));
+
     let bundle = make_bundle(&temp.path().join("with-ui"), &["warlock-ui"]);
     let output = warlock()
         .args(["--bundle", bundle.to_str().unwrap(), "ui", "--repo", "x"])

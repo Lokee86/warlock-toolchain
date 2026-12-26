@@ -1,179 +1,322 @@
-use iced::border::Radius;
-use iced::theme::{Palette, Theme};
-use iced::widget::{button, container, text_input};
-use iced::{Background, Border, Color};
+use iced::theme::Palette;
+use iced::widget::{button, container, pick_list, text, text_input};
+use iced::{Background, Border, Color, Font, Theme, color};
 
-pub const BG_CANVAS: Color = Color::from_rgb(0.035, 0.031, 0.051); // #09080d
-pub const BG_RAIL: Color = Color::from_rgb(0.051, 0.047, 0.067); // #0d0c11
-pub const BG_CARD: Color = Color::from_rgb(0.067, 0.063, 0.086); // #111016
-pub const BG_SELECTED: Color = Color::from_rgb(0.110, 0.090, 0.145); // #1c1725
-pub const BORDER_SUBTLE: Color = Color::from_rgb(0.129, 0.118, 0.157); // #211e28
-pub const ACCENT: Color = Color::from_rgb(0.498, 0.357, 0.839); // #7f5bd6
-pub const ACCENT_LIGHT: Color = Color::from_rgb(0.667, 0.549, 1.0); // #aa8cff
-pub const TEXT_PRIMARY: Color = Color::from_rgb(0.957, 0.941, 0.984); // #f4f0fb
-pub const TEXT_MUTED: Color = Color::from_rgb(0.557, 0.529, 0.592); // #8e8797
-pub const SEVERITY_HIGH: Color = Color::from_rgb(0.937, 0.325, 0.314); // #ef5350
-pub const SEVERITY_WARN: Color = Color::from_rgb(0.961, 0.620, 0.043); // #f59e0b
-pub const STATUS_OK: Color = Color::from_rgb(0.290, 0.871, 0.502); // #4ade80
+pub const DISPLAY: Font = Font::with_name("Cinzel");
 
-pub fn warlock_theme() -> Theme {
-    Theme::custom(
-        "Warlock Dark".to_owned(),
-        Palette {
-            background: BG_CANVAS,
-            text: TEXT_PRIMARY,
-            primary: ACCENT,
-            success: STATUS_OK,
-            danger: SEVERITY_HIGH,
-        },
-    )
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Skin {
+    #[default]
+    Warlock,
+    Tide,
+    Parchment,
+}
+
+impl std::fmt::Display for Skin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Warlock => "Warlock",
+            Self::Tide => "Moonlit Tide",
+            Self::Parchment => "Parchment",
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub bg: Color,
+    pub rail: Color,
+    pub panel: Color,
+    pub hover: Color,
+    pub line: Color,
+    pub text: Color,
+    pub muted: Color,
+    pub primary: Color,
+    pub accent: Color,
+    pub gold: Color,
+    pub ok: Color,
+    pub warn: Color,
+    pub error: Color,
+}
+
+const WARLOCK: Colors = Colors {
+    bg: color!(0x100f1c),
+    rail: color!(0x161321),
+    panel: color!(0x1e1b30),
+    hover: color!(0x332651),
+    line: color!(0x39334d),
+    text: color!(0xf5f0ff),
+    muted: color!(0xb8b1cc),
+    primary: color!(0x7140b5),
+    accent: color!(0xc9abff),
+    gold: color!(0xf0cc8d),
+    ok: color!(0x77e2be),
+    warn: color!(0xf6bf73),
+    error: color!(0xff8c9e),
+};
+const TIDE: Colors = Colors {
+    bg: color!(0x08151e),
+    rail: color!(0x0d202b),
+    panel: color!(0x132e3b),
+    hover: color!(0x174558),
+    line: color!(0x2b4956),
+    text: color!(0xe7f8ff),
+    muted: color!(0xa0bfca),
+    primary: color!(0x106b74),
+    accent: color!(0x7ce7d9),
+    gold: color!(0xbce3fb),
+    ..WARLOCK
+};
+const PAPER: Colors = Colors {
+    bg: color!(0xf2eada),
+    rail: color!(0xebe0cb),
+    panel: color!(0xfbf5e8),
+    hover: color!(0xe3d1c5),
+    line: color!(0xcebc9e),
+    text: color!(0x312332),
+    muted: color!(0x625365),
+    primary: color!(0x754164),
+    accent: color!(0x763860),
+    gold: color!(0x7d491b),
+    ok: color!(0x17634f),
+    warn: color!(0x8f5009),
+    error: color!(0xac2342),
+};
+
+impl Skin {
+    pub const ALL: [Self; 3] = [Self::Warlock, Self::Tide, Self::Parchment];
+    pub fn colors(self) -> Colors {
+        match self {
+            Self::Warlock => WARLOCK,
+            Self::Tide => TIDE,
+            Self::Parchment => PAPER,
+        }
+    }
+    pub fn theme(self) -> Theme {
+        let c = self.colors();
+        Theme::custom(
+            self.to_string(),
+            Palette {
+                background: c.bg,
+                text: c.text,
+                primary: c.primary,
+                success: c.ok,
+                danger: c.error,
+            },
+        )
+    }
+}
+
+pub fn colors(theme: &Theme) -> Colors {
+    let bg = theme.palette().background;
+    if bg == PAPER.bg {
+        PAPER
+    } else if bg == TIDE.bg {
+        TIDE
+    } else {
+        WARLOCK
+    }
+}
+
+pub fn alpha(color: Color, a: f32) -> Color {
+    Color { a, ..color }
+}
+
+pub fn muted(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(colors(theme).muted),
+    }
+}
+pub fn accent(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(colors(theme).accent),
+    }
+}
+pub fn gold(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(colors(theme).gold),
+    }
 }
 
 pub fn language_color(language: &str) -> Color {
     match language.to_ascii_lowercase().as_str() {
-        "rust" => Color::from_rgb(0.92, 0.45, 0.25),
-        "python" => Color::from_rgb(0.32, 0.67, 0.95),
-        "typescript" => Color::from_rgb(0.24, 0.52, 0.92),
-        "javascript" => Color::from_rgb(0.95, 0.82, 0.26),
-        "go" => Color::from_rgb(0.18, 0.80, 0.84),
-        "blood" => Color::from_rgb(0.88, 0.22, 0.38),
-        "csharp" | "c#" => Color::from_rgb(0.62, 0.42, 0.96),
-        "java" => Color::from_rgb(0.89, 0.55, 0.24),
-        "kotlin" => Color::from_rgb(0.75, 0.44, 0.98),
-        "ruby" => Color::from_rgb(0.85, 0.25, 0.30),
-        _ => ACCENT_LIGHT,
+        "rust" => color!(0xffae82),
+        "python" => color!(0x80c7ff),
+        "typescript" => color!(0x87a8ff),
+        "javascript" => color!(0xfcdc77),
+        "go" => color!(0x5ddcd7),
+        "blood" => color!(0xf78ba8),
+        "csharp" | "c#" => color!(0xc098ff),
+        "java" => color!(0xf8be73),
+        "kotlin" => color!(0xde8bff),
+        "ruby" => color!(0xff8a88),
+        _ => color!(0xd0bafa),
     }
 }
 
-pub fn severity_color(severity: &str) -> Color {
+pub fn language_ink(language: &str, theme: &Theme) -> Color {
+    let c = language_color(language);
+    if colors(theme).bg == PAPER.bg {
+        Color::from_rgb(c.r * 0.47, c.g * 0.4, c.b * 0.48)
+    } else {
+        c
+    }
+}
+
+pub fn severity_color(severity: &str, c: Colors) -> Color {
     match severity.to_ascii_lowercase().as_str() {
-        "error" | "high" | "critical" => SEVERITY_HIGH,
-        "warning" | "warn" | "medium" => SEVERITY_WARN,
-        _ => ACCENT_LIGHT,
+        "error" | "high" | "critical" => c.error,
+        "warning" | "warn" | "medium" => c.warn,
+        _ => c.accent,
     }
 }
 
-pub fn rail_style(_theme: &Theme) -> container::Style {
+fn border(color: Color, radius: f32) -> Border {
+    Border {
+        color,
+        width: 1.,
+        radius: radius.into(),
+    }
+}
+fn panel(background: Color, stroke: Color, radius: f32) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_RAIL)),
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: Radius::from(0.0),
-        },
+        background: Some(background.into()),
+        border: border(stroke, radius),
         ..Default::default()
     }
 }
-
-pub fn card_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_CARD)),
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: Radius::from(8.0),
-        },
-        ..Default::default()
-    }
+pub fn rail_style(t: &Theme) -> container::Style {
+    let c = colors(t);
+    panel(c.rail, c.line, 0.)
+}
+pub fn card_style(t: &Theme) -> container::Style {
+    let c = colors(t);
+    panel(c.panel, c.line, 7.)
+}
+pub fn selected_card_style(t: &Theme) -> container::Style {
+    let c = colors(t);
+    panel(c.hover, c.accent, 7.)
 }
 
-pub fn selected_card_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_SELECTED)),
-        border: Border {
-            color: ACCENT,
-            width: 1.0,
-            radius: Radius::from(8.0),
-        },
+fn control(
+    c: Colors,
+    status: button::Status,
+    bg: Color,
+    stroke: Color,
+    ink: Color,
+) -> button::Style {
+    let disabled = status == button::Status::Disabled;
+    button::Style {
+        background: Some(if disabled { alpha(c.panel, 0.7) } else { bg }.into()),
+        text_color: if disabled { alpha(c.muted, 0.55) } else { ink },
+        border: border(if disabled { c.line } else { stroke }, 6.),
         ..Default::default()
     }
 }
 
 pub fn nav_button_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
-        let bg = if active {
-            BG_SELECTED
-        } else if matches!(status, button::Status::Hovered) {
-            BG_CARD
+    move |t, state| {
+        let c = colors(t);
+        let hover = matches!(state, button::Status::Hovered | button::Status::Pressed);
+        let (bg, stroke, ink) = if active {
+            (c.hover, alpha(c.accent, 0.55), c.text)
+        } else if hover {
+            (c.panel, c.line, c.text)
         } else {
-            Color::TRANSPARENT
+            (Color::TRANSPARENT, Color::TRANSPARENT, c.muted)
         };
-        let border_color = if active { ACCENT } else { Color::TRANSPARENT };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: if active { TEXT_PRIMARY } else { TEXT_MUTED },
-            border: Border {
-                color: border_color,
-                width: 1.0,
-                radius: Radius::from(7.0),
-            },
-            ..Default::default()
-        }
+        control(c, state, bg, stroke, ink)
     }
 }
-
-pub fn primary_button_style(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => ACCENT_LIGHT,
-        button::Status::Disabled => BORDER_SUBTLE,
-        _ => ACCENT,
+pub fn primary_button_style(t: &Theme, state: button::Status) -> button::Style {
+    let c = colors(t);
+    let stroke = if state == button::Status::Hovered {
+        c.gold
+    } else {
+        alpha(c.accent, 0.65)
     };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: TEXT_PRIMARY,
-        border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
-            radius: Radius::from(7.0),
-        },
-        ..Default::default()
-    }
+    control(c, state, c.primary, stroke, Color::WHITE)
 }
-
-pub fn subtle_button_style(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => BG_SELECTED,
-        _ => BG_CARD,
+pub fn subtle_button_style(t: &Theme, state: button::Status) -> button::Style {
+    let c = colors(t);
+    let (bg, stroke) = if state == button::Status::Hovered {
+        (c.hover, c.accent)
+    } else {
+        (c.panel, c.line)
     };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: TEXT_PRIMARY,
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: Radius::from(7.0),
-        },
-        ..Default::default()
-    }
+    control(c, state, bg, stroke, c.text)
 }
-
 pub fn bar_style(color: Color) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| container::Style {
-        background: Some(Background::Color(color)),
-        border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
-            radius: Radius::from(3.0),
-        },
+    move |_| container::Style {
+        background: Some(color.into()),
+        border: Border::default().rounded(4),
         ..Default::default()
     }
 }
-
-pub fn search_input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let border_color = match status {
-        text_input::Status::Focused => ACCENT,
-        _ => BORDER_SUBTLE,
+pub fn search_input_style(t: &Theme, status: text_input::Status) -> text_input::Style {
+    let c = colors(t);
+    let stroke = if matches!(status, text_input::Status::Focused) {
+        c.accent
+    } else {
+        c.line
     };
     text_input::Style {
-        background: Background::Color(BG_CARD),
-        border: Border {
-            color: border_color,
-            width: 1.0,
-            radius: Radius::from(7.0),
-        },
-        icon: TEXT_MUTED,
-        placeholder: TEXT_MUTED,
-        value: TEXT_PRIMARY,
-        selection: ACCENT,
+        background: Background::Color(c.panel),
+        border: border(stroke, 6.),
+        icon: c.muted,
+        placeholder: c.muted,
+        value: c.text,
+        selection: alpha(c.accent, 0.38),
+    }
+}
+pub fn dropdown(t: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let c = colors(t);
+    let stroke = if matches!(status, pick_list::Status::Active) {
+        c.line
+    } else {
+        c.accent
+    };
+    pick_list::Style {
+        text_color: c.text,
+        placeholder_color: c.muted,
+        handle_color: c.gold,
+        background: c.panel.into(),
+        border: border(stroke, 6.),
+    }
+}
+
+pub fn menu(t: &Theme) -> iced::widget::overlay::menu::Style {
+    let c = colors(t);
+    iced::widget::overlay::menu::Style {
+        background: c.panel.into(),
+        border: border(c.line, 6.),
+        text_color: c.text,
+        selected_text_color: c.gold,
+        selected_background: c.hover.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn luminance(c: Color) -> f32 {
+        let [r, g, b, _] = c.into_linear();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    #[test]
+    fn themes_keep_their_roles_and_readable_text() {
+        for skin in Skin::ALL {
+            let c = colors(&skin.theme());
+            assert_eq!(c.bg, skin.colors().bg);
+            for ink in [c.text, c.muted, c.gold, c.accent] {
+                for bg in [c.bg, c.panel, c.rail] {
+                    assert!(
+                        luminance(ink).max(luminance(bg)) + 0.05
+                            >= 4.5 * (luminance(ink).min(luminance(bg)) + 0.05),
+                        "{skin} {ink:?}"
+                    );
+                }
+            }
+        }
     }
 }

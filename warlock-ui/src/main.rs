@@ -8,24 +8,31 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::canvas::Cache;
 use iced::{Element, Size, Subscription, Task, Theme, Vector};
 
+mod art;
+mod atlas;
 mod backend;
 mod camera;
+mod catalog;
+mod diagram;
+mod explorer;
 mod graph_canvas;
 mod layout;
 mod model;
+mod network;
+mod shell;
 mod source_view;
 mod theme;
+mod usage;
 mod views;
 
 use crate::backend::{
-    BackendConfig, load_adrs, load_impact, load_workspace, read_source_preview, run_sync,
-    snapshot_mtime,
+    BackendConfig, load_impact, load_workspace, read_source_preview, run_sync, snapshot_mtime,
 };
 use crate::camera::Camera3D;
 use crate::graph_canvas::GraphEvent;
 use crate::model::{
-    AdrDocument, DisplaySettings, DisplayToggle, ImpactResult, SourceFile, ViewTab,
-    WorkspaceSnapshot, shortest_path,
+    DisplaySettings, DisplayToggle, ImpactResult, SourceFile, ViewTab, WorkspaceSnapshot,
+    shortest_path,
 };
 
 const VERSION: &str = match option_env!("WARLOCK_UI_VERSION") {
@@ -47,14 +54,21 @@ Options:
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Explore(explorer::Action),
+    ClearFindingScope,
     SelectTab(ViewTab),
+    ThemeChanged(theme::Skin),
+    Resized(Size),
+    ToggleOptions,
+    ToggleInspector,
+    SourceLoaded(u64, Option<usize>, Result<SourceFile, String>),
     SearchChanged(String),
     RefreshRequested,
     SyncRequested,
     ResetViewport,
     WorkspaceLoaded(WorkspaceSnapshot),
     SyncCompleted(Result<WorkspaceSnapshot, String>),
-    ImpactLoaded(Result<ImpactResult, String>),
+    ImpactLoaded(u64, Result<ImpactResult, String>),
     SelectNodeById(String),
     JumpToPath(String),
     Graph(GraphEvent),
@@ -72,11 +86,6 @@ pub enum Message {
         line: Option<u64>,
         node: Option<usize>,
     },
-    OpenSourceLine {
-        path: String,
-        line: Option<u64>,
-        node: Option<usize>,
-    },
     SelectAdr(usize),
     HistoryBack,
     HistoryForward,
@@ -86,6 +95,8 @@ pub enum Message {
 }
 
 pub struct App {
+    explorer: explorer::State,
+    finding_scope: Option<std::collections::HashSet<usize>>,
     pub config: BackendConfig,
     pub active_tab: ViewTab,
     pub snapshot: WorkspaceSnapshot,
@@ -95,7 +106,6 @@ pub struct App {
     pub search_query: String,
     pub camera: Camera3D,
     pub display: DisplaySettings,
-    pub anim_time: f32,
     pub live_watch: bool,
     pub last_mtime: Option<SystemTime>,
     pub pitlord_filter: Option<String>,
@@ -103,7 +113,16 @@ pub struct App {
     pub source: Option<SourceFile>,
     pub source_error: Option<String>,
     pub source_node: Option<usize>,
-    pub adr_docs: Vec<AdrDocument>,
+    pub skin: theme::Skin,
+    pub window_size: Size,
+    pub show_options: bool,
+    pub show_inspector: bool,
+    pub impact_pending: bool,
+    pub impact_error: Option<String>,
+    pub source_pending: bool,
+    impact_request: u64,
+    source_request: u64,
+    queries: [String; 4],
     pub selected_adr: Option<usize>,
     pub history: Vec<usize>,
     pub history_pos: usize,
@@ -114,11 +133,22 @@ pub struct App {
     pub graph_cache: Cache,
 }
 
+fn workspace_failure(error: tokio::task::JoinError) -> WorkspaceSnapshot {
+    let message = format!("Could not load workspace: {error}");
+    WorkspaceSnapshot {
+        docs_error: Some(message.clone()),
+        findings_error: Some(message.clone()),
+        warnings: vec![message],
+        ..Default::default()
+    }
+}
+
 impl App {
     fn boot(config: BackendConfig) -> (Self, Task<Message>) {
-        let load_cfg = config.clone();
         let last_mtime = snapshot_mtime(&config.repo);
         let app = Self {
+            explorer: Default::default(),
+            finding_scope: None,
             config,
             active_tab: ViewTab::Graph,
             snapshot: WorkspaceSnapshot::default(),
@@ -128,7 +158,6 @@ impl App {
             search_query: String::new(),
             camera: Camera3D::default(),
             display: DisplaySettings::default(),
-            anim_time: 0.0,
             live_watch: true,
             last_mtime,
             pitlord_filter: None,
@@ -136,7 +165,16 @@ impl App {
             source: None,
             source_error: None,
             source_node: None,
-            adr_docs: load_adrs(&load_cfg.repo),
+            skin: theme::Skin::default(),
+            window_size: Size::new(1320., 840.),
+            show_options: false,
+            show_inspector: true,
+            impact_pending: false,
+            impact_error: None,
+            source_pending: false,
+            impact_request: 0,
+            source_request: 0,
+            queries: Default::default(),
             selected_adr: None,
             history: Vec::new(),
             history_pos: 0,
@@ -146,45 +184,24 @@ impl App {
             status_message: "Loading repository snapshot...".to_owned(),
             graph_cache: Cache::default(),
         };
-        let task = Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || load_workspace(&load_cfg))
-                    .await
-                    .unwrap_or_default()
-            },
-            Message::WorkspaceLoaded,
-        );
+        let task = app.load_task();
         (app, task)
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::SelectTab(tab) => {
-                self.active_tab = tab;
-                Task::none()
-            }
-            Message::SearchChanged(query) => {
-                self.search_query = query;
-                self.graph_cache.clear();
-                Task::none()
-            }
-            Message::ResetViewport => {
-                self.camera = Camera3D::default();
-                self.graph_cache.clear();
-                Task::none()
-            }
+            Message::ThemeChanged(_)
+            | Message::Resized(_)
+            | Message::ToggleOptions
+            | Message::ToggleInspector
+            | Message::SelectTab(_)
+            | Message::SearchChanged(_)
+            | Message::ResetViewport => self.update_view(message),
+            Message::RefreshRequested | Message::SyncRequested if self.busy => Task::none(),
             Message::RefreshRequested => {
                 self.busy = true;
                 self.status_message = "Refreshing snapshot...".to_owned();
-                let cfg = self.config.clone();
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || load_workspace(&cfg))
-                            .await
-                            .unwrap_or_default()
-                    },
-                    Message::WorkspaceLoaded,
-                )
+                self.load_task()
             }
             Message::SyncRequested => {
                 self.busy = true;
@@ -199,63 +216,25 @@ impl App {
                     Message::SyncCompleted,
                 )
             }
-            Message::WorkspaceLoaded(snapshot) => {
-                self.busy = false;
-                self.status_message = format!(
-                    "Loaded {} nodes, {} findings",
-                    snapshot.graph.nodes.len(),
-                    snapshot.findings.len()
-                );
-                self.snapshot = snapshot;
-                self.selected_node = None;
-                self.impact = ImpactResult::default();
-                self.last_mtime = snapshot_mtime(&self.config.repo);
-                self.graph_cache.clear();
+            Message::WorkspaceLoaded(snapshot) | Message::SyncCompleted(Ok(snapshot)) => {
+                self.replace_workspace(snapshot);
                 Task::none()
             }
-            Message::SyncCompleted(Ok(snapshot)) => {
-                self.busy = false;
-                self.status_message = "Sync complete".to_owned();
-                self.snapshot = snapshot;
-                self.selected_node = None;
-                self.impact = ImpactResult::default();
-                self.last_mtime = snapshot_mtime(&self.config.repo);
-                self.graph_cache.clear();
-                Task::none()
-            }
+            Message::SourceLoaded(id, node, result) => self.finish_source(id, node, result),
             Message::SyncCompleted(Err(err)) => {
                 self.busy = false;
                 self.status_message = format!("Sync failed: {err}");
                 Task::none()
             }
-            Message::ImpactLoaded(Ok(impact)) => {
-                self.impact = impact;
-                self.graph_cache.clear();
+            Message::ImpactLoaded(id, result) => self.finish_impact(id, result),
+            Message::Explore(action) => explorer::update(self, action),
+            Message::ClearFindingScope => {
+                self.finding_scope = None;
                 Task::none()
             }
-            Message::ImpactLoaded(Err(err)) => {
-                self.status_message = format!("Impact query: {err}");
-                Task::none()
-            }
-            Message::SelectNodeById(id) => {
-                let index = self.snapshot.graph.id_to_index.get(&id).copied();
-                self.select_node(index)
-            }
-            Message::JumpToPath(path) => {
-                self.active_tab = ViewTab::Graph;
-                let index = self
-                    .snapshot
-                    .graph
-                    .nodes
-                    .iter()
-                    .position(|node| node.path == path);
-                if let Some(idx) = index {
-                    let node = &self.snapshot.graph.nodes[idx];
-                    self.camera.focus_point(node.x, node.y, node.z);
-                }
-                self.select_node(index)
-            }
-            Message::Graph(_)
+            Message::SelectNodeById(_)
+            | Message::JumpToPath(_)
+            | Message::Graph(_)
             | Message::ToggleDisplay(_)
             | Message::SetLanguageFilter(_)
             | Message::SetPitlordFilter(_)
@@ -266,13 +245,50 @@ impl App {
             | Message::ToggleLiveWatch
             | Message::LiveTick
             | Message::OpenSource { .. }
-            | Message::OpenSourceLine { .. }
             | Message::SelectAdr(_)
             | Message::HistoryBack
             | Message::HistoryForward
             | Message::SetPathStart
             | Message::ClearPath
             | Message::Tick => self.handle_ui_message(message),
+        }
+    }
+
+    fn update_view(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ThemeChanged(skin) => {
+                self.skin = skin;
+                self.graph_cache.clear();
+                Task::none()
+            }
+            Message::Resized(size) => {
+                self.window_size = size;
+                Task::none()
+            }
+            Message::ToggleOptions => {
+                self.show_options = !self.show_options;
+                Task::none()
+            }
+            Message::ToggleInspector => {
+                self.show_inspector = !self.show_inspector;
+                Task::none()
+            }
+            Message::SelectTab(tab) => {
+                self.change_tab(tab);
+                Task::none()
+            }
+            Message::SearchChanged(query) => {
+                self.search_query = query;
+                self.hovered_node = None;
+                self.graph_cache.clear();
+                Task::none()
+            }
+            Message::ResetViewport => {
+                self.camera = Camera3D::default();
+                self.graph_cache.clear();
+                Task::none()
+            }
+            _ => Task::none(),
         }
     }
 
@@ -286,6 +302,7 @@ impl App {
             }
             Message::SetLanguageFilter(language) => {
                 self.display.language_filter = language;
+                self.hovered_node = None;
                 self.graph_cache.clear();
                 Task::none()
             }
@@ -317,8 +334,28 @@ impl App {
 
     fn handle_nav_message(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::OpenSource { path, line, node }
-            | Message::OpenSourceLine { path, line, node } => self.open_source(path, line, node),
+            Message::SelectNodeById(id) => {
+                let index = self.snapshot.graph.id_to_index.get(&id).copied();
+                match index {
+                    Some(i) => self.focus_node(i),
+                    None => Task::none(),
+                }
+            }
+            Message::JumpToPath(path) => {
+                let index = self
+                    .snapshot
+                    .graph
+                    .nodes
+                    .iter()
+                    .position(|node| node.path == path);
+                if let Some(idx) = index {
+                    self.focus_node(idx)
+                } else {
+                    self.status_message = "File outside the current map".into();
+                    Task::none()
+                }
+            }
+            Message::OpenSource { path, line, node } => self.open_source(path, line, node),
             Message::SelectAdr(index) => {
                 self.selected_adr = Some(index);
                 Task::none()
@@ -346,25 +383,118 @@ impl App {
         }
     }
 
+    fn finish_impact(&mut self, id: u64, result: Result<ImpactResult, String>) -> Task<Message> {
+        if id == self.impact_request {
+            self.impact_pending = false;
+            match result {
+                Ok(impact) => self.impact = impact,
+                Err(e) => self.impact_error = Some(e),
+            }
+            self.graph_cache.clear();
+        }
+        Task::none()
+    }
+
+    fn finish_source(
+        &mut self,
+        id: u64,
+        node: Option<usize>,
+        result: Result<SourceFile, String>,
+    ) -> Task<Message> {
+        if id != self.source_request {
+            return Task::none();
+        }
+        self.source_pending = false;
+        match result {
+            Ok(file) => {
+                let jump = source_view::scroll_to_focus(&file);
+                self.source = Some(file);
+                self.source_node = node;
+                jump
+            }
+            Err(err) => {
+                self.source_error = Some(err);
+                Task::none()
+            }
+        }
+    }
+
     fn open_source(
         &mut self,
         path: String,
         line: Option<u64>,
         node: Option<usize>,
     ) -> Task<Message> {
-        match read_source_preview(&self.config.repo, &path, line) {
-            Ok(file) => {
-                self.source = Some(file);
-                self.source_error = None;
-                self.source_node = node;
-                self.active_tab = ViewTab::Source;
-            }
-            Err(err) => {
-                self.source_error = Some(err);
-                self.active_tab = ViewTab::Source;
+        self.change_tab(ViewTab::Source);
+        self.source = None;
+        self.source_node = None;
+        self.source_pending = true;
+        self.source_error = None;
+        self.source_request += 1;
+        let id = self.source_request;
+        let repo = self.config.repo.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || read_source_preview(&repo, &path, line))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            move |result| Message::SourceLoaded(id, node, result),
+        )
+    }
+
+    fn change_tab(&mut self, tab: ViewTab) {
+        fn slot(tab: ViewTab) -> usize {
+            match tab {
+                ViewTab::Symbols => 1,
+                ViewTab::Pitlord => 2,
+                ViewTab::Archivist => 3,
+                _ => 0,
             }
         }
-        Task::none()
+        self.queries[slot(self.active_tab)] = std::mem::take(&mut self.search_query);
+        self.search_query = std::mem::take(&mut self.queries[slot(tab)]);
+        self.active_tab = tab;
+        self.hovered_node = None;
+        self.graph_cache.clear();
+    }
+
+    fn replace_workspace(&mut self, snapshot: WorkspaceSnapshot) {
+        self.busy = false;
+        self.status_message = if snapshot.warnings.is_empty() {
+            if snapshot.snapshot_dir.is_some() {
+                "Snapshot ready"
+            } else {
+                "No snapshot"
+            }
+        } else {
+            "Check workspace status"
+        }
+        .to_owned();
+        self.explorer.reset(&snapshot);
+        self.finding_scope = None;
+        self.snapshot = snapshot;
+        self.selected_node = None;
+        self.hovered_node = None;
+        self.impact = ImpactResult::default();
+        self.impact_pending = false;
+        self.impact_error = None;
+        self.impact_request += 1;
+        self.history.clear();
+        self.history_pos = 0;
+        self.path_start = None;
+        self.traced_path.clear();
+        self.source = None;
+        self.source_error = None;
+        self.source_node = None;
+        self.source_pending = false;
+        self.source_request += 1;
+        self.selected_adr = (!self.snapshot.adrs.is_empty()).then_some(0);
+        self.display.language_filter = None;
+        self.symbol_filter = None;
+        self.camera = Camera3D::default();
+        self.last_mtime = snapshot_mtime(&self.config.repo);
+        self.graph_cache.clear();
     }
 
     fn history_step(&mut self, direction: i32) -> Task<Message> {
@@ -385,15 +515,19 @@ impl App {
     }
 
     fn focus_node(&mut self, index: usize) -> Task<Message> {
-        self.active_tab = ViewTab::Graph;
-        if let Some(node) = self.snapshot.graph.nodes.get(index) {
-            self.camera.focus_point(node.x, node.y, node.z);
-        }
+        self.change_tab(ViewTab::Graph);
+        self.explorer.constellation();
+        self.search_query.clear();
+        self.display.language_filter = None;
+        self.camera_focus_node(index);
         self.select_node(Some(index))
     }
 
     fn focus_territory(&mut self, name: &str) -> Task<Message> {
-        self.active_tab = ViewTab::Graph;
+        self.change_tab(ViewTab::Graph);
+        self.explorer.constellation();
+        self.search_query.clear();
+        self.display.language_filter = None;
         if let Some(territory) = self
             .snapshot
             .graph
@@ -403,7 +537,7 @@ impl App {
         {
             self.camera
                 .focus_point(territory.cx, territory.cy, territory.cz);
-            self.status_message = format!("Flying to territory `{name}`");
+            self.status_message = format!("Territory · {name}");
         }
         Task::none()
     }
@@ -414,25 +548,24 @@ impl App {
         if !self.live_watch || self.busy {
             return Task::none();
         }
-        let Some(mtime) = snapshot_mtime(&self.config.repo) else {
-            return Task::none();
-        };
-        if self.last_mtime == Some(mtime) {
+        let mtime = snapshot_mtime(&self.config.repo);
+        if self.last_mtime == mtime {
             return Task::none();
         }
-        if self.last_mtime.is_none() {
-            self.last_mtime = Some(mtime);
-            return Task::none();
-        }
-        self.last_mtime = Some(mtime);
+
+        self.last_mtime = mtime;
         self.busy = true;
         self.status_message = "Live update detected - refreshing snapshot...".to_owned();
+        self.load_task()
+    }
+
+    fn load_task(&self) -> Task<Message> {
         let cfg = self.config.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || load_workspace(&cfg))
                     .await
-                    .unwrap_or_default()
+                    .unwrap_or_else(workspace_failure)
             },
             Message::WorkspaceLoaded,
         )
@@ -451,7 +584,6 @@ impl App {
     }
 
     fn tick(&mut self) -> Task<Message> {
-        self.anim_time += 0.033;
         if self.display.auto_rotate {
             self.camera.yaw += 0.004;
         }
@@ -509,7 +641,15 @@ impl App {
     }
 
     fn select_node(&mut self, index: Option<usize>) -> Task<Message> {
+        self.impact_request += 1;
+        self.hovered_node = None;
+        self.impact_pending = false;
+        self.impact_error = None;
+        self.traced_path.clear();
         self.selected_node = index;
+        if index.is_some() {
+            self.show_inspector = true;
+        }
         if let Some(i) = index
             && self.history.get(self.history_pos) != Some(&i)
         {
@@ -523,6 +663,8 @@ impl App {
         let Some(node) = index.and_then(|i| self.snapshot.graph.nodes.get(i)) else {
             return Task::none();
         };
+        self.impact_pending = true;
+        let request_id = self.impact_request;
         let node_id = node.id.clone();
         let numeric_id = node.node_id;
         let snapshot_dir = self.snapshot.snapshot_dir.clone();
@@ -535,7 +677,7 @@ impl App {
                 .await
                 .unwrap_or_else(|e| Err(format!("impact task panicked: {e}")))
             },
-            Message::ImpactLoaded,
+            move |result| Message::ImpactLoaded(request_id, result),
         )
     }
 
@@ -544,11 +686,12 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let mut subs = Vec::new();
+        let mut subs = vec![iced::window::resize_events().map(|(_, s)| Message::Resized(s))];
         if self.live_watch {
             subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::LiveTick));
         }
-        if self.active_tab == ViewTab::Graph {
+        if self.active_tab == ViewTab::Graph && self.explorer.mode == explorer::Mode::Constellation
+        {
             subs.push(keyboard::on_key_press(|key, _modifiers| {
                 graph_key_message(&key)
             }));
@@ -561,7 +704,7 @@ impl App {
     }
 
     fn theme(&self) -> Theme {
-        theme::warlock_theme()
+        self.skin.theme()
     }
 }
 
@@ -627,7 +770,12 @@ fn main() -> ExitCode {
     let result = iced::application("Warlock Toolchain", App::update, App::view)
         .subscription(App::subscription)
         .theme(App::theme)
-        .window_size(Size::new(1320.0, 840.0))
+        .font(include_bytes!("../assets/Cinzel.ttf").as_slice())
+        .window(iced::window::Settings {
+            size: Size::new(1320., 840.),
+            min_size: Some(Size::new(850., 620.)),
+            ..Default::default()
+        })
         .run_with(move || App::boot(config));
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -635,5 +783,56 @@ fn main() -> ExitCode {
             eprintln!("warlock-ui: {err}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App::boot(BackendConfig {
+            repo: PathBuf::new(),
+            bundle: None,
+        })
+        .0
+    }
+
+    #[test]
+    fn searches_are_independent_and_themes_preserve_navigation() {
+        let mut app = app();
+        let _ = app.update(Message::SearchChanged("render".into()));
+        app.change_tab(ViewTab::Pitlord);
+        assert!(app.search_query.is_empty());
+        let _ = app.update(Message::SearchChanged("complexity".into()));
+        let _ = app.update(Message::ThemeChanged(theme::Skin::Parchment));
+        assert_eq!(app.active_tab, ViewTab::Pitlord);
+        assert_eq!(app.search_query, "complexity");
+        app.change_tab(ViewTab::Graph);
+        assert_eq!(app.search_query, "render");
+        assert_eq!(app.skin, theme::Skin::Parchment);
+    }
+
+    #[test]
+    fn reload_invalidates_history_and_late_source_and_impact_results() {
+        let mut app = app();
+        app.snapshot.graph = model::test_graph(&serde_json::json!({
+            "nodes": [{"node_id": 1, "path": "a.rs"}]
+        }));
+        let _ = app.select_node(Some(0));
+        let _ = app.open_source("a.rs".into(), Some(1), Some(0));
+        let (impact, source) = (app.impact_request, app.source_request);
+        assert!(app.impact_pending && app.source_pending);
+        assert_eq!(app.history, [0]);
+        app.replace_workspace(WorkspaceSnapshot::default());
+        let _ = app.update(Message::ImpactLoaded(impact, Err("late impact".into())));
+        let _ = app.update(Message::SourceLoaded(
+            source,
+            Some(0),
+            Err("late read".into()),
+        ));
+        assert!(app.history.is_empty() && app.selected_node.is_none());
+        assert!(!app.impact_pending && !app.source_pending);
+        assert!(app.impact_error.is_none() && app.source_error.is_none());
     }
 }

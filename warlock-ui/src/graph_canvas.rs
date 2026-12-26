@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use iced::border::Radius;
 use iced::mouse;
@@ -14,6 +14,8 @@ use iced::{Size, alignment, color};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GraphEvent {
     SelectNode(Option<usize>),
+    SelectRegion(Option<usize>),
+    HoverRegion(Option<usize>),
     HoverNode(Option<usize>),
     Orbit(Vector),
     Pan(Vector),
@@ -21,6 +23,7 @@ pub enum GraphEvent {
 }
 
 pub struct GraphCanvas<'a> {
+    pub layer: Option<crate::regions::Layer<'a>>,
     pub skin: Skin,
     pub overlay: crate::network::Overlay,
     pub findings: &'a [crate::model::PitlordFinding],
@@ -62,10 +65,7 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
     ) -> (canvas::event::Status, Option<GraphEvent>) {
         let Some(cursor_position) = cursor.position_in(bounds) else {
             state.drag_button = None;
-            return (
-                canvas::event::Status::Ignored,
-                self.hovered.map(|_| GraphEvent::HoverNode(None)),
-            );
+            return (canvas::event::Status::Ignored, self.hover(None));
         };
         let bounds = Rectangle::new(Point::ORIGIN, bounds.size());
         match event {
@@ -92,7 +92,11 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
         if state.drag_button.is_some() {
             mouse::Interaction::Grabbing
         } else if cursor.is_over(bounds) {
-            mouse::Interaction::Crosshair
+            if self.layer.as_ref().is_some_and(|l| l.hovered.is_some()) {
+                mouse::Interaction::Pointer
+            } else {
+                mouse::Interaction::Crosshair
+            }
         } else {
             mouse::Interaction::default()
         }
@@ -143,7 +147,11 @@ impl GraphCanvas<'_> {
         if !state.drag_moved && button == mouse::Button::Left {
             return (
                 canvas::event::Status::Captured,
-                Some(GraphEvent::SelectNode(self.hit_test(cursor, bounds))),
+                Some(if self.layer.is_some() {
+                    GraphEvent::SelectRegion(self.hit_test(cursor, bounds))
+                } else {
+                    GraphEvent::SelectNode(self.hit_test(cursor, bounds))
+                }),
             );
         }
         (canvas::event::Status::Captured, None)
@@ -170,13 +178,15 @@ impl GraphCanvas<'_> {
             return (canvas::event::Status::Captured, Some(event));
         }
         let hovered = self.hit_test(cursor, bounds);
-        if hovered != self.hovered {
-            return (
-                canvas::event::Status::Ignored,
-                Some(GraphEvent::HoverNode(hovered)),
-            );
+        (canvas::event::Status::Ignored, self.hover(hovered))
+    }
+
+    fn hover(&self, hovered: Option<usize>) -> Option<GraphEvent> {
+        if let Some(layer) = &self.layer {
+            (hovered != layer.hovered).then_some(GraphEvent::HoverRegion(hovered))
+        } else {
+            (hovered != self.hovered).then_some(GraphEvent::HoverNode(hovered))
         }
-        (canvas::event::Status::Ignored, None)
     }
 }
 
@@ -188,30 +198,24 @@ pub struct CanvasInteraction {
 }
 
 impl GraphCanvas<'_> {
-    /// Neighborhood isolation: when enabled and a node is selected, only the
-    /// selected node, its direct neighbors, impacted nodes, and any traced
-    /// path remain fully visible.
-    fn isolated_set(&self) -> Option<HashSet<usize>> {
-        if !self.display.isolate_neighborhood {
-            return None;
+    fn neighbors(&self) -> HashSet<usize> {
+        let mut set = HashSet::new();
+        if let Some(i) = self.selected {
+            set.insert(i);
+            set.extend(
+                self.graph.incoming[i]
+                    .iter()
+                    .map(|&e| self.graph.edges[e].source),
+            );
+            set.extend(
+                self.graph.outgoing[i]
+                    .iter()
+                    .map(|&e| self.graph.edges[e].target),
+            );
         }
-        let selected = self.selected?;
-        let mut set: HashSet<usize> = [selected].into_iter().collect();
-        for edge in &self.graph.edges {
-            if edge.source == selected {
-                set.insert(edge.target);
-            }
-            if edge.target == selected {
-                set.insert(edge.source);
-            }
-        }
-        for (index, node) in self.graph.nodes.iter().enumerate() {
-            if self.impacted.contains(&node.id) {
-                set.insert(index);
-            }
-        }
+        set.extend(self.impacted.iter().filter_map(|id| self.graph.ids.get(id)));
         set.extend(self.traced.iter().copied());
-        Some(set)
+        set
     }
 
     fn traced_node(&self, index: usize) -> bool {
@@ -226,28 +230,58 @@ impl GraphCanvas<'_> {
         self.camera.project(node.x, node.y, node.z, bounds)
     }
 
-    fn project_nodes(&self, bounds: Rectangle) -> Vec<(usize, ProjectedPoint)> {
-        self.graph
-            .nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, node)| self.project(node, bounds).map(|p| (index, p)))
-            .collect()
+    /// Spend detail on the part of the sky that is actually visible.
+    /// The overview, progressively revealed stars and search hits all use
+    /// the same coordinates. Only the draw list has a screen-space budget.
+    pub fn project_nodes(&self, b: Rectangle) -> Vec<(usize, ProjectedPoint)> {
+        let backdrop = self.layer.is_some();
+        let mut view = VisibleStars::new(b);
+        let query = if backdrop {
+            String::new()
+        } else {
+            self.search_query.trim().to_lowercase()
+        };
+        if !backdrop {
+            for i in self.selected.into_iter().chain(self.traced.iter().copied()) {
+                view.insert(self, i, true);
+            }
+            let mut nearby: Vec<_> = self.neighbors().into_iter().collect();
+            nearby.sort_unstable();
+            for i in nearby {
+                if self.matches(i, &query) {
+                    view.insert(self, i, false);
+                }
+            }
+            if self.display.isolate_neighborhood && self.selected.is_some() {
+                return view.stars;
+            }
+        }
+        let filtered = !backdrop && (!query.is_empty() || self.display.language_filter.is_some());
+        for t in &self.graph.territories {
+            let count = detail(self.camera, t, b, filtered);
+            for &i in &t.members[..count] {
+                if view.stars.len() >= view.budget {
+                    return view.stars;
+                }
+                if !filtered || self.matches(i, &query) {
+                    view.insert(self, i, false);
+                }
+            }
+        }
+        view.stars
     }
 
     /// Nearest projected node to `cursor`, preferring the front-most hits.
     fn hit_test(&self, cursor: Point, bounds: Rectangle) -> Option<usize> {
+        if let Some(layer) = &self.layer {
+            return layer.hit(self, cursor, bounds);
+        }
         let mut best: Option<(usize, f32, f32)> = None; // (index, dist_px, depth)
-        let query = self.search_query.trim().to_lowercase();
-        let isolated = self.isolated_set();
         for (index, proj) in self.project_nodes(bounds) {
             let dx = proj.screen.x - cursor.x;
             let dy = proj.screen.y - cursor.y;
             let dist = (dx * dx + dy * dy).sqrt();
             let node = &self.graph.nodes[index];
-            if !self.visible(index, &query, &isolated) {
-                continue;
-            }
             let radius = node_radius(node, proj.scale) + 3.0;
             if dist > radius.max(10.0) {
                 continue;
@@ -261,6 +295,71 @@ impl GraphCanvas<'_> {
         }
         best.map(|(index, _, _)| index)
     }
+}
+
+struct VisibleStars {
+    bounds: Rectangle,
+    cells: HashSet<(i32, i32)>,
+    ids: HashSet<usize>,
+    budget: usize,
+    stars: Vec<(usize, ProjectedPoint)>,
+}
+
+impl VisibleStars {
+    fn new(bounds: Rectangle) -> Self {
+        Self {
+            bounds,
+            cells: HashSet::new(),
+            ids: HashSet::new(),
+            stars: Vec::new(),
+            budget: ((bounds.width * bounds.height / 220.) as usize).clamp(600, 6000),
+        }
+    }
+    fn insert(&mut self, map: &GraphCanvas<'_>, i: usize, pinned: bool) {
+        if !pinned && self.stars.len() >= self.budget {
+            return;
+        }
+        let Some(p) = map.project(&map.graph.nodes[i], self.bounds) else {
+            return;
+        };
+        if !self.bounds.contains(p.screen) || !self.ids.insert(i) {
+            return;
+        }
+        let cell = ((p.screen.x / 7.) as i32, (p.screen.y / 7.) as i32);
+        if self.cells.insert(cell) || pinned {
+            self.stars.push((i, p));
+        }
+    }
+}
+
+fn detail(
+    camera: &Camera3D,
+    t: &crate::model::TerritoryCluster,
+    b: Rectangle,
+    filtered: bool,
+) -> usize {
+    let Some(p) = camera.project(t.cx, t.cy, t.cz, b) else {
+        return if camera.distance < t.radius * 2. {
+            t.count
+        } else {
+            0
+        };
+    };
+    let r = t.radius * p.scale;
+    let extent = if p.depth > t.radius * 1.1 {
+        r * 1.1 * p.depth / (p.depth - t.radius * 1.1)
+    } else {
+        f32::INFINITY
+    };
+    let dx = (p.screen.x - b.center_x()).abs() - b.width * 0.5;
+    let dy = (p.screen.y - b.center_y()).abs() - b.height * 0.5;
+    if dx.max(dy) > extent {
+        return 0;
+    }
+    if filtered {
+        return t.count;
+    }
+    t.overview.max((r * r / 105.) as usize).max(1).min(t.count)
 }
 
 const STARS: [Color; 7] = [
@@ -283,11 +382,11 @@ pub fn constellation(index: usize, skin: Skin) -> Color {
 }
 
 fn node_radius(node: &GraphNode, scale: f32) -> f32 {
-    ((1.30 + (node.degree.min(7) as f32) * 0.42) * scale.sqrt()).clamp(1.2, 10.)
+    ((1.10 + (node.degree.min(7) as f32) * 0.28) * scale.sqrt().sqrt()).clamp(1.1, 3.2)
 }
 
 impl GraphCanvas<'_> {
-    fn visible(&self, i: usize, query: &str, isolated: &Option<HashSet<usize>>) -> bool {
+    fn matches(&self, i: usize, query: &str) -> bool {
         let node = &self.graph.nodes[i];
         self.display
             .language_filter
@@ -296,7 +395,6 @@ impl GraphCanvas<'_> {
             && (query.is_empty()
                 || node.name.to_lowercase().contains(query)
                 || node.path.to_lowercase().contains(query))
-            && isolated.as_ref().is_none_or(|set| set.contains(&i))
     }
 
     fn paint(&self, f: &mut Frame, b: Rectangle, t: &Theme) {
@@ -310,29 +408,17 @@ impl GraphCanvas<'_> {
             f.fill_rectangle(Point::ORIGIN, b.size(), alpha(c.bg, veil));
         }
         crate::art::compass(f, b.size(), c.gold);
-        let isolated = self.isolated_set();
-        let query = self.search_query.trim().to_lowercase();
-        let visible: Vec<_> = (0..self.graph.nodes.len())
-            .map(|i| self.visible(i, &query, &isolated))
-            .collect();
-        let projections: Vec<_> = self
-            .graph
-            .nodes
-            .iter()
-            .map(|n| self.project(n, b))
-            .collect();
+        if let Some(layer) = &self.layer {
+            return layer.paint(self, f, b);
+        }
+        let mut ranked = self.project_nodes(b);
         let mut occupied = Vec::new();
         if self.display.show_territories {
             self.territories(f, b, &mut occupied, false);
         }
         if self.display.show_edges {
-            self.edges(f, &projections, &visible);
+            self.edges(f, &ranked);
         }
-        let mut ranked: Vec<_> = projections
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, p)| p.filter(|p| b.contains(p.screen)).map(|p| (i, p)))
-            .collect();
         ranked.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
         let hues: std::collections::HashMap<_, _> = self
             .graph
@@ -344,25 +430,25 @@ impl GraphCanvas<'_> {
         for &(i, p) in &ranked {
             let n = &self.graph.nodes[i];
             let hue = hues.get(n.cluster.as_str()).copied().unwrap_or(c.accent);
-            self.draw_node(f, i, p, visible[i], hue);
+            self.draw_node(f, i, p, hue);
         }
-        self.mark_findings(f, &ranked, &visible);
+        self.mark_findings(f, &ranked);
         if self.display.show_labels {
             if self.display.show_territories {
                 self.territories(f, b, &mut occupied, true);
             }
-            self.labels(f, &ranked, &visible, &mut occupied);
+            self.labels(f, &ranked, &mut occupied);
         }
         if let Some(i) = self
             .hovered
-            .filter(|&i| visible.get(i) == Some(&true) && self.selected != Some(i))
+            .filter(|&i| ranked.iter().any(|(idx, _)| *idx == i) && self.selected != Some(i))
             && let Some(p) = self.project(&self.graph.nodes[i], b)
         {
             self.tooltip(f, &self.graph.nodes[i], p.screen, b);
         }
     }
 
-    fn mark_findings(&self, f: &mut Frame, ranked: &[(usize, ProjectedPoint)], visible: &[bool]) {
+    fn mark_findings(&self, f: &mut Frame, ranked: &[(usize, ProjectedPoint)]) {
         if self.overlay == crate::network::Overlay::Off {
             return;
         }
@@ -377,9 +463,7 @@ impl GraphCanvas<'_> {
             *flagged.entry(issue.path.as_str()).or_default() |= high;
         }
         for &(i, p) in ranked {
-            if let Some(&high) = flagged.get(self.graph.nodes[i].path.as_str())
-                && visible[i]
-            {
+            if let Some(&high) = flagged.get(self.graph.nodes[i].path.as_str()) {
                 diamond(
                     f,
                     p.screen + Vector::new(4., -4.),
@@ -430,31 +514,47 @@ impl GraphCanvas<'_> {
         }
     }
 
-    fn edges(&self, f: &mut Frame, projected: &[Option<ProjectedPoint>], visible: &[bool]) {
+    fn edge_opacity(&self) -> f32 {
+        if self.layer.is_some() {
+            0.19
+        } else if self.selected.is_some() {
+            0.12
+        } else if self.camera.distance < 250. {
+            0.14
+        } else {
+            0.32
+        }
+    }
+
+    pub fn edges(&self, f: &mut Frame, stars: &[(usize, ProjectedPoint)]) {
         let c = self.skin.colors();
-        for edge in &self.graph.edges {
-            let (s, d) = (edge.source, edge.target);
-            let (Some(a), Some(b)) = (projected[s], projected[d]) else {
-                continue;
-            };
-            let traced = self.traced_edge(s, d);
-            let selected = self.selected.is_some_and(|i| s == i || d == i);
-            if !traced && !selected && !(visible[s] && visible[d]) {
-                continue;
-            }
-            let (color, width) = if traced {
-                (c.ok, 2.2)
-            } else if selected {
-                (c.gold, 1.65)
-            } else {
-                (
-                    alpha(c.accent, if self.selected.is_some() { 0.12 } else { 0.32 }),
-                    1.,
-                )
-            };
-            line(f, a.screen, b.screen, color, width);
-            if traced || selected {
-                diamond(f, a.screen + (b.screen - a.screen) * 0.7, 3.5, color);
+        let points: HashMap<_, _> = stars.iter().map(|&(i, p)| (i, p.screen)).collect();
+        let mut remaining = 2600usize;
+        for &(s, a) in stars {
+            let a = a.screen;
+            for &id in &self.graph.outgoing[s] {
+                let d = self.graph.edges[id].target;
+                let Some(&b) = points.get(&d) else { continue };
+                let background = self.layer.is_some();
+                if background && self.graph.nodes[s].cluster != self.graph.nodes[d].cluster {
+                    continue;
+                }
+                let traced = !background && self.traced_edge(s, d);
+                let selected = !background && self.selected.is_some_and(|i| s == i || d == i);
+                let (color, width) = if traced {
+                    (c.ok, 2.2)
+                } else if selected {
+                    (c.gold, 1.65)
+                } else if remaining == 0 {
+                    continue;
+                } else {
+                    remaining -= 1;
+                    (alpha(c.accent, self.edge_opacity()), 1.)
+                };
+                line(f, a, b, color, width);
+                if traced || selected {
+                    diamond(f, a + (b - a) * 0.7, 3.5, color);
+                }
             }
         }
     }
@@ -472,22 +572,18 @@ impl GraphCanvas<'_> {
         }
     }
 
-    fn draw_node(&self, f: &mut Frame, i: usize, p: ProjectedPoint, visible: bool, hue: Color) {
+    fn draw_node(&self, f: &mut Frame, i: usize, p: ProjectedPoint, hue: Color) {
         let node = &self.graph.nodes[i];
         let selected = self.selected == Some(i);
         let focus = selected || self.hovered == Some(i);
         let impacted = self.impacted.contains(&node.id);
         let point = p.screen;
         let r = node_radius(node, p.scale);
-        if !visible && !focus {
-            f.fill(&Path::circle(point, r), alpha(hue, 0.115));
-            return;
-        }
         let color = self.star_color(i, hue, impacted);
         let bright = focus || impacted || node.degree >= 4;
         let r = if focus { r.max(6.) } else { r };
         if self.display.show_bloom {
-            if bright {
+            if bright && (focus || p.scale < 2. || impacted) {
                 f.fill(&Path::circle(point, 3.9 * r), alpha(color, 0.09));
             }
             f.fill(&Path::circle(point, 2.1 * r), alpha(color, 0.13));
@@ -504,17 +600,11 @@ impl GraphCanvas<'_> {
         }
     }
 
-    fn labels(
-        &self,
-        f: &mut Frame,
-        ranked: &[(usize, ProjectedPoint)],
-        visible: &[bool],
-        used: &mut Vec<Rectangle>,
-    ) {
+    fn labels(&self, f: &mut Frame, ranked: &[(usize, ProjectedPoint)], used: &mut Vec<Rectangle>) {
         let mut shown = 0;
         for &(i, p) in ranked.iter().rev() {
             let node = &self.graph.nodes[i];
-            if !visible[i] || self.hovered == Some(i) {
+            if self.hovered == Some(i) {
                 continue;
             }
             let focus = self.selected == Some(i) || self.traced_node(i);
@@ -634,6 +724,7 @@ mod tests {
         let cursor =
             mouse::Cursor::Available(camera.project(n.x, n.y, n.z, bounds).unwrap().screen);
         let mut map = GraphCanvas {
+            layer: None,
             skin: Skin::Warlock,
             overlay: crate::network::Overlay::Off,
             findings: &[],
@@ -667,5 +758,56 @@ mod tests {
         assert_eq!(click(&map), Some(GraphEvent::SelectNode(Some(0))));
         map.search_query = "absent";
         assert_eq!(click(&map), Some(GraphEvent::SelectNode(None)));
+    }
+    #[test]
+    fn zoom_reveals_more_stars_and_search_finds_symbols_beyond_the_overview() {
+        let nodes: Vec<_> = (0..12_000)
+            .map(
+                |i| serde_json::json!({"node_id":i,"name":format!("star{i}"),"path":"src/main.rs"}),
+            )
+            .collect();
+        let graph = crate::model::test_graph(&serde_json::json!({"nodes":nodes}));
+        let t = &graph.territories[0];
+        let b = Rectangle::new(Point::ORIGIN, Size::new(1200., 850.));
+        let far = Camera3D::default();
+        let close = Camera3D {
+            target: [t.cx, t.cy, t.cz],
+            distance: t.radius * 1.8,
+            ..Default::default()
+        };
+        let mut map = GraphCanvas {
+            layer: None,
+            skin: Skin::Warlock,
+            overlay: crate::network::Overlay::Off,
+            findings: &[],
+            graph: &graph,
+            selected: None,
+            hovered: None,
+            impacted: &HashSet::new(),
+            traced: &[],
+            search_query: "",
+            camera: &far,
+            display: &DisplaySettings::default(),
+            cache: &canvas::Cache::default(),
+        };
+        let overview = map.project_nodes(b);
+        assert!(overview.iter().all(|(i, _)| *i != 11999));
+        map.camera = &close;
+        let detail = map.project_nodes(b);
+        assert!(detail.len() > overview.len());
+        assert!(detail.len() > crate::model::OVERVIEW_STARS);
+        assert!(detail.len() <= VisibleStars::new(b).budget);
+        map.camera = &far;
+        map.search_query = "star11999";
+        let hits = map.project_nodes(b);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(map.hit_test(hits[0].1.screen, b), Some(11999));
+        map.search_query = "";
+        map.selected = Some(11999);
+        assert!(
+            map.project_nodes(b)
+                .iter()
+                .any(|(i, p)| *i == 11999 && p.screen == hits[0].1.screen)
+        );
     }
 }

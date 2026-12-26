@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
 
@@ -47,6 +47,8 @@ pub struct TerritoryCluster {
     pub radius: f32,
     pub count: usize,
     pub dominant_language: String,
+    pub members: Vec<usize>,
+    pub overview: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,14 +88,20 @@ impl Default for DisplaySettings {
 
 #[derive(Debug, Clone, Default)]
 pub struct GraphData {
-    pub nodes: Vec<GraphNode>,
-    pub edges: Vec<GraphEdge>,
     pub territories: Vec<TerritoryCluster>,
-    pub id_to_index: HashMap<String, usize>,
     pub languages: BTreeMap<String, usize>,
     pub catalog: std::sync::Arc<crate::catalog::Catalog>,
     pub total_nodes: usize,
     pub truncated: bool,
+}
+
+// Drawing and inspection share a single index space. Zooming or filtering
+// cannot invalidate an ID stored in history, a traced path or an async result.
+impl std::ops::Deref for GraphData {
+    type Target = crate::catalog::Catalog;
+    fn deref(&self) -> &Self::Target {
+        &self.catalog
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -152,7 +160,7 @@ pub struct WorkspaceSnapshot {
     pub adrs: Vec<AdrDocument>,
 }
 
-pub const MAX_RENDER_NODES: usize = 600;
+pub const OVERVIEW_STARS: usize = 600;
 
 pub use crate::catalog::parse_graph_export;
 
@@ -463,17 +471,18 @@ mod tests {
 
     #[test]
     fn map_keeps_links_and_source_spans_when_sampling_large_exports() {
-        let nodes: Vec<_> = (0..=MAX_RENDER_NODES)
+        let nodes: Vec<_> = (0..=OVERVIEW_STARS)
             .map(|id| json!({"node_id": id, "name": "test", "path": "a.rs", "span": {"start_line": 353}}))
             .collect();
         let graph = test_graph(&json!({"result": {
             "count": 90123,
             "nodes": nodes,
-            "edges": [{"source_node_id": 0, "target_node_id": MAX_RENDER_NODES, "relation": "calls"}]
+            "edges": [{"source_node_id": 0, "target_node_id": OVERVIEW_STARS, "relation": "calls"}]
         }}));
         assert!(graph.truncated);
         assert_eq!(graph.total_nodes, 90123);
-        assert_eq!(graph.nodes.len(), MAX_RENDER_NODES);
+        assert_eq!(graph.nodes.len(), OVERVIEW_STARS + 1);
+        assert_eq!(graph.territories[0].overview, OVERVIEW_STARS);
         assert_eq!(graph.edges.len(), 1);
         assert_eq!(graph.nodes[graph.edges[0].target].line, Some(353));
 
@@ -561,8 +570,9 @@ pub fn shortest_path(graph: &GraphData, from: usize, to: usize) -> Option<Vec<us
     let mut queue = std::collections::VecDeque::from([from]);
     prev[from] = from;
     while let Some(node) = queue.pop_front() {
-        for edge in &graph.edges {
-            if !edge.is_call() || edge.source != node || prev[edge.target] != usize::MAX {
+        for &id in &graph.outgoing[node] {
+            let edge = &graph.edges[id];
+            if !edge.is_call() || prev[edge.target] != usize::MAX {
                 continue;
             }
             prev[edge.target] = node;
@@ -606,18 +616,23 @@ mod shortest_path_tests {
     }
 
     fn graph(edges: &[(usize, usize)]) -> GraphData {
-        let mut g = GraphData::default();
+        let mut g = crate::catalog::Catalog::default();
+        g.outgoing.resize_with(6, Vec::new);
         for i in 0..6 {
             g.nodes.push(node(i));
         }
         for (source, target) in edges {
+            g.outgoing[*source].push(g.edges.len());
             g.edges.push(GraphEdge {
                 source: *source,
                 target: *target,
                 kind: "calls".to_owned(),
             });
         }
-        g
+        GraphData {
+            catalog: std::sync::Arc::new(g),
+            ..Default::default()
+        }
     }
 
     #[test]

@@ -24,7 +24,7 @@ pub fn map(app: &App) -> Element<'_, Message> {
             .width(Length::Fill)
             .height(Length::Fill)
     ];
-    if app.show_inspector && !app.snapshot.graph.nodes.is_empty() {
+    if app.show_inspector && !app.explorer.expanded && !app.snapshot.graph.nodes.is_empty() {
         pair = pair.push(inspector(app));
     }
     pair.width(Length::Fill).height(Length::Fill).into()
@@ -56,12 +56,13 @@ fn toolbar(app: &App) -> Element<'_, Message> {
     } else {
         "Inspector"
     };
-    tools = tools
-        .push(action(
-            if app.show_options { "Done" } else { "Display" },
-            Some(Message::ToggleOptions),
-        ))
-        .push(action(detail, Some(Message::ToggleInspector)));
+    tools = tools.push(action(
+        if app.show_options { "Done" } else { "Display" },
+        Some(Message::ToggleOptions),
+    ));
+    if !app.explorer.expanded {
+        tools = tools.push(action(detail, Some(Message::ToggleInspector)));
+    }
     container(tools)
         .padding([12, 14])
         .width(Length::Fill)
@@ -114,12 +115,13 @@ fn options(app: &App) -> Element<'_, Message> {
     container(col).padding([5, 10]).into()
 }
 
-fn chart(app: &App) -> Element<'_, Message> {
+pub(crate) fn chart(app: &App) -> Element<'_, Message> {
     let sky = image(art::SKY.clone())
         .content_fit(ContentFit::Fill)
         .width(Length::Fill)
         .height(Length::Fill);
     let canvas = Canvas::new(GraphCanvas {
+        layer: app.explorer.layer(),
         graph: &app.snapshot.graph,
         overlay: app.explorer.overlay,
         findings: &app.snapshot.findings,
@@ -184,20 +186,23 @@ fn chart(app: &App) -> Element<'_, Message> {
     layers.into()
 }
 
-fn controls(app: &App) -> Element<'_, Message> {
+pub(crate) fn controls(app: &App) -> Element<'_, Message> {
     let orbit = button(text("Orbit").size(13))
         .style(theme::nav_button_style(app.display.auto_rotate))
         .padding([7, 10])
         .on_press(Message::ToggleDisplay(DisplayToggle::Orbit));
-    let mut bar = row![
-        action("‹", (app.history_pos > 0).then_some(Message::HistoryBack)),
-        action(
-            "›",
-            (app.history_pos + 1 < app.history.len()).then_some(Message::HistoryForward)
-        )
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+    let mut bar = row![].spacing(6).align_y(Alignment::Center);
+    if app.explorer.mode == crate::explorer::Mode::Constellation {
+        bar = bar
+            .push(action(
+                "‹",
+                (app.history_pos > 0).then_some(Message::HistoryBack),
+            ))
+            .push(action(
+                "›",
+                (app.history_pos + 1 < app.history.len()).then_some(Message::HistoryForward),
+            ));
+    }
     if app.window_size.width > 1120. || !app.show_inspector {
         bar = bar.push(
             text("Drag to orbit  ·  Right-drag to pan")
@@ -255,11 +260,11 @@ fn overview(app: &App) -> Element<'_, Message> {
         let count = if q.is_empty() && filter.is_none() {
             t.count
         } else {
-            g.nodes
+            t.members
                 .iter()
+                .map(|&i| &g.nodes[i])
                 .filter(|n| {
-                    n.cluster == t.name
-                        && filter.is_none_or(|l| l == &n.language)
+                    filter.is_none_or(|l| l == &n.language)
                         && (n.name.to_lowercase().contains(&q)
                             || n.path.to_lowercase().contains(&q))
                 })

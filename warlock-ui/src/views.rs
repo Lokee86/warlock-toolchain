@@ -15,6 +15,12 @@ use crate::theme::{
     selected_card_style, severity_color, subtle_button_style,
 };
 pub fn render_app(app: &App) -> Element<'_, Message> {
+    if app.active_tab == ViewTab::Graph
+        && app.explorer.expanded
+        && !app.snapshot.graph.nodes.is_empty()
+    {
+        return crate::explorer::view(app);
+    }
     let rail = crate::shell::rail(app);
     let body = match app.active_tab {
         ViewTab::Graph => crate::explorer::view(app),
@@ -176,7 +182,7 @@ pub fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a,
             );
         }
         for item in app.impact.impacted_items.iter().take(24) {
-            let on_map = app.snapshot.graph.id_to_index.contains_key(&item.id);
+            let on_map = app.snapshot.graph.ids.contains_key(&item.id);
             let label = format!("d{} · {}", item.depth, item.name);
             impact_col = impact_col.push(
                 button(
@@ -359,12 +365,7 @@ fn render_pitlord_view(app: &App) -> Element<'_, Message> {
             Some(line) => format!("{}:{line}", finding.path),
             None => finding.path.clone(),
         };
-        let on_map = app
-            .snapshot
-            .graph
-            .nodes
-            .iter()
-            .any(|n| n.path == finding.path);
+        let on_map = app.snapshot.graph.paths.contains_key(&finding.path);
         let card = container(
             row![
                 column![
@@ -649,7 +650,7 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
         .width(Length::Fill),
         text("LANGUAGES IN GRAPH").size(12).style(theme::accent),
         lang_col,
-        text("MAP SAMPLE").size(12).style(theme::accent),
+        text("LOADED GRAPH").size(12).style(theme::accent),
         container(
             column![
                 text(format!(
@@ -695,7 +696,8 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
 
 fn related_neighbor_indices(graph: &GraphData, index: usize) -> Vec<usize> {
     let mut neighbors: Vec<usize> = Vec::new();
-    for edge in &graph.edges {
+    for &id in graph.outgoing[index].iter().chain(&graph.incoming[index]) {
+        let edge = &graph.edges[id];
         let other = if edge.source == index {
             edge.target
         } else if edge.target == index {
@@ -766,7 +768,7 @@ fn territory_edge_counts(graph: &GraphData) -> BTreeMap<String, (usize, usize)> 
 fn territory_finding_counts(app: &App) -> BTreeMap<String, usize> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for finding in &app.snapshot.findings {
-        let cluster = crate::model::node_cluster(&finding.path);
+        let cluster = crate::network::region_name(&finding.path, app.snapshot.graph.catalog.nested);
         *counts.entry(cluster).or_default() += 1;
     }
     counts
@@ -832,7 +834,7 @@ fn render_territories_view(app: &App) -> Element<'_, Message> {
         grid = grid.push(territory_card(territory, internal, cross, count));
     }
     column![
-        text("Explore top-level directories on the current map.")
+        text("Explore the regions of the current map.")
             .size(12)
             .style(theme::muted),
         scrollable(grid.padding(iced::Padding::default().right(14))).height(Length::Fill),
@@ -907,16 +909,7 @@ fn symbol_row<'a>(index: usize, node: &'a GraphNode) -> Element<'a, Message> {
 }
 
 fn render_symbols_view(app: &App) -> Element<'_, Message> {
-    let mut kinds: Vec<String> = app
-        .snapshot
-        .graph
-        .nodes
-        .iter()
-        .map(|n| n.kind.clone())
-        .collect();
-    kinds.sort();
-    kinds.dedup();
-
+    let mut kinds: Vec<_> = app.snapshot.graph.kinds.iter().cloned().collect();
     kinds.insert(0, "All kinds".into());
     let chips = iced::widget::pick_list(
         kinds,
@@ -937,6 +930,15 @@ fn render_symbols_view(app: &App) -> Element<'_, Message> {
     for (index, node) in app.snapshot.graph.nodes.iter().enumerate() {
         if !symbol_kind_filter(node, app.symbol_filter.as_deref(), &needle) {
             continue;
+        }
+        if shown == app.symbol_limit {
+            list = list.push(
+                button(text("Show more symbols").size(13))
+                    .style(subtle_button_style)
+                    .padding(8)
+                    .on_press(Message::MoreSymbols),
+            );
+            break;
         }
         list = list.push(symbol_row(index, node));
         shown += 1;

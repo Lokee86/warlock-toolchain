@@ -1,17 +1,22 @@
-//! Decode the bounded Arcana export once. Only the constellation is sampled.
+//! Decode the bounded Arcana export once. Sampling only determines which stars appear first.
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
-    GraphData, GraphEdge, GraphNode, MAX_RENDER_NODES, infer_language, node_cluster, node_priority,
+    GraphData, GraphEdge, GraphNode, OVERVIEW_STARS, infer_language, node_cluster, node_priority,
 };
+use crate::network::{component, contract};
 use serde::Deserialize;
 
 #[derive(Debug, Default)]
 pub struct Catalog {
+    pub nested: bool,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
     pub ids: HashMap<String, usize>,
+    pub paths: HashMap<String, usize>,
+    pub kinds: std::collections::BTreeSet<String>,
     pub incoming: Vec<Vec<usize>>,
+    pub outgoing: Vec<Vec<usize>>,
 }
 
 #[derive(Deserialize)]
@@ -106,8 +111,12 @@ pub fn parse_graph_export(bytes: &[u8]) -> Result<GraphData, String> {
             c.ids.insert(id.to_string(), i);
         }
         c.ids.insert(n.id.clone(), i);
+        c.paths.entry(n.path.clone()).or_insert(i);
+        c.kinds.insert(n.kind.clone());
         c.nodes.push(n);
     }
+    c.nested = crate::network::partition(&mut c.nodes);
+    c.outgoing.resize_with(c.nodes.len(), Vec::new);
     c.incoming.resize_with(c.nodes.len(), Vec::new);
     for e in export.edges {
         let lookup = |id: Option<String>, num: Option<u64>| {
@@ -125,6 +134,7 @@ pub fn parse_graph_export(bytes: &[u8]) -> Result<GraphData, String> {
         }
         c.nodes[source].degree += 1;
         c.nodes[target].degree += 1;
+        c.outgoing[source].push(c.edges.len());
         c.incoming[target].push(c.edges.len());
         c.edges.push(GraphEdge {
             source,
@@ -133,59 +143,85 @@ pub fn parse_graph_export(bytes: &[u8]) -> Result<GraphData, String> {
         });
     }
     let total = export.count.unwrap_or(c.nodes.len());
-    Ok(c.sample(total))
+    Ok(c.into_graph(total))
 }
 
 impl Catalog {
     // Keep endpoints together. Reserve part of the view for cross-component
     // edges and shared contracts, then fill in local call neighborhoods.
     fn selection(&self) -> HashSet<usize> {
-        if self.nodes.len() <= MAX_RENDER_NODES {
+        if self.nodes.len() <= OVERVIEW_STARS {
             return (0..self.nodes.len()).collect();
         }
-        let mut chosen = HashSet::new();
+        // Keep an anchor even in a quiet region. Weight local edge quotas
+        // by sqrt(size) so one very large package cannot fill the sky.
+        let mut regions = std::collections::BTreeMap::new();
+        for (i, n) in self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| component(n) || contract(n))
+        {
+            let (size, best) = regions.entry(&n.cluster).or_insert((0usize, i));
+            *size += 1;
+            if n.degree > self.nodes[*best].degree {
+                *best = i;
+            }
+        }
+        let mut anchors: Vec<_> = regions.values().copied().collect();
+        anchors.sort_by_key(|&(size, _)| std::cmp::Reverse(size));
+        let mut chosen: HashSet<_> = anchors.into_iter().take(150).map(|(_, i)| i).collect();
         let mut ranked: Vec<_> = self
             .edges
             .iter()
             .filter(|e| {
-                let (a, b) = (&self.nodes[e.source], &self.nodes[e.target]);
-                let external = |n: &GraphNode| {
-                    (n.path.starts_with('@') && n.cluster != "@interstack") || n.path == "external"
-                };
-                !external(a) && !external(b)
+                [e.source, e.target].into_iter().all(|i| {
+                    let n = &self.nodes[i];
+                    component(n) || contract(n)
+                })
             })
             .collect();
         ranked.sort_by_cached_key(|e| {
             let (a, b) = (&self.nodes[e.source], &self.nodes[e.target]);
-            let rank = if a.cluster == "@interstack" || b.cluster == "@interstack" {
-                0
-            } else if a.cluster != b.cluster && (e.is_call() || e.kind == "imports") {
-                1
-            } else if e.is_call() {
-                2
-            } else {
-                3
-            };
-            (rank, node_priority(&a.kind))
+            (
+                !contract(a) && !contract(b),
+                !e.is_call(),
+                node_priority(&a.kind),
+            )
         });
+        let mut visits = HashMap::new();
+        ranked.sort_by_cached_key(|e| {
+            let a = &self.nodes[e.source];
+            let b = &self.nodes[e.target];
+            let cross = a.cluster != b.cluster;
+            let rank = visits.entry((cross, &a.cluster)).or_insert(0usize);
+            *rank += 1;
+            let weight = (regions[&a.cluster].0 as f32).sqrt();
+            (
+                !cross,
+                !contract(a) && !contract(b),
+                (*rank as f32 * 1000. / weight) as usize,
+            )
+        });
+        let cross_limit = chosen.len() + 180;
         for e in ranked {
-            if chosen.len() >= MAX_RENDER_NODES {
+            if chosen.len() >= OVERVIEW_STARS {
                 break;
             }
             let (a, b) = (&self.nodes[e.source], &self.nodes[e.target]);
-            if a.cluster != b.cluster && chosen.len() >= 180 {
+            if a.cluster != b.cluster && chosen.len() >= cross_limit {
                 continue;
             }
             if chosen.len()
                 + usize::from(!chosen.contains(&e.source))
                 + usize::from(!chosen.contains(&e.target))
-                <= MAX_RENDER_NODES
+                <= OVERVIEW_STARS
             {
                 chosen.extend([e.source, e.target]);
             }
         }
         for i in 0..self.nodes.len() {
-            if chosen.len() >= MAX_RENDER_NODES {
+            if chosen.len() >= OVERVIEW_STARS {
                 break;
             }
             chosen.insert(i);
@@ -193,37 +229,18 @@ impl Catalog {
         chosen
     }
 
-    fn sample(self, total_nodes: usize) -> GraphData {
+    fn into_graph(mut self, total_nodes: usize) -> GraphData {
         let chosen = self.selection();
         let mut data = GraphData {
             total_nodes,
-            truncated: total_nodes > chosen.len(),
+            truncated: total_nodes > self.nodes.len(),
+            territories: crate::layout::compute_layout(&mut self, &chosen),
             ..Default::default()
         };
-        let mut indices = HashMap::new();
-        for (i, n) in self
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| chosen.contains(i))
-        {
-            indices.insert(i, data.nodes.len());
-            data.id_to_index.insert(n.id.clone(), data.nodes.len());
+        for n in &self.nodes {
             *data.languages.entry(n.language.clone()).or_default() += 1;
-            data.nodes.push(n.clone());
-        }
-        for e in &self.edges {
-            if let (Some(&source), Some(&target)) = (indices.get(&e.source), indices.get(&e.target))
-            {
-                data.edges.push(GraphEdge {
-                    source,
-                    target,
-                    kind: e.kind.clone(),
-                });
-            }
         }
         data.catalog = std::sync::Arc::new(self);
-        crate::layout::compute_layout(&mut data);
         data
     }
 }

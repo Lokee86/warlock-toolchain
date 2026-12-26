@@ -75,8 +75,9 @@ pub struct Block {
     pub name: String,
     pub members: Vec<usize>,
     pub level: usize,
+    pub connections: usize,
+    pub direct: usize,
     pub findings: Vec<usize>,
-    pub uncertain: usize,
 }
 #[derive(Default, Debug)]
 pub struct Link {
@@ -100,6 +101,8 @@ pub struct Network {
 
 impl Network {
     fn connect(&mut self, from: usize, to: usize, edge: &GraphEdge) {
+        self.blocks[from].connections += 1;
+        self.blocks[to].connections += 1;
         let link = self.links.entry((from, to)).or_insert_with(|| Link {
             example: edge.source,
             ..Default::default()
@@ -132,25 +135,45 @@ impl Network {
     }
 }
 
-fn component(n: &GraphNode, lens: Lens, nested: bool) -> Option<String> {
-    if n.cluster == "@interstack" && lens == Lens::Interstack {
-        return Some(format!("@{}", n.kind));
+// The sample, regional edges, findings and change traces all use the same
+// partition, including when the chosen symbol is outside the star sample.
+pub fn partition(nodes: &mut [GraphNode]) -> bool {
+    let mut first = None;
+    let nested = nodes
+        .iter()
+        .filter(|n| !n.path.starts_with('@') && n.path.contains('/'))
+        .all(|n| *first.get_or_insert(n.cluster.as_str()) == n.cluster);
+    for node in nodes {
+        if contract(node) {
+            node.cluster = format!("@{}", node.kind);
+        } else if !node.path.starts_with('@') {
+            node.cluster = region_name(&node.path, nested);
+        }
     }
-    if n.path.starts_with('@') || n.path == "external" || n.path == "." || n.path.is_empty() {
-        return None;
-    }
-    if matches!(
-        n.cluster.as_str(),
-        "crates" | "packages" | "services" | "apps"
-    ) && let Some((_, rest)) = n.path.split_once('/')
+    nested
+}
+
+pub fn region_name(path: &str, nested: bool) -> String {
+    let Some((top, rest)) = path.split_once('/') else {
+        return path.to_owned();
+    };
+    if matches!(top, "crates" | "packages" | "services" | "apps")
         && let Some((package, _)) = rest.split_once('/')
     {
-        return Some(format!("{}/{}", n.cluster, package));
+        return format!("{top}/{package}");
     }
-    if nested || n.cluster == "root" {
-        return Some(n.path.split('/').nth(1).unwrap_or(&n.path).to_owned());
+    if nested {
+        return rest.split('/').next().unwrap_or(rest).to_owned();
     }
-    Some(n.cluster.clone())
+    top.to_owned()
+}
+
+pub fn contract(node: &GraphNode) -> bool {
+    node.path.starts_with("@interstack/") || node.path == "@interstack"
+}
+
+pub fn component(n: &GraphNode) -> bool {
+    !n.path.starts_with('@') && !matches!(n.path.as_str(), "external" | "." | "")
 }
 
 fn relevant(edge: &GraphEdge, a: &GraphNode, b: &GraphNode, lens: Lens) -> bool {
@@ -166,32 +189,29 @@ fn relevant(edge: &GraphEdge, a: &GraphNode, b: &GraphNode, lens: Lens) -> bool 
                 | "extends"
                 | "references"
         ),
-        Lens::Interstack => a.cluster == "@interstack" || b.cluster == "@interstack",
+        Lens::Interstack => contract(a) || contract(b),
     }
 }
 
 pub fn architecture(c: &Catalog, lens: Lens) -> Network {
     let mut graph = Network::default();
     let mut names = HashMap::new();
-    let mut first = None;
-    let nested = c
-        .nodes
-        .iter()
-        .filter(|n| !n.path.starts_with('@') && n.path.contains('/'))
-        .all(|n| *first.get_or_insert(n.cluster.as_str()) == n.cluster);
     let mut owner = Vec::with_capacity(c.nodes.len());
     for (i, n) in c.nodes.iter().enumerate() {
-        owner.push(component(n, lens, nested).map(|name| {
-            let id = *names.entry(name.clone()).or_insert_with(|| {
-                graph.blocks.push(Block {
-                    name,
-                    ..Default::default()
+        owner.push(
+            (component(n) || (lens == Lens::Interstack && contract(n))).then(|| {
+                let name = n.cluster.clone();
+                let id = *names.entry(name.clone()).or_insert_with(|| {
+                    graph.blocks.push(Block {
+                        name,
+                        ..Default::default()
+                    });
+                    graph.blocks.len() - 1
                 });
-                graph.blocks.len() - 1
-            });
-            graph.blocks[id].members.push(i);
-            id
-        }));
+                graph.blocks[id].members.push(i);
+                id
+            }),
+        );
     }
     for e in &c.edges {
         if let (Some(a), Some(b)) = (owner[e.source], owner[e.target])
@@ -201,42 +221,7 @@ pub fn architecture(c: &Catalog, lens: Lens) -> Network {
             graph.connect(a, b, e);
         }
     }
-    rank(&mut graph);
     graph
-}
-
-// Longest dependency chain sets the row. When a cycle blocks progress,
-// keep the back edge visible and resume from its smallest remaining fan-in.
-fn rank(graph: &mut Network) {
-    let mut incoming = vec![0usize; graph.blocks.len()];
-    let mut outgoing = vec![Vec::new(); graph.blocks.len()];
-    let mut active = BTreeSet::new();
-    for &(a, b) in graph.links.keys() {
-        incoming[b] += 1;
-        outgoing[a].push(b);
-        active.extend([a, b]);
-    }
-    let mut ready: VecDeque<_> = active
-        .iter()
-        .copied()
-        .filter(|&i| incoming[i] == 0)
-        .collect();
-    while !active.is_empty() {
-        let n = ready
-            .pop_front()
-            .unwrap_or_else(|| *active.iter().min_by_key(|&&i| incoming[i]).unwrap());
-        active.remove(&n);
-        for &dest in &outgoing[n] {
-            if !active.contains(&dest) {
-                continue;
-            }
-            graph.blocks[dest].level = graph.blocks[dest].level.max(graph.blocks[n].level + 1);
-            incoming[dest] -= 1;
-            if incoming[dest] == 0 {
-                ready.push_back(dest);
-            }
-        }
-    }
 }
 
 pub fn positional(n: &GraphNode) -> bool {
@@ -492,9 +477,45 @@ fn group_routes(
         });
         g.connect(owner[&edge.target], to, edge);
     }
-    for b in &mut g.blocks {
-        b.uncertain = b.members.iter().filter(|n| g.uncertain.contains(n)).count();
+}
+
+/// Collapse the already filtered routes, never the unfiltered dependency
+/// graph. A caller counts once even when several shortest paths reach it.
+pub fn affected_regions(c: &Catalog, effects: &Network) -> Network {
+    let mut summary = Network::default();
+    let mut groups = HashMap::new();
+    let mut owner = Vec::new();
+    for block in &effects.blocks {
+        let name = &c.nodes[block.members[0]].cluster;
+        let group = *groups.entry(name).or_insert_with(|| {
+            summary.blocks.push(Block {
+                name: name.clone(),
+                level: block.level,
+                ..Default::default()
+            });
+            summary.blocks.len() - 1
+        });
+        let region = &mut summary.blocks[group];
+        region.level = region.level.min(block.level);
+        if block.level == 1 {
+            region.direct += block.members.len();
+        }
+        region.members.extend_from_slice(&block.members);
+        owner.push(group);
     }
+    for (&(a, b), link) in &effects.links {
+        let (from, to) = (owner[a], owner[b]);
+        if from == to {
+            continue;
+        }
+        let merged = summary.links.entry((from, to)).or_default();
+        for (kind, &count) in &link.counts {
+            *merged.counts.entry(kind.clone()).or_default() += count;
+            summary.blocks[from].connections += count;
+            summary.blocks[to].connections += count;
+        }
+    }
+    summary
 }
 
 #[cfg(test)]
@@ -659,5 +680,42 @@ mod tests {
             1
         );
         assert!(architecture(&app.catalog, Lens::Calls).links.is_empty());
+    }
+    #[test]
+    fn region_totals_and_directions_come_only_from_the_filtered_paths() {
+        let (c, ev) = fixture();
+        let changes = Scenario {
+            changes: [Change::ReturnCount].into(),
+            parameter: None,
+        };
+        let g = effects(&c, 0, &changes, &ev);
+        let summary = affected_regions(&c, &g);
+        assert_eq!(summary.blocks.len(), 2);
+        assert_eq!(summary.blocks[0].name, "api");
+        assert_eq!(summary.blocks[1].name, "shop");
+        assert_eq!(summary.blocks[1].direct, 2);
+        assert_eq!(summary.blocks[1].members.len(), 3);
+        assert_eq!(summary.links.len(), 1);
+        assert_eq!(summary.links[&(0, 1)].count(), 2);
+        assert_eq!(
+            summary
+                .blocks
+                .iter()
+                .map(|b| b.members.len())
+                .sum::<usize>(),
+            g.affected + 1
+        );
+        let local = effects(
+            &c,
+            0,
+            &Scenario {
+                changes: BTreeSet::new(),
+                parameter: None,
+            },
+            &ev,
+        );
+        let single = affected_regions(&c, &local);
+        assert_eq!(single.blocks.len(), 1);
+        assert!(single.links.is_empty());
     }
 }

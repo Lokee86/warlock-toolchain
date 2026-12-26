@@ -1,7 +1,7 @@
 use iced::{Point, Rectangle};
 
-const NEAR_PLANE: f32 = 20.0;
-const MIN_DISTANCE: f32 = 80.0;
+const NEAR_PLANE: f32 = 1.0;
+const MIN_DISTANCE: f32 = 5.0;
 const MAX_DISTANCE: f32 = 2600.0;
 const PAN_WORLD_PER_PIXEL: f32 = 520.0;
 

@@ -13,12 +13,12 @@ mod atlas;
 mod backend;
 mod camera;
 mod catalog;
-mod diagram;
 mod explorer;
 mod graph_canvas;
 mod layout;
 mod model;
 mod network;
+mod regions;
 mod shell;
 mod source_view;
 mod theme;
@@ -76,6 +76,7 @@ pub enum Message {
     SetLanguageFilter(Option<String>),
     SetPitlordFilter(Option<String>),
     SetSymbolFilter(Option<String>),
+    MoreSymbols,
     ClearFocus,
     FocusNodeIndex(usize),
     FocusTerritory(String),
@@ -110,6 +111,7 @@ pub struct App {
     pub last_mtime: Option<SystemTime>,
     pub pitlord_filter: Option<String>,
     pub symbol_filter: Option<String>,
+    pub symbol_limit: usize,
     pub source: Option<SourceFile>,
     pub source_error: Option<String>,
     pub source_node: Option<usize>,
@@ -162,6 +164,7 @@ impl App {
             last_mtime,
             pitlord_filter: None,
             symbol_filter: None,
+            symbol_limit: 200,
             source: None,
             source_error: None,
             source_node: None,
@@ -239,6 +242,7 @@ impl App {
             | Message::SetLanguageFilter(_)
             | Message::SetPitlordFilter(_)
             | Message::SetSymbolFilter(_)
+            | Message::MoreSymbols
             | Message::ClearFocus
             | Message::FocusNodeIndex(_)
             | Message::FocusTerritory(_)
@@ -278,12 +282,14 @@ impl App {
                 Task::none()
             }
             Message::SearchChanged(query) => {
+                self.symbol_limit = 200;
                 self.search_query = query;
                 self.hovered_node = None;
                 self.graph_cache.clear();
                 Task::none()
             }
             Message::ResetViewport => {
+                self.explorer.fit();
                 self.camera = Camera3D::default();
                 self.graph_cache.clear();
                 Task::none()
@@ -310,7 +316,12 @@ impl App {
                 self.pitlord_filter = filter;
                 Task::none()
             }
+            Message::MoreSymbols => {
+                self.symbol_limit += 200;
+                Task::none()
+            }
             Message::SetSymbolFilter(filter) => {
+                self.symbol_limit = 200;
                 self.symbol_filter = filter;
                 Task::none()
             }
@@ -335,19 +346,14 @@ impl App {
     fn handle_nav_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SelectNodeById(id) => {
-                let index = self.snapshot.graph.id_to_index.get(&id).copied();
+                let index = self.snapshot.graph.ids.get(&id).copied();
                 match index {
                     Some(i) => self.focus_node(i),
                     None => Task::none(),
                 }
             }
             Message::JumpToPath(path) => {
-                let index = self
-                    .snapshot
-                    .graph
-                    .nodes
-                    .iter()
-                    .position(|node| node.path == path);
+                let index = self.snapshot.graph.paths.get(&path).copied();
                 if let Some(idx) = index {
                     self.focus_node(idx)
                 } else {
@@ -492,6 +498,7 @@ impl App {
         self.selected_adr = (!self.snapshot.adrs.is_empty()).then_some(0);
         self.display.language_filter = None;
         self.symbol_filter = None;
+        self.symbol_limit = 200;
         self.camera = Camera3D::default();
         self.last_mtime = snapshot_mtime(&self.config.repo);
         self.graph_cache.clear();
@@ -537,6 +544,8 @@ impl App {
         {
             self.camera
                 .focus_point(territory.cx, territory.cy, territory.cz);
+            self.camera.goal_distance = Some((territory.radius * 2.6).clamp(10., 540.));
+            self.graph_cache.clear();
             self.status_message = format!("Territory · {name}");
         }
         Task::none()
@@ -594,6 +603,14 @@ impl App {
 
     fn handle_graph_event(&mut self, event: GraphEvent) -> Task<Message> {
         match event {
+            GraphEvent::SelectRegion(index) => {
+                explorer::update(self, explorer::Action::Select(index))
+            }
+            GraphEvent::HoverRegion(index) => {
+                self.explorer.hovered = index;
+                self.graph_cache.clear();
+                Task::none()
+            }
             GraphEvent::SelectNode(index) => self.select_node(index),
             GraphEvent::HoverNode(index) => {
                 self.hovered_node = index;
@@ -646,8 +663,10 @@ impl App {
         self.impact_pending = false;
         self.impact_error = None;
         self.traced_path.clear();
+        let index = index.filter(|&i| i < self.snapshot.graph.nodes.len());
         self.selected_node = index;
         if index.is_some() {
+            self.explorer.expanded = false;
             self.show_inspector = true;
         }
         if let Some(i) = index
@@ -690,8 +709,7 @@ impl App {
         if self.live_watch {
             subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::LiveTick));
         }
-        if self.active_tab == ViewTab::Graph && self.explorer.mode == explorer::Mode::Constellation
-        {
+        if self.active_tab == ViewTab::Graph {
             subs.push(keyboard::on_key_press(|key, _modifiers| {
                 graph_key_message(&key)
             }));
@@ -834,5 +852,47 @@ mod tests {
         assert!(app.history.is_empty() && app.selected_node.is_none());
         assert!(!app.impact_pending && !app.source_pending);
         assert!(app.impact_error.is_none() && app.source_error.is_none());
+    }
+    #[test]
+    fn regional_selection_zoom_and_fit_keep_the_target_and_reset_group_ids() {
+        use explorer::{Action, Mode};
+        let mut app = app();
+        let graph = model::test_graph(&serde_json::json!({
+            "nodes":[{"node_id":1,"name":"run","kind":"function","path":"lib/api.rs"},
+                {"node_id":2,"name":"start","kind":"function","path":"bin/main.rs"},
+                {"node_id":3,"name":"other","kind":"function","path":"tests/example.rs"}],
+            "edges":[{"source_node_id":2,"target_node_id":1,"relation":"calls"}]
+        }));
+        app.replace_workspace(WorkspaceSnapshot {
+            graph,
+            ..Default::default()
+        });
+        let _ = app.update(Message::Explore(Action::Expand));
+        let _ = app.update(Message::Graph(GraphEvent::SelectRegion(Some(0))));
+        assert!(!app.explorer.expanded);
+        assert!(app.selected_node.is_none());
+        let _ = app.update(Message::Explore(Action::Mode(Mode::Effects)));
+        assert_eq!(app.explorer.layer().unwrap().selected, Some(0));
+        let _ = app.update(Message::Explore(Action::Choose(0)));
+        let _ = app.update(Message::Explore(Action::Evidence(
+            2,
+            Ok(Default::default()),
+        )));
+        assert!(app.explorer.layer().unwrap().regional);
+        let _ = app.update(Message::Graph(GraphEvent::SelectRegion(Some(1))));
+        let _ = app.update(Message::Explore(Action::Focus));
+        assert!(!app.explorer.layer().unwrap().regional);
+        assert!(app.camera.goal_target.is_some());
+        // A region index is not an effect-group index, even after zooming.
+        let _ = app.update(Message::Explore(Action::Mode(Mode::Architecture)));
+        let _ = app.update(Message::Graph(GraphEvent::SelectRegion(Some(2))));
+        assert_eq!(app.explorer.layer().unwrap().selected, Some(2));
+        let _ = app.update(Message::Graph(GraphEvent::SelectRegion(None)));
+        let _ = app.update(Message::Explore(Action::Mode(Mode::Effects)));
+        let _ = app.update(Message::ResetViewport);
+        let layer = app.explorer.layer().unwrap();
+        assert!(layer.regional && layer.selected.is_none());
+        assert_eq!(layer.network.blocks[0].members, vec![0]);
+        assert!(app.camera.goal_target.is_none());
     }
 }

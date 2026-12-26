@@ -379,13 +379,21 @@ Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (vio
 
 ### Explore the map
 
-**Architecture** opens first. Each box groups indexed nodes by top-level directory, with separate components for each project under `crates`, `packages`, `services` or `apps`. Single-directory projects use the next path component. Arrows run from a user of a dependency to that dependency. Select a box to see counts by relation, open an example source file or choose a function. The **Dependencies** view includes resolved and observed calls, imports, dependencies, inheritance and references. **Calls** narrows it to resolved and observed calls. **Interstack** shows connections to shared contracts such as configuration keys or state paths. These are indexed links, not a count of language boundaries.
+**Architecture**, **Constellation** and **What if?** share one orbiting 3D map. Regions group symbols by top-level directory. Each project under `crates`, `packages`, `services` or `apps` has its own region. Single-directory projects use the next path component. A region keeps its position when you change views, lenses or checkboxes. The placement and colors help you navigate. Only the lines represent indexed relationships.
 
-The GUI queries an Arcana export of up to 100,000 nodes and pages through node IDs and pins up to 100,000 additional nodes in the same response to retain edges across the page boundary. A partial export cannot show relationships to omitted nodes. Diagrams prioritize 30 connected groups and summarize larger results. File-level **Pitlord findings** appear as count badges on groups and as diamonds on stars. Choose **Blast radius** to isolate Pitlord's `impact-blast-radius` findings. Select a group and open its findings to review individual files and the direct dependent counts Pitlord supplies.
+**Architecture** opens first. Arrows run from the user of a dependency to that dependency. The overview draws the strongest outgoing link by relationship count for each region. Select a region or its name to see its incoming and outgoing links, inspect example source files or model a change. The inspector lists up to 80 links per direction. **Dependencies** includes observed and resolved calls, imports, dependencies, inheritance and references. **Calls** narrows this to observed and resolved calls. **Interstack** shows connections to shared contracts such as configuration keys and state paths. A shared contract can connect code in the same language.
+
+Use **Expand** to give the map the entire window and **Restore** to bring back the panels. Drag to orbit, right-drag or middle-drag to pan, and scroll to zoom. The arrow keys rotate the map and `+` and `-` adjust zoom. **Fit** resets the camera and returns from a regional change detail to its overview. **Orbit** toggles automatic rotation.
+
+The GUI requests up to 100,000 nodes from Arcana and pins up to 100,000 additional node IDs in the same export to preserve edges across the page boundary. Partial results cannot show links to omitted nodes. The renderer limits labels, stars and lines to keep dense areas readable. Search, call paths and change estimates use the full loaded graph.
+
+**Pitlord findings** place diamonds on matching files’ stars and show counts beside region labels. **Blast radius** highlights regions with Pitlord’s `impact-blast-radius` findings. Select one and open its findings to see the files and direct dependent counts reported by Pitlord. These file-level results are separate from the hypothetical changes below.
 
 ### Model a function change
 
-Select **What if?** to find a function or method by name or path. You can also start from a component or the constellation inspector. Check one or more changes. The diagram points outward from the target to potential dependents, over up to four hops. Each hop shows individual functions for up to six dependents and groups larger sets by file. The number beside each checkbox counts direct dependents for that change alone. Matching letters mean the same set of direct dependents, even if other options have the same count. Inspect any group to narrow the source links. The checkboxes combine matching evidence and each dependent counts once. Clearing every checkbox leaves the target alone.
+Select **What if?** and search by function, method or path. Alternatively, select an architecture region to restrict the chooser or use **What if?** in a star’s inspector. Check one or more changes. The number beside each checkbox counts direct dependents for that change alone. Matching letters identify the same set of direct dependents. Multiple checks combine the sets, counting each dependent once. Clearing all checks leaves the target alone.
+
+The gold star marks the target. Follow arrows outward to potential dependents up to four hops away. For changes spanning multiple regions, each label shows how many dependents fall inside that region. Gold marks the target region, pink marks other regions with direct dependents and green marks regions with only downstream dependents. Select a region to see the split and narrow the source links. Choose **Zoom in** to inspect the affected callers there. Changes confined to one region open at this scale automatically. Each hop shows individual functions for up to six dependents and groups wider sets by caller file. Select a star or its label to narrow the list further. Use **Show more** to continue past 50 results.
 
 - **Number of parameters** checks direct calls and signature references. **Parameter type** considers supplied arguments. **Rename a parameter** checks matching named arguments and forwarded keywords when possible. Positional-only calls do not depend on parameter names.
 - **Rename the function** includes calls, imports and references. **Remove the function** also checks reads. **Behavior** follows calls and reads.
@@ -395,16 +403,16 @@ These are read-only estimates. The app inspects the current source of up to 64 d
 
 ### Explore the constellation
 
-**Constellation** is an interactive 3D sample of up to 600 stars. It prioritizes linked symbols and keeps endpoints of cross-component relationships together. Directory clusters and the spiral within each cluster are layout choices. A line is an indexed relationship, which can include definitions and reads. The symbol index, territory cards and call-path tracer use this sample.
+**Constellation** shows individual symbols. The initial layout prioritizes 600 linked stars and cross-region endpoints. Zooming in reveals more symbols at their fixed coordinates. The number drawn depends on screen area, zoom and crowding. A line is an indexed relationship, which can include definitions and reads.
 
-- Choose a territory in the overview to zoom in. Drag to orbit, right-drag or middle-drag to pan, and scroll to zoom. The arrow keys rotate the map and `+` and `-` adjust zoom. **Fit** resets the camera. **Orbit** starts or stops automatic rotation.
+- Choose a territory in the overview to zoom in.
 - Search by symbol or path and filter by language. **Display** controls glow, region outlines, edges, labels and neighborhood isolation. At narrow widths the language selector moves into **Display**.
-- Click a star to inspect its source location and query Arcana for dependents up to four levels deep. The inspector shows up to 24 dependents. Entries outside the sample can open in **Source**. Use the bottom arrows to revisit selections.
+- Click a star to inspect its source location and query Arcana for dependents up to four levels deep. The inspector shows up to 24 dependents. Entries outside the loaded graph can open in **Source**. Use the bottom arrows to revisit selections.
 - Choose **Set Path Start** and select another star to trace the shortest directed call path on the map. **Isolate** keeps the selected symbol, adjacent nodes, impacted nodes and the traced path in focus.
 
 ### Read code and diagnostics
 
-**Territories** summarizes languages, edges and findings by directory. **Symbols** filters the map by symbol kind and text. Select a row to focus the map or choose **Source** to read the file. The reader highlights the requested line and shows up to 400 lines from a UTF-8 file of at most 4 MiB inside the repository. Its side panel lists mapped symbols, callers, outgoing calls and Pitlord findings.
+**Territories** summarizes languages, edges and findings by directory. **Symbols** filters the loaded graph by symbol kind and text. Choose **Show more symbols** for the next 200 matches. Select a row to focus the map or choose **Source** to read the file. The reader highlights the requested line and shows up to 400 lines from a UTF-8 file of at most 4 MiB inside the repository. Its side panel lists mapped symbols, callers, outgoing calls and Pitlord findings.
 
 **Pitlord** filters scan findings by severity and text. **Archivist** shows documentation diagnostics. Each search view keeps its own query. **Decisions** reads up to 32 KiB per Markdown file from `docs/decisions/`, falling back to `docs/adr/`.
 

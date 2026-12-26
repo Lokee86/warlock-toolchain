@@ -116,7 +116,7 @@ fn source_symbol_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
     col.into()
 }
 
-fn file_node_indices(app: &App, path: &str) -> Vec<usize> {
+fn file_node_indices(app: &App, path: &str) -> std::collections::HashSet<usize> {
     app.snapshot
         .graph
         .nodes

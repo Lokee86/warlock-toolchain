@@ -151,12 +151,47 @@ pub struct ReverseIndexConfig {
     pub roots: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodemapConfig {
     pub headings: Vec<String>,
     pub remove_undiscovered_links: bool,
     pub remove_low_score_links: bool,
+}
+
+impl Default for CodemapConfig {
+    fn default() -> Self {
+        Self {
+            headings: vec!["Code map".to_owned(), "Component routing".to_owned()],
+            remove_undiscovered_links: false,
+            remove_low_score_links: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoverageConfig {
+    pub enabled: bool,
+    pub manifest: String,
+    pub ignore_members: Vec<String>,
+}
+
+impl Default for CoverageConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            manifest: "Cargo.toml".to_owned(),
+            ignore_members: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DriftConfig {
+    pub retired_patterns: Vec<String>,
+    pub ignore_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -339,6 +374,8 @@ pub struct Config {
     pub links: ToggleConfig,
     pub reverse_index: ReverseIndexConfig,
     pub codemap: CodemapConfig,
+    pub coverage: CoverageConfig,
+    pub drift: DriftConfig,
     pub template: TemplateConfig,
     pub frontmatter: FrontmatterConfig,
     pub format: FormatConfig,
@@ -364,6 +401,8 @@ impl Default for Config {
             links: ToggleConfig::default(),
             reverse_index: ReverseIndexConfig::default(),
             codemap: CodemapConfig::default(),
+            coverage: CoverageConfig::default(),
+            drift: DriftConfig::default(),
             template: TemplateConfig::default(),
             frontmatter: FrontmatterConfig::default(),
             format: FormatConfig::default(),

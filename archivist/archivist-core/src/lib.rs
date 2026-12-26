@@ -19,7 +19,8 @@ pub use filetxn::{
 };
 pub use ignore::{IGNORE_FILE_NAME, IgnoreMatcher};
 pub use markdown::{
-    Heading, LinkKind, MarkdownLink, ParsedDocument, SectionChunk, github_slug, parse_markdown,
+    Heading, LinkKind, MarkdownLink, ParsedDocument, SectionChunk, github_slug,
+    is_historical_document, parse_markdown, prose_lines,
 };
 pub use model::{DocsTree, FileUpdate, FolderInfo, IndexEntry, ReconcileResult};
 pub use pathutil::{

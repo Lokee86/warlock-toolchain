@@ -7,22 +7,36 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use archivist_codemap::{
-    ReverseIndex, extract_codemap_entries, recommend_codemap_targets, verify_against_arcana,
+    CodemapEntry, ReverseIndex, check_workspace_coverage, verify_against_arcana,
+    verify_codemap_paths_on_disk,
 };
 use archivist_core::filetxn::LedgerFile;
 use archivist_core::{
-    ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, StateLock,
-    WriteOptions, apply_updates_with_options, scan_docs_tree, state_root,
-    verify_no_symlink_components,
+    ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, WriteOptions,
+    apply_updates_with_options, scan_docs_tree, state_root, verify_no_symlink_components,
 };
-use archivist_links::{
-    ReviewLedger, ReviewQueue, plan_indexes, plan_link_repairs, plan_move, validate_links,
+use archivist_links::{ReviewLedger, plan_indexes, plan_link_repairs, plan_move, validate_links};
+use archivist_policy::{
+    DocumentPolicy, EvalScope, ValidationCache, evaluate_document_scoped, normalize_frontmatter,
 };
-use archivist_policy::{DocumentPolicy, ValidationCache, evaluate_document, normalize_frontmatter};
 use archivist_search::{SearchIndex, read_lines};
-use archivist_watch::{DaemonStatus, WatchOptions, reconcile_once, watch_loop};
+use archivist_watch::{
+    DaemonStatus, ReconcileScope, WatchOptions, reconcile_once_scoped, watch_loop,
+};
 use serde_json::{Map, Value, json};
+
+mod cmd_codemap;
+mod cmd_review;
+mod cmd_setup;
+mod selectors;
+
+use cmd_codemap::cmd_codemap;
+use cmd_review::cmd_review;
+use cmd_setup::{cmd_config, cmd_init, cmd_new, cmd_schema};
+use selectors::Selectors;
 
 pub const DIAGNOSTIC_SCHEMA: &str = "warlock.diagnostic.v1";
 
@@ -93,6 +107,22 @@ pub fn run_with_cache(
             write_usage(stdout);
             0
         }
+        "check" | "sync" | "mv" | "search" | "get" => {
+            dispatch_core(command, tail, persist_cache, stdout, stderr, json_diag)
+        }
+        _ => dispatch_aux(command, tail, stdout, stderr, json_diag),
+    }
+}
+
+fn dispatch_core(
+    command: &str,
+    tail: &[String],
+    persist_cache: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> i32 {
+    match command {
         "check" => finish(
             cmd_check(tail, stdout, persist_cache),
             command,
@@ -107,9 +137,23 @@ pub fn run_with_cache(
             stderr,
             json_diag,
         ),
-        "get" => finish(cmd_get(tail, stdout), command, stderr, json_diag),
+        _ => finish(cmd_get(tail, stdout), command, stderr, json_diag),
+    }
+}
+
+fn dispatch_aux(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> i32 {
+    match command {
         "codemap" => finish(cmd_codemap(tail, stdout), command, stderr, json_diag),
         "review" => finish(cmd_review(tail, stdout), command, stderr, json_diag),
+        "init" | "config" | "schema" | "new" => {
+            dispatch_setup(command, tail, stdout, stderr, json_diag)
+        }
         "demon" => finish(cmd_demon(tail, stdout), command, stderr, json_diag),
         "undo" => finish(cmd_undo(tail, stdout), command, stderr, json_diag),
         "watch" => finish(cmd_watch(tail, stdout), command, stderr, json_diag),
@@ -121,6 +165,21 @@ pub fn run_with_cache(
             }
             emit_error(stderr, Some(other), ExitClass::UsageError, &msg, json_diag)
         }
+    }
+}
+
+fn dispatch_setup(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> i32 {
+    match command {
+        "init" => finish(cmd_init(tail, stdout), command, stderr, json_diag),
+        "config" => finish(cmd_config(tail, stdout), command, stderr, json_diag),
+        "schema" => finish(cmd_schema(tail, stdout), command, stderr, json_diag),
+        _ => finish(cmd_new(tail, stdout), command, stderr, json_diag),
     }
 }
 
@@ -142,46 +201,184 @@ fn cmd_check(
     persist_cache: bool,
 ) -> Result<i32, (ExitClass, String)> {
     let mut persist_cache = persist_cache;
-    let (repo, arcana_snap, json_mode) = parse_flags(args, Some(&mut persist_cache))?;
+    let (selectors, selector_rest) = selectors::parse(args);
+    let (flags, filtered) = parse_check_flags(&selector_rest)?;
+    let (repo, arcana_snap, json_mode) = parse_flags(&filtered, Some(&mut persist_cache))?;
     let (config, _) = Config::load(&repo).map_err(map_err)?;
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
     let state = state_root(&repo);
 
+    let scoped = selectors.any();
+    let scope = eval_scope(&selectors);
     let policy = DocumentPolicy::load_from_config(&repo, &config).map_err(map_err)?;
-    let fp = policy.fingerprint(&config);
-    let mut cache = ValidationCache::load(&state, &fp);
+    let mut cache = open_check_cache(&state, &policy, &config, &scope);
 
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let mut codemap_entries = Vec::new();
+    if !scoped || selectors.wants_frontmatter() || selectors.wants_format() {
+        diagnostics.extend(eval_docs(
+            &repo, &tree, &config, &policy, &scope, &mut cache,
+        )?);
+    }
+    if persist_cache {
+        cache.save(&state).map_err(map_err)?;
+    }
+    let entries = cmd_codemap::collect_entries(&repo, &config, &tree);
+    diagnostics.extend(subsystem_diagnostics(
+        &repo,
+        &tree,
+        &config,
+        &selectors,
+        &flags,
+        arcana_snap.as_deref(),
+        &entries,
+    )?);
+    report_check(&diagnostics, json_mode, stdout)
+}
+
+fn open_check_cache(
+    state: &Path,
+    policy: &DocumentPolicy,
+    config: &Config,
+    scope: &EvalScope,
+) -> ValidationCache {
+    let fp = format!(
+        "{}|scope:{}:{}:{}",
+        policy.fingerprint(config),
+        scope.frontmatter as u8,
+        scope.rules as u8,
+        scope.drift as u8
+    );
+    ValidationCache::load(state, &fp)
+}
+
+fn eval_docs(
+    repo: &Path,
+    tree: &archivist_core::DocsTree,
+    config: &Config,
+    policy: &DocumentPolicy,
+    scope: &EvalScope,
+    cache: &mut ValidationCache,
+) -> Result<Vec<Diagnostic>, (ExitClass, String)> {
+    let mut diagnostics = Vec::new();
     for folder in tree.folders.values() {
         for path in &folder.direct_files {
-            let rel = path.strip_prefix(&repo).unwrap_or(path);
+            let rel = path.strip_prefix(repo).unwrap_or(path);
             let rel_str = rel.to_string_lossy().replace('\\', "/");
             if let Some(cached) = cache.lookup(&rel_str, path) {
                 diagnostics.extend_from_slice(cached);
             } else {
                 let text =
                     fs::read_to_string(path).map_err(|e| (ExitClass::IoError, e.to_string()))?;
-                let file_diags = evaluate_document(rel, &text, &config, &policy);
+                let file_diags = evaluate_document_scoped(rel, &text, config, policy, scope);
                 cache.record(&rel_str, path, &text, file_diags.clone());
                 diagnostics.extend(file_diags);
             }
-            if arcana_snap.is_some()
-                && let Ok(text) = fs::read_to_string(path)
-            {
-                codemap_entries.extend(extract_codemap_entries(rel, &text, &config.codemap));
-            }
         }
     }
-    if persist_cache {
-        cache.save(&state).map_err(map_err)?;
-    }
-    diagnostics.extend(validate_links(&tree).map_err(map_err)?);
-    if let Some(snap) = arcana_snap {
-        diagnostics.extend(verify_against_arcana(&snap, &codemap_entries).map_err(map_err)?);
-    }
+    Ok(diagnostics)
+}
 
+#[allow(clippy::too_many_arguments)]
+fn subsystem_diagnostics(
+    repo: &Path,
+    tree: &archivist_core::DocsTree,
+    config: &Config,
+    selectors: &Selectors,
+    flags: &CheckFlags,
+    arcana_snap: Option<&Path>,
+    entries: &[CodemapEntry],
+) -> Result<Vec<Diagnostic>, (ExitClass, String)> {
+    let scoped = selectors.any();
+    let mut diagnostics = Vec::new();
+    if !scoped || selectors.wants_links() {
+        diagnostics.extend(validate_links(tree).map_err(map_err)?);
+    }
+    diagnostics.extend(codemap_diagnostics(
+        repo,
+        config,
+        selectors,
+        flags,
+        arcana_snap,
+        entries,
+    )?);
+    if scoped {
+        diagnostics.extend(staleness_diagnostics(
+            repo, tree, config, selectors, entries,
+        )?);
+    }
+    Ok(diagnostics)
+}
+
+fn codemap_diagnostics(
+    repo: &Path,
+    config: &Config,
+    selectors: &Selectors,
+    flags: &CheckFlags,
+    arcana_snap: Option<&Path>,
+    entries: &[CodemapEntry],
+) -> Result<Vec<Diagnostic>, (ExitClass, String)> {
+    let scoped = selectors.any();
+    let mut diagnostics = Vec::new();
+    if !scoped || selectors.wants_codemap() {
+        diagnostics.extend(verify_codemap_paths_on_disk(repo, entries));
+        if let Some(snap) = arcana_snap {
+            diagnostics.extend(verify_against_arcana(snap, entries).map_err(map_err)?);
+        }
+    }
+    if (flags.coverage || config.coverage.enabled)
+        && (!scoped || selectors.wants_codemap() || flags.coverage)
+    {
+        diagnostics
+            .extend(check_workspace_coverage(repo, entries, &config.coverage).map_err(map_err)?);
+    }
+    if let Some(ref_name) = &flags.changed_from {
+        diagnostics.extend(changed_from_diagnostics(repo, ref_name, entries, config)?);
+    }
+    Ok(diagnostics)
+}
+
+fn staleness_diagnostics(
+    repo: &Path,
+    tree: &archivist_core::DocsTree,
+    config: &Config,
+    selectors: &Selectors,
+    entries: &[CodemapEntry],
+) -> Result<Vec<Diagnostic>, (ExitClass, String)> {
+    let mut diagnostics = Vec::new();
+    if selectors.wants_indexes() {
+        let plan = plan_indexes(tree, config).map_err(map_err)?;
+        diagnostics.extend(stale_warnings("INDEX_STALE", "index", &plan.updates));
+    }
+    if selectors.wants_reverse() {
+        let updates = cmd_codemap::plan_reverse_index_updates(repo, config, entries);
+        diagnostics.extend(stale_warnings(
+            "REVERSE_INDEX_STALE",
+            "reverse index",
+            &updates,
+        ));
+    }
+    Ok(diagnostics)
+}
+
+fn stale_warnings(code: &str, what: &str, updates: &[FileUpdate]) -> Vec<Diagnostic> {
+    updates
+        .iter()
+        .map(|update| {
+            Diagnostic::warning(
+                code,
+                format!("{what} {} is stale or missing", update.path.display()),
+            )
+            .with_location(&update.path, None)
+        })
+        .collect()
+}
+
+fn report_check(
+    diagnostics: &[Diagnostic],
+    json_mode: bool,
+    stdout: &mut dyn Write,
+) -> Result<i32, (ExitClass, String)> {
     let has_errors = diagnostics.iter().any(|d| d.severity == Severity::Error);
     if json_mode {
         let out = json!({
@@ -193,17 +390,129 @@ fn cmd_check(
     } else if diagnostics.is_empty() {
         let _ = writeln!(stdout, "scribe check: ok (0 diagnostics)");
     } else {
-        for diag in &diagnostics {
+        for diag in diagnostics {
             let _ = writeln!(stdout, "{diag}");
         }
     }
     Ok(if has_errors { 1 } else { 0 })
 }
 
+#[derive(Default)]
+struct CheckFlags {
+    changed_from: Option<String>,
+    coverage: bool,
+}
+
+fn parse_check_flags(args: &[String]) -> Result<(CheckFlags, Vec<String>), (ExitClass, String)> {
+    let mut flags = CheckFlags::default();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--changed-from" => {
+                i += 1;
+                flags.changed_from = Some(
+                    args.get(i)
+                        .ok_or((
+                            ExitClass::UsageError,
+                            "--changed-from requires a value".into(),
+                        ))?
+                        .clone(),
+                );
+            }
+            "--coverage" => flags.coverage = true,
+            other => rest.push(other.to_owned()),
+        }
+        i += 1;
+    }
+    Ok((flags, rest))
+}
+
+fn eval_scope(selectors: &Selectors) -> EvalScope {
+    if !selectors.any() {
+        return EvalScope::all();
+    }
+    EvalScope {
+        frontmatter: selectors.wants_frontmatter(),
+        rules: selectors.wants_format(),
+        drift: selectors.wants_format(),
+    }
+}
+
+/// Intersects `git diff --name-only <ref>` non-doc changes against the reverse
+/// index; owning docs not touched by the same diff produce `DRIFT_STALE_DOC`
+/// warnings.
+fn changed_from_diagnostics(
+    repo: &Path,
+    ref_name: &str,
+    entries: &[CodemapEntry],
+    config: &Config,
+) -> Result<Vec<Diagnostic>, (ExitClass, String)> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["diff", "--name-only", ref_name])
+        .output()
+        .map_err(io_err)?;
+    if !output.status.success() {
+        return Err((
+            ExitClass::UsageError,
+            format!(
+                "git diff --name-only {ref_name} failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+    let changed: BTreeSet<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim().replace('\\', "/"))
+        .filter(|line| !line.is_empty())
+        .collect();
+    let docs_prefix = format!("{}/", config.docs_root.trim_end_matches('/'));
+    let reverse = ReverseIndex::build(entries);
+    let mut stale: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    for path in &changed {
+        if path.starts_with(&docs_prefix) || path.ends_with(".md") {
+            continue;
+        }
+        for doc in docs_covering(&reverse, path) {
+            let doc_str = doc.to_string_lossy().replace('\\', "/");
+            if !changed.contains(&doc_str) {
+                stale.entry(doc.clone()).or_default().push(path.clone());
+            }
+        }
+    }
+    Ok(stale
+        .into_iter()
+        .map(|(doc, files)| {
+            Diagnostic::warning(
+                "DRIFT_STALE_DOC",
+                format!(
+                    "owning doc was not updated for changed code path(s): {}",
+                    files.join(", ")
+                ),
+            )
+            .with_location(doc, None)
+        })
+        .collect())
+}
+
+fn docs_covering<'a>(reverse: &'a ReverseIndex, path: &str) -> Vec<&'a PathBuf> {
+    let mut docs = reverse.docs_for_file(path);
+    for (folder, set) in &reverse.by_folder {
+        let folder = folder.trim_end_matches('/');
+        if path == folder || path.starts_with(&format!("{folder}/")) {
+            docs.extend(set.iter());
+        }
+    }
+    docs
+}
+
 fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+    let (selectors, selector_rest) = selectors::parse(args);
     let mut dry_run = false;
     let mut fix_frontmatter = false;
-    let filtered: Vec<String> = args
+    let filtered: Vec<String> = selector_rest
         .iter()
         .filter(|a| {
             if a.as_str() == "--dry-run" {
@@ -223,85 +532,168 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let state = state_root(&repo);
 
-    let _lock = if dry_run {
-        None
-    } else {
-        Some(archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?)
-    };
+    if dry_run {
+        return sync_dry_run(
+            &repo,
+            &config,
+            &ignore,
+            &selectors,
+            fix_frontmatter,
+            json_mode,
+            stdout,
+        );
+    }
+    let _lock = archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?;
+    let updates = plan_frontmatter_updates(&repo, &config, &ignore, &selectors, fix_frontmatter)?;
+    let fm_fixed = apply_ledgered(
+        &repo,
+        &config,
+        &state,
+        &updates,
+        "sync: normalize frontmatter",
+    )?;
+    drop(_lock);
+    let report = reconcile_once_scoped(&repo, &config, &ignore, &state, &sync_scope(&selectors))
+        .map_err(map_err)?;
+    let reverse_written = sync_reverse_index(&repo, &config, &selectors).map_err(map_err)?;
+    report_sync(&report, fm_fixed, reverse_written, json_mode, stdout);
+    Ok(0)
+}
+
+fn sync_scope(selectors: &Selectors) -> ReconcileScope {
+    if !selectors.any() {
+        return ReconcileScope::all();
+    }
+    ReconcileScope {
+        indexes: selectors.wants_indexes(),
+        links: selectors.wants_links(),
+        search: selectors.wants_docs() || selectors.wants_links(),
+        review: selectors.wants_links(),
+    }
+}
+
+fn plan_frontmatter_updates(
+    repo: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    selectors: &Selectors,
+    fix_frontmatter: bool,
+) -> Result<Vec<FileUpdate>, (ExitClass, String)> {
     let mut updates = Vec::new();
-    if fix_frontmatter && config.frontmatter.enabled {
-        let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
-        let today = jiff::Timestamp::now()
-            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-            .date()
-            .to_string();
-        for folder in tree.folders.values() {
-            for path in &folder.direct_files {
-                let rel = path.strip_prefix(&repo).unwrap_or(path);
-                let old_text =
-                    fs::read_to_string(path).map_err(|e| (ExitClass::IoError, e.to_string()))?;
-                if let Some(new_text) =
-                    normalize_frontmatter(rel, &old_text, &config.frontmatter, &today)
-                        .map_err(|e| (ExitClass::StateError, e))?
-                {
-                    updates.push(FileUpdate {
-                        path: path.clone(),
-                        old_text: Some(old_text),
-                        new_text,
-                    });
-                }
+    if !(fix_frontmatter && config.frontmatter.enabled)
+        || (selectors.any() && !selectors.wants_frontmatter())
+    {
+        return Ok(updates);
+    }
+    let tree = scan_docs_tree(repo, config, ignore).map_err(map_err)?;
+    let today = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date()
+        .to_string();
+    for folder in tree.folders.values() {
+        for path in &folder.direct_files {
+            let rel = path.strip_prefix(repo).unwrap_or(path);
+            let old_text =
+                fs::read_to_string(path).map_err(|e| (ExitClass::IoError, e.to_string()))?;
+            if let Some(new_text) =
+                normalize_frontmatter(rel, &old_text, &config.frontmatter, &today)
+                    .map_err(|e| (ExitClass::StateError, e))?
+            {
+                updates.push(FileUpdate {
+                    path: path.clone(),
+                    old_text: Some(old_text),
+                    new_text,
+                });
             }
         }
     }
-    if dry_run {
-        let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
-        let idx = plan_indexes(&tree, &config).map_err(map_err)?;
-        let rep = plan_link_repairs(&tree).map_err(map_err)?;
-        if json_mode {
-            let _ = writeln!(
-                stdout,
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "dry_run": true,
-                    "frontmatter_fixed": updates.len(),
-                    "index_updates": idx.updates.len(),
-                    "link_repairs": rep.updates.len(),
-                }))
-                .unwrap()
-            );
-        } else {
-            let _ = writeln!(
-                stdout,
-                "dry-run: {} index update(s), {} link repair(s), {} frontmatter change(s)",
-                idx.updates.len(),
-                rep.updates.len(),
-                updates.len()
-            );
-        }
+    Ok(updates)
+}
+
+fn apply_ledgered(
+    repo: &Path,
+    config: &Config,
+    state: &Path,
+    updates: &[FileUpdate],
+    description: &str,
+) -> Result<usize, (ExitClass, String)> {
+    if updates.is_empty() {
         return Ok(0);
     }
+    let mut ledger = ReviewLedger::load(state).map_err(map_err)?;
+    let receipts = apply_updates_with_options(
+        repo,
+        updates,
+        &WriteOptions::from_io_config(&config.io),
+        Some(state),
+    )
+    .map_err(map_err)?;
+    ledger.record(description, updates, &receipts, config.review.undo_depth);
+    ledger.save(state).map_err(map_err)?;
+    Ok(receipts.len())
+}
 
-    let mut fm_fixed = 0usize;
-    if !updates.is_empty() {
-        let mut ledger = ReviewLedger::load(&state).map_err(map_err)?;
-        let receipts = apply_updates_with_options(
-            &repo,
-            &updates,
-            &WriteOptions::from_io_config(&config.io),
-            Some(&state),
-        )
-        .map_err(map_err)?;
-        fm_fixed = receipts.len();
-        ledger.record(
-            "sync: normalize frontmatter",
-            &updates,
-            &receipts,
-            config.review.undo_depth,
+fn sync_dry_run(
+    repo: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    selectors: &Selectors,
+    fix_frontmatter: bool,
+    json_mode: bool,
+    stdout: &mut dyn Write,
+) -> Result<i32, (ExitClass, String)> {
+    let updates = plan_frontmatter_updates(repo, config, ignore, selectors, fix_frontmatter)?;
+    let tree = scan_docs_tree(repo, config, ignore).map_err(map_err)?;
+    let scoped = selectors.any();
+    let idx = if !scoped || selectors.wants_indexes() {
+        plan_indexes(&tree, config).map_err(map_err)?.updates.len()
+    } else {
+        0
+    };
+    let rep = if !scoped || selectors.wants_links() {
+        plan_link_repairs(&tree).map_err(map_err)?.updates.len()
+    } else {
+        0
+    };
+    let rev = if selectors.wants_reverse() {
+        let entries = cmd_codemap::collect_entries(repo, config, &tree);
+        cmd_codemap::plan_reverse_index_updates(repo, config, &entries).len()
+    } else {
+        0
+    };
+    if json_mode {
+        let _ = writeln!(
+            stdout,
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "dry_run": true,
+                "frontmatter_fixed": updates.len(),
+                "index_updates": idx,
+                "link_repairs": rep,
+                "reverse_index_updates": rev,
+            }))
+            .unwrap()
         );
-        ledger.save(&state).map_err(map_err)?;
+    } else {
+        let _ = writeln!(
+            stdout,
+            "dry-run: {} index update(s), {} link repair(s), {} frontmatter change(s), {} reverse-index file(s)",
+            idx,
+            rep,
+            updates.len(),
+            rev
+        );
     }
-    drop(_lock);
-    let report = reconcile_once(&repo, &config, &ignore, &state).map_err(map_err)?;
+    Ok(0)
+}
+
+fn report_sync(
+    report: &archivist_watch::WatchCycleReport,
+    fm_fixed: usize,
+    reverse_written: usize,
+    json_mode: bool,
+    stdout: &mut dyn Write,
+) {
     if json_mode {
         let _ = writeln!(
             stdout,
@@ -312,6 +704,7 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
                 "search_reindexed": report.search_reindexed,
                 "review_queued": report.review_queued,
                 "frontmatter_fixed": fm_fixed,
+                "reverse_index_written": reverse_written,
                 "diagnostics": report.diagnostics,
             }))
             .unwrap()
@@ -319,11 +712,50 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     } else {
         let _ = writeln!(
             stdout,
-            "synced: {} index(es) updated, {} link(s) repaired, {} frontmatter fixed, {} doc(s) reindexed",
-            report.indexes_updated, report.links_repaired, fm_fixed, report.search_reindexed
+            "synced: {} index(es) updated, {} link(s) repaired, {} frontmatter fixed, {} doc(s) reindexed, {} reverse-index file(s)",
+            report.indexes_updated,
+            report.links_repaired,
+            fm_fixed,
+            report.search_reindexed,
+            reverse_written
         );
     }
-    Ok(0)
+}
+
+/// Applies `plan_reverse_index_updates` into `[reverse_index].roots` when the
+/// `--reverse` (or `--all`) selector is active. Returns files written.
+fn sync_reverse_index(
+    repo: &Path,
+    config: &Config,
+    selectors: &Selectors,
+) -> Result<usize, ArchivistError> {
+    if !selectors.wants_reverse() {
+        return Ok(0);
+    }
+    let ignore = IgnoreMatcher::load(repo, &config.files.exclude_patterns)?;
+    let tree = scan_docs_tree(repo, config, &ignore)?;
+    let entries = cmd_codemap::collect_entries(repo, config, &tree);
+    let updates = cmd_codemap::plan_reverse_index_updates(repo, config, &entries);
+    if updates.is_empty() {
+        return Ok(0);
+    }
+    let state = state_root(repo);
+    let _lock = archivist_core::filetxn::lock_documents(repo, config, &state)?;
+    let mut ledger = ReviewLedger::load(&state)?;
+    let receipts = apply_updates_with_options(
+        repo,
+        &updates,
+        &WriteOptions::from_io_config(&config.io),
+        Some(&state),
+    )?;
+    ledger.record(
+        "sync: render reverse index",
+        &updates,
+        &receipts,
+        config.review.undo_depth,
+    );
+    ledger.save(&state)?;
+    Ok(receipts.len())
 }
 
 fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
@@ -533,190 +965,6 @@ fn cmd_get(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, S
         }
     }
     Ok(0)
-}
-
-fn cmd_codemap(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
-    let Some(sub) = args.first().map(String::as_str) else {
-        return Err((
-            ExitClass::UsageError,
-            "codemap requires a subcommand: verify | recommend | reverse-index".into(),
-        ));
-    };
-    let tail = &args[1..];
-    match sub {
-        "verify" => {
-            let (repo, arcana_snap, json_mode) = parse_common_flags(tail)?;
-            let Some(snap) = arcana_snap else {
-                return Err((
-                    ExitClass::UsageError,
-                    "codemap verify requires --arcana <dir>".into(),
-                ));
-            };
-            let (config, _) = Config::load(&repo).map_err(map_err)?;
-            let ignore =
-                IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
-            let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
-            let mut entries = Vec::new();
-            for folder in tree.folders.values() {
-                for path in &folder.direct_files {
-                    let rel = path.strip_prefix(&repo).unwrap_or(path);
-                    if let Ok(text) = fs::read_to_string(path) {
-                        entries.extend(extract_codemap_entries(rel, &text, &config.codemap));
-                    }
-                }
-            }
-            let diags = verify_against_arcana(&snap, &entries).map_err(map_err)?;
-            let has_errors = diags.iter().any(|d| d.severity == Severity::Error);
-            if json_mode {
-                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&diags).unwrap());
-            } else if diags.is_empty() {
-                let _ = writeln!(stdout, "codemap verify: ok ({} target(s))", entries.len());
-            } else {
-                for d in &diags {
-                    let _ = writeln!(stdout, "{d}");
-                }
-            }
-            Ok(if has_errors { 1 } else { 0 })
-        }
-        "recommend" => {
-            let mut repo =
-                std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
-            let mut arcana_snap = None;
-            let mut json_mode = false;
-            let mut doc_rel = None;
-            let mut i = 0;
-            while i < tail.len() {
-                match tail[i].as_str() {
-                    "--repo" => {
-                        i += 1;
-                        repo = repo_path(
-                            tail.get(i)
-                                .ok_or((ExitClass::UsageError, "--repo requires a value".into()))?,
-                        )?;
-                    }
-                    "--arcana" => {
-                        i += 1;
-                        arcana_snap =
-                            Some(PathBuf::from(tail.get(i).ok_or((
-                                ExitClass::UsageError,
-                                "--arcana requires a value".into(),
-                            ))?));
-                    }
-                    "--json" => json_mode = true,
-                    other if other.starts_with('-') => {
-                        return Err((ExitClass::UsageError, format!("unknown flag {other}")));
-                    }
-                    other => doc_rel = Some(other.to_owned()),
-                }
-                i += 1;
-            }
-            let Some(snap) = arcana_snap else {
-                return Err((
-                    ExitClass::UsageError,
-                    "codemap recommend requires --arcana <dir>".into(),
-                ));
-            };
-            let Some(doc_rel) = doc_rel else {
-                return Err((
-                    ExitClass::UsageError,
-                    "codemap recommend requires <doc-path>".into(),
-                ));
-            };
-            let target =
-                verify_no_symlink_components(&repo, Path::new(&doc_rel)).map_err(io_err)?;
-            let text =
-                fs::read_to_string(target).map_err(|e| (ExitClass::IoError, e.to_string()))?;
-            let recs = recommend_codemap_targets(&snap, &text, 10).map_err(map_err)?;
-            if json_mode {
-                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&recs).unwrap());
-            } else {
-                for rec in &recs {
-                    let _ = writeln!(
-                        stdout,
-                        "- `{}` (score {:.1})",
-                        rec.target.display_token(),
-                        rec.score
-                    );
-                }
-            }
-            Ok(0)
-        }
-        "reverse-index" => {
-            let (repo, _, json_mode) = parse_common_flags(tail)?;
-            let (config, _) = Config::load(&repo).map_err(map_err)?;
-            let ignore =
-                IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
-            let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
-            let mut entries = Vec::new();
-            for folder in tree.folders.values() {
-                for path in &folder.direct_files {
-                    let rel = path.strip_prefix(&repo).unwrap_or(path);
-                    if let Ok(text) = fs::read_to_string(path) {
-                        entries.extend(extract_codemap_entries(rel, &text, &config.codemap));
-                    }
-                }
-            }
-            let rev = ReverseIndex::build(&entries);
-            if json_mode {
-                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&rev).unwrap());
-            } else {
-                let _ = writeln!(stdout, "{}", rev.render_markdown("Reverse Code Index"));
-            }
-            Ok(0)
-        }
-        other => Err((
-            ExitClass::UsageError,
-            format!("unknown codemap subcommand {other:?}"),
-        )),
-    }
-}
-
-fn cmd_review(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
-    let Some(sub) = args.first().map(String::as_str) else {
-        return Err((
-            ExitClass::UsageError,
-            "review requires a subcommand: list | clear".into(),
-        ));
-    };
-    let (repo, _, json_mode) = parse_common_flags(&args[1..])?;
-    let state = state_root(&repo);
-    match sub {
-        "list" => {
-            let queue = ReviewQueue::load(&state).map_err(map_err)?;
-            if json_mode {
-                let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&queue).unwrap());
-            } else if queue.items.is_empty() {
-                let _ = writeln!(stdout, "review queue: empty");
-            } else {
-                for item in &queue.items {
-                    let _ = writeln!(
-                        stdout,
-                        "{}: {}:{} broken '{}' ({} candidate(s))",
-                        item.id,
-                        item.source_file.display(),
-                        item.line,
-                        item.broken_target,
-                        item.candidates.len()
-                    );
-                }
-            }
-            Ok(0)
-        }
-        "clear" => {
-            let _lock = StateLock::acquire(&state).map_err(io_err)?;
-            ReviewQueue::default().save(&state).map_err(map_err)?;
-            if json_mode {
-                let _ = writeln!(stdout, "{{\"cleared\":true}}");
-            } else {
-                let _ = writeln!(stdout, "review queue cleared");
-            }
-            Ok(0)
-        }
-        other => Err((
-            ExitClass::UsageError,
-            format!("unknown review subcommand {other:?}"),
-        )),
-    }
 }
 
 fn cmd_demon(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
@@ -994,6 +1242,6 @@ fn emit_error(
 fn write_usage(out: &mut dyn Write) {
     let _ = writeln!(
         out,
-        "Usage: scribe <check|sync|mv|search|get|codemap|review|demon|undo|watch|status|version|help> [options]\n       scribe check [--repo <path>] [--arcana <snapshot>] [--json] [--no-write-cache]"
+        "Usage: scribe <init|new|check|sync|mv|search|get|codemap|review|config|schema|demon|undo|watch|status|version|help> [options]\n       scribe init [--repo <path>] [--docs-root <dir>] [--force] [--json]\n       scribe new [--repo <path>] [--force] <document_type> <path>\n       scribe check [--repo <path>] [--arcana <snapshot>] [--changed-from <ref>] [--coverage] [--all|--docs|--frontmatter|--format|--links|--indexes|--reverse] [--json] [--no-write-cache]\n       scribe sync [--repo <path>] [--dry-run] [--fix-frontmatter] [selectors] [--json]\n       scribe codemap <inspect|check|fix|verify|recommend|reverse-index> [options]\n       scribe review <list|clear|decline|declined|reconsider|select> [options]"
     );
 }

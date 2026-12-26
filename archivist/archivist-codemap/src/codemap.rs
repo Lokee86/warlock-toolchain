@@ -65,7 +65,13 @@ pub fn extract_codemap_entries(
     };
 
     let mut entries = Vec::new();
+    if archivist_core::is_historical_document(doc_path, &parsed.title) {
+        return entries;
+    }
     for chunk in parsed.chunks {
+        if is_historical_heading_path(&chunk.heading_path) {
+            continue;
+        }
         let leaf_heading = chunk
             .heading_path
             .rsplit(" > ")
@@ -93,6 +99,44 @@ pub fn extract_codemap_entries(
     entries
 }
 
+fn is_historical_heading_path(heading_path: &str) -> bool {
+    heading_path
+        .split(" > ")
+        .any(|part| part.trim().to_ascii_lowercase().starts_with("historical"))
+}
+
+/// Verifies that every authored file/folder path in `entries` resolves to an
+/// existing path under `repo_root`. Symbol-only targets without a path are
+/// skipped. Emits `CODEMAP_MISSING_PATH` errors for dead targets.
+pub fn verify_codemap_paths_on_disk(
+    repo_root: &Path,
+    entries: &[CodemapEntry],
+) -> Vec<archivist_core::Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for entry in entries {
+        let rel = match &entry.target {
+            CodeTarget::File { path } | CodeTarget::Folder { path } => Some(path.as_str()),
+            CodeTarget::Symbol {
+                path: Some(path), ..
+            } => Some(path.as_str()),
+            CodeTarget::Symbol { path: None, .. } => None,
+        };
+        let Some(rel) = rel else { continue };
+        let exists = archivist_core::verify_no_symlink_components(repo_root, Path::new(rel))
+            .is_ok_and(|resolved| resolved.exists());
+        if !exists {
+            diagnostics.push(
+                archivist_core::Diagnostic::error(
+                    "CODEMAP_MISSING_PATH",
+                    format!("codemap path `{rel}` does not exist under the repository root"),
+                )
+                .with_location(&entry.doc_path, Some(entry.line)),
+            );
+        }
+    }
+    diagnostics
+}
+
 pub fn parse_code_target(raw: &str) -> Option<CodeTarget> {
     if raw.is_empty() || raw.contains(' ') {
         return None;
@@ -112,9 +156,10 @@ pub fn parse_code_target(raw: &str) -> Option<CodeTarget> {
         let folder = normalized.trim_end_matches('/').to_owned();
         return (!folder.is_empty()).then_some(CodeTarget::Folder { path: folder });
     }
-    if Path::new(&normalized)
-        .extension()
-        .is_some_and(|ext| !ext.is_empty())
+    if !is_glob_or_schema_id(&normalized)
+        && Path::new(&normalized)
+            .extension()
+            .is_some_and(|ext| !ext.is_empty())
     {
         return Some(CodeTarget::File { path: normalized });
     }
@@ -123,6 +168,17 @@ pub fn parse_code_target(raw: &str) -> Option<CodeTarget> {
         return (!symbol.is_empty()).then_some(CodeTarget::Symbol { path: None, symbol });
     }
     None
+}
+
+fn is_glob_or_schema_id(token: &str) -> bool {
+    if token.contains('*') || token.contains('?') {
+        return true;
+    }
+    !token.contains('/')
+        && token
+            .rsplit_once('.')
+            .and_then(|(_, tail)| tail.strip_prefix('v'))
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl CodeTarget {

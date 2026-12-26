@@ -132,6 +132,7 @@ dependencies = [
  "ctrlc",
  "jiff",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -142,6 +143,7 @@ dependencies = [
  "archivist-core",
  "regex",
  "serde",
+ "toml",
 ]
 
 [[package]]

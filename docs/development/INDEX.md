@@ -1,14 +1,14 @@
 # Development
 
-Development documentation defines current L+A verification/release practice and preserves measured historical evidence.
+Development documentation defines current Warlock Toolchain verification/release practice and preserves measured historical evidence.
 
 ## Current verification and release
 
 - [Warlock self-review](warlock-self-review.md) covers change impact, local graph checks, PR reports and measurements on this repository.
 - [Documentation coverage](documentation-coverage.md) — active component, contract, stateful-flow, release, and benchmark owners.
 - [Architecture verification](architecture-verification.md) — Pitlord and focused component/workflow gates.
-- [Behavioral contract matrix](behavioral-contract-matrix.md) — active L+A invariants and protecting tests.
-- [Release workflow](release-workflow.md) — root L+A build, install, packaging, protocol verification, and release artifacts.
+- [Behavioral contract matrix](behavioral-contract-matrix.md) — active toolchain invariants and protecting tests.
+- [Release workflow](release-workflow.md) — root toolchain build, install, packaging, protocol verification, and release artifacts.
 - [Hermes Warlock plugin](hermes-plugin.md) — package, verification, and catalogue submission.
 - [Testing and benchmarks](testing-and-benchmarks.md) — component/evaluation procedures and retained report artifacts.
 - [Arcana no-op sync scale validation](arcana-scale-validation-2026-12-14.md) covers the Hermes prototype and the limits of its measurements.

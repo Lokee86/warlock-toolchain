@@ -4,11 +4,11 @@ Parent index: [Development Documentation](INDEX.md)
 
 ## Purpose
 
-Define the build, test, packaging, installation, verification, and GitHub release workflow for Lexicon + Arcana.
+Define the build, test, packaging, installation, verification, and GitHub release workflow for the Warlock Toolchain.
 
 ## Overview
 
-The shared workflow builds Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`) and Warlock MCP. All five executables report the requested bundle version.
+The shared workflow builds Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`), Warlock MCP and the unified `warlock` CLI. All six executables report the requested bundle version.
 
 Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legacy Go Lexicon engine/adapters are not active release inputs.
 
@@ -30,8 +30,8 @@ The root workflow defaults to one worker across Go and Cargo:
 
 ```bash
 python scripts/workflow.py test
-python scripts/workflow.py build --version 0.6.0-dev
-python scripts/workflow.py release --version 0.6.0 --output dist
+python scripts/workflow.py build --version 0.7.0-dev
+python scripts/workflow.py release --version 0.7.0 --output dist
 ```
 
 Increase concurrency only deliberately:
@@ -49,7 +49,7 @@ python scripts/workflow.py build --version dev --component arcana
 python scripts/workflow.py build --version dev --component lexicon --component arcana
 ```
 
-Select `lexicon`, `arcana`, `pitlord`, `scribe` or `warlock-mcp`. Omit selectors to build the full bundle.
+Select `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp` or `warlock`. Omit selectors to build the full bundle.
 
 ## Tests
 
@@ -91,6 +91,7 @@ build/
     pitlord(.exe)
     warlock-mcp(.exe)
     scribe(.exe)
+    warlock(.exe)
   adapters/
     <Lexicon runtime adapters>
   skills/
@@ -158,9 +159,9 @@ Archives use sorted entries and fixed timestamps for deterministic packaging. Lo
 
 ## GitHub release workflow
 
-`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.7.0`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all five executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
+`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.7.0`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all six executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
 
-Each release job runs the MCP stdio contract fixture, installs the combined ZIP in a temporary directory, checks all five executable versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
+Each release job runs the MCP stdio contract fixture, installs the combined ZIP in a temporary directory, checks all six executable versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
 
 ### Distribution manifests and Hermes pin
 
@@ -220,7 +221,7 @@ Before external publication:
 4. exercise `arcana --version`;
 5. run a representative Lexicon scan;
 6. synchronize Arcana from the resulting Lexicon snapshot and run a bounded protocol query;
-7. exercise `pitlord version`, `scribe --version` and `warlock-mcp --version` from the combined bundle;
+7. exercise `pitlord version`, `scribe --version`, `warlock-mcp --version` and `warlock --version` from the combined bundle;
 8. confirm `skills/lexicon-arcana/SKILL.md` is present in the combined bundle and is installed byte-identically to a selected skill root.
 
 ## Code map

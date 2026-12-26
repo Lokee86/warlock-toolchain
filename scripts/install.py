@@ -32,8 +32,14 @@ def default_skill_roots() -> tuple[Path, ...]:
     )
 
 
-def resolve_layout(source: Path) -> tuple[Path, Path, Path, bool]:
-    """Return `(source_bin, adapters_dir, skill_file, is_workspace)` for a bundle or checkout."""
+def default_man_dir(bin_dir: Path) -> Path:
+    if bin_dir.name == "bin":
+        return bin_dir.parent / "share" / "man" / "man1"
+    return Path.home() / ".local" / "share" / "man" / "man1"
+
+
+def resolve_layout(source: Path) -> tuple[Path, Path, Path, Path, bool]:
+    """Return `(source_bin, adapters_dir, skill_file, man_dir, is_workspace)` for a bundle or checkout."""
     source = source.resolve()
     if source.name == "scripts" and (source.parent / "Cargo.toml").is_file():
         source = source.parent
@@ -42,10 +48,12 @@ def resolve_layout(source: Path) -> tuple[Path, Path, Path, bool]:
     binaries = payload / "bin"
     if workspace and not binaries.is_dir():
         binaries = source / "target" / "release"
+    man_dir = source / "man" if workspace else payload / "share" / "man" / "man1"
     return (
         binaries,
         payload / "adapters",
         source / "skills" / "lexicon-arcana" / "SKILL.md",
+        man_dir,
         workspace,
     )
 
@@ -217,14 +225,27 @@ def install(
     components: list[str],
     skill_roots: list[Path] | tuple[Path, ...] | None = None,
     adapters_dir: Path | None = None,
+    man_dir: Path | None = None,
+    skip_man: bool = False,
 ) -> None:
-    source_bin, adapters, skill, is_workspace = resolve_layout(source)
+    source_bin, adapters, skill, man_source, is_workspace = resolve_layout(source)
     bin_dir = bin_dir.resolve()
     selected = resolve_components(components, source_bin)
     files = [(source_bin / executable_name(name), bin_dir / executable_name(name)) for name in selected]
     if {"lexicon", "arcana"}.issubset(selected):
         roots = default_skill_roots() if skill_roots is None else skill_roots
         files.extend((skill, root / "lexicon-arcana" / "SKILL.md") for root in roots)
+    if (
+        not skip_man
+        and man_source.is_dir()
+        and (man_dir is not None or platform.system().lower() != "windows")
+    ):
+        resolved_man_dir = (man_dir.resolve() if man_dir is not None else default_man_dir(bin_dir))
+        files.extend(
+            (man_source / f"{name}.1", resolved_man_dir / f"{name}.1")
+            for name in selected
+            if (man_source / f"{name}.1").is_file()
+        )
     hint = " (run python scripts/workflow.py build first)" if is_workspace else ""
     for src, dst in files:
         if not src.is_file():
@@ -328,6 +349,17 @@ def main() -> int:
         action="store_true",
         help="install binaries without installing the Lexicon + Arcana agent skill",
     )
+    parser.add_argument(
+        "--man-dir",
+        type=Path,
+        default=None,
+        help="directory receiving Unix man pages (default: <prefix>/share/man/man1 next to bin, or ~/.local/share/man/man1)",
+    )
+    parser.add_argument(
+        "--skip-man",
+        action="store_true",
+        help="install binaries without installing Unix man pages",
+    )
     args = parser.parse_args()
     try:
         bin_dir = args.bin_dir if args.bin_dir is not None else default_bin_dir()
@@ -338,6 +370,8 @@ def main() -> int:
             args.components or [],
             skill_roots,
             adapters_dir=args.adapters_dir,
+            man_dir=args.man_dir,
+            skip_man=args.skip_man,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

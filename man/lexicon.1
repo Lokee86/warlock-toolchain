@@ -1,0 +1,176 @@
+.TH LEXICON 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+lexicon \- semantic repository indexing and direct code lookup
+.SH SYNOPSIS
+.B lexicon
+.IB command " [" options ]
+.SH DESCRIPTION
+.B lexicon
+analyzes repository source through language adapters, normalizes semantic
+facts, and publishes immutable snapshots under
+.IR .warlock/lexicon/ .
+Lookup commands perform a fast incremental refresh when the working tree
+changed since
+.BR CURRENT ;
+pass
+.B \-\-no\-refresh
+to query the pinned snapshot without touching the working tree.
+.SH COMMANDS
+.TP
+.BI init " [\-\-repo path] [\-\-languages list] [\-\-json]"
+Detect languages, initialize
+.IR .warlock/lexicon/ ,
+analyze, and publish the first snapshot.
+.TP
+.BI scan " [\-\-repo path] [\-\-languages list] [\-\-json]"
+Incrementally refresh changed files and publish a new snapshot, notifying
+registered consumers.
+.TP
+.BI rebuild " [\-\-repo path] [\-\-languages list] [\-\-json]"
+Force complete analysis for all or selected enabled languages.
+.TP
+.BI languages " [\-\-repo path] [\-\-set list] [\-\-json]"
+Inspect or update enabled languages.
+.TP
+.BI status " [\-\-repo path] [\-\-json]"
+Report repository path, active snapshot ID, enabled/detected languages, and
+consumers.
+.TP
+.BI doctor " [\-\-repo path] [\-\-json]"
+Validate state integrity, adapter binaries/runtimes, and consumer
+configuration.
+.TP
+.BI "inspect \-\-language" " lang file ... [\-\-repo path] [\-\-adapters path] [\-\-json]"
+Stateless artifact inspection: report what the language adapter extracts for
+the given files without publishing anything.
+.TP
+.BI find " query [\-\-repo path] [\-\-kind kind] [\-\-language lang] [\-\-in path] [\-\-limit n] [\-\-no\-refresh] [\-\-json]"
+Search declarations by name or qualified name.
+.TP
+.BI show " target [\-\-repo path] [\-\-snapshot id] [\-\-no\-refresh] [\-\-json]"
+Inspect a single declaration's kind, owner, span, and attributes.
+.TP
+.BI refs " target [\-\-repo path] [\-\-relation rel] [\-\-no\-refresh] [\-\-json]"
+List incoming and outgoing semantic references, including unresolved
+evidence.
+.TP
+.BI calls " target [\-\-repo path] [\-\-direction in|out|both] [\-\-no\-refresh] [\-\-json]"
+List direct callers, callees, and unresolved call sites.
+.TP
+.BI grep " pattern [\-\-repo path] [\-\-in path] [\-\-fixed] [\-\-ignore\-case] [\-\-limit n] [\-\-json]"
+Regex or literal search over the snapshot manifest, grouped by owning
+symbol.
+.TP
+.BI export " [\-\-repo path] [\-\-snapshot id] [\-\-output path]"
+Export normalized
+.B facts\-v1
+JSONL artifacts for external consumers.
+.TP
+.BI gc " [\-\-repo path] [\-\-apply] [\-\-keep n] [\-\-json]"
+Preview or prune unreferenced objects while preserving pinned/retained
+snapshots.
+.TP
+.BI consumer " list|add|remove|run"
+Manage registered post-publication consumers (e.g. Arcana).
+.TP
+.BI demon " [\-\-repo path] [\-\-debounce ms]"
+Run the background filesystem watcher daemon to keep snapshots warm.
+.TP
+.B version
+Print the
+.B lexicon
+version.
+.SH OPTIONS
+.TP
+.BI \-\-repo " path"
+Select the checkout (default: current directory).
+.TP
+.B \-\-json
+Emit machine-readable JSON on stdout.
+.TP
+.B \-\-no\-refresh
+Query
+.B CURRENT
+without refreshing changed files.
+.TP
+.B \-\-json\-diagnostics
+Emit errors in the
+.B warlock.diagnostic.v1
+JSON envelope on stderr.
+.TP
+.BI \-\-adapters " path"
+Adapter root for
+.BR inspect .
+.SH ENVIRONMENT
+.TP
+.B LEXICON_STATE_DIR
+Override the Lexicon state directory; relative paths resolve against the
+repository. Required to choose when both
+.I .warlock/lexicon
+and
+.I .lexicon
+exist.
+.TP
+.B LEXICON_ADAPTERS
+Adapter root override used when the adapters directory cannot be resolved
+beside the executable or in the bundle.
+.TP
+.B LEXICON_MAX_WORKERS
+Bound adapter worker parallelism.
+.TP
+.B WARLOCK_DIAGNOSTIC_FORMAT
+Set to
+.B json
+to force JSON diagnostics envelopes.
+.SH FILES
+.TP
+.I .warlock/lexicon/
+Index state, snapshots, and
+.B CURRENT
+marker (legacy fallback:
+.IR .lexicon/ ).
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Operational error.
+.TP
+.B 2
+Usage error.
+.TP
+.B 3
+State error.
+.TP
+.B 4
+Lock conflict.
+.TP
+.B 5
+External error.
+.TP
+.B 6
+Timeout.
+.TP
+.B 7
+I/O error.
+.SH EXAMPLES
+.TP
+First-time index:
+.B lexicon init \-\-repo ~/src/app
+.TP
+Find a declaration:
+.B lexicon find render_frame \-\-kind function
+.TP
+Callers of a symbol:
+.B lexicon calls parse_config \-\-direction in
+.TP
+Inspect adapter output for one file:
+.B lexicon inspect \-\-language rust src/main.rs
+.SH SEE ALSO
+.BR warlock (1),
+.BR arcana (1),
+.BR pitlord (1),
+.BR scribe (1),
+.BR warlock-mcp (1),
+.BR warlock-ui (1)

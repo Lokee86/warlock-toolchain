@@ -1,6 +1,7 @@
 //! Explicit visibility controls shared by the star field and both region maps.
 use crate::{
     App, Message, explorer, finder,
+    labels::{hint, quantity},
     model::{GraphData, GraphNode, WorkspaceSnapshot},
     network, theme,
 };
@@ -31,7 +32,7 @@ impl std::fmt::Display for Group {
             Self::Called => "Has callers",
             Self::Isolated => "Isolated",
             Self::Contracts => "Interstack contracts",
-            Self::Flagged => "Files with findings",
+            Self::Flagged => "Nodes in flagged files",
         })
     }
 }
@@ -57,6 +58,18 @@ pub struct Filters {
 }
 
 impl Filters {
+    pub fn active_count(&self) -> usize {
+        [
+            self.group != Group::All,
+            self.kind.is_some(),
+            self.language.is_some(),
+            self.region.is_some(),
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+    }
+
     pub fn active(&self) -> bool {
         !self.mask.is_empty()
     }
@@ -97,11 +110,7 @@ impl Filters {
             Change::Region(r) => self.region = r,
             Change::Reset => *self = Self::default(),
         }
-        if self.group == Group::All
-            && self.kind.is_none()
-            && self.language.is_none()
-            && self.region.is_none()
-        {
+        if self.active_count() == 0 {
             *self = Self::default();
             return;
         }
@@ -225,9 +234,10 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             &filters.region,
             Change::Region
         ),
-        text(format!("{} nodes", filters.count(graph)))
-            .size(12)
-            .style(theme::gold),
+        hint(
+            text(format!("{} in graph", quantity(filters.count(graph), "node"))).size(12).style(theme::gold),
+            "Nodes matching every filter across the loaded graph. What if? shows the affected subset separately. Flagged files include all nodes in files with a Pitlord finding.",
+        ),
         button(text("Reset").size(12))
             .padding([6, 9])
             .style(theme::subtle_button_style)
@@ -299,6 +309,7 @@ mod tests {
         let g = &snapshot.graph;
         filters.apply(&snapshot, Change::Language(Some("rust".into())));
         assert_eq!(filters.count(g), 1);
+        assert_eq!(filters.active_count(), 2);
         let region = g
             .territories
             .iter()
@@ -307,8 +318,10 @@ mod tests {
         assert_eq!(filters.members(g, region), &[0]);
         filters.apply(&snapshot, Change::Kind(Some("function".into())));
         assert_eq!(filters.count(g), 0);
+        assert_eq!(filters.active_count(), 3);
         filters.apply(&snapshot, Change::Reset);
         assert_eq!(filters.count(g), 5);
+        assert_eq!(filters.active_count(), 0);
         assert!(!filters.active());
         assert_eq!(filters.members(g, region), g.territories[region].members);
     }

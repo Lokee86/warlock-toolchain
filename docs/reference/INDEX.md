@@ -5,6 +5,8 @@ Reference pages are split into current Warlock Toolchain contracts and historica
 ## Current reference
 
 - [Warlock Toolchain Usage Manual](warlock-manual.md) — end-to-end prose manual covering Lexicon, Arcana, Pitlord, Archivist (`scribe`), Warlock MCP, `.warlock/` state layout, and common workflows.
+- [Desktop controls and shortcuts](desktop-controls.md) — navigate each screen, model a change, read source and recover from missing data.
+- [What do the numbers in Warlock mean?](gui-counts.md) — illustrated guide to map labels, filters, possible effects and existing findings.
 - [Warlock MCP](warlock-mcp.md) — local stdio configuration and approvals for the shared Warlock operations.
 - [Installation](installation.md) — active toolchain bundle installation, source builds, verification, and troubleshooting.
 - [State Layout and Migration Policy](state-and-migration.md) — default `.warlock/` hidden state layout, per-tool overrides, adapter discovery order, and upgrade/migration rules.

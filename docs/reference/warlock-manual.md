@@ -8,9 +8,9 @@ Use **Warlock Toolchain** from the [desktop app](#optional-native-gui-warlock-ui
 
 ## Overview
 
-Warlock Toolchain is a local, deterministic repository-intelligence suite written in Rust under Apache 2.0. It compiles a repository once into immutable, content-addressed semantic facts and packed binary call graphs, then answers symbol, caller, blast-radius, architecture, and documentation questions in milliseconds to seconds with zero cloud services or LLM calls.
+Warlock is a collection of Rust programs developed together in this repository under Apache 2.0. Each has its own executable. Lexicon indexes your code, Arcana turns that index into a dependency graph, and Pitlord checks the graph for architectural problems. Archivist runs as `scribe` and checks your documentation. All four run locally without a cloud service or language model.
 
-The CLI tools, MCP server and optional desktop app share these components.
+You can use the tools directly, connect a coding agent through Warlock MCP or explore the graph in the optional desktop app. See [installation options](installation.md#overview) for the programs included in each build.
 
 | Executable | Owns | State directory | Primary interface |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ The CLI tools, MCP server and optional desktop app share these components.
 | **`pitlord`** | Architecture diagnostics, cyclomatic complexity, `semantic-facts-v1` safety checks, declarative CI policies, baselines, universal ratcheting | `.warlock/pitlord/` | CLI (`scan`, `inspect`, `check`, `diff`, `baseline`, `analyze`, …) |
 | **`scribe`** | Archivist Markdown governance, frontmatter & link validation, atomic moves, hash-guarded undo, codemaps, Okapi BM25 doc search | `.warlock/archivist/` | CLI (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `undo`, …) |
 | **`warlock-mcp`** | Approval-gated stdio JSON-RPC MCP server exposing 67 linked tools and 6 workflow skill guides across all four engines | Operator data dir + `.warlock/` | MCP stdio (`warlock-mcp --repo … --data-dir …`) |
-| **`warlock-ui`** *(optional)* | Native `iced` GUI for exploring the Arcana graph, blast radius, Pitlord findings, Archivist diagnostics, and doctor parity | Sync updates Lexicon and Arcana state | GUI (`warlock-ui [--repo …] [--bundle …]`) |
+| **`warlock-ui`** *(optional)* | Native `iced` GUI for exploring the Arcana graph, blast radius, Pitlord findings, Archivist diagnostics, and doctor parity | Sync updates Lexicon and Arcana state | GUI ([`warlock-ui [--repo …] [--bundle …]`](desktop-controls.md)) |
 | **`warlock`** | Unified front-door CLI composing Lexicon + Arcana + Pitlord + Archivist into single commands and forwarding per-tool pass-throughs | None (drives each tool's own state) | CLI (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`) |
 
 Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never replaces them. Every claim traces back to a source file and span, and unprovable relationships remain explicit `unresolved` evidence rather than guesses.
@@ -30,20 +30,20 @@ Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never r
 
 ### Installing the toolchain
 
-[Installation](installation.md) covers the v0.7.0 bundle, including all six executables, packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`). One-command installers download the matching release bundle, verify `SHA256SUMS.txt`, and run `install.py`:
+The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The v0.7.0 bundle includes all six executables (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, `warlock`), the packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh   # Linux/macOS
 irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex        # Windows
 ```
 
-Homebrew, Scoop, and winget manifests ship per release in `warlock-packaging-<version>.zip`. To build from source in the root Rust workspace:
+Homebrew, Scoop and winget manifests ship in `warlock-packaging-<version>.zip`. For the unified [`warlock` command](#warlock-unified-cli-warlock), build the full bundle from `main` in the repository root.
 
 ```bash
-cargo build --release --locked --workspace
+python scripts/workflow.py build --version 0.7.0-dev
 ```
 
-All five release binaries land in `target/release/`. The [Hermes plugin](../development/hermes-plugin.md) requires the v0.5.5 bundle and provides 67 tools and six skills.
+The build puts six commands in `build/bin/` and the language adapters in `build/adapters/`. See [source installation](installation.md#recommended-installation), [desktop setup](#optional-native-gui-warlock-ui) or the [Hermes plugin guide](../development/hermes-plugin.md) for the next steps.
 
 **Language runtime requirements:**
 - **Native Rust adapters (zero external runtime):** Rust, Python, Blood, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript, Generic, and `interstack`.
@@ -368,7 +368,9 @@ See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (C
 
 ## Optional native GUI (`warlock-ui`)
 
-[Watch a change propagate through Reliquary (28-second MP4)](../assets/warlock-map.mp4) · [Screenshots and walkthrough](../assets/INDEX.md)
+[Watch a change propagate through Reliquary (28-second MP4)](../assets/warlock-map.mp4) · [Screenshots and walkthrough](../assets/INDEX.md) · [What do the numbers mean?](gui-counts.md)
+
+Use the **[desktop controls reference](desktop-controls.md)** for every screen, keyboard shortcuts and recovery steps. Jump to [search and filters](desktop-controls.md#search-and-filters), [the nine change options](desktop-controls.md#which-change-should-i-check), [source and call paths](desktop-controls.md#constellation-and-the-inspector) or [diagnostics](desktop-controls.md#pitlord).
 
 The native desktop app uses `iced` and the same repository data as the CLI and MCP server. Build the optional crate separately from the standard release bundle. Its Tree-sitter grammars require a C/C++ compiler at build time.
 
@@ -381,7 +383,7 @@ cargo run --release --locked -p warlock-ui -- --repo /path/to/repo
 For a first run from source, check the [bundle build requirements](../development/release-workflow.md#requirements). From the Warlock checkout, build the tools and launch the app. Replace `/path/to/repo` with its absolute path.
 
 ```bash
-python scripts/workflow.py build
+python scripts/workflow.py build --version 0.7.0-dev
 cargo build --release --locked -p warlock-ui
 ./target/release/warlock-ui --repo /path/to/repo --bundle ./build
 ```
@@ -390,9 +392,19 @@ On a fresh checkout, choose **Initialize & sync**. Lexicon publishes its first s
 
 Opening the app or choosing **Refresh** reads the available snapshot. The GUI asks Archivist for diagnostics with `scribe check --no-write-cache`, so it can browse a read-only checkout. Use a bundle built from the same revision as the GUI. Older versions of Scribe or Pitlord may reject the new flags. The map and other tools remain available.
 
-Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Both `warlock ui --bundle ./build` and `warlock --bundle ./build ui` select the same executable and backend tools in `./build/bin`. Use `warlock-ui --help` for usage and `--version` for the version. Unknown flags and missing option values exit with code `2`.
+Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Both `warlock ui --bundle ./build` and `warlock --bundle ./build ui` select the same executable and backend tools in `./build/bin`. Use `warlock-ui --help` (`-h`) for usage and `--version` (`-V`) for the version. Unknown flags and missing option values exit with code `2`.
 
 Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (violet and gold, the default), **Moonlit Tide** (teal and silver) and **Parchment** (light paper and dark ink). On Parchment, solid stars and outlined regions keep their color at a distance. Follow the arrows between regions. A pale border separates overlapping paths. The choice lasts for the current window. Illustrations and the Cinzel title font are embedded and work offline.
+
+### Read the numbers on the map
+
+On the [demo map](../assets/warlock-parameters.jpg), find the gold **owner-session** label in **What if?**. The label **133 affected** counts possible effects in this region. The diamond counts findings Pitlord already reported in the files represented here.
+
+[![In owner-session, 133 symbols could be affected. The diamond marks seven existing Pitlord findings in three files.](../assets/warlock-region-label.svg)](gui-counts.md#what-does-the-diamond-count)
+
+Select the region to see **66 direct** and **67 downstream**. Choose **Open 7 Pitlord findings** to read the existing issues. For the whole change, use the totals under **Change effects**. If you apply a filter, the banner above the map tells you [how many affected symbols match](gui-counts.md#why-do-i-see-13-of-352).
+
+[Read the illustrated guide](gui-counts.md) for arrow direction, checkbox letters, links, sidebar totals and the difference between zero and unavailable results.
 
 ### Explore the map
 
@@ -402,7 +414,7 @@ Drag the map a quarter turn to separate regions that overlap. As you orbit, near
 
 Use **Find function or file** in any of the three views, including when expanded. Press **Ctrl+F** (**Command+F** on macOS) and type part of a symbol name, filename or path. Results show the kind and location, with exact names first. Click a result or use **Up**, **Down** and **Enter** to zoom to its ringed star. **Esc** closes the results. A path search offers one file pin and lists functions and methods in that file in source order. Try `rel_writer.rs`, then choose `create_path` and click **Model change**. Use **Next** for more matches. If it has no file node, the marker uses its first indexed symbol. Click the pinned name to center it again or **Clear** to remove the marker. **Source** opens a file or symbol. Directory pins have no source preview.
 
-Search leaves neighboring stars, filters and the current change target in place. Open **Filters** to narrow the map by node group, exact kind, language and region. For example, combine **Functions & methods** with **python**, or choose **Files with findings** to keep symbols in files flagged by Pitlord. **Has callers** matches resolved, observed and possible calls. Publishing a message to a channel does not make that channel a called function. The controls combine and carry across views. **Reset** restores all nodes. Search still covers the loaded graph and marks a result outside the filters. In **What if?** the target stays visible, the banner counts matching effects and the side panel keeps the full estimate. A hidden intermediate caller leaves a gap in the route.
+Search leaves neighboring stars, filters and the current change target in place. Open **Filters** to narrow the map by node group, exact kind, language and region. For example, combine **Functions & methods** with **python**, or choose **Nodes in flagged files** to keep symbols in files flagged by Pitlord. **Has callers** matches resolved, observed and possible calls. Publishing a message to a channel does not make that channel a called function. The controls combine and carry across views. **Reset** restores all nodes. Search still covers the loaded graph and marks a result outside the filters. In **What if?** the target stays visible, the banner counts matching effects and the side panel shows **After filters** alongside **All affected**. A hidden intermediate caller leaves a gap in the route.
 
 **Architecture** opens first. Arrows run from the user of a dependency to that dependency. The overview draws the strongest outgoing link by relationship count for each region. Select a region or its name to see its incoming and outgoing links, inspect example source files or model a change. The inspector lists up to 80 links per direction. **Dependencies** includes observed and resolved calls, imports, dependencies, inheritance and references. **Calls** narrows this to observed and resolved calls. **Interstack** shows connections to shared contracts such as configuration keys and state paths. A shared contract can connect code in the same language.
 
@@ -414,7 +426,7 @@ The app requests both architecture and semantic checks. With `ARCANA_STATE_DIR` 
 
 ### Model a function change
 
-Find a function or method and choose **Model change** on its pin. You can also select an architecture region and open **What if?** to choose from that region, or use **What if?** in a star’s inspector. While modeling, search for a caller to see its location and the reason for its inclusion. Only choosing a new target changes the function under study. Check one or more changes. The number beside each checkbox counts direct dependents for that change alone. Matching letters identify the same set of direct dependents. Multiple checks combine the sets, counting each dependent once. Clearing all checks leaves the target alone.
+Find a function or method and choose **Model change** on its pin. You can also select an architecture region and open **What if?** to choose from that region, or use **What if?** in a star’s inspector. While modeling, search for a caller to see its location and the reason for its inclusion. Only choosing a new target changes the function under study. Check one or more changes. Hover over a checkbox to see which callers it checks. The number beside it counts direct dependents for that change alone. Matching letters identify the same set of direct dependents. Multiple checks combine the sets, counting each dependent once. Clearing all checks leaves the target alone.
 
 The gold star marks the target. Follow arrows outward to potential dependents up to four hops away. For changes spanning multiple regions, each label shows how many dependents fall inside that region. Gold marks the target region, pink marks other regions with direct dependents and green marks regions with only downstream dependents. Select a region to see the split and narrow the source links. Choose **Zoom in** to inspect the affected callers there. Changes confined to one region open at this scale automatically. Each hop shows individual functions for up to six dependents and groups wider sets by caller file. Select a star or its label to narrow the list further. Use **Show more** to continue past 50 results.
 
@@ -439,7 +451,7 @@ These are read-only estimates. The app inspects the current source of up to 64 d
 
 **Pitlord** filters scan findings by severity and text. **Archivist** shows documentation diagnostics. Each search view keeps its own query. **Decisions** reads up to 32 KiB per Markdown file from `docs/decisions/`, falling back to `docs/adr/`.
 
-**Status** shows snapshot details, language counts, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears map pins, filters, selections, navigation history and source previews that refer to the previous graph. Tool failures appear as warnings and unavailable results.
+**Status** shows snapshot details, node counts by language, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears map pins, filters, selections, navigation history and source previews that refer to the previous graph. **Territories** shows **Pitlord unavailable** when the scan fails. Choose **Check Status** to [diagnose the problem](desktop-controls.md#status-and-recovery). A count of zero means a successful scan returned no findings for that territory.
 
 While a load or sync runs, the GUI animates a braille spinner in the header status line and on the sync button with a live elapsed timer, and pending probes ("Querying Arcana…", "Scanning for findings…", "Checking documentation…", "Reading source…", "Checking call sites…") carry the animated glyph on every tab.
 

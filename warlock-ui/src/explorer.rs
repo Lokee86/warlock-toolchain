@@ -2,6 +2,7 @@
 use crate::{
     App, Message, art,
     catalog::Catalog,
+    labels::{hint, hint_at, number, quantity},
     model::{GraphNode, ViewTab},
     network::{self, CHANGES, Change, Lens, Network, Overlay, Scenario},
     regions::Layer,
@@ -332,7 +333,10 @@ fn open_findings(app: &mut App) -> Task<Message> {
     let Some(block) = s.selected.and_then(|id| s.graph().blocks.get(id)) else {
         return Task::none();
     };
-    app.finding_scope = Some(block.findings.iter().copied().collect());
+    app.finding_scope = Some(crate::FindingScope {
+        name: block.name.clone(),
+        indices: block.findings.iter().copied().collect(),
+    });
     app.change_tab(ViewTab::Pitlord);
     app.pitlord_filter = None;
     app.search_query.clear();
@@ -515,9 +519,13 @@ fn picker(app: &App) -> Element<'_, Message> {
                 .style(theme::muted),
         )
         .push(
-            text(format!("Showing {} of {count} functions", count.min(80)))
-                .size(12)
-                .style(theme::muted),
+            text(format!(
+                "Showing {} of {}",
+                number(count.min(80)),
+                quantity(count, "function")
+            ))
+            .size(12)
+            .style(theme::muted),
         )
         .push(scrollable(results.padding(iced::Padding::default().right(12))).height(Length::Fill))
         .into()
@@ -530,25 +538,19 @@ fn banner(app: &App) -> Element<'_, Message> {
         let name = &data.nodes[s.seed.unwrap()].name;
         let info = if s.pending {
             format!("{} Checking call sites…", app.spinner_glyph())
+        } else if s.effects.affected == 0 {
+            "No dependents · target only".to_owned()
         } else if app.finder.filters.active() {
-            let visible: usize = s
-                .effects
-                .blocks
-                .iter()
-                .skip(1)
-                .map(|b| b.members.len())
-                .sum();
-            format!("{visible} of {} affected shown", s.effects.affected)
+            format!(
+                "{} of {} affected shown",
+                number(s.regions.affected),
+                number(s.effects.affected)
+            )
         } else {
             format!(
-                "{} affected  ·  {} {}",
-                s.effects.affected,
-                s.regions.blocks.len(),
-                if s.regions.blocks.len() == 1 {
-                    "region"
-                } else {
-                    "regions"
-                }
+                "{} affected  ·  {}",
+                number(s.effects.affected),
+                quantity(s.regions.blocks.len(), "region")
             )
         };
         let info = if data.truncated {
@@ -561,7 +563,8 @@ fn banner(app: &App) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .size(16)
                 .style(theme::gold),
-            text(info).size(12).style(theme::muted),
+            hint(text(info).size(12).style(theme::muted),
+                "Distinct dependents in the loaded graph, up to four hops away. Filters narrow the map. The target stays visible and is excluded from the count."),
             action_button("Change target", Action::PickAnother)
         ]
         .spacing(10)
@@ -569,21 +572,24 @@ fn banner(app: &App) -> Element<'_, Message> {
         .into();
     }
     let coverage = if data.truncated && app.finder.filters.active() {
-        format!("Partial · {} matches", app.finder.filters.count(data))
+        format!(
+            "Partial · {} matches",
+            number(app.finder.filters.count(data))
+        )
     } else if app.finder.filters.active() {
         format!(
             "{} of {} nodes",
-            app.finder.filters.count(data),
-            data.nodes.len()
+            number(app.finder.filters.count(data)),
+            number(data.nodes.len())
         )
     } else if data.truncated {
         format!(
             "Partial · {} of {} nodes",
-            data.nodes.len(),
-            data.total_nodes
+            number(data.nodes.len()),
+            number(data.total_nodes)
         )
     } else {
-        format!("{} nodes", data.nodes.len())
+        format!("{} loaded nodes", number(data.nodes.len()))
     };
     row![
         pick_list(
@@ -596,13 +602,11 @@ fn banner(app: &App) -> Element<'_, Message> {
         .menu_style(theme::menu)
         .padding([6, 10]),
         Space::with_width(Length::Fill),
-        text(format!(
-            "{} regions  ·  {} links  ·  {coverage}",
-            s.architecture.blocks.len(),
-            s.architecture.links.len()
-        ))
-        .size(12)
-        .style(theme::muted)
+        hint(text(format!("{}  ·  {}  ·  {coverage}",
+            quantity(s.architecture.blocks.len(), "region"),
+            quantity(s.architecture.links.len(), "link")
+        )).size(12).style(theme::muted),
+        "Regions follow the lens and filters. Each direction between two regions counts as one link. The node count includes loaded groups outside this view.")
     ]
     .align_y(Alignment::Center)
     .into()
@@ -651,6 +655,26 @@ fn network_view(app: &App) -> Element<'_, Message> {
     map.into()
 }
 
+fn preview_help(change: Change) -> &'static str {
+    match change {
+        Change::Count => "Calls and references that depend on the signature.",
+        Change::Parameter => {
+            "Named arguments and forwarded keywords. Positional calls ignore the parameter name."
+        }
+        Change::Type => {
+            "Supplied arguments and signature references. Verify type compatibility in source."
+        }
+        Change::Rename => "Calls, imports and references that could need the new name.",
+        Change::Returns => "Callers that use a result, even if its shape stays the same.",
+        Change::ReturnCount => {
+            "Callers that unpack, index or forward results, plus signature references."
+        }
+        Change::ReturnType => "Callers that use the result, plus signature references.",
+        Change::Behavior => "Calls and reads that could observe the change.",
+        Change::Remove => "Calls, reads, imports and references that could lose their target.",
+    }
+}
+
 fn change_options<'a>(s: &'a State, seed: &'a GraphNode) -> Column<'a, Message> {
     let mut panel = column![
         text("Change effects")
@@ -658,9 +682,12 @@ fn change_options<'a>(s: &'a State, seed: &'a GraphNode) -> Column<'a, Message> 
             .size(19)
             .style(theme::gold),
         text(&seed.path).size(12).style(theme::muted),
-        text("Same letter = same direct dependents")
-            .size(11)
-            .style(theme::accent)
+        text("Direct dependents per option")
+            .size(13)
+            .style(theme::accent),
+        text("Same letter = same set. Counts can overlap.")
+            .size(12)
+            .style(theme::muted)
     ]
     .spacing(8);
     for (change, name) in CHANGES {
@@ -676,22 +703,23 @@ fn change_options<'a>(s: &'a State, seed: &'a GraphNode) -> Column<'a, Message> 
         let badge = s
             .previews
             .get(&change)
-            .map(|(letter, count)| format!("{letter} · {count}"))
+            .filter(|_| !s.pending)
+            .map(|(letter, count)| format!("{letter} · {}", number(*count)))
             .unwrap_or_default();
         panel = panel.push(
-            row![
+            hint_at(row![
                 checkbox(label, checked)
                     .width(Length::Fill)
                     .size(16)
                     .text_size(13)
                     .spacing(8)
                     .on_toggle(move |enabled| msg(Action::Change(change, enabled))),
-                text(badge)
-                    .size(12)
-                    .style(if checked { theme::gold } else { theme::muted })
+                text(badge).size(12).style(if checked { theme::gold } else { theme::muted })
             ]
             .spacing(4)
             .align_y(Alignment::Center),
+            format!("{} The count previews this option alone. Shared dependents count once in the estimate.", preview_help(change)),
+            iced::widget::tooltip::Position::Left)
         );
         let param_change = change == Change::Parameter
             || (change == Change::Type && !s.scenario.changes.contains(&Change::Parameter));
@@ -720,6 +748,24 @@ fn key(label: &str, color: iced::Color) -> Element<'_, Message> {
     .into()
 }
 
+fn effect_split<'a>(label: &str, graph: &Network) -> Element<'a, Message> {
+    hint(
+        column![
+            text(format!("{label} · {}", quantity(graph.affected, "symbol")))
+                .size(13)
+                .style(theme::gold),
+            text(format!(
+                "{} direct  ·  {} downstream",
+                number(graph.direct),
+                number(graph.affected - graph.direct)
+            ))
+            .size(13)
+        ]
+        .spacing(3),
+        "Direct dependents are one step from the target. Downstream callers are two to four steps away. Each symbol counts once at its nearest step.",
+    )
+}
+
 fn scenario_panel(app: &App) -> Column<'_, Message> {
     let s = &app.explorer;
     let graph = &s.effects;
@@ -741,17 +787,12 @@ fn scenario_panel(app: &App) -> Column<'_, Message> {
     } else {
         "Possible effects up to four hops. Verify callers marked for review."
     };
+    panel = panel.push(art::rule());
+    if app.finder.filters.active() {
+        panel = panel.push(effect_split("After filters", &s.regions));
+    }
     panel = panel
-        .push(art::rule())
-        .push(
-            text(format!(
-                "{} direct  ·  {} downstream",
-                graph.direct,
-                graph.affected - graph.direct
-            ))
-            .size(14)
-            .style(theme::gold),
-        )
+        .push(effect_split("All affected", graph))
         .push(
             row![
                 key("Target", app.skin.colors().gold),
@@ -786,11 +827,17 @@ fn effect_sources<'a>(app: &'a App, mut panel: Column<'a, Message>) -> Column<'a
             let direct = block.direct;
             let downstream = block.members.len() - direct - usize::from(i == 0);
             format!(
-                "{}  ·  {direct} direct  ·  {downstream} downstream",
-                block.name
+                "{}  ·  {} direct  ·  {} downstream",
+                block.name,
+                number(direct),
+                number(downstream)
             )
         } else {
-            format!("{}  ·  {} symbols", block.name, block.members.len())
+            format!(
+                "{}  ·  {}",
+                block.name,
+                quantity(block.members.len(), "symbol")
+            )
         };
         panel = panel.push(text(caption).style(theme::accent).size(13));
         let mut actions = row![action_button("All effects", Action::Select(None))].spacing(6);
@@ -833,7 +880,7 @@ fn effect_sources<'a>(app: &'a App, mut panel: Column<'a, Message>) -> Column<'a
     }
     if more > 0 {
         panel = panel.push(action_button(
-            &format!("Show more · {more} remaining"),
+            &format!("Show more · {} remaining", number(more)),
             Action::MoreEffects,
         ));
     }
@@ -865,7 +912,7 @@ fn issues<'a>(app: &'a App, panel: Column<'a, Message>, i: usize) -> Column<'a, 
     let label = if block.findings.len() == 1 {
         "Open 1 Pitlord finding".to_owned()
     } else {
-        format!("Open {} Pitlord findings", block.findings.len())
+        format!("Open {} Pitlord findings", number(block.findings.len()))
     };
     panel.push(action_button(&label, Action::OpenFindings))
 }
@@ -910,14 +957,14 @@ fn architecture_panel(app: &App) -> Column<'_, Message> {
                 "No mapped blast radius findings."
             }
         } else {
-            "Diamonds count Pitlord findings by file. Red marks high severity."
+            "Diamonds count existing findings in the region’s files. Red marks high severity."
         };
         panel = panel.push(text(note).size(12).color(app.skin.colors().warn));
     }
     panel = panel.push(art::rule()).push(row![
         text("REGIONS").size(11).style(theme::gold),
         Space::with_width(Length::Fill),
-        text("SYMBOLS").size(11).style(theme::muted)
+        text("NODES").size(11).style(theme::muted)
     ]);
     let mut regions: Vec<_> = g.blocks.iter().enumerate().collect();
     regions.sort_by_key(|(_, v)| {
@@ -943,9 +990,7 @@ fn architecture_panel(app: &App) -> Column<'_, Message> {
                 row![
                     swatch,
                     text(&v.name).width(Length::Fill).size(13),
-                    text(v.members.len().to_string())
-                        .size(12)
-                        .style(theme::muted)
+                    text(number(v.members.len())).size(12).style(theme::muted)
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -968,9 +1013,9 @@ fn region_panel(app: &App, i: usize) -> Column<'_, Message> {
         .push(text(&block.name).size(18).style(theme::gold))
         .push(
             text(format!(
-                "{} symbols  ·  {} relationships",
-                block.members.len(),
-                block.connections
+                "{} · {} across regions",
+                quantity(block.members.len(), "node"),
+                quantity(block.connections, "edge")
             ))
             .size(12)
             .style(theme::muted),
@@ -1005,13 +1050,21 @@ fn region_panel(app: &App, i: usize) -> Column<'_, Message> {
         } else {
             ("USED BY", app.skin.colors().ok)
         };
-        panel = panel.push(text(caption).size(12).color(color));
+        panel = panel.push(
+            text(if links.len() > 80 {
+                format!("{caption} · First 80 of {}", number(links.len()))
+            } else {
+                caption.to_owned()
+            })
+            .size(12)
+            .color(color),
+        );
         for (&(a, b), link) in links.into_iter().take(80) {
             let other = if outgoing { b } else { a };
             let counts = link
                 .counts
                 .iter()
-                .map(|(kind, n)| format!("{kind} × {n}"))
+                .map(|(kind, n)| format!("{kind} × {}", number(*n)))
                 .collect::<Vec<_>>()
                 .join(" · ");
             panel = panel.push(

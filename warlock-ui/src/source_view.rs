@@ -5,6 +5,7 @@ use iced::{Alignment, Element, Font, Length};
 
 use crate::App;
 use crate::Message;
+use crate::labels::hint;
 use crate::model::SourceFile;
 use crate::theme::{
     self, card_style, primary_button_style, rail_style, severity_color, subtle_button_style,
@@ -81,6 +82,10 @@ fn source_symbol_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
         if node.path != path {
             continue;
         }
+        if count == 60 {
+            col = col.push(text("First 60 symbols shown").size(12).style(theme::muted));
+            break;
+        }
         count += 1;
         let line_label = node.line.map(|l| format!("line {l}")).unwrap_or_default();
         col = col.push(
@@ -102,9 +107,6 @@ fn source_symbol_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
                 node: Some(index),
             }),
         );
-        if count >= 60 {
-            break;
-        }
     }
     if count == 0 {
         col = col.push(
@@ -147,6 +149,10 @@ fn source_call_list<'a>(app: &'a App, path: &str, incoming: bool) -> Element<'a,
         if !file_nodes.contains(&inside) || file_nodes.contains(&outside) || !seen.insert(outside) {
             continue;
         }
+        if count == 25 {
+            rows = rows.push(text("First 25 symbols shown").size(12).style(theme::muted));
+            break;
+        }
         let other = &app.snapshot.graph.nodes[outside];
         rows = rows.push(
             button(
@@ -162,9 +168,6 @@ fn source_call_list<'a>(app: &'a App, path: &str, incoming: bool) -> Element<'a,
             .on_press(Message::FocusNodeIndex(outside)),
         );
         count += 1;
-        if count >= 25 {
-            break;
-        }
     }
     if count == 0 {
         rows = rows.push(text("None on this map.").size(12).style(theme::muted));
@@ -185,13 +188,17 @@ fn source_finding_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
         if finding.path != path {
             continue;
         }
+        if count == 20 {
+            col = col.push(text("First 20 findings shown").size(12).style(theme::muted));
+            break;
+        }
         col = col.push(
             container(
                 column![
                     text(&finding.rule_id)
                         .size(11)
                         .color(severity_color(&finding.severity, app.skin.colors())),
-                    text(&finding.summary).size(12),
+                    crate::labels::finding_summary(finding, 12),
                 ]
                 .spacing(2),
             )
@@ -200,9 +207,6 @@ fn source_finding_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
             .width(Length::Fill),
         );
         count += 1;
-        if count >= 20 {
-            break;
-        }
     }
     if count == 0 {
         col = col.push(
@@ -219,13 +223,13 @@ fn source_side_pane<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
         text("FILE SYMBOLS ON MAP").size(11).style(theme::accent),
         source_symbol_list(app, path),
         horizontal_rule(1),
-        text("INCOMING CALLERS").size(11).style(theme::accent),
+        hint(text("CALLERS FROM OTHER FILES").size(11).style(theme::accent), "Distinct symbols outside this file that call something inside it. Includes possible calls."),
         source_call_list(app, path, true),
         horizontal_rule(1),
-        text("OUTGOING CALLS").size(11).style(theme::accent),
+        hint(text("CALLED IN OTHER FILES").size(11).style(theme::accent), "Distinct symbols in other files called from this file. Includes possible calls."),
         source_call_list(app, path, false),
         horizontal_rule(1),
-        text("PITLORD").size(11).style(theme::accent),
+        text("PITLORD FINDINGS IN FILE").size(11).style(theme::accent),
         source_finding_list(app, path),
     ]
     .spacing(8);
@@ -246,7 +250,7 @@ pub fn render_source_view(app: &App) -> Element<'_, Message> {
     let Some(source) = &app.source else {
         let hint = match &app.source_error {
             Some(err) => format!("Source reader: {err}"),
-            None => "Open a file from the Graph, Symbols, or Pitlord views.".to_owned(),
+            None => "Open a file from Arcana Map, Symbols or Pitlord.".to_owned(),
         };
         return container(text(hint).size(13).style(theme::muted))
             .padding(24)
@@ -266,21 +270,25 @@ pub fn render_source_view(app: &App) -> Element<'_, Message> {
             .style(subtle_button_style)
             .padding([6, 12]),
     };
-    let header = row![
-        text(breadcrumb).size(13).style(theme::accent),
-        Space::with_width(Length::Fill),
-        text(format!(
-            "lines {}-{} of {}",
+    let range = if source.lines.is_empty() {
+        "Empty file".to_owned()
+    } else {
+        format!(
+            "Lines {}–{} of {}",
             source.start_line,
             source.start_line + source.lines.len() as u64 - 1,
             source.total_lines
-        ))
-        .size(11)
-        .style(theme::muted),
-        focus_btn,
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
+        )
+    };
+    let header = column![
+        text(breadcrumb).size(13).style(theme::accent),
+        row![
+            hint(text(range).size(12).style(theme::muted),
+                "The reader shows up to 400 lines near the requested location. The side panel covers the whole file."),
+            Space::with_width(Length::Fill),
+            focus_btn,
+        ].spacing(8).align_y(Alignment::Center)
+    ].spacing(4);
 
     let main_pane = column![
         container(header).padding([10, 14]),

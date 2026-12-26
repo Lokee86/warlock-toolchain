@@ -8,7 +8,7 @@ Define the build, test, packaging, installation, verification, and GitHub releas
 
 ## Overview
 
-The shared workflow builds Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`), Warlock MCP and the unified `warlock` CLI. All six executables report the requested bundle version.
+The shared workflow builds the five [Warlock v0.7.0 tools](../../README.md#tools) plus the unified `warlock` command: Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`), Warlock MCP and the unified `warlock` CLI. All six executables report the requested bundle version. The [desktop app](../reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately.
 
 Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legacy Go Lexicon engine/adapters are not active release inputs.
 
@@ -99,7 +99,7 @@ build/
       SKILL.md
 ```
 
-The build sets `LEXICON_VERSION`, `ARCANA_RELEASE_VERSION`, `PITLORD_VERSION`, `SCRIBE_VERSION` and `WARLOCK_MCP_VERSION` for the corresponding binary. Each defaults to its Cargo package version. The MCP handshake reports the catalog version.
+The build sets `LEXICON_VERSION`, `ARCANA_RELEASE_VERSION`, `PITLORD_VERSION`, `SCRIBE_VERSION`, `WARLOCK_MCP_VERSION` and `WARLOCK_VERSION` for the corresponding binary. Each defaults to its Cargo package version. The MCP handshake reports the catalog version.
 
 After Arcana is built, the workflow creates a minimal temporary snapshot and requires compatible `arcana.query.v1` capability negotiation. Combined builds also run the built Lexicon on a temporary Rust repository, require a snapshot with a dependency index, and require the built Arcana to sync that snapshot and publish the same snapshot ID.
 
@@ -118,7 +118,7 @@ python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH -
 python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH --component arcana
 ```
 
-Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The default install includes `scribe` and `warlock-mcp` when present. Configure the client with the executable path and an authorized checkout. [Warlock MCP setup](../reference/warlock-mcp.md)
+Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The default install includes `scribe`, `warlock-mcp` and `warlock` when present. Configure the client with the executable path and an authorized checkout. [Warlock MCP setup](../reference/warlock-mcp.md)
 
 ## Release packaging
 
@@ -126,7 +126,7 @@ Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcan
 python scripts/workflow.py release --version 1.2.3 --output dist
 ```
 
-These archives package the combined native Rust Warlock Toolchain (`lexicon`, `arcana`, `pitlord`, `scribe`, and `warlock-mcp`) together with Lexicon's external adapter runtimes and the bundled agent skill.
+The combined archive includes every command in the [build layout](#build-layout), Lexicon’s adapter runtimes and the agent skill.
 
 The release directory contains:
 

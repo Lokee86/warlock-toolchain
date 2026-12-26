@@ -10,14 +10,16 @@ The silent video uses the native Warlock renderer with the graph of [Reliquary a
 
 | Time | What happens on the map |
 | --- | --- |
-| 0:00 | The [Architecture map](warlock-architecture.jpg) rotates a quarter turn. It groups 124,189 nodes into 38 regions. Arrows show dependencies. Diamonds mark Pitlord findings. |
+| 0:00 | The [Architecture map](warlock-architecture.jpg) rotates a quarter turn. The graph has 124,189 nodes. This view shows [38 code regions](../reference/gui-counts.md#why-are-there-41-territories-but-38-regions). Arrows show dependencies. Diamonds mark Pitlord findings. |
 | 0:03 | Type `rel_writer.rs`. The file appears first, followed by its methods. Choose **Next** and [select `create_path` at line 86](warlock-search.jpg). |
 | 0:06 | The map zooms to the gold marker. Choose **Model change**. |
 | 0:09 | [Change number of parameters](warlock-parameters.jpg) highlights 107 direct and 245 downstream dependents across seven regions. |
-| 0:13 | Open **Filters** and choose the `method` kind. The map shows 13 matching dependents. The side panel keeps the full estimate. |
+| 0:13 | Open **Filters** and choose the `method` kind. The map shows [13 matching dependents](warlock-methods.jpg). [Why do the two totals differ?](../reference/gui-counts.md#why-do-i-see-13-of-352) |
 | 0:16 | Reset filters and leave only [Change number of return values](warlock-returns.jpg) checked. The map now shows one direct and 149 downstream dependents across six regions. |
 | 0:20 | Search for [`create_current_path`](warlock-caller.jpg). The violet marker identifies a caller that [forwards the result](https://github.com/Lokee86/Reliquary/blob/33994fc21bf707cf3c8bb90663a1c8273f0d82ad/crates/reliquary-owner-session/src/session/rel_writer.rs#L74-L83). |
 | 0:25 | Choose **Expand** and **Fit** to see the caller and the gold change target in context. |
+
+[Desktop controls and shortcuts](../reference/desktop-controls.md) · [Read the region labels](../reference/gui-counts.md#what-does-the-diamond-count) · [Follow the arrows](../reference/gui-counts.md#which-way-do-the-arrows-point) · [Read a Pitlord warning](../reference/gui-counts.md#what-does-a-pitlord-warning-measure)
 
 ## Read the map from two angles
 

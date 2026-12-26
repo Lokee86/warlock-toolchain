@@ -87,7 +87,7 @@ fn dispatch(resolver: &ToolResolver, command: &str, tail: &[OsString]) -> ExitCo
         "sync" => run_sync(resolver, tail),
         "status" => run_status(resolver, tail),
         "review" => run_review(resolver, tail),
-        "watch" => run_shortcut(resolver, "lexicon", "watch", tail),
+        "watch" => run_shortcut(resolver, "lexicon", "demon", tail),
         "find" => run_shortcut(resolver, "lexicon", "find", tail),
         "impact" => run_shortcut(resolver, "arcana", "impact", tail),
         "query" => run_shortcut(resolver, "arcana", "query", tail),

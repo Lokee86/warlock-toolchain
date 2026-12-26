@@ -296,11 +296,11 @@ Core commands:
 
 - `warlock init [--repo <path>] [--json]` runs `lexicon init`, `lexicon scan`, and `arcana sync` in order and reports `warlock.sync.v1` (`ok`, `failed_step`, `exit_code` on failure).
 - `warlock init --mcp <client> [--repo <path>]` forwards to `warlock-mcp init --client <client>` for ready-to-paste MCP client configs.
-- `warlock sync [--repo <path>] [--json]` runs `lexicon scan` followed by `arcana sync`, failing closed with the failing step's exit code.
-- `warlock status [--repo <path>] [--json]` probes `lexicon status`, `arcana status`, `scribe check`, and Pitlord policy presence under `warlock.status.v1`; exits `1` when any component fails.
+- `warlock sync [--repo <path>] [--json]` runs `lexicon scan` followed by `arcana sync`, failing closed with the failing step's exit code. `LEXICON_STATE_DIR` forwards as `arcana sync --lexicon` and `ARCANA_STATE_DIR` as `--state` (relative paths resolve against `--repo`).
+- `warlock status [--repo <path>] [--json]` probes `lexicon status`, `arcana status` (with `--state` when `ARCANA_STATE_DIR` is set), `scribe check`, and Pitlord policy presence under `warlock.status.v1`; exits `1` when any component fails.
 - `warlock doctor [...]` forwards to `warlock-mcp doctor`, injecting `--bundle` when set.
-- `warlock review [--repo <path>] [--json]` runs `pitlord check --policy <file>` when a policy file exists (`tools/pitlord/policy.{json,toml}`, `.warlock/pitlord/policy.{json,toml}`, `pitlord.{json,toml}`), `pitlord scan` otherwise, plus `scribe check`, under `warlock.review.v1`.
-- `warlock watch` → `lexicon watch`; `warlock find` → `lexicon find`; `warlock impact`/`query` → `arcana impact`/`query`.
+- `warlock review [--repo <path>] [--json] [--policy <file>]` runs `pitlord check --policy <file>` when a policy exists — an explicit `--policy` argument wins over auto-detected files (`tools/pitlord/policy.{json,toml}`, `.warlock/pitlord/policy.{json,toml}`, `pitlord.{json,toml}`) — `pitlord scan` otherwise, plus `scribe check`, under `warlock.review.v1`. Conflicting `--policy` values are rejected with a usage error.
+- `warlock watch` → `lexicon demon`; `warlock find` → `lexicon find`; `warlock impact`/`query` → `arcana impact`/`query`.
 - `warlock ui` launches the optional `warlock-ui` local Web UI when installed (a planned v1.0.0 component); exits `1` with a clear message when absent.
 - `warlock lexicon|arcana|pitlord|scribe|mcp [args...]` pass-throughs forward every argument and the child's exit code unchanged.
 

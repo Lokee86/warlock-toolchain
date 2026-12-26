@@ -465,6 +465,136 @@ fn review_scans_without_policy_and_checks_with_policy() {
 }
 
 #[test]
+fn review_uses_explicit_policy_when_no_policy_detected() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let log = temp.path().join("invocations.log");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let bundle = make_bundle(&temp.path().join("bundle"), &["pitlord", "scribe"]);
+
+    let output = warlock()
+        .args([
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "review",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+            "--policy",
+            "custom/policy.json",
+            "--fail-on-warnings",
+        ])
+        .env("WARLOCK_STUB_LOG", &log)
+        .output()
+        .expect("spawn warlock");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let payload = stdout_json(&output);
+    assert_eq!(payload["pitlord_mode"], "check");
+    let entries = logged(&log);
+    assert!(
+        entries.iter().any(|entry| entry
+            == &format!(
+                "pitlord\tcheck --repo {} --policy custom/policy.json --json --fail-on-warnings",
+                repo.display()
+            )),
+        "entries: {entries:?}"
+    );
+
+    // Conflicting explicit policies are rejected before pitlord runs.
+    fs::remove_file(&log).unwrap();
+    let output = warlock()
+        .args([
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "review",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--policy",
+            "a.json",
+            "--policy=b.json",
+        ])
+        .env("WARLOCK_STUB_LOG", &log)
+        .output()
+        .expect("spawn warlock");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr_text(&output).contains("--policy"),
+        "stderr: {}",
+        stderr_text(&output)
+    );
+    assert!(
+        !log.exists(),
+        "pitlord must not run on conflicting --policy"
+    );
+}
+
+#[test]
+fn sync_and_status_forward_state_dir_env_overrides() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let log = temp.path().join("invocations.log");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let bundle = make_bundle(
+        &temp.path().join("bundle"),
+        &["lexicon", "arcana", "scribe"],
+    );
+    let lexicon_dir = repo.join("lex-state").display().to_string();
+    let arcana_dir = repo.join("arc-state").display().to_string();
+
+    let output = warlock()
+        .args([
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "sync",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ])
+        .env("WARLOCK_STUB_LOG", &log)
+        .env("LEXICON_STATE_DIR", "lex-state")
+        .env("ARCANA_STATE_DIR", "arc-state")
+        .output()
+        .expect("spawn warlock");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert_eq!(
+        logged(&log),
+        [
+            format!("lexicon\tscan --repo {}", repo.display()),
+            format!(
+                "arcana\tsync --repo {} --lexicon {lexicon_dir} --state {arcana_dir}",
+                repo.display()
+            ),
+        ]
+    );
+
+    fs::remove_file(&log).unwrap();
+    let output = warlock()
+        .args([
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "status",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ])
+        .env("WARLOCK_STUB_LOG", &log)
+        .env("LEXICON_STATE_DIR", "lex-state")
+        .env("ARCANA_STATE_DIR", "arc-state")
+        .output()
+        .expect("spawn warlock");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let entries = logged(&log);
+    assert!(
+        entries.iter().any(|entry| entry
+            == &format!(
+                "arcana\tstatus --repo {} --state {arcana_dir} --json",
+                repo.display()
+            )),
+        "entries: {entries:?}"
+    );
+}
+
+#[test]
 fn shortcuts_and_passthroughs_forward_args_and_exit_codes() {
     let temp = tempfile::tempdir().expect("tempdir");
     let log = temp.path().join("invocations.log");
@@ -476,9 +606,12 @@ fn shortcuts_and_passthroughs_forward_args_and_exit_codes() {
     );
 
     let cases: [(&[&str], &str); 8] = [
-        (&["watch", "--repo", "x"], "lexicon\twatch --repo x"),
+        (&["watch", "--repo", "x"], "lexicon\tdemon --repo x"),
         (&["find", "symbol"], "lexicon\tfind symbol"),
-        (&["impact", "target"], "arcana\timpact target"),
+        (
+            &["impact", "--name", "target"],
+            "arcana\timpact --name target",
+        ),
         (&["query", "--plan", "q"], "arcana\tquery --plan q"),
         (
             &["lexicon", "scan", "--repo", "x"],

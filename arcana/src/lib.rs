@@ -7,6 +7,7 @@ mod cli;
 mod cli_commands;
 mod cli_compile;
 mod cli_compile_compact;
+mod cli_impact;
 mod cli_protocol;
 mod cli_query;
 mod cli_status;

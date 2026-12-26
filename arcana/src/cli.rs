@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use crate::repository::RelationKind;
 use crate::vector::DEFAULT_ENDPOINT;
 
-pub const USAGE: &str = "Usage: arcana [OPTIONS] [COMMAND]\n\nOptions:\n    -h, --help       Print this help message\n    -V, --version    Print version information\n\nCommands:\n    benchmark        Compare overlays with packed snapshot rebuilds\n    import-facts     Compile facts into a verified repository snapshot\n    update-facts     Replace changed-file facts and create a graph overlay\n    sync             Synchronize from Lexicon's current immutable snapshot\n    query            Query exact node names from a packed graph\n    status           Report the current Arcana synchronization state\n    protocol         Serve machine-readable JSONL snapshot queries\n    vectorize        Build an optional semantic index for the current graph\n    semantic-query   Search the current semantic graph index\n\nImport facts:\n    arcana import-facts --facts <FILE> --output <NEW-DIRECTORY> [--adapter <NAME>] [--adapter-version <VERSION>]\n\nUpdate facts:\n    arcana update-facts --base <repository.manifest> --facts <FILE> --changed <PATH>... --output <NEW-DIRECTORY>\n\nSync:\n    arcana sync [--repo <DIRECTORY>] [--lexicon <DIRECTORY>] [--state <DIRECTORY>] [--register] [--fail-on-warnings]\n\nStatus:\n    arcana status [--repo <DIRECTORY>] [--state <DIRECTORY>] [--json]\n\nQuery:\n    arcana query --graph <FILE> --catalogue <FILE> --name <EXACT-NAME> [--reverse] [--relation <RELATION>]\n\nProtocol:\n    arcana protocol --snapshot <DIRECTORY>\n\nVectorize:\n    arcana vectorize [--state <DIRECTORY>] [--endpoint <URL>] [--batch-size <N>] [--batch-concurrency <N>]\n\nSemantic query:\n    arcana semantic-query --query <TEXT> [--state <DIRECTORY>] [--expected-snapshot <ID>] [--endpoint <URL>] [--limit <N>] [--json]";
+pub const USAGE: &str = "Usage: arcana [OPTIONS] [COMMAND]\n\nOptions:\n    -h, --help       Print this help message\n    -V, --version    Print version information\n\nCommands:\n    benchmark        Compare overlays with packed snapshot rebuilds\n    import-facts     Compile facts into a verified repository snapshot\n    update-facts     Replace changed-file facts and create a graph overlay\n    sync             Synchronize from Lexicon's current immutable snapshot\n    query            Query exact node names from a packed graph\n    impact           Show impacted dependents for a graph node\n    status           Report the current Arcana synchronization state\n    protocol         Serve machine-readable JSONL snapshot queries\n    vectorize        Build an optional semantic index for the current graph\n    semantic-query   Search the current semantic graph index\n\nImport facts:\n    arcana import-facts --facts <FILE> --output <NEW-DIRECTORY> [--adapter <NAME>] [--adapter-version <VERSION>]\n\nUpdate facts:\n    arcana update-facts --base <repository.manifest> --facts <FILE> --changed <PATH>... --output <NEW-DIRECTORY>\n\nSync:\n    arcana sync [--repo <DIRECTORY>] [--lexicon <DIRECTORY>] [--state <DIRECTORY>] [--register] [--fail-on-warnings]\n\nStatus:\n    arcana status [--repo <DIRECTORY>] [--state <DIRECTORY>] [--json]\n\nQuery:\n    arcana query --graph <FILE> --catalogue <FILE> --name <EXACT-NAME> [--reverse] [--relation <RELATION>]\n\nImpact:\n    arcana impact (--node <ID> | --name <NAME>) [--repo <DIRECTORY>] [--state <DIRECTORY>] [--kind <KIND>] [--path <PATH>] [--relation <RELATION>]... [--max-depth <N>] [--limit <N>] [--json]\n\nProtocol:\n    arcana protocol --snapshot <DIRECTORY>\n\nVectorize:\n    arcana vectorize [--state <DIRECTORY>] [--endpoint <URL>] [--batch-size <N>] [--batch-concurrency <N>]\n\nSemantic query:\n    arcana semantic-query --query <TEXT> [--state <DIRECTORY>] [--expected-snapshot <ID>] [--endpoint <URL>] [--limit <N>] [--json]";
 
 #[derive(Debug)]
 pub enum Command {
@@ -16,6 +16,7 @@ pub enum Command {
     Sync(SyncCommand),
     Status(StatusCommand),
     Query(QueryCommand),
+    Impact(ImpactCommand),
     Protocol(ProtocolCommand),
     Vectorize(VectorizeCommand),
     SemanticQuery(SemanticQueryCommand),
@@ -58,6 +59,19 @@ pub struct QueryCommand {
     pub name: String,
     pub reverse: bool,
     pub relation: Option<RelationKind>,
+}
+
+#[derive(Debug)]
+pub struct ImpactCommand {
+    pub state: PathBuf,
+    pub node: Option<u32>,
+    pub name: Option<String>,
+    pub kind: Option<String>,
+    pub path: Option<String>,
+    pub relations: Vec<RelationKind>,
+    pub max_depth: Option<usize>,
+    pub limit: Option<usize>,
+    pub json: bool,
 }
 
 #[derive(Debug)]
@@ -133,6 +147,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Cli
 fn parse_leaf_command(command: &str, rest: Vec<String>) -> Result<Command, CliParseError> {
     match command {
         "query" => Ok(Command::Query(parse_query(rest)?)),
+        "impact" => Ok(Command::Impact(parse_impact(rest)?)),
         "protocol" => Ok(Command::Protocol(parse_protocol(rest)?)),
         "vectorize" => Ok(Command::Vectorize(parse_vectorize(rest)?)),
         "semantic-query" => Ok(Command::SemanticQuery(parse_semantic_query(rest)?)),
@@ -268,6 +283,59 @@ fn parse_query(arguments: Vec<String>) -> Result<QueryCommand, CliParseError> {
         name: name.ok_or(CliParseError::MissingRequired("--name"))?,
         reverse,
         relation,
+    })
+}
+
+fn parse_impact(arguments: Vec<String>) -> Result<ImpactCommand, CliParseError> {
+    let mut repo = None;
+    let mut state = None;
+    let mut node = None;
+    let mut name = None;
+    let mut kind = None;
+    let mut path = None;
+    let mut relations = Vec::new();
+    let mut max_depth = None;
+    let mut limit = None;
+    let mut json = false;
+    parse_options(arguments, |option, value| match option {
+        "--repo" => set_path(&mut repo, value.as_deref(), "--repo"),
+        "--state" => set_path(&mut state, value.as_deref(), "--state"),
+        "--node" => set_u32(&mut node, value.as_deref(), "--node"),
+        "--name" => set_string(&mut name, value.as_deref(), "--name"),
+        "--kind" => set_string(&mut kind, value.as_deref(), "--kind"),
+        "--path" => set_string(&mut path, value.as_deref(), "--path"),
+        "--relation" => {
+            let value = value
+                .as_deref()
+                .ok_or_else(|| CliParseError::MissingValue("--relation".to_owned()))?;
+            relations.push(parse_relation(value)?);
+            Ok(())
+        }
+        "--max-depth" => set_usize(&mut max_depth, value.as_deref(), "--max-depth"),
+        "--limit" => set_usize(&mut limit, value.as_deref(), "--limit"),
+        "--json" if value.is_none() => {
+            json = true;
+            Ok(())
+        }
+        option => Err(CliParseError::UnknownFlag(option.to_owned())),
+    })?;
+    if node.is_some() == name.is_some() {
+        return Err(CliParseError::MissingRequired(
+            "exactly one of --node <ID> or --name <NAME>",
+        ));
+    }
+    Ok(ImpactCommand {
+        state: state
+            .or_else(|| repo.map(|root| repository_state(&root, "arcana")))
+            .unwrap_or_else(default_arcana_state_dir),
+        node,
+        name,
+        kind,
+        path,
+        relations,
+        max_depth,
+        limit,
+        json,
     })
 }
 
@@ -429,6 +497,24 @@ fn set_string(
 ) -> Result<(), CliParseError> {
     let value = value.ok_or(CliParseError::MissingValue(option.to_owned()))?;
     if destination.replace(value.to_owned()).is_some() {
+        return Err(CliParseError::UnexpectedArgument(format!(
+            "duplicate {option}"
+        )));
+    }
+    Ok(())
+}
+
+fn set_u32(
+    destination: &mut Option<u32>,
+    value: Option<&str>,
+    option: &'static str,
+) -> Result<(), CliParseError> {
+    let value = value.ok_or(CliParseError::MissingValue(option.to_owned()))?;
+    let parsed = value.parse().map_err(|_| CliParseError::InvalidNumber {
+        option: option.to_owned(),
+        value: value.to_owned(),
+    })?;
+    if destination.replace(parsed).is_some() {
         return Err(CliParseError::UnexpectedArgument(format!(
             "duplicate {option}"
         )));

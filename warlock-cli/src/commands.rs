@@ -126,6 +126,20 @@ pub fn run_sync(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     run_sync_steps(&effective, &flags.repo, flags.json)
 }
 
+fn env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn repo_relative(dir: PathBuf, repo: &Path) -> PathBuf {
+    if dir.is_absolute() {
+        dir
+    } else {
+        repo.join(dir)
+    }
+}
+
 fn run_sync_steps(resolver: &ToolResolver, repo: &Path, as_json: bool) -> ExitCode {
     let repo_arg = repo.as_os_str().to_owned();
     let scan_args = [
@@ -140,7 +154,15 @@ fn run_sync_steps(resolver: &ToolResolver, repo: &Path, as_json: bool) -> ExitCo
     if !scan_out.status.success() {
         return report_step_failure("lexicon scan", &scan_out, as_json);
     }
-    let sync_args = [OsString::from("sync"), OsString::from("--repo"), repo_arg];
+    let mut sync_args = vec![OsString::from("sync"), OsString::from("--repo"), repo_arg];
+    if let Some(dir) = env_path("LEXICON_STATE_DIR") {
+        sync_args.push(OsString::from("--lexicon"));
+        sync_args.push(repo_relative(dir, repo).into_os_string());
+    }
+    if let Some(dir) = env_path("ARCANA_STATE_DIR") {
+        sync_args.push(OsString::from("--state"));
+        sync_args.push(repo_relative(dir, repo).into_os_string());
+    }
     let sync_out = match resolver.run_capture("arcana", &sync_args) {
         Ok(out) => out,
         Err(message) => return runtime_error(&message),
@@ -183,16 +205,17 @@ pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
             repo_arg.clone(),
         ],
     );
-    let arcana = probe_command(
-        &effective,
-        "arcana",
-        &[
-            OsString::from("status"),
-            OsString::from("--repo"),
-            repo_arg.clone(),
-            OsString::from("--json"),
-        ],
-    );
+    let mut arcana_args = vec![
+        OsString::from("status"),
+        OsString::from("--repo"),
+        repo_arg.clone(),
+    ];
+    if let Some(dir) = env_path("ARCANA_STATE_DIR") {
+        arcana_args.push(OsString::from("--state"));
+        arcana_args.push(repo_relative(dir, &flags.repo).into_os_string());
+    }
+    arcana_args.push(OsString::from("--json"));
+    let arcana = probe_command(&effective, "arcana", &arcana_args);
     let scribe = probe_command(
         &effective,
         "scribe",
@@ -249,7 +272,11 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     }
     let effective = effective_resolver(resolver, flags.bundle);
     let repo_arg = flags.repo.as_os_str().to_owned();
-    let policy = detect_pitlord_policy(&flags.repo);
+    let (explicit, extra) = match explicit_policy(&flags.extra) {
+        Ok(parsed) => parsed,
+        Err(message) => return usage_error(&message),
+    };
+    let policy = explicit.or_else(|| detect_pitlord_policy(&flags.repo));
     let mut pitlord_args = match &policy {
         Some(path) => vec![
             OsString::from("check"),
@@ -266,7 +293,7 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
             OsString::from("--json"),
         ],
     };
-    pitlord_args.extend(flags.extra);
+    pitlord_args.extend(extra);
     let pitlord = probe_command(&effective, "pitlord", &pitlord_args);
     let scribe = probe_command(
         &effective,
@@ -299,6 +326,48 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     } else {
         ExitCode::from(1)
     }
+}
+
+fn record_policy(slot: &mut Option<PathBuf>, candidate: PathBuf) -> Result<(), String> {
+    match slot {
+        Some(existing) if *existing != candidate => Err(format!(
+            "conflicting `--policy` values `{}` and `{}`",
+            existing.display(),
+            candidate.display()
+        )),
+        Some(_) => Ok(()),
+        None => {
+            *slot = Some(candidate);
+            Ok(())
+        }
+    }
+}
+
+fn explicit_policy(extra: &[OsString]) -> Result<(Option<PathBuf>, Vec<OsString>), String> {
+    let mut policy: Option<PathBuf> = None;
+    let mut rest = Vec::with_capacity(extra.len());
+    let mut index = 0;
+    while index < extra.len() {
+        let argument = &extra[index];
+        let text = argument.to_string_lossy();
+        if text == "--policy" {
+            let value = extra
+                .get(index + 1)
+                .filter(|value| !value.to_string_lossy().starts_with('-'))
+                .ok_or_else(|| "missing value for `--policy`".to_owned())?;
+            record_policy(&mut policy, PathBuf::from(value))?;
+            index += 1;
+        } else if let Some(value) = text.strip_prefix("--policy=") {
+            if value.is_empty() {
+                return Err("missing value for `--policy`".to_owned());
+            }
+            record_policy(&mut policy, PathBuf::from(value))?;
+        } else {
+            rest.push(argument.clone());
+        }
+        index += 1;
+    }
+    Ok((policy, rest))
 }
 
 pub fn run_ui(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {

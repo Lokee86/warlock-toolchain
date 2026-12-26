@@ -1,0 +1,176 @@
+.TH PITLORD 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+pitlord \- architecture diagnostics, policies, and complexity analysis
+.SH SYNOPSIS
+.B pitlord
+.IB command " [" options ]
+.SH DESCRIPTION
+.B pitlord
+evaluates architectural health, AST cyclomatic complexity, and
+.B semantic\-facts\-v1
+safety rules against an Arcana snapshot and the repository working tree.
+Findings use the
+.B warlock.diagnostic.v1
+envelope with
+.BR \-\-json
+or
+.BR "\-\-format sarif" .
+.SH COMMANDS
+.TP
+.BI scan " [\-\-repo path] [\-\-analyzers group,...] [\-\-json] [\-\-format text|json|sarif] [\-\-snapshot dir] [\-\-verify\-current] [\-\-ratchet file] [\-\-ratchet\-seed] [\-\-ratchet\-tighten]"
+Exploratory scan with built-in analyzers (no policy file required). Analyzer
+groups:
+.B architecture
+(default: 11 analyzers including
+.BR cyclomatic\-complexity ),
+.B semantic
+.RB ( swallowed\-error ,
+.BR unobserved\-outcome ;
+requires
+.B semantic\-facts\-v1
+capability nodes),
+.BR all
+(13 analyzers plus
+.B clippy
+for Rust workspaces).
+.TP
+.BI inspect " [\-\-repo path]"
+Print detected architectural communities, coupling knots, and hub
+boundaries.
+.TP
+.BI check " [\-\-repo path] [\-\-policy file] [\-\-baseline file] [\-\-ratchet] [\-\-json] [\-\-format text|json|sarif]"
+Enforce declarative policy rules and return a pass/fail gate outcome.
+.TP
+.BI analyze " [\-\-repo path] [\-\-policy file] [\-\-json]"
+Analyze area ownership, cross-area dependencies, and cycles.
+.TP
+.BI validate " [\-\-policy file] [\-\-baseline file] [\-\-json]"
+Validate a policy, baseline, or manifest against versioned schemas.
+.TP
+.BI schema " [\-\-kind policy|baseline]"
+Emit the versioned JSON Schema for policies or baselines.
+.TP
+.BI baseline " [options]"
+Capture existing violations into a reviewed baseline file; combine with
+.B "check \-\-ratchet"
+so legacy debt can only shrink.
+.TP
+.BI diff " \-\-base rev \-\-candidate rev [\-\-json]"
+Compare diagnostics between two snapshots to isolate newly introduced
+regressions.
+.TP
+.BI docs " [\-\-repo path] [\-\-base rev] [\-\-json]"
+Check code-to-doc drift using Archivist codemaps and git diff.
+.TP
+.BI calibrate " \-\-reference file [\-\-json]"
+Evaluate analyzer accuracy against calibration references.
+.TP
+.BI "verify\-mutation" " \-\-manifest file [\-\-json]"
+Evaluate analyzer accuracy against mutation manifests.
+.TP
+.BI generate " \-\-manifest file"
+Generate a candidate policy from a fixture manifest.
+.SH OPTIONS
+.TP
+.BI \-\-repo " path"
+Select the checkout (default: current directory).
+.TP
+.BI \-\-policy " file"
+Declarative policy file (validated by
+.BR "pitlord validate" ).
+.TP
+.BI \-\-baseline " file"
+Reviewed baseline of accepted violations.
+.TP
+.BI \-\-snapshot " dir"
+Check a specific graph snapshot directory containing
+.IR repository.manifest ;
+with
+.BR \-\-verify\-current ,
+verify the store still points at that snapshot and that indexed sources are
+unchanged.
+.TP
+.BI \-\-analyzers " group,..."
+Analyzer groups for
+.BR scan :
+.BR architecture ,
+.BR semantic ,
+.BR all .
+.TP
+.BI \-\-format " text|json|sarif"
+Output format.
+.TP
+.B \-\-json
+Emit machine-readable JSON on stdout.
+.TP
+.B \-\-json\-diagnostics
+Emit errors in the
+.B warlock.diagnostic.v1
+JSON envelope on stderr.
+.SH ENVIRONMENT
+.TP
+.B WARLOCK_DIAGNOSTIC_FORMAT
+Set to
+.B json
+to force JSON diagnostics envelopes.
+.PP
+.B pitlord
+resolves the default graph under the repository and ignores
+.BR ARCANA_STATE_DIR ;
+pass
+.B \-\-snapshot
+to check a graph in a custom store.
+.SH FILES
+.TP
+.I .warlock/arcana/
+Default graph input (legacy fallback:
+.IR .arcana/ ).
+.TP
+.I tools/pitlord/policy.{json,toml}
+.TQ
+.I .warlock/pitlord/policy.{json,toml}
+.TQ
+.I pitlord.{json,toml}
+Auto-detected policy file locations.
+.SH EXIT STATUS
+.TP
+.B 0
+Clean pass (no blocking findings).
+.TP
+.B 1
+Policy or ratchet violation (blocking findings detected).
+.TP
+.B 2
+Usage, configuration, or schema error.
+.TP
+.B 3
+State error.
+.TP
+.B 5
+External error.
+.TP
+.B 6
+Timeout.
+.TP
+.B 7
+I/O error.
+.SH EXAMPLES
+.TP
+Default architecture scan:
+.B pitlord scan \-\-repo .
+.TP
+Policy gate in CI:
+.B pitlord check \-\-repo . \-\-policy tools/pitlord/policy.json \-\-format sarif
+.TP
+Ratchet legacy debt:
+.B pitlord check \-\-baseline pitlord-baseline.json \-\-ratchet
+.TP
+Doc drift since a release:
+.B pitlord docs \-\-repo . \-\-base v0.7.0
+.SH SEE ALSO
+.BR warlock (1),
+.BR lexicon (1),
+.BR arcana (1),
+.BR scribe (1),
+.BR warlock-mcp (1),
+.BR warlock-ui (1)

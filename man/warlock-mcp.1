@@ -1,0 +1,140 @@
+.TH WARLOCK\-MCP 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+warlock\-mcp \- stdio JSON-RPC MCP server for the Warlock Toolchain
+.SH SYNOPSIS
+.B warlock\-mcp
+.BI \-\-repo " path \-\-data\-dir " path
+.RI [ \-\-bundle " path" ]
+.RI [ \-\-consumer\-presets " path" ]
+.RI [ \-\-embedding\-endpoint " url" ]
+.br
+.B warlock\-mcp doctor
+.RI [ \-\-repo " path" ]
+.RI [ \-\-bundle " path" ]
+.RI [ \-\-json ]
+.br
+.B warlock\-mcp init
+.BI \-\-repo " path"
+.RI [ \-\-client " name" ]
+.RI [ \-\-data\-dir " path" ]
+.RI [ \-\-bundle " path" ]
+.RI [ \-\-command " path" ]
+.RI [ \-\-server\-name " name" ]
+.RI [ \-\-write " path" ]
+.RI [ \-\-force ]
+.RI [ \-\-json ]
+.SH DESCRIPTION
+.B warlock\-mcp
+exposes all Warlock Toolchain engines behind a single stdio JSON-RPC MCP
+server (67 tools across Lexicon, Arcana, Pitlord, and Archivist families
+plus the
+.B warlock_status
+and
+.B warlock_help
+session tools). Read-only tools run directly against authorized snapshots;
+mutating tools require explicit operator consent via MCP approval / form
+elicitation.
+.SH COMMANDS
+.TP
+.B serve (default)
+With
+.B \-\-repo
+and
+.BR \-\-data\-dir ,
+serve MCP requests on stdio for the authorized checkout.
+.TP
+.BI doctor " [\-\-repo path] [\-\-bundle path] [\-\-json]"
+Check that all six toolchain binaries resolve (bundle, executable
+directory, or
+.BR PATH )
+and report version parity, probe optional
+.BR go / dotnet / node
+adapter runtimes as advisories, and report
+.I .warlock/
+health for the checkout.
+.TP
+.BI init " \-\-repo path [\-\-client name] [\-\-data\-dir path] [\-\-bundle path] [\-\-command path] [\-\-server\-name name] [\-\-write path] [\-\-force] [\-\-json]"
+Render a ready-to-paste client configuration (JSON
+.BR mcpServers / mcp_servers ,
+or TOML for Codex) with an absolute
+.B \-\-repo
+and a data directory defaulting outside the checkout. Clients:
+.BR claude\-code ,
+.BR cursor ,
+.BR codex ,
+.BR devin ,
+.BR hermes ,
+.BR generic .
+.B \-\-write
+refuses to overwrite existing files without
+.BR \-\-force .
+.SH OPTIONS
+.TP
+.BI \-\-repo " path"
+Authorized repository checkout (required to serve).
+.TP
+.BI \-\-data\-dir " path"
+Operator data directory for grants, approvals, and server state (required
+to serve).
+.TP
+.BI \-\-bundle " path"
+Resolve toolchain binaries strictly from
+.IB path /bin .
+.TP
+.BI \-\-consumer\-presets " path"
+Additional consumer preset definitions for the server.
+.TP
+.BI \-\-embedding\-endpoint " url"
+Embedding endpoint URL for semantic-vector tools.
+.TP
+.B \-\-json
+Machine-readable output for
+.B doctor
+and
+.BR init .
+.SH ENVIRONMENT
+.TP
+.B WARLOCK_BUNDLE
+Default bundle directory used to resolve toolchain binaries.
+.SH FILES
+.TP
+.I .warlock/
+Per-checkout toolchain state inspected by
+.BR doctor .
+.TP
+.I <data\-dir>/
+Operator data directory holding checkout grants and approvals; defaults
+outside the checkout.
+.SH EXIT STATUS
+.TP
+.B 0
+Success; for
+.BR doctor ,
+full binary version parity.
+.TP
+.B 1
+.B doctor
+found failures; operational errors.
+.TP
+.B 2
+Usage error / bad flags.
+.SH EXAMPLES
+.TP
+Serve a checkout over stdio:
+.B warlock\-mcp \-\-repo ~/src/app \-\-data\-dir ~/.local/share/warlock
+.TP
+Verify a bundle:
+.B warlock\-mcp doctor \-\-repo . \-\-bundle ./build \-\-json
+.TP
+Generate a Claude Code config:
+.B warlock\-mcp init \-\-repo . \-\-client claude\-code
+.TP
+Write a Codex config:
+.B warlock\-mcp init \-\-repo . \-\-client codex \-\-write ~/.codex/config.toml
+.SH SEE ALSO
+.BR warlock (1),
+.BR lexicon (1),
+.BR arcana (1),
+.BR pitlord (1),
+.BR scribe (1),
+.BR warlock-ui (1)

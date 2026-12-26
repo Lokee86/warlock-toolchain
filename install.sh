@@ -9,15 +9,17 @@ VERSION="${WARLOCK_VERSION:-latest}"
 BASE_URL=""
 BIN_DIR=""
 ADAPTERS_DIR=""
+MAN_DIR=""
 COMPONENTS=""
 SKIP_SKILLS=0
+SKIP_MAN=0
 DRY_RUN=0
 
 usage() {
     cat <<'EOF'
 Usage: install.sh [--version <VER>] [--repo <OWNER/REPO>] [--base-url <URL>]
-                  [--bin-dir <DIR>] [--adapters-dir <DIR>]
-                  [--component <NAME>]... [--skip-skills] [--dry-run] [--help]
+                  [--bin-dir <DIR>] [--adapters-dir <DIR>] [--man-dir <DIR>]
+                  [--component <NAME>]... [--skip-skills] [--skip-man] [--dry-run] [--help]
 EOF
 }
 
@@ -28,8 +30,10 @@ while [ $# -gt 0 ]; do
         --base-url) BASE_URL="${2:?missing value for --base-url}"; shift 2 ;;
         --bin-dir) BIN_DIR="${2:?missing value for --bin-dir}"; shift 2 ;;
         --adapters-dir) ADAPTERS_DIR="${2:?missing value for --adapters-dir}"; shift 2 ;;
+        --man-dir) MAN_DIR="${2:?missing value for --man-dir}"; shift 2 ;;
         --component) COMPONENTS="${COMPONENTS} ${2:?missing value for --component}"; shift 2 ;;
         --skip-skills) SKIP_SKILLS=1; shift ;;
+        --skip-man) SKIP_MAN=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) echo "install.sh: unknown option $1" >&2; usage >&2; exit 2 ;;
@@ -146,7 +150,9 @@ fi
 set -- "python3" "${WORK}/unpacked/install.py" "--source" "${WORK}/unpacked"
 [ -n "$BIN_DIR" ] && set -- "$@" "--bin-dir" "$BIN_DIR"
 [ -n "$ADAPTERS_DIR" ] && set -- "$@" "--adapters-dir" "$ADAPTERS_DIR"
+[ -n "$MAN_DIR" ] && set -- "$@" "--man-dir" "$MAN_DIR"
 [ "$SKIP_SKILLS" -eq 1 ] && set -- "$@" "--skip-skills"
+[ "$SKIP_MAN" -eq 1 ] && set -- "$@" "--skip-man"
 for component in $COMPONENTS; do
     set -- "$@" "--component" "$component"
 done

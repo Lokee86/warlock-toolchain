@@ -384,7 +384,7 @@ cargo build --release --locked -p warlock-ui
 ./target/release/warlock-ui --repo /path/to/repo --bundle ./build
 ```
 
-On a fresh checkout, choose **Initialize & sync**. Lexicon uses the bundle’s adapters to publish its first snapshot, then Arcana syncs it. On subsequent visits, **Sync repository** scans changed files and updates Arcana. If there is already a Lexicon store, the app leaves initialization to you even when the store is damaged. Check the error before attempting repairs.
+On a fresh checkout, choose **Initialize & sync**. Lexicon publishes its first snapshot, then Arcana syncs it. Lexicon uses `LEXICON_ADAPTERS` when configured. Otherwise it discovers adapters beside the executable or in the bundle’s adapters directory. On subsequent visits, **Sync repository** scans changed files and updates Arcana. If there is already a Lexicon store, the app leaves initialization to you even when the store is damaged. Check the error before attempting repairs.
 
 Opening the app or choosing **Refresh** reads the available snapshot. The GUI asks Archivist for diagnostics with `scribe check --no-write-cache`, so it can browse a read-only checkout. Use a bundle built from the same revision as the GUI. Older versions of Scribe may report an unknown flag. The map and other tools remain available.
 
@@ -408,7 +408,7 @@ Use **Expand** to give the map the entire window and **Restore** to bring back t
 
 The GUI requests up to 100,000 nodes from Arcana and pins up to 100,000 additional node IDs in the same export to preserve edges across the page boundary. Partial results cannot show links to omitted nodes. The renderer limits labels, stars and lines to keep dense areas readable. Search, call paths and change estimates use the full loaded graph.
 
-The app requests both architecture and semantic checks. **Pitlord findings** place diamonds on matching files’ stars and show counts beside region labels. **Blast radius** highlights regions with Pitlord’s `impact-blast-radius` findings. Select one and open its findings to see the files and direct dependent counts reported by Pitlord. These file-level results are separate from the hypothetical changes below.
+The app requests both architecture and semantic checks. With `ARCANA_STATE_DIR` set, the GUI points Pitlord at the same snapshot as the map. An empty custom store reports a missing snapshot. Without an override Pitlord uses its normal repository freshness checks. **Pitlord findings** place diamonds on matching files’ stars and show counts beside region labels. **Blast radius** highlights regions with Pitlord’s `impact-blast-radius` findings. Select one and open its findings to see the files and direct dependent counts reported by Pitlord. These file-level results are separate from the hypothetical changes below.
 
 ### Model a function change
 

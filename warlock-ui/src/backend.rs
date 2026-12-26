@@ -106,6 +106,30 @@ impl BackendConfig {
     }
 }
 
+fn findings_args<'a>(
+    repo: &'a str,
+    custom_store: bool,
+    snapshot: Option<&'a str>,
+) -> Result<Vec<&'a str>, String> {
+    let mut args = vec![
+        "scan",
+        "--analyzers",
+        "architecture,semantic",
+        "--repo",
+        repo,
+        "--json",
+    ];
+    // Pitlord deliberately ignores ARCANA_STATE_DIR. Only override its
+    // repository freshness checks for an explicitly selected external store.
+    if custom_store {
+        let path = snapshot
+            .filter(|s| !s.is_empty())
+            .ok_or("No snapshot in the selected Arcana store. Sync the repository first.")?;
+        args.extend(["--snapshot", path]);
+    }
+    Ok(args)
+}
+
 pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
     let mut snapshot = WorkspaceSnapshot {
         needs_init: fresh_checkout(&config.repo),
@@ -144,18 +168,10 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
     }
 
     // 3. Pitlord scan findings
-    match run_json(
-        config,
-        "pitlord",
-        &[
-            "scan",
-            "--analyzers",
-            "architecture,semantic",
-            "--repo",
-            &repo_arg,
-            "--json",
-        ],
-    ) {
+    let custom_store = state_override(&config.repo, "arcana").is_some();
+    let findings = findings_args(&repo_arg, custom_store, snapshot.snapshot_dir.as_deref())
+        .and_then(|args| run_json(config, "pitlord", &args));
+    match findings {
         Ok(value) => snapshot.findings = parse_pitlord_findings(&value),
         Err(err) => {
             snapshot.findings_error = Some(err.clone());
@@ -211,21 +227,15 @@ pub fn load_impact(
 
 pub fn run_sync(config: &BackendConfig, initialize: bool) -> Result<WorkspaceSnapshot, String> {
     let repo = config.repo.to_string_lossy();
-    if initialize && fresh_checkout(&config.repo) {
-        // init already publishes a snapshot. Only run this on explicit
-        // "Initialize & sync", never during refresh or a failed scan.
-        let adapters = config.bundle.as_ref().map(|b| b.join("adapters"));
-        let mut args = vec!["init", "--repo", &repo];
-        let adapter_path;
-        if let Some(dir) = adapters {
-            let path = std::path::absolute(dir).map_err(|e| e.to_string())?;
-            adapter_path = path.to_string_lossy().into_owned();
-            args.extend(["--adapters", &adapter_path]);
-        }
-        run_checked(config, "lexicon", &args)?;
+    // Lexicon owns adapter discovery, including LEXICON_ADAPTERS,
+    // bin/adapters in an installation and adapters in a release bundle.
+    // Never initialize during refresh or as a retry after a failed scan.
+    let action = if initialize && fresh_checkout(&config.repo) {
+        "init"
     } else {
-        run_checked(config, "lexicon", &["scan", "--repo", &repo])?;
-    }
+        "scan"
+    };
+    run_checked(config, "lexicon", &[action, "--repo", &repo])?;
     let sync = arcana_args(&config.repo, true);
     run_checked(
         config,
@@ -541,6 +551,22 @@ mod tests {
         let dir = env::temp_dir().join(format!("warlock-ui-{name}-{}-{stamp}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn custom_findings_use_the_loaded_snapshot_or_fail_closed() {
+        let path = "/other store/snapshots/abc";
+        let custom = findings_args("repo", true, Some(path)).unwrap();
+        assert!(custom.ends_with(&["--snapshot", path]));
+        assert!(
+            custom
+                .windows(2)
+                .any(|a| a == ["--analyzers", "architecture,semantic"])
+        );
+        assert!(findings_args("repo", true, None).is_err());
+        assert!(findings_args("repo", true, Some("")).is_err());
+        let local = findings_args("repo", false, Some(path)).unwrap();
+        assert!(!local.contains(&"--snapshot"));
     }
 
     #[test]

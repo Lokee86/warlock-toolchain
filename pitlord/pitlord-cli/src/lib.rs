@@ -465,6 +465,12 @@ mod tests {
                 .contains("--example-limit must be a positive integer")
         );
 
+        let (e, _) = run_capture(&["scan", "--verify-current"]).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("--verify-current requires --snapshot")
+        );
+
         let (e, _) = run_capture(&["scan", "--analyzers", "nonexistent"]).unwrap_err();
         assert!(e.to_string().contains("unknown built-in analyzer"));
 

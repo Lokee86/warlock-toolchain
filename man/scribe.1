@@ -1,0 +1,144 @@
+.TH SCRIBE 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+scribe \- Archivist documentation governance and BM25 search
+.SH SYNOPSIS
+.B scribe
+.IB command " [" options ]
+.SH DESCRIPTION
+.B scribe
+(the Archivist CLI) governs Markdown documentation trees: it validates
+links, frontmatter, and code maps, reconciles managed index files, performs
+link-aware moves with hash-guarded undo, and indexes sections for fast local
+Okapi BM25 search. Writes use atomic rename transactions with retry/backoff
+and a durable ledger so interrupted operations roll back cleanly.
+.SH COMMANDS
+.TP
+.BI check " [\-\-repo path] [\-\-arcana snapshot] [\-\-json] [\-\-no\-write\-cache]"
+Validate frontmatter, section/size policies, local links, heading
+fragments, and codemaps.
+.B \-\-no\-write\-cache
+keeps read-only checks free of filesystem writes (for example when browsing
+a read-only checkout from
+.BR warlock-ui ).
+.TP
+.BI sync " [\-\-repo path] [\-\-dry\-run] [\-\-json]"
+Reconcile marker-bounded
+.B INDEX.md
+files, repair uniquely relocated links, and normalize frontmatter.
+.TP
+.BI mv " src dst [\-\-repo path] [\-\-json]"
+Move a Markdown document and atomically rewrite every inbound and outbound
+relative link across the documentation tree.
+.TP
+.BI review " list|clear [\-\-repo path] [\-\-json]"
+List or clear ambiguous broken-link repair candidates that could not be
+uniquely resolved automatically.
+.TP
+.BI undo " [\-\-repo path] [\-\-json]"
+Roll back the most recent Archivist file transaction if and only if every
+affected file still matches its recorded post-write SHA-256 hash; refuses
+to overwrite manual edits made afterward.
+.TP
+.BI codemap " verify|recommend|reverse\-index [\-\-repo path] [\-\-arcana dir] [\-\-json]"
+.B verify
+checks authored
+.I doc \-> code
+entries against an Arcana snapshot
+.RB ( \-\-arcana
+required);
+.B recommend
+suggests code targets for a document;
+.B reverse\-index
+renders a
+.I code \-> docs
+lookup table.
+.TP
+.BI search " query [\-\-repo path] [\-\-limit n] [\-\-json]"
+Section-level Okapi BM25 search over indexed repository Markdown docs.
+.TP
+.BI get " path [\-\-repo path] [\-\-start n] [\-\-end n] [\-\-json]"
+Bounded line-range reader for documentation files.
+.TP
+.BI status " [\-\-repo path] [\-\-json]"
+Report documentation root,
+.I .warlock/archivist/
+state path, indexed doc count, and undo ledger depth.
+.TP
+.BR watch ", " demon " [\-\-repo path]"
+Keep the BM25 index warm as Markdown files change.
+.TP
+.BR version ", " help
+Print the version or usage.
+.SH OPTIONS
+.TP
+.BI \-\-repo " path"
+Select the checkout (default: current directory).
+.TP
+.BI \-\-arcana " dir"
+Arcana snapshot directory for codemap verification.
+.TP
+.B \-\-json
+Emit machine-readable JSON on stdout.
+.TP
+.B \-\-json\-diagnostics
+Emit errors in the
+.B warlock.diagnostic.v1
+JSON envelope on stderr.
+.TP
+.B \-\-dry\-run
+Preview
+.B sync
+changes without writing.
+.TP
+.B \-\-no\-write\-cache
+Do not write validation cache state during
+.BR check .
+.SH ENVIRONMENT
+.TP
+.B WARLOCK_DIAGNOSTIC_FORMAT
+Set to
+.B json
+to force JSON diagnostics envelopes.
+.SH FILES
+.TP
+.I .warlock/archivist/
+Archivist state: BM25 index, review queue, and undo ledger (legacy
+fallback:
+.IR .archivist/ ).
+.SH EXIT STATUS
+.TP
+.B 0
+Success / clean check.
+.TP
+.B 1
+Findings: diagnostics detected by
+.BR check .
+.TP
+.B 2
+Usage error.
+.TP
+.B 3
+State error.
+.TP
+.B 7
+I/O error.
+.SH EXAMPLES
+.TP
+Validate a documentation tree:
+.B scribe check \-\-repo .
+.TP
+Verify codemap entries against the graph:
+.B scribe codemap verify \-\-arcana .warlock/arcana/snapshots/<id>
+.TP
+Move a doc and repair links:
+.B scribe mv docs/old.md docs/guide/new.md
+.TP
+Undo the last transaction:
+.B scribe undo
+.SH SEE ALSO
+.BR warlock (1),
+.BR lexicon (1),
+.BR arcana (1),
+.BR pitlord (1),
+.BR warlock-mcp (1),
+.BR warlock-ui (1)

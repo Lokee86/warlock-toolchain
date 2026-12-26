@@ -56,6 +56,16 @@ REQUIRED_DOCUMENTS = (
     "arcana/docs/DEVELOPMENT.md",
     "arcana/docs/STATUS.md",
 )
+REQUIRED_MAN_PAGES = (
+    "man/warlock.1",
+    "man/lexicon.1",
+    "man/arcana.1",
+    "man/pitlord.1",
+    "man/scribe.1",
+    "man/warlock-mcp.1",
+    "man/warlock-ui.1",
+)
+REQUIRED_MAN_SECTIONS = (".SH NAME", ".SH SYNOPSIS", ".SH DESCRIPTION", ".SH SEE ALSO")
 RETIRED_CENTRAL_CODEMAPS = (
     "docs/architecture/codemap.md",
     "lexicon/docs/CODEMAP.md",
@@ -191,6 +201,19 @@ def validate_required_documents() -> list[str]:
         for relative in RETIRED_BASELINES
         if (ROOT / relative).exists()
     )
+    for relative in REQUIRED_MAN_PAGES:
+        path = ROOT / relative
+        if not path.is_file():
+            failures.append(f"missing required man page: {relative}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        if not text.startswith(".TH "):
+            failures.append(f"{relative}: man page must start with a .TH header")
+        failures.extend(
+            f"{relative}: missing required section {section}"
+            for section in REQUIRED_MAN_SECTIONS
+            if section not in text
+        )
     return failures
 
 

@@ -1,0 +1,192 @@
+.TH WARLOCK 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+warlock \- unified front-door CLI for the Warlock Toolchain
+.SH SYNOPSIS
+.B warlock
+.RB [ \-\-bundle
+.IR path ]
+.IR command " [" args ...]
+.SH DESCRIPTION
+.B warlock
+composes the standalone Warlock Toolchain binaries
+.RB ( lexicon ,
+.BR arcana ,
+.BR pitlord ,
+.BR scribe ,
+.BR warlock-mcp )
+into single commands and forwards anything else unchanged. Each tool is
+resolved strictly from
+.IB path /bin
+when
+.B \-\-bundle
+or
+.B WARLOCK_BUNDLE
+is set; otherwise the executable's own directory is checked first, then
+.BR PATH .
+.SH COMMANDS
+.TP
+.BI init " [\-\-repo path] [\-\-json]"
+Run
+.BR "lexicon init" ,
+.BR "lexicon scan" ,
+and
+.B "arcana sync"
+in order and report a
+.B warlock.sync.v1
+result. Fails closed with the failing step's exit code and
+.BR failed_step .
+.TP
+.BI "init \-\-mcp" " client [\-\-repo path] [\-\-data-dir path] [\-\-write path] [\-\-force] [\-\-json]"
+Forward to
+.B "warlock-mcp init \-\-client"
+to render a ready-to-paste MCP client configuration.
+.TP
+.BI sync " [\-\-repo path] [\-\-json]"
+Run
+.B "lexicon scan"
+followed by
+.BR "arcana sync" ,
+failing closed with the failing step's exit code.
+.TP
+.BI status " [\-\-repo path] [\-\-json]"
+Probe
+.BR "lexicon status" ,
+.B "arcana status"
+(with
+.B \-\-state
+when
+.B ARCANA_STATE_DIR
+is set),
+.BR "scribe check" ,
+and Pitlord policy presence; report
+.BR warlock.status.v1 .
+.TP
+.BI doctor " [args...]"
+Forward to
+.BR "warlock-mcp doctor" ,
+injecting
+.B \-\-bundle
+when configured.
+.TP
+.BI review " [\-\-repo path] [\-\-json] [pitlord args...]"
+Run
+.B "pitlord check \-\-policy"
+when a policy is explicit or detected
+.RB ( tools/pitlord/policy.{json,toml} ,
+.BR .warlock/pitlord/policy.{json,toml} ,
+.BR pitlord.{json,toml} ),
+.B "pitlord scan"
+otherwise, plus
+.BR "scribe check" ;
+report
+.BR warlock.review.v1 .
+Conflicting
+.B \-\-policy
+values are rejected with a usage error.
+.TP
+.BI watch " [args...]"
+Forward to
+.BR "lexicon demon" .
+.TP
+.BI find " [args...]"
+Forward to
+.BR "lexicon find" .
+.TP
+.BR impact ", " query " [args...]"
+Forward to
+.B "arcana impact"
+and
+.BR "arcana query" .
+.TP
+.BI ui " [\-\-repo path] [\-\-bundle path]"
+Launch the optional native GUI
+.RB ( warlock-ui )
+when installed; exits 1 with a clear message when the component is missing.
+.TP
+.BR lexicon | arcana | pitlord | scribe | mcp " [args...]"
+Pass-throughs: forward every argument and the child's exit code unchanged.
+.SH OPTIONS
+.TP
+.BI \-\-bundle " path"
+Resolve toolchain binaries strictly from
+.IB path /bin
+(also
+.BR WARLOCK_BUNDLE ).
+.TP
+.BR \-h ", " \-\-help ", " help
+Print usage. A bare
+.B warlock
+also prints usage.
+.TP
+.BR \-V ", " \-\-version ", " version
+Print the version.
+.SH ENVIRONMENT
+.TP
+.B WARLOCK_BUNDLE
+Default bundle directory used to resolve toolchain binaries from
+.IB bundle /bin .
+.TP
+.B LEXICON_STATE_DIR
+Lexicon state override, forwarded to
+.B "arcana sync"/"status"
+as
+.BR \-\-lexicon ;
+relative paths resolve against
+.BR \-\-repo .
+.TP
+.B ARCANA_STATE_DIR
+Arcana state override, forwarded as
+.BR \-\-state ;
+relative paths resolve against
+.BR \-\-repo .
+.SH FILES
+.TP
+.I .warlock/lexicon/
+Lexicon index state (legacy
+.IR .lexicon/ ).
+.TP
+.I .warlock/arcana/
+Arcana graph state (legacy
+.IR .arcana/ ).
+.TP
+.I .warlock/pitlord/
+Optional auto-detected Pitlord policy location.
+.TP
+.I .warlock/archivist/
+Archivist documentation state (legacy
+.IR .archivist/ ).
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A composed step or component failed (the failing child's exit code is
+propagated; a missing
+.B warlock-ui
+also exits 1).
+.TP
+.B 2
+Usage error or unknown command.
+.PP
+Pass-through commands return the child binary's exit code unchanged.
+.SH EXAMPLES
+.TP
+Initialize and index a checkout:
+.B warlock init \-\-repo ~/src/app
+.TP
+Refresh indexes after edits:
+.B warlock sync
+.TP
+Run the full review gate:
+.B warlock review \-\-policy tools/pitlord/policy.json
+.TP
+Use a staged bundle:
+.B warlock \-\-bundle ./build status
+.SH SEE ALSO
+.BR lexicon (1),
+.BR arcana (1),
+.BR pitlord (1),
+.BR scribe (1),
+.BR warlock-mcp (1),
+.BR warlock-ui (1)

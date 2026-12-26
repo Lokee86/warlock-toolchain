@@ -112,7 +112,7 @@ pub fn star(f: &mut Frame, p: Point, r: f32, c: Color) {
 }
 
 /// Shared illuminated boundary for a territory in all three views.
-pub fn sphere(f: &mut Frame, p: Point, r: f32, ink: Color, k: f32) {
+pub fn sphere(f: &mut Frame, p: Point, r: f32, ink: Color, k: f32, skin: Skin) {
     use iced::widget::canvas::{Gradient, Style, gradient::Linear};
     if r < 6. || r > f.width().max(f.height()) {
         return;
@@ -126,6 +126,14 @@ pub fn sphere(f: &mut Frame, p: Point, r: f32, ink: Color, k: f32) {
         .add_stop(1.0, alpha(ink, k * 0.17));
     let boundary = Path::circle(p, r);
     f.fill(&boundary, shade);
+    if skin == Skin::Parchment {
+        // A continuous ink rim stays visible on the lit side of the sphere.
+        circle(f, p, r, alpha(ink, k * 0.94), 1.65);
+        if r > 22. {
+            circle(f, p, r + 3., alpha(ink, k * 0.34), 0.9);
+        }
+        return;
+    }
     let rim = Linear::new(p - axis, p + axis)
         .add_stop(0., alpha(ink, k))
         .add_stop(0.28, alpha(ink, k * 0.48))

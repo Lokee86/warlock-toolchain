@@ -391,12 +391,33 @@ const STARS: [Color; 7] = [
     color!(0xede399),
 ];
 
+// Inks on paper need their own hues. Scaling down the luminous palette
+// makes several regions nearly identical, especially at a distance.
+const INKS: [Color; 7] = [
+    color!(0x481676),
+    color!(0x003e82),
+    color!(0x853209),
+    color!(0x004d47),
+    color!(0x8a104c),
+    color!(0x26248b),
+    color!(0x573222),
+];
+
 pub fn constellation(index: usize, skin: Skin) -> Color {
-    let base = STARS[(index + usize::from(skin == Skin::Tide)) % STARS.len()];
+    match skin {
+        Skin::Parchment => INKS[index % INKS.len()],
+        Skin::Warlock => STARS[index % STARS.len()],
+        Skin::Tide => STARS[(index + 1) % STARS.len()],
+    }
+}
+
+pub fn depth_alpha(skin: Skin, depth: f32) -> f32 {
+    // On paper size carries most of the perspective. Keep distant ink
+    // legible even when the renderer blends in linear colour space.
     if skin == Skin::Parchment {
-        Color::from_rgb(base.r * 0.5, base.g * 0.42, base.b * 0.55)
+        0.875 + 0.125 * light(depth)
     } else {
-        base
+        light(depth)
     }
 }
 
@@ -453,6 +474,7 @@ impl GraphCanvas<'_> {
                 ink,
                 &mut Vec::new(),
                 true,
+                self.skin,
             );
         }
     }
@@ -462,7 +484,7 @@ impl GraphCanvas<'_> {
         let veil = match self.skin {
             Skin::Warlock => 0.,
             Skin::Tide => 0.53,
-            Skin::Parchment => 0.96,
+            Skin::Parchment => 1.,
         };
         if veil > 0. {
             f.fill_rectangle(Point::ORIGIN, b.size(), alpha(c.bg, veil));
@@ -559,21 +581,40 @@ impl GraphCanvas<'_> {
             }
             if !label_pass {
                 if self.display.show_bloom {
-                    crate::art::sphere(f, p.screen, r, color, light(p.depth) * 0.72);
+                    let opacity = if self.skin == Skin::Parchment {
+                        depth_alpha(self.skin, p.depth)
+                    } else {
+                        light(p.depth) * 0.72
+                    };
+                    crate::art::sphere(f, p.screen, r, color, opacity, self.skin);
                 } else {
-                    circle(f, p.screen, r, alpha(color, light(p.depth) * 0.36), 1.);
+                    let opacity = if self.skin == Skin::Parchment {
+                        0.82
+                    } else {
+                        light(p.depth) * 0.36
+                    };
+                    circle(f, p.screen, r, alpha(color, opacity), 1.25);
                 }
                 continue;
             }
             if (r >= 18. || self.graph.territories.len() < 8) && occupied.len() < 16 {
                 let text = crate::regions::region_title(&group.name, self.graph);
                 let at = p.screen - Vector::new(0., r + 5.);
-                tag(f, at, text, color, occupied, true);
+                tag(f, at, text, color, occupied, true, self.skin);
             }
         }
     }
 
     fn edge_opacity(&self) -> f32 {
+        if self.skin == Skin::Parchment {
+            return if self.layer.is_some() {
+                0.24
+            } else if self.selected.is_some() {
+                0.30
+            } else {
+                0.63
+            };
+        }
         if self.layer.is_some() {
             0.085 * (self.camera.distance / 300.).clamp(0.4, 1.)
         } else if self.selected.is_some() {
@@ -608,7 +649,10 @@ impl GraphCanvas<'_> {
                 } else {
                     remaining -= 1;
                     (
-                        alpha(c.accent, self.edge_opacity() * light(a.depth.max(b.depth))),
+                        alpha(
+                            c.accent,
+                            self.edge_opacity() * depth_alpha(self.skin, a.depth.max(b.depth)),
+                        ),
                         1.,
                     )
                 };
@@ -631,7 +675,7 @@ impl GraphCanvas<'_> {
         } else if self.hovered == Some(i) {
             hue
         } else {
-            alpha(hue, light(depth))
+            alpha(hue, depth_alpha(self.skin, depth))
         }
     }
 
@@ -646,22 +690,44 @@ impl GraphCanvas<'_> {
         let color = self.star_color(i, hue, p.depth, impacted, traced);
         let k = color.a;
         let bright = focus || impacted || node.degree >= 4;
-        let r = if focus { r.max(6.) } else { r };
-        if self.display.show_bloom {
+        let paper = self.skin == Skin::Parchment;
+        let r = if focus {
+            r.max(6.)
+        } else if paper {
+            r.max(1.7)
+        } else {
+            r
+        };
+        if paper {
+            f.fill(&Path::circle(point, r + 1.), self.skin.colors().panel);
+        } else if self.display.show_bloom {
             if bright && (focus || p.scale < 2. || impacted) {
                 f.fill(&Path::circle(point, 3.9 * r), alpha(color, 0.09 * k));
             }
             f.fill(&Path::circle(point, 2.1 * r), alpha(color, 0.13 * k));
         }
-        if focus || traced {
-            circle(f, point, r + 5., color, 1.35);
+        self.star_body(f, point, r, color, focus || traced, bright);
+    }
+
+    fn star_body(
+        &self,
+        f: &mut Frame,
+        point: Point,
+        r: f32,
+        color: Color,
+        ring: bool,
+        bright: bool,
+    ) {
+        let paper = self.skin == Skin::Parchment;
+        if ring {
+            circle(f, point, r + 5., color, if paper { 1.8 } else { 1.35 });
         }
         if bright {
             star(f, point, r * 2.25, color);
         }
         f.fill(&Path::circle(point, r), color);
-        if bright {
-            f.fill(&Path::circle(point, r * 0.5), alpha(Color::WHITE, k));
+        if bright && !paper {
+            f.fill(&Path::circle(point, r * 0.5), alpha(Color::WHITE, color.a));
         }
     }
 
@@ -679,7 +745,15 @@ impl GraphCanvas<'_> {
             if shown < 14 || focus {
                 let label = short(&node.name, 26);
                 let pos = p.screen + Vector::new(0., node_radius(node, p.depth) + 17.);
-                if tag(f, pos, label, self.skin.colors().text, used, false) {
+                if tag(
+                    f,
+                    pos,
+                    label,
+                    self.skin.colors().text,
+                    used,
+                    false,
+                    self.skin,
+                ) {
                     shown += 1;
                 }
             }
@@ -710,6 +784,7 @@ impl GraphCanvas<'_> {
                 color,
                 position: at + Vector::new(10., 8. + 18. * j as f32),
                 size: 12.0.into(),
+                font: self.skin.map_font(),
                 ..Default::default()
             });
         }
@@ -731,8 +806,10 @@ fn tag(
     ink: Color,
     used: &mut Vec<Rectangle>,
     territory: bool,
+    skin: Skin,
 ) -> bool {
-    let w = label.chars().count() as f32 * 6.8 + 16.;
+    let advance = if skin == Skin::Parchment { 7.6 } else { 6.8 };
+    let w = label.chars().count() as f32 * advance + 16.;
     let rect = Rectangle::new(p - Vector::new(w / 2., 10.), Size::new(w, 20.));
     if rect.x < 2.
         || rect.y < 2.
@@ -744,8 +821,7 @@ fn tag(
     }
     used.push(rect);
     let panel = Path::rounded_rectangle(rect.position(), rect.size(), Radius::from(4.));
-    let dark = ink.r + ink.g + ink.b > 1.65;
-    let fill = if dark {
+    let fill = if skin != Skin::Parchment {
         color!(0x110f21)
     } else {
         color!(0xfbf4e5)
@@ -762,6 +838,7 @@ fn tag(
         position: p,
         color: ink,
         size: 12.0.into(),
+        font: skin.map_font(),
         horizontal_alignment: alignment::Horizontal::Center,
         vertical_alignment: alignment::Vertical::Center,
         ..Default::default()

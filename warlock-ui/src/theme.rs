@@ -68,19 +68,19 @@ const TIDE: Colors = Colors {
     ..WARLOCK
 };
 const PAPER: Colors = Colors {
-    bg: color!(0xf2eada),
+    bg: color!(0xfbf3de),
     rail: color!(0xebe0cb),
-    panel: color!(0xfbf5e8),
+    panel: color!(0xfffaed),
     hover: color!(0xe3d1c5),
-    line: color!(0xcebc9e),
+    line: color!(0xbda982),
     text: color!(0x312332),
-    muted: color!(0x625365),
+    muted: color!(0x504052),
     primary: color!(0x754164),
     accent: color!(0x763860),
-    gold: color!(0x7d491b),
-    ok: color!(0x17634f),
-    warn: color!(0x8f5009),
-    error: color!(0xac2342),
+    gold: color!(0x733705),
+    ok: color!(0x00503c),
+    warn: color!(0x804000),
+    error: color!(0x971332),
 };
 
 impl Skin {
@@ -90,6 +90,16 @@ impl Skin {
             Self::Warlock => WARLOCK,
             Self::Tide => TIDE,
             Self::Parchment => PAPER,
+        }
+    }
+    pub fn map_font(self) -> Font {
+        if self == Self::Parchment {
+            Font {
+                weight: iced::font::Weight::Semibold,
+                ..Font::DEFAULT
+            }
+        } else {
+            Font::DEFAULT
         }
     }
     pub fn theme(self) -> Theme {
@@ -302,6 +312,30 @@ mod tests {
     fn luminance(c: Color) -> f32 {
         let [r, g, b, _] = c.into_linear();
         0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    #[test]
+    fn parchment_inks_remain_legible_after_depth_fading() {
+        use crate::graph_canvas::{constellation, depth_alpha};
+        let skin = Skin::Parchment;
+        let c = skin.colors();
+        let background = luminance(c.bg);
+        let distant = depth_alpha(skin, 2600.);
+        for ink in (0..7)
+            .map(|i| constellation(i, skin))
+            .chain([c.gold, c.warn, c.error, c.ok])
+        {
+            let l = luminance(ink);
+            assert!(
+                (luminance(c.panel) + 0.05) / (l + 0.05) >= 4.5,
+                "caption {ink:?}"
+            );
+            // Linear blending is the lower-contrast case on a light backdrop.
+            let blended = l * distant + background * (1. - distant);
+            assert!(
+                (background + 0.05) / (blended + 0.05) >= 3.,
+                "distant mark {ink:?}"
+            );
+        }
     }
     #[test]
     fn themes_keep_their_roles_and_readable_text() {

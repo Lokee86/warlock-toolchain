@@ -35,7 +35,7 @@ In **Constellation**, choose **Functions & methods** and **python**, then search
 
 ## Switch themes
 
-Choose **Theme** at the bottom of the sidebar. Both screenshots show the same Reliquary snapshot at the starting camera angle. The number beside a diamond counts Pitlord findings in the region.
+Choose **Theme** at the bottom of the sidebar. Both screenshots show the same Reliquary snapshot at the starting camera angle. On Parchment, follow the dark arrows across the lighter outlines at each crossing. The number beside a diamond counts Pitlord findings in the region.
 
 | Moonlit Tide | Parchment |
 | --- | --- |

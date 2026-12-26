@@ -3,10 +3,10 @@
 use crate::{
     art::{circle, diamond, line, star},
     camera::{light, magnification},
-    graph_canvas::{GraphCanvas, constellation, short},
+    graph_canvas::{GraphCanvas, constellation, depth_alpha, short},
     model::GraphData,
     network::{Block, Network, Overlay},
-    theme::{Colors, alpha},
+    theme::{Colors, Skin, alpha},
 };
 use iced::widget::canvas::{Frame, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Size, Vector, alignment};
@@ -239,7 +239,7 @@ impl Layer<'_> {
             let block = &self.network.blocks[i];
             let name = title(block, map.graph, self.impact, self.regional);
             let badge = badge(map, block);
-            let width = label_width(&name)
+            let width = label_width(&name, map.skin)
                 + badge
                     .as_ref()
                     .map_or(0., |(s, _)| 15. + 7. * s.len() as f32);
@@ -284,7 +284,7 @@ impl Layer<'_> {
             .collect();
         regions.sort_by(|a, b| b.depth.total_cmp(&a.depth));
         for &r in regions {
-            region(f, r, self.impact);
+            region(f, r, self.impact, map.skin);
         }
         let mut stars = map.project_nodes(b);
         if !self.impact {
@@ -294,16 +294,16 @@ impl Layer<'_> {
         for &(i, p) in &stars {
             let n = &map.graph.nodes[i];
             if let Some(s) = scene.regions.get(&n.cluster) {
-                starlight(f, p, s.ink, s.active, n.degree, self.impact);
+                starlight(f, p, s.ink, s.active, n.degree, self.impact, map.skin);
             } else if let Some(&ink) = scene.clipped.get(&n.cluster) {
-                starlight(f, p, ink, true, n.degree, self.impact);
+                starlight(f, p, ink, true, n.degree, self.impact, map.skin);
             }
         }
         self.routes(f, &scene, map);
         self.highlights(map, f, &scene);
         for caption in &scene.captions {
             let s = scene.spots[caption.id].unwrap();
-            caption.draw(f, s, c, self.selected == Some(caption.id));
+            caption.draw(f, s, map.skin, self.selected == Some(caption.id));
         }
         if let Some(i) = self.hovered
             && let Some(Some(s)) = scene.spots.get(i)
@@ -321,7 +321,7 @@ impl Layer<'_> {
             } else {
                 23.
             };
-            lettering(f, Point::new(b.center_x(), y), &text, c.gold, c.bg, 14.);
+            lettering(f, Point::new(b.center_x(), y), &text, c.gold, map.skin, 14.);
         }
     }
 
@@ -343,7 +343,7 @@ impl Layer<'_> {
                 if self.regional {
                     point.radius = if i == 0 { 10. } else { 7. };
                 }
-                sun(f, point, self.impact, i == 0 && self.impact, c);
+                sun(f, point, self.impact, i == 0 && self.impact, map.skin);
             }
         }
     }
@@ -387,27 +387,18 @@ impl Layer<'_> {
             } else {
                 s.ink
             };
-            let strength = if !near {
-                0.10
-            } else if focus.is_some() || self.impact {
-                0.92
-            } else {
-                0.52 * (map.camera.distance / 300.).clamp(0.45, 1.)
-            };
+            let opacity = route_opacity(
+                map,
+                (s.depth + t.depth) * 0.5,
+                near,
+                focus.is_some() || self.impact,
+            );
             arc(
                 f,
-                map.camera,
+                map,
                 s,
                 t,
-                alpha(
-                    ink,
-                    strength
-                        * if focus.is_some() || self.impact {
-                            1.
-                        } else {
-                            light((s.depth + t.depth) * 0.5)
-                        },
-                ),
+                alpha(ink, opacity),
                 count,
                 self.impact && !self.regional,
             );
@@ -415,7 +406,18 @@ impl Layer<'_> {
     }
 }
 
-fn region(f: &mut Frame, s: Spot, impact: bool) {
+fn route_opacity(map: &GraphCanvas<'_>, depth: f32, near: bool, focused: bool) -> f32 {
+    match map.skin {
+        Skin::Parchment if !near => 0.22,
+        Skin::Parchment if focused => 1.,
+        Skin::Parchment => depth_alpha(map.skin, depth),
+        _ if !near => 0.10,
+        _ if focused => 0.92,
+        _ => 0.52 * (map.camera.distance / 300.).clamp(0.45, 1.) * light(depth),
+    }
+}
+
+fn region(f: &mut Frame, s: Spot, impact: bool, skin: Skin) {
     let (p, r) = (s.p, s.radius);
     if r > f.width().max(f.height()) * 2. {
         return;
@@ -430,9 +432,9 @@ fn region(f: &mut Frame, s: Spot, impact: bool) {
     let dim = if s.active && impact {
         1.
     } else {
-        light(s.depth)
+        depth_alpha(skin, s.depth)
     };
-    crate::art::sphere(f, p, r, s.ink, k * dim);
+    crate::art::sphere(f, p, r, s.ink, k * dim, skin);
     if s.active && impact {
         circle(f, p, r + 6., alpha(s.ink, 0.48), 1.4);
     }
@@ -445,8 +447,28 @@ fn starlight(
     active: bool,
     degree: usize,
     impact: bool,
+    skin: Skin,
 ) {
     let p = point.screen;
+    if skin == Skin::Parchment {
+        let ink = alpha(
+            ink,
+            depth_alpha(skin, point.depth)
+                * match (active, impact) {
+                    (false, true) => 0.18,
+                    (false, false) => 0.48,
+                    (true, true) => 0.82,
+                    _ => 1.,
+                },
+        );
+        let size = if impact { 1. } else { 1.25 } + degree.min(10) as f32 * 0.09;
+        let r = (magnification(point.depth) * size).max(if impact { 1.25 } else { 1.5 });
+        if degree >= 5 {
+            star(f, p, r * 2.3, ink);
+        }
+        f.fill(&Path::circle(p, r), ink);
+        return;
+    }
     let k = light(point.depth)
         * match (active, impact) {
             (false, true) => 0.10,
@@ -488,7 +510,8 @@ fn beacon(f: &mut Frame, s: Spot, ink: Color) {
     }
 }
 
-fn sun(f: &mut Frame, s: Spot, impact: bool, seed: bool, c: Colors) {
+fn sun(f: &mut Frame, s: Spot, impact: bool, seed: bool, skin: Skin) {
+    let c = skin.colors();
     let r = if impact {
         s.radius
     } else {
@@ -499,7 +522,7 @@ fn sun(f: &mut Frame, s: Spot, impact: bool, seed: bool, c: Colors) {
     } else if impact {
         1.
     } else {
-        light(s.depth)
+        depth_alpha(skin, s.depth)
     };
     let ink = s.ink;
     for step in 1..=7 {
@@ -557,7 +580,7 @@ fn route_control(camera: &crate::camera::Camera3D, b: Rectangle, s: Spot, t: Spo
 
 fn arc(
     f: &mut Frame,
-    camera: &crate::camera::Camera3D,
+    map: &GraphCanvas<'_>,
     s: Spot,
     t: Spot,
     ink: Color,
@@ -579,7 +602,7 @@ fn arc(
     };
     let from = s.p + unit * trim(s.radius);
     let to = t.p - unit * trim(t.radius);
-    let control = route_control(camera, Rectangle::with_size(f.size()), s, t);
+    let control = route_control(map.camera, Rectangle::with_size(f.size()), s, t);
     let path = Path::new(|p| {
         p.move_to(from);
         p.quadratic_curve_to(control, to);
@@ -589,24 +612,31 @@ fn arc(
     } else {
         1. + 0.12 * (count as f32).log2().min(6.)
     };
-    for (width, a) in [(w + 4., ink.a * 0.10), (w, ink.a)] {
-        f.stroke(
-            &path,
-            Stroke::default()
-                .with_width(width)
-                .with_color(alpha(ink, a)),
-        );
+    // On paper a pale keyline separates crossing routes from stars.
+    let (w, under) = if map.skin == Skin::Parchment {
+        (w + 0.8, alpha(map.skin.colors().bg, ink.a * 0.86))
+    } else {
+        (w, alpha(ink, ink.a * 0.10))
+    };
+    for (width, color) in [(w + 4., under), (w, ink)] {
+        f.stroke(&path, Stroke::default().with_width(width).with_color(color));
     }
     let dir = (to - control) * (1. / to.distance(control));
-    let head = to - dir * 6.;
-    let wing = Vector::new(-dir.y, dir.x) * 3.2;
+    let size = if map.skin == Skin::Parchment { 1.3 } else { 1. };
+    let head = to - dir * (6. * size);
+    let wing = Vector::new(-dir.y, dir.x) * (3.2 * size);
     for end in [head + wing, head - wing] {
-        line(f, to, end, ink, 1.6);
+        line(f, to, end, ink, 1.6 * size);
     }
 }
 
-fn label_width(name: &str) -> f32 {
-    name.chars().count() as f32 * 7.1 + 14.
+fn label_width(name: &str, skin: Skin) -> f32 {
+    let n = name.chars().count() as f32;
+    if skin == Skin::Parchment {
+        n * 7.9 + 18.
+    } else {
+        n * 7.1 + 14.
+    }
 }
 fn slot(s: Spot, w: f32, b: Rectangle, used: &[Rectangle]) -> Option<Rectangle> {
     let dy = s.radius + 13.;
@@ -634,13 +664,15 @@ fn slot(s: Spot, w: f32, b: Rectangle, used: &[Rectangle]) -> Option<Rectangle> 
     })
 }
 
-fn lettering(f: &mut Frame, p: Point, label: &str, ink: Color, bg: Color, size: f32) {
+fn lettering(f: &mut Frame, p: Point, label: &str, ink: Color, skin: Skin, size: f32) {
+    let bg = skin.colors().bg;
     for (x, y) in [(0., 1.), (0., 0.)] {
         f.fill_text(Text {
             content: label.to_owned(),
             position: p + Vector::new(x, y),
             color: if x == 0. && y == 0. { ink } else { bg },
             size: size.into(),
+            font: skin.map_font(),
             horizontal_alignment: alignment::Horizontal::Center,
             vertical_alignment: alignment::Vertical::Center,
             ..Default::default()
@@ -649,10 +681,11 @@ fn lettering(f: &mut Frame, p: Point, label: &str, ink: Color, bg: Color, size: 
 }
 
 impl Caption {
-    fn draw(&self, f: &mut Frame, s: Spot, c: Colors, focused: bool) {
+    fn draw(&self, f: &mut Frame, s: Spot, skin: Skin, focused: bool) {
+        let c = skin.colors();
         let ink = if focused { c.gold } else { s.ink };
         let p = self.rect.center();
-        let w = label_width(&self.name);
+        let w = label_width(&self.name, skin);
         let name = Point::new(self.rect.x + w / 2., p.y);
         let end = Point::new(
             s.p.x.clamp(self.rect.x, self.rect.x + self.rect.width),
@@ -663,8 +696,18 @@ impl Caption {
             line(f, s.p + dir * s.radius, end, alpha(ink, 0.6), 1.);
         }
         let back = Path::rounded_rectangle(self.rect.position(), self.rect.size(), 10.into());
-        f.fill(&back, alpha(c.bg, 0.90));
-        lettering(f, name, &self.name, ink, c.bg, 13.);
+        if skin == Skin::Parchment {
+            f.fill(&back, c.panel);
+            f.stroke(
+                &back,
+                Stroke::default()
+                    .with_color(alpha(ink, 0.43))
+                    .with_width(1.),
+            );
+        } else {
+            f.fill(&back, alpha(c.bg, 0.90));
+        }
+        lettering(f, name, &self.name, ink, skin, 13.);
         if let Some((label, color)) = &self.badge {
             let x = self.rect.x + w;
             diamond(f, Point::new(x, p.y), 3.5, *color);
@@ -673,7 +716,7 @@ impl Caption {
                 Point::new(x + 7. + label.len() as f32 * 3.5, p.y),
                 label,
                 *color,
-                c.bg,
+                skin,
                 12.,
             );
         }

@@ -545,8 +545,12 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
         }
         if (build_root / "bin" / exe("pitlord")).is_file():
             specs["pitlord"] = [(build_root / "bin" / exe("pitlord"), exe("pitlord")), *common_legal]
+        man_dir = ROOT / "man"
         for component, files in specs.items():
             component_stage = staging / component
+            page = man_dir / f"{component}.1"
+            if page.is_file():
+                files = [*files, (page, f"share/man/man1/{component}.1")]
             _stage_files(component_stage, files, version)
             if component == "lexicon":
                 shutil.copytree(build_root / "adapters", component_stage / "adapters")
@@ -558,6 +562,8 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
         _stage_files(combined_stage, common_legal, version)
         for relative in ("bin", "adapters", "skills"):
             shutil.copytree(build_root / relative, combined_stage / relative)
+        if man_dir.is_dir():
+            shutil.copytree(man_dir, combined_stage / "share" / "man" / "man1")
         copy_file(ROOT / "scripts" / "install.py", combined_stage / "install.py")
         combined_archive = release_root / f"lexicon-arcana-bundle-{version}-{target}.zip"
         _fixed_zip(combined_stage, combined_archive)
@@ -571,6 +577,7 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
             "executables": "bin/",
             "lexicon_adapters": "adapters/",
             "agent_skills": "skills/",
+            "manpages": "share/man/man1/",
             "installer": "install.py",
         },
     }
@@ -598,7 +605,8 @@ def release(version: str, output: Path, jobs: int = 1) -> Path:
             bundle.extractall(unpacked)
         subprocess.run(
             [sys.executable, unpacked / "install.py", "--bin-dir", installed / "bin",
-             "--skills-dir", installed / "skills"],
+             "--skills-dir", installed / "skills",
+             "--man-dir", installed / "share" / "man" / "man1"],
             check=True,
         )
         verify_versions(installed, version)

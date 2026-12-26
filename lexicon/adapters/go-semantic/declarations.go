@@ -84,10 +84,14 @@ func (scanner *structuralScanner) addStructFields(
 			if err == nil {
 				metadata["declaration"] = string(declaration)
 			}
+			spanEnd := name.End()
+			if !name.Pos().IsValid() {
+				spanEnd = field.End()
+			}
 			scanner.add("field",
 				identity,
 				name.Name, owner,
-				sourceSpan(scanner.set, field.Pos(), field.End()),
+				sourceSpan(scanner.set, pos, spanEnd),
 				metadata)
 		}
 	}

@@ -23,7 +23,50 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         return ExitClass::UsageError.exit_code();
     };
     let tail = &arguments[1..];
-    let result = match command.as_str() {
+    if matches!(command.as_str(), "help" | "-h" | "--help") {
+        usage(stdout);
+        return 0;
+    }
+    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag) else {
+        let message = format!("unknown command {command:?}");
+        if json_diag {
+            let name = (!command.starts_with('-')).then_some(command.as_str());
+            return emit_error(stderr, name, ExitClass::UsageError, &message, true);
+        }
+        let _ = writeln!(stderr, "{message}");
+        usage(stderr);
+        return ExitClass::UsageError.exit_code();
+    };
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            let class = classify_error(&error);
+            emit_error(stderr, Some(command), class, &error, json_diag)
+        }
+    }
+}
+
+fn dispatch_command(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> Option<Result<(), String>> {
+    if let Some(result) = dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag) {
+        return Some(result);
+    }
+    dispatch_query_and_info(command, tail, stdout)
+}
+
+fn dispatch_scan_and_storage(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> Option<Result<(), String>> {
+    let result = match command {
         "init" => commands_scan::init(tail, stdout),
         "scan" => commands_scan::scan(tail, stdout),
         "demon" => commands_scan::demon(tail, stdout, stderr, json_diag),
@@ -32,6 +75,17 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         "gc" => commands_storage::gc(tail, stdout),
         "languages" => commands_storage::languages(tail, stdout),
         "consumer" => commands_consumer::consumer(tail, stdout),
+        _ => return None,
+    };
+    Some(result)
+}
+
+fn dispatch_query_and_info(
+    command: &str,
+    tail: &[String],
+    stdout: &mut dyn Write,
+) -> Option<Result<(), String>> {
+    let result = match command {
         "status" => commands_diagnostics::status(tail, stdout),
         "doctor" => commands_diagnostics::doctor(tail, stdout),
         "inspect" => commands_inspect::inspect(tail, stdout),
@@ -41,28 +95,9 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         "calls" => commands_lookup::calls(tail, stdout),
         "grep" => commands_lookup::grep(tail, stdout),
         "version" => version(stdout),
-        "help" | "-h" | "--help" => {
-            usage(stdout);
-            return 0;
-        }
-        _ => {
-            let message = format!("unknown command {command:?}");
-            if json_diag {
-                let name = (!command.starts_with('-')).then_some(command.as_str());
-                return emit_error(stderr, name, ExitClass::UsageError, &message, true);
-            }
-            let _ = writeln!(stderr, "{message}");
-            usage(stderr);
-            return ExitClass::UsageError.exit_code();
-        }
+        _ => return None,
     };
-    match result {
-        Ok(()) => 0,
-        Err(error) => {
-            let class = classify_error(&error);
-            emit_error(stderr, Some(command), class, &error, json_diag)
-        }
-    }
+    Some(result)
 }
 
 fn version(output: &mut dyn Write) -> Result<(), String> {

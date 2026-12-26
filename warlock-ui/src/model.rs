@@ -223,6 +223,19 @@ pub fn parse_impact(value: &Value) -> ImpactResult {
     result
 }
 
+fn finding_summary(item: &Value) -> String {
+    let summary =
+        non_empty(str_field(item, "summary")).unwrap_or_else(|| str_field(item, "message"));
+    let direct = item["evidence"]
+        .as_array()
+        .and_then(|items| items.iter().find(|e| e["kind"] == "direct-fan-in"))
+        .and_then(|e| e["message"].as_str());
+    match direct {
+        Some(detail) => format!("{summary} · {detail}"),
+        None => summary.to_owned(),
+    }
+}
+
 pub fn parse_pitlord_findings(value: &Value) -> Vec<PitlordFinding> {
     let list = value
         .get("findings")
@@ -234,12 +247,19 @@ pub fn parse_pitlord_findings(value: &Value) -> Vec<PitlordFinding> {
     list.iter()
         .map(|item| {
             let loc = item.get("location");
-            let path = loc
-                .and_then(|l| l.get("path"))
-                .and_then(Value::as_str)
-                .or_else(|| item.get("path").and_then(Value::as_str))
-                .unwrap_or("")
-                .to_owned();
+            // Architecture detectors attach the path to a file scope.
+            // Line-based findings have a more specific location instead.
+            let path = [
+                item.pointer("/location/path"),
+                item.get("path"),
+                item.pointer("/scope/path"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find(|p| !p.is_empty())
+            .unwrap_or("")
+            .to_owned();
             let line = loc
                 .and_then(|l| l.get("start_line").or_else(|| l.get("line")))
                 .and_then(Value::as_u64)
@@ -254,10 +274,7 @@ pub fn parse_pitlord_findings(value: &Value) -> Vec<PitlordFinding> {
                     .to_owned(),
                 path,
                 line,
-                summary: non_empty(str_field(item, "summary"))
-                    .or_else(|| non_empty(str_field(item, "message")))
-                    .unwrap_or("")
-                    .to_owned(),
+                summary: finding_summary(item),
             }
         })
         .collect()
@@ -388,6 +405,31 @@ mod tests {
         for node in &graph.nodes {
             assert!(node.x.is_finite() && node.y.is_finite());
         }
+    }
+
+    #[test]
+    fn file_scoped_pitlord_findings_reach_only_the_matching_overlay() {
+        use crate::network::{Lens, Overlay, architecture};
+        let graph = test_graph(&json!({"nodes":[
+          {"node_id":1,"path":"api/model.rs"},{"node_id":2,"path":"app/main.rs"}
+        ]}));
+        let issues = parse_pitlord_findings(&json!({"findings":[
+            {"detector":"impact-blast-radius","scope":{"kind":"file","path":"api/model.rs"},
+             "summary":"Broad exposure","evidence":[{"kind":"direct-fan-in","message":"60 direct dependents"}]},
+            {"rule_id":"dependency-pressure","scope":{"kind":"file","path":"api/model.rs"}},
+            {"rule_id":"cyclomatic-complexity","scope":{"path":"api/model.rs"},"location":{"path":"app/main.rs","start_line":3}}
+        ]}));
+        assert!(issues[0].summary.contains("60 direct dependents"));
+        assert_eq!(issues[2].path, "app/main.rs");
+        let mut g = architecture(&graph.catalog, Lens::Dependencies);
+        g.mark(&graph.catalog, &issues, Overlay::Findings);
+        assert_eq!(g.blocks[0].findings, [0, 1]);
+        assert_eq!(g.blocks[1].findings, [2]);
+        g.mark(&graph.catalog, &issues, Overlay::Blast);
+        assert_eq!(g.blocks[0].findings, [0]);
+        assert!(g.blocks[1].findings.is_empty());
+        g.mark(&graph.catalog, &issues, Overlay::Off);
+        assert!(g.blocks[0].findings.is_empty());
     }
 
     #[test]

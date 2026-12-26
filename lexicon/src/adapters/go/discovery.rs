@@ -87,6 +87,15 @@ pub(crate) fn discover(root: &Path) -> Result<Inventory, AdapterError> {
     })
 }
 
+fn sorted_entries(directory: &Path) -> Result<Vec<fs::DirEntry>, AdapterError> {
+    let mut entries = fs::read_dir(directory)
+        .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    Ok(entries)
+}
+
 fn walk(
     root: &Path,
     directory: &Path,
@@ -95,13 +104,7 @@ fn walk(
     files: &mut Vec<String>,
     ignored_go_files: &mut Vec<String>,
 ) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(directory)
-        .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
+    for entry in sorted_entries(directory)? {
         let path = entry.path();
         let kind = entry
             .file_type()

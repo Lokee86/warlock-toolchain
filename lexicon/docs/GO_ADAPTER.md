@@ -71,6 +71,8 @@ For a custom cache inside the checkout, add its repository-relative directory to
 
 The Rust host sends only the paths of individually excluded Go files in the optional `ignored_go_files` request field. The helper uses a Go build overlay to keep those files out of type checking, so a broken ignored sibling cannot remove call edges from valid code. Interstack applies the same Go exclusions before detecting HTTP routes. Files on disk stay unchanged.
 
+Keep generated declarations that the project needs for type checking in the inventory. An ignored sibling is treated as absent. If retained code references a type defined only in that file, Go cannot fully type-check the package and some indirect calls may remain unresolved.
+
 Malformed project source still stops analysis. Check the path and parser diagnostic in stderr. If the helper exits without producing a response, Lexicon preserves the diagnostic and reports that no response was returned. A size error means the response exceeded the transport limit.
 
 ## Semantic contract

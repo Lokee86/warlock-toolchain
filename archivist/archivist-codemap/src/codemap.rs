@@ -156,9 +156,10 @@ pub fn parse_code_target(raw: &str) -> Option<CodeTarget> {
         let folder = normalized.trim_end_matches('/').to_owned();
         return (!folder.is_empty()).then_some(CodeTarget::Folder { path: folder });
     }
-    if Path::new(&normalized)
-        .extension()
-        .is_some_and(|ext| !ext.is_empty())
+    if !is_glob_or_schema_id(&normalized)
+        && Path::new(&normalized)
+            .extension()
+            .is_some_and(|ext| !ext.is_empty())
     {
         return Some(CodeTarget::File { path: normalized });
     }
@@ -167,6 +168,17 @@ pub fn parse_code_target(raw: &str) -> Option<CodeTarget> {
         return (!symbol.is_empty()).then_some(CodeTarget::Symbol { path: None, symbol });
     }
     None
+}
+
+fn is_glob_or_schema_id(token: &str) -> bool {
+    if token.contains('*') || token.contains('?') {
+        return true;
+    }
+    !token.contains('/')
+        && token
+            .rsplit_once('.')
+            .and_then(|(_, tail)| tail.strip_prefix('v'))
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl CodeTarget {

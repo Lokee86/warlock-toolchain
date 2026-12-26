@@ -11,7 +11,7 @@ The silent video uses the native Warlock renderer with the graph of [Reliquary a
 | Time | What happens on the map |
 | --- | --- |
 | 0:00 | The [Architecture map](warlock-architecture.jpg) rotates a quarter turn. It groups 124,189 nodes into 38 regions. Arrows show dependencies. Diamonds mark Pitlord findings. |
-| 0:03 | Type `create_path`. Two methods match. Choose the one in `rel_writer.rs` at line 86. |
+| 0:03 | Type `rel_writer.rs`. The file appears first, followed by its methods. Choose **Next** and [select `create_path` at line 86](warlock-search.jpg). |
 | 0:06 | The map zooms to the gold marker. Choose **Model change**. |
 | 0:09 | [Change number of parameters](warlock-parameters.jpg) highlights 107 direct and 245 downstream dependents across seven regions. |
 | 0:13 | Open **Filters** and choose the `method` kind. The map shows 13 matching dependents. The side panel keeps the full estimate. |
@@ -32,6 +32,14 @@ Follow the pink **tools** region as you orbit. Its stars come forward and grow b
 In **Constellation**, choose **Functions & methods** and **python**, then search for `wire_field`. The gold ring locates the definition among 280 matching symbols. The same search and filters work in **Architecture** and **What if?**.
 
 [![The Constellation view shows wire_field in the tools region with Python functions and methods visible.](warlock-constellation.jpg)](warlock-constellation.jpg)
+
+## Switch themes
+
+Choose **Theme** at the bottom of the sidebar. Both screenshots show the same Reliquary snapshot at the starting camera angle. The number beside a diamond counts Pitlord findings in the region.
+
+| Moonlit Tide | Parchment |
+| --- | --- |
+| [![Silver labels on the teal Moonlit Tide map.](warlock-tide.jpg)](warlock-tide.jpg) | [![The light Parchment map with dark labels and a bronze orientation ring.](warlock-parchment.jpg)](warlock-parchment.jpg) |
 
 ## Terminal walkthrough
 

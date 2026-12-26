@@ -4,13 +4,13 @@ Parent index: [Reference Documentation](INDEX.md)
 
 ## Purpose
 
-Provide the comprehensive, end-to-end product and user-surface manual for **Warlock Toolchain** — covering the unified `warlock` front-door CLI and every standalone CLI (`lexicon`, `arcana`, `pitlord`, `scribe`), the 67-tool stdio MCP server (`warlock-mcp`), repository state layout, adapter capabilities, exit codes, and real-world workflows for developers, CI pipelines, and coding agents.
+Use **Warlock Toolchain** from the [desktop app](#optional-native-gui-warlock-ui), the command line or the MCP server. This manual covers installation, repository state, adapter capabilities, exit codes and workflows for developers, CI pipelines and coding agents.
 
 ## Overview
 
 Warlock Toolchain is a local, deterministic repository-intelligence suite written in Rust under Apache 2.0. It compiles a repository once into immutable, content-addressed semantic facts and packed binary call graphs, then answers symbol, caller, blast-radius, architecture, and documentation questions in milliseconds to seconds with zero cloud services or LLM calls.
 
-Warlock consists of five independently usable executables:
+The CLI tools, MCP server and optional desktop app share these components.
 
 | Executable | Owns | State directory | Primary interface |
 | --- | --- | --- | --- |
@@ -366,12 +366,27 @@ See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (C
 
 ## Optional native GUI (`warlock-ui`)
 
+[Watch a change propagate through Reliquary (28-second MP4)](../assets/warlock-map.mp4) · [Screenshots and walkthrough](../assets/INDEX.md)
+
 The native desktop app uses `iced` and the same repository data as the CLI and MCP server. Build the optional crate separately from the standard release bundle. Its Tree-sitter grammars require a C/C++ compiler at build time.
 
+If you already have the CLI tools on `PATH` and an indexed repository, run this from the Warlock source checkout.
+
 ```bash
-cargo build --release --locked -p warlock-ui
-./target/release/warlock-ui --repo . --bundle ./build
+cargo run --release --locked -p warlock-ui -- --repo /path/to/repo
 ```
+
+For a first run from source, check the [bundle build requirements](../development/release-workflow.md#requirements). From the Warlock checkout, build the tools and the app, then initialize the repository you want to explore. Replace `/path/to/repo` with its absolute path.
+
+```bash
+python scripts/workflow.py build
+cargo build --release --locked -p warlock-ui
+build/bin/lexicon init --repo /path/to/repo --adapters "$PWD/build/adapters"
+build/bin/arcana sync --repo /path/to/repo --register --fail-on-warnings
+./target/release/warlock-ui --repo /path/to/repo --bundle ./build
+```
+
+After initialization, use **Sync repository** to refresh the indexes when source files change.
 
 Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Use `warlock-ui --help` for usage and `--version` for the version. Unknown flags and missing option values exit with code `2`.
 
@@ -381,7 +396,7 @@ Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (vio
 
 **Architecture**, **Constellation** and **What if?** share one orbiting 3D map. Regions group symbols by top-level directory. Each project under `crates`, `packages`, `services` or `apps` has its own region. Single-directory projects use the next path component. A region keeps its position when you change views, lenses or checkboxes. The placement and colors help you navigate. Only the lines represent indexed relationships.
 
-Use **Find function or file** in any of the three views, including when expanded. Press **Ctrl+F** (**Command+F** on macOS) and type part of a symbol name, filename or path. Results show the kind and location, with exact names first. Click a result or use **Up**, **Down** and **Enter** to zoom to its ringed star. **Esc** closes the results. Each file appears once. If it has no file node, the marker uses its first indexed symbol. Click the pinned name to center it again, **Source** to read it or **Clear** to remove the marker.
+Use **Find function or file** in any of the three views, including when expanded. Press **Ctrl+F** (**Command+F** on macOS) and type part of a symbol name, filename or path. Results show the kind and location, with exact names first. Click a result or use **Up**, **Down** and **Enter** to zoom to its ringed star. **Esc** closes the results. A path search locates the file. Search by function or method name to pick a change target. Each file appears once. If it has no file node, the marker uses its first indexed symbol. Click the pinned name to center it again, **Source** to read it or **Clear** to remove the marker.
 
 Search leaves neighboring stars, filters and the current change target in place. Open **Filters** to narrow the map by node group, exact kind, language and region. For example, combine **Functions & methods** with **python**, or choose **Files with findings** to keep symbols in files flagged by Pitlord. The controls combine and carry across views. **Reset** restores all nodes. Search still covers the loaded graph and marks a result outside the filters. In **What if?** the target stays visible, the banner counts matching effects and the side panel keeps the full estimate. A hidden intermediate caller leaves a gap in the route.
 
@@ -403,7 +418,7 @@ The gold star marks the target. Follow arrows outward to potential dependents up
 - **Rename the function** includes calls, imports and references. **Remove the function** also checks reads. **Behavior** follows calls and reads.
 - **Return values** looks for callers that consume results. **Number of return values** looks for destructuring, indexing and forwarded results. **Return type** also includes signature references. The same caller may need review for multiple reasons.
 
-These are read-only estimates. The app inspects the current source of up to 64 direct caller files using Rust, Python, Go, JavaScript, TypeScript and C# grammars. It labels missing call-site evidence and inferred calls for review. It cannot prove type compatibility or predict runtime behavior. Sync after source edits and verify results with focused tests. Arcana's unfiltered symbol impact and Pitlord's file-level findings remain separate checks.
+These are read-only estimates. The app inspects the current source of up to 64 direct caller files using Rust, Python, Go, JavaScript, TypeScript and C# grammars. It labels missing call-site evidence and inferred calls for review. Some expressions, such as a parenthesized return or an awaited call, can hide how a caller uses a result. A zero count can miss these callers. The app cannot prove type compatibility or predict runtime behavior. Sync after source edits and verify results with focused tests. Arcana's unfiltered symbol impact and Pitlord's file-level findings remain separate checks.
 
 ### Explore the constellation
 

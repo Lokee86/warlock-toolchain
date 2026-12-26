@@ -141,14 +141,56 @@ class ManifestTests(unittest.TestCase):
         for tool in sd.TOOLS:
             self.assertIn(f"RelativeFilePath: bin/{tool}.exe", text)
 
-    def test_committed_manifests_match_0_6_0(self):
-        real = {
-            "darwin-aarch64": "94374d2943a2fecb60c049ed08f6dcdfd7df5923497d5f1edc9de2a51c7c2bc8",
-            "darwin-x86_64": "e89cbbf17c64442dbcd079e19b6694fe2954723dc10f70c0f823af9c732b7f39",
-            "linux-x86_64": "ef8818240f0bd31582816e27f94eba77a35851824a3738579fa9920caa01a7cd",
-            "windows-x86_64": "59b086584d8210e202933301a00b48bc56f4f77d2014b87981e2d62326cd3c19",
-        }
-        entries = sd.manifests("0.6.0", real, sd.DEFAULT_REPO)
+    def test_committed_manifests_match_renderer(self):
+        packaging = REPO_ROOT / "packaging"
+        scoop = json.loads(
+            (packaging / "scoop/warlock-toolchain.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        brew = (packaging / "homebrew/warlock-toolchain.rb").read_text(
+            encoding="utf-8"
+        )
+        winget = (packaging / "winget/Lokee86.WarlockToolchain.yaml").read_text(
+            encoding="utf-8"
+        )
+        version = scoop["version"]
+        brew_version = re.search(r'^  version "(.+)"$', brew, re.M)
+        self.assertIsNotNone(brew_version, "Homebrew formula missing version")
+        self.assertEqual(brew_version.group(1), version)
+        winget_version = re.search(r"^PackageVersion: (.+)$", winget, re.M)
+        self.assertIsNotNone(winget_version, "winget manifest missing PackageVersion")
+        self.assertEqual(winget_version.group(1).strip(), version)
+
+        digests: dict[str, str] = {}
+        for target, sha in re.findall(
+            r'bundle-[^"]*-(darwin-aarch64|darwin-x86_64|linux-x86_64)\.zip"\s*\n'
+            r'\s*sha256 "([0-9a-fA-F]{64})"',
+            brew,
+        ):
+            digests[target] = sha
+        self.assertEqual(
+            sorted(digests), sorted(sd.REQUIRED_TARGETS[:3]),
+            "Homebrew formula must carry a sha256 per darwin/linux target",
+        )
+        scoop_windows = scoop["architecture"]["64bit"]["hash"]
+        winget_pair = re.search(
+            r"InstallerUrl: .*windows-x86_64\.zip\s*\n"
+            r"\s*InstallerSha256: ([0-9a-fA-F]{64})",
+            winget,
+        )
+        self.assertIsNotNone(
+            winget_pair, "winget manifest missing windows-x86_64 installer"
+        )
+        self.assertEqual(winget_pair.group(1).lower(), scoop_windows.lower())
+        digests["windows-x86_64"] = scoop_windows
+        self.assertEqual(sorted(digests), sorted(sd.REQUIRED_TARGETS))
+        for target, sha in digests.items():
+            self.assertTrue(
+                sd.DIGEST_RE.match(sha), f"{target} digest is not 64-hex: {sha!r}"
+            )
+
+        entries = sd.manifests(version, digests, sd.DEFAULT_REPO)
         for relative, content in entries.items():
             committed = (REPO_ROOT / "packaging" / relative).read_text(
                 encoding="utf-8"

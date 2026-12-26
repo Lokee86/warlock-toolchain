@@ -22,24 +22,24 @@ from integrations.hermes import launch
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "integrations" / "hermes"
 BUNDLE = os.environ.get("WARLOCK_TEST_BUNDLE")
-WARLOCK_VERSION = "0.5.5"
+WARLOCK_VERSION = "0.7.0"
 
 
 class BundlePin(unittest.TestCase):
     def test_rejects_mismatched_executable_even_when_marker_matches(self):
         with tempfile.TemporaryDirectory(prefix="warlock-hermes-binary-") as directory:
             root = Path(directory)
-            (root / "VERSION").write_text("0.5.5\n", encoding="utf-8")
+            (root / "VERSION").write_text(f"{WARLOCK_VERSION}\n", encoding="utf-8")
             settings = dict(WARLOCK_HOME=directory, WARLOCK_REPO=directory, PLUGIN_DATA=directory)
             with (
                 patch.dict(os.environ, settings),
-                patch.object(subprocess, "check_output", return_value="warlock-mcp 0.5.4"),
+                patch.object(subprocess, "check_output", return_value="warlock-mcp 0.0.0"),
                 patch.object(subprocess, "call") as start,
                 patch("sys.stderr", new_callable=io.StringIO) as err,
             ):
                 self.assertEqual(launch.main(), 2)
                 start.assert_not_called()
-                self.assertIn("Expected warlock-mcp 0.5.5", err.getvalue())
+                self.assertIn(f"Expected warlock-mcp {WARLOCK_VERSION}", err.getvalue())
 
     def test_catalogue_matches_package_commit(self):
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -151,7 +151,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 names = {tool.name for tool in tools}
                 self.assertEqual(len(names), len(tools))
-                # This job runs the pinned v0.5.5 release. The source catalog is tested by warlock-mcp.
+                # This job runs the pinned v{WARLOCK_VERSION} release. The source catalog is tested by warlock-mcp.
                 self.assertEqual(len(names), 67)
                 self.assertSetEqual(
                     {name.removeprefix("warlock_archivist_") for name in names if name.startswith("warlock_archivist_")},

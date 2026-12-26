@@ -1,24 +1,24 @@
 class WarlockToolchain < Formula
   desc "Repository intelligence toolchain: Lexicon, Arcana, Pitlord, Scribe, and the Warlock MCP server"
   homepage "https://github.com/Lokee86/warlock-toolchain"
-  version "0.6.0"
+  version "0.7.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.6.0/lexicon-arcana-bundle-0.6.0-darwin-aarch64.zip"
-      sha256 "94374d2943a2fecb60c049ed08f6dcdfd7df5923497d5f1edc9de2a51c7c2bc8"
+      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.0/lexicon-arcana-bundle-0.7.0-darwin-aarch64.zip"
+      sha256 "0d01550230dbdd92c2d27a5310430c808510c24c5561901cb6b27aa57fc8235a"
     end
     on_intel do
-      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.6.0/lexicon-arcana-bundle-0.6.0-darwin-x86_64.zip"
-      sha256 "e89cbbf17c64442dbcd079e19b6694fe2954723dc10f70c0f823af9c732b7f39"
+      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.0/lexicon-arcana-bundle-0.7.0-darwin-x86_64.zip"
+      sha256 "244569dfa3d5e5ea473a74bedd12a59349ebc97b85c1d17524870c92dc9d3e00"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.6.0/lexicon-arcana-bundle-0.6.0-linux-x86_64.zip"
-      sha256 "ef8818240f0bd31582816e27f94eba77a35851824a3738579fa9920caa01a7cd"
+      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.0/lexicon-arcana-bundle-0.7.0-linux-x86_64.zip"
+      sha256 "1bcd66b8c2a43f24b3fd4010c455bb499a4d74a16f6e0028d675806a7f5133e9"
     end
   end
 

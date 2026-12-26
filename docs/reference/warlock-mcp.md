@@ -37,7 +37,7 @@ Select one absolute checkout and a separate absolute data directory with an exis
 
 Without a subcommand, `warlock-mcp` runs the stdio MCP server shown above. Two utility subcommands support onboarding and environment checks.
 
-`warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` verifies the toolchain. The v0.7.0 server checks `lexicon`, `arcana`, `pitlord`, `scribe` and `warlock-mcp`. A [full build from `main`](installation.md#recommended-installation) also checks `warlock`. Use a matching server and bundle. The optional desktop app is outside this check.
+`warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` verifies the toolchain. The v0.7.0 server checks `lexicon`, `arcana`, `pitlord`, `scribe` and `warlock-mcp`. The server built from `main` checks those five commands plus `warlock`, even if you [install only the server](installation.md#component-selection). The optional desktop app is outside this check.
 
 The doctor looks for companion tools in the specified bundle, beside the server and then on `PATH`. When you pass `--bundle`, it checks the server in that bundle. Missing optional `go`, `dotnet` and `node` runtimes produce advisories. With `--repo`, it reports `.warlock/` component state and next steps. `--json` emits `warlock.doctor.v1`. Exit `0` when all expected binary versions match, `1` on missing binaries, mismatches, or a bad `--repo`, `2` on bad flags.
 

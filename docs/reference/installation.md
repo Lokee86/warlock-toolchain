@@ -105,7 +105,7 @@ python scripts/install.py --bin-dir /path/on/your/PATH --component arcana
 python scripts/install.py --bin-dir /path/on/your/PATH --component scribe
 ```
 
-`grimoire` is not a valid component and no Grimoire runtime is installed.
+If you install only `warlock-mcp`, [`warlock-mcp doctor`](warlock-mcp.md#command-line) still checks the full toolchain for that version. It exits with code `1` if any companion command is missing. To check a separate, complete bundle, run `warlock-mcp doctor --bundle /path/to/bundle`.
 
 ## Verify the installation
 

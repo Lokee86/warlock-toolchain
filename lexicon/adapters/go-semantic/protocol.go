@@ -16,6 +16,7 @@ type request struct {
 	ProtocolVersion uint32    `json:"protocol_version"`
 	RepositoryRoot  string    `json:"repository_root"`
 	Files           []string  `json:"files"`
+	IgnoredGoFiles  []string  `json:"ignored_go_files,omitempty"`
 	Modules         []module  `json:"modules,omitempty"`
 	Execution       execution `json:"execution"`
 }
@@ -62,13 +63,11 @@ func validateRequest(value request) error {
 	if !filepath.IsAbs(value.RepositoryRoot) || filepath.Clean(value.RepositoryRoot) != value.RepositoryRoot {
 		return fmt.Errorf("repository_root must be an absolute cleaned path")
 	}
-	for index, file := range value.Files {
-		if err := validateOwner(file); err != nil {
-			return fmt.Errorf("files[%d]: %w", index, err)
-		}
-		if path.Base(file) != "go.mod" && path.Ext(file) != ".go" {
-			return fmt.Errorf("files[%d]: unsupported semantic input %q", index, file)
-		}
+	if err := validateInputPaths("files", value.Files, true); err != nil {
+		return err
+	}
+	if err := validateInputPaths("ignored_go_files", value.IgnoredGoFiles, false); err != nil {
+		return err
 	}
 	for index, module := range value.Modules {
 		if module.Root != "." {
@@ -82,6 +81,18 @@ func validateRequest(value request) error {
 	}
 	if value.Execution.Workers < 1 || value.Execution.Shards < 1 || value.Execution.MergeFanIn < 2 {
 		return fmt.Errorf("invalid semantic execution parameters")
+	}
+	return nil
+}
+
+func validateInputPaths(field string, files []string, allowManifest bool) error {
+	for index, file := range files {
+		if err := validateOwner(file); err != nil {
+			return fmt.Errorf("%s[%d]: %w", field, index, err)
+		}
+		if path.Ext(file) != ".go" && !(allowManifest && path.Base(file) == "go.mod") {
+			return fmt.Errorf("%s[%d]: unsupported semantic input %q", field, index, file)
+		}
 	}
 	return nil
 }

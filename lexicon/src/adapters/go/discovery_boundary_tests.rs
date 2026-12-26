@@ -29,6 +29,8 @@ fn exclusions_and_helper_inventory_are_rust_owned() {
         ".ritual",
         ".warlock",
         "vendor",
+        ".devenv",
+        "testdata",
     ] {
         write(
             &root.path,
@@ -36,6 +38,14 @@ fn exclusions_and_helper_inventory_are_rust_owned() {
             "package ignored\n",
         );
     }
+
+    write(
+        &root.path,
+        ".lexiconignore",
+        "generated/\nvisible/ignored.go\n",
+    );
+    write(&root.path, "generated/go.mod", "not a manifest\n");
+    write(&root.path, "visible/ignored.go", "no package\n");
 
     let inventory = discovery::discover(&root.path).unwrap();
     assert_eq!(

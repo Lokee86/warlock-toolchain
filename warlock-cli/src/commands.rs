@@ -373,15 +373,29 @@ fn explicit_policy(extra: &[OsString]) -> Result<(Option<PathBuf>, Vec<OsString>
 pub fn run_ui(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "Usage: warlock ui [--repo <path>] [--port <n>]\nLaunches the optional `warlock-ui` local Web UI when installed."
+            "Usage: warlock ui [--repo <path>] [--bundle <path>]\nLaunches the optional `warlock-ui` native GUI when installed."
         );
         return ExitCode::SUCCESS;
     }
-    match resolver.resolve("warlock-ui") {
-        Ok(_) => run_passthrough(resolver, "warlock-ui", args),
+    let flags = match parse_repo_flags(args, true) {
+        Ok(flags) => flags,
+        Err(message) => return usage_error(&message),
+    };
+    let mut forwarded = args.to_vec();
+    if flags.bundle.is_none()
+        && let Some(bundle) = &resolver.bundle
+    {
+        // The GUI resolves its own children. An explicit leading --bundle
+        // must win over an inherited WARLOCK_BUNDLE there too.
+        forwarded.push(OsString::from("--bundle"));
+        forwarded.push(bundle.as_os_str().to_owned());
+    }
+    let effective = effective_resolver(resolver, flags.bundle);
+    match effective.resolve("warlock-ui") {
+        Ok(_) => run_passthrough(&effective, "warlock-ui", &forwarded),
         Err(_) => {
             eprintln!(
-                "warlock ui: optional `warlock-ui` component is not installed.\nThe local Web UI is an optional v1.0.0 component; all CLI and MCP commands work without it."
+                "warlock ui: optional `warlock-ui` component is not installed.\nThe native GUI is optional. All CLI and MCP commands work without it."
             );
             ExitCode::from(1)
         }

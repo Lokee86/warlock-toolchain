@@ -81,5 +81,6 @@
     "archivist-search",
     "archivist-watch"
   ],
-  "warlock-cli": []
+  "warlock-cli": [],
+  "warlock-ui": []
 }

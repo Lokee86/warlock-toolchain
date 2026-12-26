@@ -29,6 +29,8 @@ scribe sync --repo . --fix-frontmatter
 scribe watch --repo . --once
 ```
 
+Use `scribe check --no-write-cache` on a read-only checkout. It can read an existing validation cache and reports the same diagnostics without saving the cache. Plain `scribe check` still updates the cache.
+
 Only `sync` accepts `--dry-run`. The preview calculates proposed changes without creating state. With frontmatter enabled in `archivist.toml`, generated dates use UTC. A changed header can be reformatted. Markdown body bytes are preserved. Keep schema files inside the repository.
 
 An existing handwritten index needs managed markers before Archivist can edit its lists. Moves require a scanned source and an unused destination under the documentation root. Run `scribe undo` to revert the last recorded batch. Undoing a move restores the original document and inbound links. Later edits can block undo. A single sync can record separate frontmatter, index and link batches.

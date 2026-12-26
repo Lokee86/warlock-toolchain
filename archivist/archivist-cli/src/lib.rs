@@ -141,7 +141,8 @@ fn cmd_check(
     stdout: &mut dyn Write,
     persist_cache: bool,
 ) -> Result<i32, (ExitClass, String)> {
-    let (repo, arcana_snap, json_mode) = parse_common_flags(args)?;
+    let mut persist_cache = persist_cache;
+    let (repo, arcana_snap, json_mode) = parse_flags(args, Some(&mut persist_cache))?;
     let (config, _) = Config::load(&repo).map_err(map_err)?;
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let tree = scan_docs_tree(&repo, &config, &ignore).map_err(map_err)?;
@@ -902,6 +903,13 @@ fn repo_path(raw: &str) -> Result<PathBuf, (ExitClass, String)> {
 type CommonFlags = (PathBuf, Option<PathBuf>, bool);
 
 fn parse_common_flags(args: &[String]) -> Result<CommonFlags, (ExitClass, String)> {
+    parse_flags(args, None)
+}
+
+fn parse_flags(
+    args: &[String],
+    mut persist_cache: Option<&mut bool>,
+) -> Result<CommonFlags, (ExitClass, String)> {
     let mut repo = std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
     let mut arcana = None;
     let mut json_mode = false;
@@ -921,6 +929,15 @@ fn parse_common_flags(args: &[String]) -> Result<CommonFlags, (ExitClass, String
                     .get(i)
                     .ok_or((ExitClass::UsageError, "--arcana requires a value".into()))?;
                 arcana = Some(PathBuf::from(v));
+            }
+            "--no-write-cache" => {
+                let persist = persist_cache.as_deref_mut().ok_or_else(|| {
+                    (
+                        ExitClass::UsageError,
+                        "--no-write-cache requires check".into(),
+                    )
+                })?;
+                *persist = false;
             }
             "--json" => json_mode = true,
             other => return Err((ExitClass::UsageError, format!("unknown flag {other}"))),
@@ -977,6 +994,6 @@ fn emit_error(
 fn write_usage(out: &mut dyn Write) {
     let _ = writeln!(
         out,
-        "Usage: scribe <check|sync|mv|search|get|codemap|review|demon|undo|watch|status|version|help> [options]"
+        "Usage: scribe <check|sync|mv|search|get|codemap|review|demon|undo|watch|status|version|help> [options]\n       scribe check [--repo <path>] [--arcana <snapshot>] [--json] [--no-write-cache]"
     );
 }

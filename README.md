@@ -5,28 +5,114 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE.md)
 [![Rust](https://img.shields.io/badge/rust-workspace-orange?style=flat-square)](Cargo.toml)
 
-**Deterministic code intelligence, call graphs, and architecture linting for large repositories and coding agents.**
+**See how your code fits together and what a change could affect.**
 
-Stop grepping blind and burning context windows rediscovering how a codebase fits together. Warlock Toolchain compiles your repository once into immutable, content-addressed semantic facts and packed binary call graphs — then answers symbol, caller, blast-radius, architectural health, and documentation questions in milliseconds to seconds, locally, with zero cloud services or LLM calls.
+Warlock is a Rust toolchain for local code search, call graphs and architecture checks. Explore a 3D dependency map, trace a call from the terminal, or give a coding agent the same graph over MCP. Analysis runs offline without a language model.
+
+**[Watch the 28-second demo (MP4)](docs/assets/warlock-map.mp4)** · [Quick start](#60-second-quick-start) · [Run the GUI](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) · [Connect an agent](#built-for-coding-agents)
+
+[![Warlock’s Architecture view maps Reliquary’s 124,189 indexed nodes into 38 regions, with arrows for dependencies and diamonds for Pitlord findings.](docs/assets/warlock-architecture.jpg)](docs/assets/warlock-architecture.jpg)
+
+Drag to orbit the map. [A quarter turn](docs/assets/warlock-side.jpg) separates overlapping regions. Follow the arrows to trace dependencies and look for diamonds marking Pitlord findings. [See the same map in Moonlit Tide and Parchment](docs/assets/INDEX.md#switch-themes).
+
+## What would a change to `create_path` affect?
+
+In [Reliquary](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), two methods share that name. [Search for `rel_writer.rs`](docs/assets/warlock-search.jpg), choose **Next** and pick [`create_path` at line 86](https://github.com/Lokee86/Reliquary/blob/33994fc21bf707cf3c8bb90663a1c8273f0d82ad/crates/reliquary-owner-session/src/session/rel_writer.rs#L86). Choose **Model change** and try each checkbox on its own.
+
+| Change the number of parameters | Change the number of return values |
+| :--- | :--- |
+| [![Seven regions with the target in gold and direct dependents in pink.](docs/assets/warlock-parameters.jpg)](docs/assets/warlock-parameters.jpg) | [![Six regions with a single direct caller and downstream dependents in green.](docs/assets/warlock-returns.jpg)](docs/assets/warlock-returns.jpg) |
+| **352** symbols across **7** regions · 107 direct, 245 downstream | **150** symbols across **6** regions · 1 direct, 149 downstream |
+
+Why the difference? The first check includes calls and signature references. The second looks for code that unpacks, indexes or forwards the result. Here, [`create_current_path`](docs/assets/warlock-caller.jpg) returns the result directly. Search for it to highlight the caller while keeping `create_path` as the change target.
+
+These estimates follow indexed relationships up to four hops. They can miss callers, so use the map to pick where to read code and run tests. [Follow the demo step by step](docs/assets/INDEX.md) · [How change estimates work](docs/reference/warlock-manual.md#model-a-function-change)
+
+## 60-Second Quick Start
+
+### 1. Install
+
+**Install the CLI tools** on Windows or Linux x86-64, or on Apple Silicon or Intel Macs.
+
+```bash
+# Linux / macOS — one command: download, verify SHA-256, install
+curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh
+```
+
+```powershell
+# Windows PowerShell
+irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
+```
+
+For a manual install, download the [release archive](https://github.com/Lokee86/warlock-toolchain/releases/latest), verify `SHA256SUMS.txt` and run `python install.py`. See the [installation guide](docs/reference/installation.md) for language runtimes, adapters and package managers. Run `lexicon doctor` to check your environment.
+
+Building from source? Follow the [bundle and desktop build instructions](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) to prepare the CLI tools, adapters and optional GUI together.
+
+### 2. Index a repository once
+
+```bash
+# Extract semantic facts directly from your working tree (no repo mirroring)
+lexicon init --repo /path/to/repo
+
+# Build the packed Arcana graph and register automatic syncs on future scans
+arcana sync --repo /path/to/repo --register --fail-on-warnings
+arcana status --repo /path/to/repo
+```
+
+### 3. Open the map or use the CLI
+
+The [optional desktop app](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately. With the CLI tools on your `PATH`, run this from the Warlock source checkout to open the repository you just indexed.
+
+```bash
+cargo run --release --locked -p warlock-ui -- --repo /path/to/repo
+```
+
+Press **Ctrl+F** (**Command+F** on macOS) in any map view to find a symbol or file. Use [Filters](docs/assets/warlock-constellation.jpg) to narrow the graph by kind, language or region.
+
+For a terminal workflow, try these queries.
+
+```bash
+# Instant symbol, caller, and symbol-grouped grep lookups (auto-refreshes changed files)
+lexicon find ScanEngine --repo /path/to/repo --kind type
+lexicon refs ScanEngine --repo /path/to/repo
+lexicon calls handle_request --repo /path/to/repo
+lexicon grep "ScanRatchet" --repo /path/to/repo
+
+# See the real architectural communities & coupling knots in seconds
+pitlord inspect --repo /path/to/repo
+
+# Run structural + semantic architecture diagnostics (add --json or --format sarif for CI)
+pitlord scan --repo /path/to/repo --analyzers architecture,semantic
+
+# Check docs, search with BM25, and preview index/link reconciliation
+scribe check --repo /path/to/repo
+scribe search "installation" --repo /path/to/repo
+scribe sync --repo /path/to/repo --dry-run
+```
+
+<details>
+<summary>Watch the terminal walkthrough</summary>
 
 <p align="center">
   <img src="docs/assets/warlock-demo.gif" alt="Warlock Toolchain terminal demo showing lexicon init, arcana sync, lexicon calls, pitlord scan, and scribe check" width="820" />
 </p>
 
-Warlock ships five standalone Rust CLIs and a local MCP server under Apache 2.0:
-
-| Tool | What it does |
-| --- | --- |
-| **`warlock`** | Unified front-door CLI: `warlock init` (Lexicon init + scan + Arcana sync, or `--mcp <client>` for MCP config), `warlock sync`, `warlock status` (`warlock.status.v1`), `warlock doctor`, `warlock review` (`warlock.review.v1`), `warlock watch`, `warlock find`/`impact`/`query`, and `lexicon`/`arcana`/`pitlord`/`scribe`/`mcp` pass-throughs. `warlock ui` launches the optional local Web UI when installed. |
-| **`lexicon`** | Polyglot static analyzer across **14 languages** + cross-stack HTTP/message/config linker. Publishes content-addressed facts into `.warlock/lexicon/` and serves instant `find`, `show`, `refs`, `calls`, and symbol-grouped `grep` lookups with automatic incremental refresh. |
-| **`arcana`** | Packed binary repository graph engine (`graph.arcana` + `repository.arcana`). Answers multi-hop traversal, transitive impact, shortest call paths, architecture communities, unresolved references, and serves coding agents over `arcana.query.v1` JSONL. |
-| **`pitlord`** | Structural & semantic architecture linter. Diagnoses dependency knots (SCCs), hub bottlenecks, blast radius, boundary bypasses, unstable dependency direction, [cyclomatic complexity](docs/development/architecture-verification.md#cyclomatic-complexity), swallowed errors, and unobserved outcomes — with CI policies, baselines, and universal ratcheting. |
-| **`scribe`** | [Archivist](docs/reference/warlock-manual.md#archivist-scribe-documentation-governance-and-bm25-search) validates Markdown links and frontmatter, reconciles indexes and code maps, runs Okapi BM25 doc search, and performs link-aware moves with hash-guarded undo. |
-| **`warlock-mcp`** | Approval-gated local stdio MCP server exposing **67 tools** and **6 built-in workflow skill guides** across all four engines. |
+</details>
 
 ---
 
-## Why it matters (measured, not hand-waved)
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| **[`warlock`](docs/reference/warlock-manual.md)** | Initialize, sync, search and review a repository. Run `warlock ui` to launch the optional [desktop app](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) when installed. |
+| **[`lexicon`](docs/reference/lexicon.md)** | Index 14 languages and connect code across HTTP endpoints, messages and configuration. Find symbols, definitions, references and calls. |
+| **[`arcana`](docs/reference/arcana.md)** | Build a packed graph from Lexicon facts. Trace paths, find transitive dependents and inspect unresolved references. |
+| **[`pitlord`](#what-pitlord-catches)** | Flag dependency cycles, bottlenecks, large blast radii and [complex functions](docs/development/architecture-verification.md#cyclomatic-complexity). Compare findings with a baseline in CI. |
+| **[`scribe`](docs/reference/warlock-manual.md#archivist-scribe-documentation-governance-and-bm25-search)** | Search documentation, validate Markdown, reconcile indexes and update links when files move. |
+| **[`warlock-mcp`](docs/reference/warlock-mcp.md)** | Give coding agents access to 67 tools and six workflow guides through a local stdio server with approval controls. |
+
+## Benchmarks
 
 ### Real-repo scale (`hermes-agent`: 13,585 Python files · 1.50M nodes · 3.33M edges · 6.77M facts)
 
@@ -47,66 +133,6 @@ On a frozen real-world investigation, giving a coding agent Lexicon + Arcana alo
 - **−24% agent turns** (`25` → `19`)
 
 while preserving full answer quality and source grounding. *(Task-specific benchmark — see [Agent benchmark findings](docs/development/agent-benchmark-findings.md).)*
-
----
-
-## 60-Second Quick Start
-
-### 1. Install
-
-**Pre-built binaries (Windows and Linux x86-64, macOS Apple Silicon and Intel):**
-
-```bash
-# Linux / macOS — one command: download, verify SHA-256, install
-curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh
-```
-
-```powershell
-# Windows PowerShell
-irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
-```
-
-Or download the latest release archive from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`warlock`, `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and `skills/lexicon-arcana/SKILL.md` included), verify `SHA256SUMS.txt`, and run `python install.py`. Homebrew (`packaging/homebrew/warlock-toolchain.rb`), Scoop (`packaging/scoop/warlock-toolchain.json`), and winget (`packaging/winget/Lokee86.WarlockToolchain.yaml`) manifests ship in every release's `warlock-packaging-<VERSION>.zip` asset.
-
-**Or build from source** (single Rust Cargo workspace):
-
-```bash
-cargo build --release --locked --workspace
-```
-
-**Language toolchains.** Native Rust adapters (Rust, Python, Blood, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript) require zero external runtimes. Go projects need `go` on `PATH` + the `go-semantic` helper; C# uses the packaged Roslyn helper; TypeScript/JavaScript/Svelte use Node.js 22. Run `lexicon doctor` to verify your environment. See the [installation guide](docs/reference/installation.md).
-
-### 2. Index a repository once
-
-```bash
-# Extract semantic facts directly from your working tree (no repo mirroring)
-lexicon init --repo /path/to/repo
-
-# Build the packed Arcana graph and register automatic syncs on future scans
-arcana sync --repo /path/to/repo --register --fail-on-warnings
-arcana status --repo /path/to/repo
-```
-
-### 3. Ask real questions immediately
-
-```bash
-# Instant symbol, caller, and symbol-grouped grep lookups (auto-refreshes changed files)
-lexicon find ScanEngine --repo /path/to/repo --kind type
-lexicon refs ScanEngine --repo /path/to/repo
-lexicon calls handle_request --repo /path/to/repo
-lexicon grep "ScanRatchet" --repo /path/to/repo
-
-# See the real architectural communities & coupling knots in seconds
-pitlord inspect --repo /path/to/repo
-
-# Run structural + semantic architecture diagnostics (add --json or --format sarif for CI)
-pitlord scan --repo /path/to/repo --analyzers architecture,semantic
-
-# Check docs, search with BM25, and preview index/link reconciliation
-scribe check --repo /path/to/repo
-scribe search "installation" --repo /path/to/repo
-scribe sync --repo /path/to/repo --dry-run
-```
 
 ---
 
@@ -169,6 +195,7 @@ your working tree (Git or non-Git)
    ├─► arcana status / query / protocol     (multi-hop graph, impact, paths, agent JSONL)
    ├─► pitlord inspect / scan / check       (architecture, CC, semantic safety, CI ratchets)
    ├─► scribe check / search / sync / mv    (docs, links, codemaps & BM25 in .warlock/archivist/)
+   ├─► warlock-ui                           (optional 3D map, change estimates and findings)
    └─► warlock-mcp                          (67 approval-gated MCP tools + 6 workflow skills)
 ```
 

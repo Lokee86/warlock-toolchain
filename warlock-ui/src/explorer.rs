@@ -10,7 +10,6 @@ use crate::{
 };
 use iced::widget::{
     Column, Space, button, checkbox, column, container, pick_list, row, scrollable, text,
-    text_input,
 };
 use iced::{Alignment, Element, Length, Task};
 use std::sync::Arc;
@@ -28,7 +27,6 @@ pub enum Action {
     Lens(Lens),
     Overlay(Overlay),
     Select(Option<usize>),
-    Search(String),
     Choose(usize),
     PickAnother,
     MoreEffects,
@@ -58,7 +56,6 @@ pub struct State {
     scenario: Scenario,
     parameters: Vec<String>,
     previews: std::collections::BTreeMap<Change, (char, usize)>,
-    query: String,
     evidence: Arc<Evidence>,
     request: u64,
     pending: bool,
@@ -81,6 +78,23 @@ impl State {
     }
     fn modeling(&self) -> bool {
         self.mode == Mode::Effects && !self.picking && self.seed.is_some()
+    }
+    pub fn effect_at(&self, i: usize) -> Option<&'static str> {
+        if !self.modeling() {
+            return None;
+        }
+        if self.seed == Some(i) {
+            return Some("Change target");
+        }
+        if self.pending {
+            return Some("Checking…");
+        }
+        Some(
+            self.effects
+                .reason
+                .get(&i)
+                .map_or("Outside estimate", |&(reason, _)| reason),
+        )
     }
     pub fn fit(&mut self) {
         if self.modeling() {
@@ -124,7 +138,6 @@ impl State {
             let region = &catalog.nodes[id].cluster;
             self.detail = self.regions.blocks.iter().position(|b| &b.name == region);
         }
-        self.query.clear();
     }
     fn set_mode(&mut self, mode: Mode) {
         if self.mode == mode {
@@ -139,7 +152,6 @@ impl State {
             self.expanded = false;
         }
         self.mode = mode;
-        self.query.clear();
     }
     pub fn constellation(&mut self) {
         self.mode = Mode::Constellation;
@@ -147,12 +159,37 @@ impl State {
     }
 }
 
+pub fn filters_changed(app: &mut App) {
+    let state = &mut app.explorer;
+    let graph = &app.snapshot.graph;
+    state.hovered = None;
+    state.selected = None;
+    state.more = 0;
+    state.detail = None;
+    app.hovered_node = None;
+    state.architecture =
+        network::architecture_filtered(&graph.catalog, state.lens, &app.finder.filters.mask);
+    state
+        .architecture
+        .mark(&graph.catalog, &app.snapshot.findings, state.overlay);
+    if state.seed.is_some() {
+        refresh(app);
+    }
+    app.graph_cache.clear();
+}
+
 fn refresh(app: &mut App) {
     let state = &mut app.explorer;
     let c = &app.snapshot.graph.catalog;
     if let Some(seed) = state.seed {
         state.previews = network::previews(c, seed, &state.scenario.parameter, &state.evidence);
-        state.effects = network::effects(c, seed, &state.scenario, &state.evidence);
+        state.effects = network::effects_filtered(
+            c,
+            seed,
+            &state.scenario,
+            &state.evidence,
+            &app.finder.filters.mask,
+        );
         state.effects.mark(c, &app.snapshot.findings, state.overlay);
     }
     let previous = state.regions.blocks.len();
@@ -161,7 +198,7 @@ fn refresh(app: &mut App) {
     let refocus = state.detail.take().is_some()
         || previous == 0
         || (previous == 1) != (state.regions.blocks.len() == 1);
-    if state.modeling() && !state.pending && refocus {
+    if state.modeling() && !state.pending && refocus && app.finder.located().is_none() {
         frame_effects(app);
     }
 }
@@ -205,18 +242,22 @@ pub fn update(app: &mut App, action: Action) -> Task<Message> {
     let state = &mut app.explorer;
     state.hovered = None;
     match action {
-        Action::Mode(mode) => state.set_mode(mode),
+        Action::Mode(mode) => {
+            app.finder.dismiss();
+            state.set_mode(mode)
+        }
         Action::Expand => state.expanded = !state.expanded,
         Action::Focus => frame_effects(app),
-        Action::Select(i) => state.select(i, &app.snapshot.graph.catalog),
-        Action::Search(q) => state.query = q,
+        Action::Select(i) => {
+            app.finder.clear_pin();
+            state.select(i, &app.snapshot.graph.catalog)
+        }
         Action::Choose(i) => return choose(app, i),
         Action::PickAnother => {
             state.selected = None;
             state.detail = None;
             state.picking = true;
             state.expanded = false;
-            state.query.clear();
         }
         Action::Inspect(i) => {
             let Some(n) = app.snapshot.graph.catalog.nodes.get(i) else {
@@ -234,13 +275,7 @@ pub fn update(app: &mut App, action: Action) -> Task<Message> {
         Action::OpenFindings => return open_findings(app),
         Action::Lens(lens) => {
             state.lens = lens;
-            state.architecture = network::architecture(&app.snapshot.graph.catalog, lens);
-            state.architecture.mark(
-                &app.snapshot.graph.catalog,
-                &app.snapshot.findings,
-                state.overlay,
-            );
-            state.selected = None;
+            filters_changed(app);
         }
         Action::Overlay(overlay) => {
             state.overlay = overlay;
@@ -311,7 +346,7 @@ fn choose(app: &mut App, i: usize) -> Task<Message> {
     s.seed = Some(i);
     s.selected = None;
     s.picking = false;
-    s.query.clear();
+    app.finder.clear_pin();
     s.scenario = Scenario::default();
     if !function(n) {
         s.scenario.changes = [Change::Behavior].into();
@@ -344,7 +379,7 @@ fn choose(app: &mut App, i: usize) -> Task<Message> {
     )
 }
 
-fn function(n: &GraphNode) -> bool {
+pub fn function(n: &GraphNode) -> bool {
     !n.path.starts_with('@')
         && n.path != "external"
         && matches!(
@@ -383,7 +418,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
     ] {
         toolbar = toolbar.push(control(name, Action::Mode(m), s.mode == m));
     }
-    toolbar = toolbar.push(Space::with_width(Length::Fill));
+    if crate::finder::narrow(app) {
+        toolbar = toolbar.push(Space::with_width(Length::Fill));
+    } else {
+        toolbar = toolbar.push(crate::finder::bar(app));
+    }
     if app.snapshot.findings_error.is_none() {
         toolbar = toolbar.push(
             pick_list(
@@ -408,42 +447,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Mode::Constellation => crate::atlas::map(app),
         _ => network_view(app),
     };
-    column![
-        container(toolbar)
-            .padding([8, 14])
-            .style(theme::rail_style)
-            .width(Length::Fill),
-        content
-    ]
-    .height(Length::Fill)
-    .into()
+    crate::finder::surround(app, toolbar.into(), content)
 }
 
 fn picker(app: &App) -> Element<'_, Message> {
     let s = &app.explorer;
     let c = &app.snapshot.graph.catalog;
     let scope = s.selected.and_then(|i| s.architecture.blocks.get(i));
-    let needle = s.query.trim().to_lowercase();
     let mut matches: Vec<_> = c
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| {
+        .filter(|(i, n)| {
             function(n)
+                && app.finder.filters.allows(*i)
                 && scope.is_none_or(|block| block.name == n.cluster)
-                && (needle.is_empty()
-                    || n.name.to_lowercase().contains(&needle)
-                    || n.path.to_lowercase().contains(&needle))
         })
         .map(|(i, _)| i)
         .collect();
-    let rank = |&i: &usize| {
-        (
-            !c.nodes[i].name.eq_ignore_ascii_case(&needle),
-            std::cmp::Reverse(c.incoming[i].len()),
-            i,
-        )
-    };
+    let rank = |&i: &usize| (std::cmp::Reverse(c.incoming[i].len()), i);
     let count = matches.len();
     if count > 80 {
         matches.select_nth_unstable_by_key(80, rank);
@@ -481,11 +503,9 @@ fn picker(app: &App) -> Element<'_, Message> {
     }
     panel
         .push(
-            text_input("Function, method or path…", &s.query)
-                .on_input(|q| msg(Action::Search(q)))
-                .padding(9)
-                .style(theme::search_input_style)
-                .size(14),
+            text("Use Find above to locate any function, then choose Model change.")
+                .size(13)
+                .style(theme::muted),
         )
         .push(
             text(format!("Showing {} of {count} functions", count.min(80)))
@@ -503,6 +523,15 @@ fn banner(app: &App) -> Element<'_, Message> {
         let name = &data.nodes[s.seed.unwrap()].name;
         let info = if s.pending {
             "Checking call sites…".to_owned()
+        } else if app.finder.filters.active() {
+            let visible: usize = s
+                .effects
+                .blocks
+                .iter()
+                .skip(1)
+                .map(|b| b.members.len())
+                .sum();
+            format!("{visible} of {} affected shown", s.effects.affected)
         } else {
             format!(
                 "{} affected  ·  {} {}",
@@ -532,7 +561,15 @@ fn banner(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .into();
     }
-    let coverage = if data.truncated {
+    let coverage = if data.truncated && app.finder.filters.active() {
+        format!("Partial · {} matches", app.finder.filters.count(data))
+    } else if app.finder.filters.active() {
+        format!(
+            "{} of {} nodes",
+            app.finder.filters.count(data),
+            data.nodes.len()
+        )
+    } else if data.truncated {
         format!(
             "Partial · {} of {} nodes",
             data.nodes.len(),

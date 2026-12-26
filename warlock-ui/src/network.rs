@@ -194,12 +194,18 @@ fn relevant(edge: &GraphEdge, a: &GraphNode, b: &GraphNode, lens: Lens) -> bool 
 }
 
 pub fn architecture(c: &Catalog, lens: Lens) -> Network {
+    architecture_filtered(c, lens, &[])
+}
+
+pub fn architecture_filtered(c: &Catalog, lens: Lens, mask: &[bool]) -> Network {
     let mut graph = Network::default();
     let mut names = HashMap::new();
     let mut owner = Vec::with_capacity(c.nodes.len());
     for (i, n) in c.nodes.iter().enumerate() {
         owner.push(
-            (component(n) || (lens == Lens::Interstack && contract(n))).then(|| {
+            ((mask.is_empty() || mask[i])
+                && (component(n) || (lens == Lens::Interstack && contract(n))))
+            .then(|| {
                 let name = n.cluster.clone();
                 let id = *names.entry(name.clone()).or_insert_with(|| {
                     graph.blocks.push(Block {
@@ -371,7 +377,20 @@ pub fn previews(
     previews
 }
 
+#[cfg(test)]
 pub fn effects(c: &Catalog, seed: usize, scenario: &Scenario, evidence: &Evidence) -> Network {
+    effects_filtered(c, seed, scenario, evidence, &[])
+}
+
+// Calculate the full blast radius first. A view filter must never turn an
+// indirect effect into a direct call, or change the scenario totals.
+pub fn effects_filtered(
+    c: &Catalog,
+    seed: usize,
+    scenario: &Scenario,
+    evidence: &Evidence,
+    mask: &[bool],
+) -> Network {
     let changes = &scenario.changes;
     let mut g = Network::default();
     let Some(root) = c.nodes.get(seed) else {
@@ -423,7 +442,7 @@ pub fn effects(c: &Catalog, seed: usize, scenario: &Scenario, evidence: &Evidenc
     }
     g.direct = width[1];
     g.affected = g.reason.len();
-    group_routes(c, seed, &mut g, &routes, &dist, &width);
+    group_routes(c, seed, &mut g, &routes, &dist, &width, mask);
     g
 }
 
@@ -436,12 +455,16 @@ fn group_routes(
     routes: &[usize],
     dist: &HashMap<usize, usize>,
     width: &[usize],
+    mask: &[bool],
 ) {
     let mut groups = HashMap::new();
     let mut owner = HashMap::from([(seed, 0)]);
     for &id in routes {
         let edge = &c.edges[id];
         let next = edge.source;
+        if !mask.is_empty() && !mask[next] {
+            continue;
+        }
         let level = dist[&next];
         let path = &c.nodes[next].path;
         let key = (level, path, (width[level] <= 6).then_some(next));
@@ -475,7 +498,9 @@ fn group_routes(
             g.blocks[index].members.push(next);
             index
         });
-        g.connect(owner[&edge.target], to, edge);
+        if let Some(&from) = owner.get(&edge.target) {
+            g.connect(from, to, edge);
+        }
     }
 }
 

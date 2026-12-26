@@ -69,7 +69,6 @@ pub struct DisplaySettings {
     pub show_edges: bool,
     pub show_labels: bool,
     pub isolate_neighborhood: bool,
-    pub language_filter: Option<String>,
 }
 
 impl Default for DisplaySettings {
@@ -81,7 +80,6 @@ impl Default for DisplaySettings {
             show_edges: true,
             show_labels: true,
             isolate_neighborhood: false,
-            language_filter: None,
         }
     }
 }

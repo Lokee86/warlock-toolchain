@@ -381,6 +381,10 @@ Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (vio
 
 **Architecture**, **Constellation** and **What if?** share one orbiting 3D map. Regions group symbols by top-level directory. Each project under `crates`, `packages`, `services` or `apps` has its own region. Single-directory projects use the next path component. A region keeps its position when you change views, lenses or checkboxes. The placement and colors help you navigate. Only the lines represent indexed relationships.
 
+Use **Find function or file** in any of the three views, including when expanded. Press **Ctrl+F** (**Command+F** on macOS) and type part of a symbol name, filename or path. Results show the kind and location, with exact names first. Click a result or use **Up**, **Down** and **Enter** to zoom to its ringed star. **Esc** closes the results. Each file appears once. If it has no file node, the marker uses its first indexed symbol. Click the pinned name to center it again, **Source** to read it or **Clear** to remove the marker.
+
+Search leaves neighboring stars, filters and the current change target in place. Open **Filters** to narrow the map by node group, exact kind, language and region. For example, combine **Functions & methods** with **python**, or choose **Files with findings** to keep symbols in files flagged by Pitlord. The controls combine and carry across views. **Reset** restores all nodes. Search still covers the loaded graph and marks a result outside the filters. In **What if?** the target stays visible, the banner counts matching effects and the side panel keeps the full estimate. A hidden intermediate caller leaves a gap in the route.
+
 **Architecture** opens first. Arrows run from the user of a dependency to that dependency. The overview draws the strongest outgoing link by relationship count for each region. Select a region or its name to see its incoming and outgoing links, inspect example source files or model a change. The inspector lists up to 80 links per direction. **Dependencies** includes observed and resolved calls, imports, dependencies, inheritance and references. **Calls** narrows this to observed and resolved calls. **Interstack** shows connections to shared contracts such as configuration keys and state paths. A shared contract can connect code in the same language.
 
 Use **Expand** to give the map the entire window and **Restore** to bring back the panels. Drag to orbit, right-drag or middle-drag to pan, and scroll to zoom. The arrow keys rotate the map and `+` and `-` adjust zoom. **Fit** resets the camera and returns from a regional change detail to its overview. **Orbit** toggles automatic rotation.
@@ -391,7 +395,7 @@ The GUI requests up to 100,000 nodes from Arcana and pins up to 100,000 addition
 
 ### Model a function change
 
-Select **What if?** and search by function, method or path. Alternatively, select an architecture region to restrict the chooser or use **What if?** in a star’s inspector. Check one or more changes. The number beside each checkbox counts direct dependents for that change alone. Matching letters identify the same set of direct dependents. Multiple checks combine the sets, counting each dependent once. Clearing all checks leaves the target alone.
+Find a function or method and choose **Model change** on its pin. You can also select an architecture region and open **What if?** to choose from that region, or use **What if?** in a star’s inspector. While modeling, search for a caller to see its location and the reason for its inclusion. Only choosing a new target changes the function under study. Check one or more changes. The number beside each checkbox counts direct dependents for that change alone. Matching letters identify the same set of direct dependents. Multiple checks combine the sets, counting each dependent once. Clearing all checks leaves the target alone.
 
 The gold star marks the target. Follow arrows outward to potential dependents up to four hops away. For changes spanning multiple regions, each label shows how many dependents fall inside that region. Gold marks the target region, pink marks other regions with direct dependents and green marks regions with only downstream dependents. Select a region to see the split and narrow the source links. Choose **Zoom in** to inspect the affected callers there. Changes confined to one region open at this scale automatically. Each hop shows individual functions for up to six dependents and groups wider sets by caller file. Select a star or its label to narrow the list further. Use **Show more** to continue past 50 results.
 
@@ -406,7 +410,7 @@ These are read-only estimates. The app inspects the current source of up to 64 d
 **Constellation** shows individual symbols. The initial layout prioritizes 600 linked stars and cross-region endpoints. Zooming in reveals more symbols at their fixed coordinates. The number drawn depends on screen area, zoom and crowding. A line is an indexed relationship, which can include definitions and reads.
 
 - Choose a territory in the overview to zoom in.
-- Search by symbol or path and filter by language. **Display** controls glow, region outlines, edges, labels and neighborhood isolation. At narrow widths the language selector moves into **Display**.
+- **Display** controls glow, region outlines, edges, labels and neighborhood isolation.
 - Click a star to inspect its source location and query Arcana for dependents up to four levels deep. The inspector shows up to 24 dependents. Entries outside the loaded graph can open in **Source**. Use the bottom arrows to revisit selections.
 - Choose **Set Path Start** and select another star to trace the shortest directed call path on the map. **Isolate** keeps the selected symbol, adjacent nodes, impacted nodes and the traced path in focus.
 
@@ -416,7 +420,7 @@ These are read-only estimates. The app inspects the current source of up to 64 d
 
 **Pitlord** filters scan findings by severity and text. **Archivist** shows documentation diagnostics. Each search view keeps its own query. **Decisions** reads up to 32 KiB per Markdown file from `docs/decisions/`, falling back to `docs/adr/`.
 
-**Status** shows snapshot details, language counts, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears selections, navigation history and source previews that refer to the previous graph. Tool failures appear as warnings and unavailable results.
+**Status** shows snapshot details, language counts, tool versions and warnings. **Refresh** rereads the results. **Sync repository** runs `lexicon scan` and `arcana sync`, updating the local indexes. Live auto-reload checks for a changed snapshot marker every two seconds and can be disabled in **Status**. Reloading clears map pins, filters, selections, navigation history and source previews that refer to the previous graph. Tool failures appear as warnings and unavailable results.
 
 ---
 

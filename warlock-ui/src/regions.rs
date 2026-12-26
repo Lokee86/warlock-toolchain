@@ -110,7 +110,16 @@ impl Layer<'_> {
 
     fn scene(&self, map: &GraphCanvas<'_>, b: Rectangle) -> Scene {
         let mut regions = HashMap::new();
+        let target = self
+            .network
+            .blocks
+            .first()
+            .filter(|_| self.impact)
+            .map(|root| &map.graph.nodes[root.members[0]].cluster);
         for (h, t) in map.graph.territories.iter().enumerate() {
+            if map.finder.filters.members(map.graph, h).is_empty() && target != Some(&t.name) {
+                continue;
+            }
             if let Some(p) = map.camera.project(t.cx, t.cy, t.cz, b) {
                 regions.insert(
                     t.name.clone(),
@@ -201,6 +210,7 @@ impl Layer<'_> {
                 Rectangle::new(p - Vector::new(6., 6.), Size::new(12., 12.))
             })
             .collect();
+        map.reserve_pin(b, &mut occupied);
         for i in ids {
             if scene.captions.len() >= max {
                 break;
@@ -614,7 +624,7 @@ mod tests {
             hovered: None,
             impacted: &HashSet::new(),
             traced: &[],
-            search_query: "",
+            finder: &Default::default(),
             camera: &camera,
             display: &DisplaySettings::default(),
             cache: &Cache::default(),

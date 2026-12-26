@@ -5,8 +5,7 @@ use crate::{
     theme::{self, DISPLAY},
 };
 use iced::widget::{
-    Canvas, Column, Space, button, column, container, image, pick_list, row, scrollable, stack,
-    text, text_input,
+    Canvas, Column, Space, button, column, container, image, row, scrollable, stack, text,
 };
 use iced::{Alignment, ContentFit, Element, Length};
 
@@ -39,18 +38,14 @@ fn action<'a>(label: &'a str, msg: Option<Message>) -> Element<'a, Message> {
 }
 
 fn toolbar(app: &App) -> Element<'_, Message> {
-    let input = text_input("Find a symbol or path…", &app.search_query)
-        .on_input(Message::SearchChanged)
-        .padding(9)
-        .size(14)
-        .style(theme::search_input_style);
-    let mut tools = row![input].spacing(7).align_y(Alignment::Center);
-    if !app.search_query.is_empty() {
-        tools = tools.push(action("Clear", Some(Message::SearchChanged(String::new()))));
-    }
-    if app.window_size.width >= 1020. || !app.show_inspector {
-        tools = tools.push(language_picker(app));
-    }
+    let mut tools = row![
+        text("Select a star to inspect it")
+            .size(12)
+            .style(theme::muted)
+            .width(Length::Fill)
+    ]
+    .spacing(7)
+    .align_y(Alignment::Center);
     let detail = if app.show_inspector {
         "Hide panel"
     } else {
@@ -63,32 +58,7 @@ fn toolbar(app: &App) -> Element<'_, Message> {
     if !app.explorer.expanded {
         tools = tools.push(action(detail, Some(Message::ToggleInspector)));
     }
-    container(tools)
-        .padding([12, 14])
-        .width(Length::Fill)
-        .into()
-}
-
-fn language_picker(app: &App) -> Element<'_, Message> {
-    const ALL: &str = "All languages";
-    let choices = std::iter::once(ALL.to_string())
-        .chain(app.snapshot.graph.languages.keys().cloned())
-        .collect::<Vec<_>>();
-    pick_list(
-        choices,
-        Some(
-            app.display
-                .language_filter
-                .clone()
-                .unwrap_or_else(|| ALL.to_owned()),
-        ),
-        |lang| Message::SetLanguageFilter((lang != ALL).then_some(lang)),
-    )
-    .text_size(13)
-    .style(theme::dropdown)
-    .menu_style(theme::menu)
-    .padding([7, 10])
-    .into()
+    container(tools).padding([9, 14]).width(Length::Fill).into()
 }
 
 fn options(app: &App) -> Element<'_, Message> {
@@ -108,10 +78,7 @@ fn options(app: &App) -> Element<'_, Message> {
                 .on_press(Message::ToggleDisplay(toggle)),
         );
     }
-    let mut col = column![toggles].spacing(6);
-    if app.window_size.width < 1020. && app.show_inspector {
-        col = col.push(language_picker(app));
-    }
+    let col = column![toggles];
     container(col).padding([5, 10]).into()
 }
 
@@ -130,7 +97,7 @@ pub(crate) fn chart(app: &App) -> Element<'_, Message> {
         hovered: app.hovered_node,
         impacted: &app.impact.impacted_ids,
         traced: &app.traced_path,
-        search_query: &app.search_query,
+        finder: &app.finder,
         camera: &app.camera,
         display: &app.display,
         cache: &app.graph_cache,
@@ -138,6 +105,24 @@ pub(crate) fn chart(app: &App) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill);
     let mut layers = stack![sky, Element::from(canvas).map(Message::Graph)];
+    if app.finder.filters.active() && app.finder.filters.count(&app.snapshot.graph) == 0 {
+        let notice = row![
+            text("No nodes match these filters").size(13),
+            action(
+                "Reset filters",
+                Some(Message::Find(crate::finder::Action::Filter(
+                    crate::filters::Change::Reset
+                )))
+            )
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        layers = layers.push(
+            container(container(notice).padding([6, 10]).style(theme::card_style))
+                .center_x(Length::Fill)
+                .padding(12),
+        );
+    }
     if app.snapshot.graph.nodes.is_empty() {
         let (title, hint) = if app.busy {
             (
@@ -252,24 +237,10 @@ fn inspector(app: &App) -> Element<'_, Message> {
 
 fn overview(app: &App) -> Element<'_, Message> {
     let g = &app.snapshot.graph;
-    let q = app.search_query.trim().to_lowercase();
-    let filter = app.display.language_filter.as_ref();
     let mut list = Column::new().spacing(3);
     let mut shown = 0;
     for (i, t) in g.territories.iter().enumerate() {
-        let count = if q.is_empty() && filter.is_none() {
-            t.count
-        } else {
-            t.members
-                .iter()
-                .map(|&i| &g.nodes[i])
-                .filter(|n| {
-                    filter.is_none_or(|l| l == &n.language)
-                        && (n.name.to_lowercase().contains(&q)
-                            || n.path.to_lowercase().contains(&q))
-                })
-                .count()
-        };
+        let count = app.finder.filters.members(g, i).len();
         if count == 0 {
             continue;
         }
@@ -300,7 +271,7 @@ fn overview(app: &App) -> Element<'_, Message> {
                 .style(theme::muted),
         );
     }
-    let count = if !q.is_empty() || filter.is_some() {
+    let count = if app.finder.filters.active() {
         format!("{shown} matches in {} nodes", g.nodes.len())
     } else if g.truncated {
         format!("{} of {} nodes", g.nodes.len(), g.total_nodes)

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use std::time::{Duration, SystemTime};
 
-use iced::keyboard::{self, Key, key::Named};
+use iced::keyboard::{Key, key::Named};
 use iced::widget::canvas::Cache;
 use iced::{Element, Size, Subscription, Task, Theme, Vector};
 
@@ -14,6 +14,8 @@ mod backend;
 mod camera;
 mod catalog;
 mod explorer;
+mod filters;
+mod finder;
 mod graph_canvas;
 mod layout;
 mod model;
@@ -73,7 +75,7 @@ pub enum Message {
     JumpToPath(String),
     Graph(GraphEvent),
     ToggleDisplay(DisplayToggle),
-    SetLanguageFilter(Option<String>),
+    Find(finder::Action),
     SetPitlordFilter(Option<String>),
     SetSymbolFilter(Option<String>),
     MoreSymbols,
@@ -97,6 +99,7 @@ pub enum Message {
 
 pub struct App {
     explorer: explorer::State,
+    finder: finder::State,
     finding_scope: Option<std::collections::HashSet<usize>>,
     pub config: BackendConfig,
     pub active_tab: ViewTab,
@@ -150,6 +153,7 @@ impl App {
         let last_mtime = snapshot_mtime(&config.repo);
         let app = Self {
             explorer: Default::default(),
+            finder: Default::default(),
             finding_scope: None,
             config,
             active_tab: ViewTab::Graph,
@@ -239,7 +243,7 @@ impl App {
             | Message::JumpToPath(_)
             | Message::Graph(_)
             | Message::ToggleDisplay(_)
-            | Message::SetLanguageFilter(_)
+            | Message::Find(_)
             | Message::SetPitlordFilter(_)
             | Message::SetSymbolFilter(_)
             | Message::MoreSymbols
@@ -306,12 +310,7 @@ impl App {
                 self.graph_cache.clear();
                 Task::none()
             }
-            Message::SetLanguageFilter(language) => {
-                self.display.language_filter = language;
-                self.hovered_node = None;
-                self.graph_cache.clear();
-                Task::none()
-            }
+            Message::Find(action) => finder::update(self, action),
             Message::SetPitlordFilter(filter) => {
                 self.pitlord_filter = filter;
                 Task::none()
@@ -460,6 +459,7 @@ impl App {
         }
         self.queries[slot(self.active_tab)] = std::mem::take(&mut self.search_query);
         self.search_query = std::mem::take(&mut self.queries[slot(tab)]);
+        self.finder.dismiss();
         self.active_tab = tab;
         self.hovered_node = None;
         self.graph_cache.clear();
@@ -478,6 +478,7 @@ impl App {
         }
         .to_owned();
         self.explorer.reset(&snapshot);
+        self.finder = finder::State::new(&snapshot.graph);
         self.finding_scope = None;
         self.snapshot = snapshot;
         self.selected_node = None;
@@ -496,7 +497,6 @@ impl App {
         self.source_pending = false;
         self.source_request += 1;
         self.selected_adr = (!self.snapshot.adrs.is_empty()).then_some(0);
-        self.display.language_filter = None;
         self.symbol_filter = None;
         self.symbol_limit = 200;
         self.camera = Camera3D::default();
@@ -511,11 +511,14 @@ impl App {
         }
         self.history_pos = next as usize;
         let index = self.history[self.history_pos];
-        self.camera_focus_node(index);
+        self.reveal_node(index);
         self.select_node(Some(index))
     }
 
-    fn camera_focus_node(&mut self, index: usize) {
+    fn reveal_node(&mut self, index: usize) {
+        if !self.finder.filters.allows(index) {
+            let _ = finder::update(self, finder::Action::Filter(filters::Change::Reset));
+        }
         if let Some(node) = self.snapshot.graph.nodes.get(index) {
             self.camera.focus_point(node.x, node.y, node.z);
         }
@@ -525,23 +528,31 @@ impl App {
         self.change_tab(ViewTab::Graph);
         self.explorer.constellation();
         self.search_query.clear();
-        self.display.language_filter = None;
-        self.camera_focus_node(index);
+        self.reveal_node(index);
         self.select_node(Some(index))
     }
 
     fn focus_territory(&mut self, name: &str) -> Task<Message> {
         self.change_tab(ViewTab::Graph);
         self.explorer.constellation();
+        self.finder.clear_pin();
         self.search_query.clear();
-        self.display.language_filter = None;
-        if let Some(territory) = self
+        if let Some(i) = self
             .snapshot
             .graph
             .territories
             .iter()
-            .find(|t| t.name == name)
+            .position(|t| t.name == name)
         {
+            if self
+                .finder
+                .filters
+                .members(&self.snapshot.graph, i)
+                .is_empty()
+            {
+                let _ = finder::update(self, finder::Action::Filter(filters::Change::Reset));
+            }
+            let territory = &self.snapshot.graph.territories[i];
             self.camera
                 .focus_point(territory.cx, territory.cy, territory.cz);
             self.camera.goal_distance = Some((territory.radius * 2.6).clamp(10., 540.));
@@ -658,6 +669,7 @@ impl App {
     }
 
     fn select_node(&mut self, index: Option<usize>) -> Task<Message> {
+        self.finder.clear_pin();
         self.impact_request += 1;
         self.hovered_node = None;
         self.impact_pending = false;
@@ -710,9 +722,7 @@ impl App {
             subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::LiveTick));
         }
         if self.active_tab == ViewTab::Graph {
-            subs.push(keyboard::on_key_press(|key, _modifiers| {
-                graph_key_message(&key)
-            }));
+            subs.push(finder::keys(self.finder.searching()));
             let easing = self.camera.goal_target.is_some() || self.camera.goal_distance.is_some();
             if self.display.auto_rotate || easing {
                 subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::Tick));
@@ -726,9 +736,7 @@ impl App {
     }
 }
 
-/// Arrow keys orbit the 3D camera; `+`/`-` zoom. Named keys only for orbit so
-/// typing in the search box is never hijacked; `+`/`-`/`=`/`_` are also safe
-/// because text input on the Graph tab is optional anyway.
+/// Camera shortcuts only receive keys left unhandled on the graph.
 fn graph_key_message(key: &Key) -> Option<Message> {
     let event = match key {
         Key::Named(Named::ArrowLeft) => GraphEvent::Orbit(Vector::new(-14.0, 0.0)),
@@ -894,5 +902,99 @@ mod tests {
         assert!(layer.regional && layer.selected.is_none());
         assert_eq!(layer.network.blocks[0].members, vec![0]);
         assert!(app.camera.goal_target.is_none());
+    }
+
+    fn search_app() -> App {
+        let mut app = app();
+        let graph = model::test_graph(&serde_json::json!({"nodes":[
+            {"node_id":0,"name":"api","kind":"function","path":"lib/api.rs"},
+            {"node_id":1,"name":"call","kind":"method","path":"client/lib.rs"},
+            {"node_id":2,"name":"entry","kind":"function","path":"app/main.rs"}],
+            "edges":[{"source_node_id":1,"target_node_id":0,"relation":"calls"},
+                {"source_node_id":2,"target_node_id":1,"relation":"calls"}]
+        }));
+        app.replace_workspace(WorkspaceSnapshot {
+            graph,
+            ..Default::default()
+        });
+        app
+    }
+
+    #[test]
+    fn finding_zoom_preserves_modes_selection_expansion_and_pending_scenario() {
+        use explorer::{Action, Mode};
+        use finder::Action as Find;
+        let mut app = search_app();
+        let _ = app.select_node(Some(2));
+        for (mode, name, i) in [
+            (Mode::Architecture, "call", 1),
+            (Mode::Constellation, "api", 0),
+            (Mode::Effects, "entry", 2),
+        ] {
+            if mode == Mode::Effects {
+                let _ = app.update(Message::Explore(Action::Choose(0)));
+            }
+            let _ = app.update(Message::Explore(Action::Mode(mode)));
+            app.explorer.expanded = true;
+            app.camera = Camera3D::default();
+            let _ = app.update(Message::Find(Find::Query(name.into())));
+            assert!(app.camera.goal_target.is_none());
+            assert!(!app.finder.filters.active());
+            let _ = app.update(Message::Find(Find::Pick(0)));
+            if mode == Mode::Effects {
+                let _ = app.update(Message::Explore(Action::Evidence(
+                    2,
+                    Ok(Default::default()),
+                )));
+                let layer = app.explorer.layer().unwrap();
+                assert!(layer.impact && layer.regional);
+                assert_eq!(layer.network.blocks[0].members, [0]);
+                assert_eq!(app.explorer.effect_at(i), Some("Downstream caller"));
+            }
+            let node = &app.snapshot.graph.nodes[i];
+            assert_eq!(app.camera.goal_target, Some([node.x, node.y, node.z]));
+            assert!(app.camera.goal_distance.unwrap() < app.camera.distance);
+            assert_eq!(app.explorer.mode, mode);
+            assert!(app.explorer.expanded);
+            assert_eq!(app.selected_node, Some(2));
+            assert_eq!(app.finder.located(), Some(i));
+        }
+        app.replace_workspace(WorkspaceSnapshot::default());
+        assert_eq!(app.finder.located(), None);
+    }
+
+    #[test]
+    fn filters_rebuild_region_links_and_keep_the_complete_blast_radius() {
+        use finder::Action as Find;
+        let mut app = search_app();
+        let filter = |change| Message::Find(Find::Filter(change));
+        let _ = app.update(Message::Graph(GraphEvent::SelectRegion(Some(1))));
+        let _ = app.update(filter(filters::Change::Kind(Some("function".into()))));
+        let layer = app.explorer.layer().unwrap();
+        assert!(layer.selected.is_none());
+        assert_eq!(layer.network.blocks.len(), 2);
+        assert!(layer.network.links.is_empty());
+        let _ = app.update(Message::Explore(explorer::Action::Choose(0)));
+        let _ = app.update(Message::Explore(explorer::Action::Evidence(
+            2,
+            Ok(Default::default()),
+        )));
+        let layer = app.explorer.layer().unwrap();
+        assert_eq!(layer.network.blocks.len(), 2);
+        assert_eq!(layer.network.blocks[1].level, 2);
+        assert!(layer.network.links.is_empty());
+        assert_eq!(app.explorer.effect_at(1), Some("Review call site"));
+        let _ = app.update(filter(filters::Change::Reset));
+        let layer = app.explorer.layer().unwrap();
+        assert_eq!(layer.network.links.len(), 2);
+        let _ = app.update(filter(filters::Change::Region(Some("client".into()))));
+        let _ = app.update(Message::Find(Find::Query("entry".into())));
+        let _ = app.update(Message::Find(Find::Pick(0)));
+        assert_eq!(app.finder.located(), Some(2));
+        assert!(!app.finder.filters.allows(2));
+        let _ = app.update(Message::Find(Find::Clear));
+        assert!(!app.finder.filters.allows(2));
+        app.replace_workspace(WorkspaceSnapshot::default());
+        assert!(!app.finder.filters.active());
     }
 }

@@ -32,7 +32,7 @@ pub struct GraphCanvas<'a> {
     pub hovered: Option<usize>,
     pub impacted: &'a HashSet<String>,
     pub traced: &'a [usize],
-    pub search_query: &'a str,
+    pub finder: &'a crate::finder::State,
     pub camera: &'a Camera3D,
     pub display: &'a DisplaySettings,
     pub cache: &'a canvas::Cache,
@@ -236,19 +236,20 @@ impl GraphCanvas<'_> {
     pub fn project_nodes(&self, b: Rectangle) -> Vec<(usize, ProjectedPoint)> {
         let backdrop = self.layer.is_some();
         let mut view = VisibleStars::new(b);
-        let query = if backdrop {
-            String::new()
-        } else {
-            self.search_query.trim().to_lowercase()
-        };
+        let filters = &self.finder.filters;
+        if let Some(i) = self.finder.located().filter(|&i| filters.allows(i)) {
+            view.insert(self, i, true);
+        }
         if !backdrop {
             for i in self.selected.into_iter().chain(self.traced.iter().copied()) {
-                view.insert(self, i, true);
+                if filters.allows(i) {
+                    view.insert(self, i, true);
+                }
             }
             let mut nearby: Vec<_> = self.neighbors().into_iter().collect();
             nearby.sort_unstable();
             for i in nearby {
-                if self.matches(i, &query) {
+                if filters.allows(i) {
                     view.insert(self, i, false);
                 }
             }
@@ -256,16 +257,17 @@ impl GraphCanvas<'_> {
                 return view.stars;
             }
         }
-        let filtered = !backdrop && (!query.is_empty() || self.display.language_filter.is_some());
-        for t in &self.graph.territories {
-            let count = detail(self.camera, t, b, filtered);
-            for &i in &t.members[..count] {
+        for (region, t) in self.graph.territories.iter().enumerate() {
+            let members = filters.members(self.graph, region);
+            if members.is_empty() {
+                continue;
+            }
+            let count = detail(self.camera, t, b);
+            for &i in members.iter().take(count) {
                 if view.stars.len() >= view.budget {
                     return view.stars;
                 }
-                if !filtered || self.matches(i, &query) {
-                    view.insert(self, i, false);
-                }
+                view.insert(self, i, false);
             }
         }
         view.stars
@@ -332,12 +334,7 @@ impl VisibleStars {
     }
 }
 
-fn detail(
-    camera: &Camera3D,
-    t: &crate::model::TerritoryCluster,
-    b: Rectangle,
-    filtered: bool,
-) -> usize {
+fn detail(camera: &Camera3D, t: &crate::model::TerritoryCluster, b: Rectangle) -> usize {
     let Some(p) = camera.project(t.cx, t.cy, t.cz, b) else {
         return if camera.distance < t.radius * 2. {
             t.count
@@ -355,9 +352,6 @@ fn detail(
     let dy = (p.screen.y - b.center_y()).abs() - b.height * 0.5;
     if dx.max(dy) > extent {
         return 0;
-    }
-    if filtered {
-        return t.count;
     }
     t.overview.max((r * r / 105.) as usize).max(1).min(t.count)
 }
@@ -386,15 +380,56 @@ fn node_radius(node: &GraphNode, scale: f32) -> f32 {
 }
 
 impl GraphCanvas<'_> {
-    fn matches(&self, i: usize, query: &str) -> bool {
-        let node = &self.graph.nodes[i];
-        self.display
-            .language_filter
-            .as_ref()
-            .is_none_or(|l| l == &node.language)
-            && (query.is_empty()
-                || node.name.to_lowercase().contains(query)
-                || node.path.to_lowercase().contains(query))
+    fn pin_position(&self, b: Rectangle) -> Option<Point> {
+        let i = self.finder.located()?;
+        let point = self.project(&self.graph.nodes[i], b)?.screen;
+        b.contains(point).then_some(point)
+    }
+
+    pub fn reserve_pin(&self, b: Rectangle, occupied: &mut Vec<Rectangle>) {
+        if let Some(p) = self.pin_position(b) {
+            occupied.push(Rectangle::new(
+                p - Vector::new(26., 26.),
+                Size::new(52., 52.),
+            ));
+            occupied.push(Rectangle::new(
+                p - Vector::new(126., 58.),
+                Size::new(252., 34.),
+            ));
+        }
+    }
+
+    fn draw_pin(&self, f: &mut Frame, b: Rectangle) {
+        let Some(p) = self.pin_position(b) else {
+            return;
+        };
+        let c = self.skin.colors();
+        // Reserve gold for the change target when tracing a scenario.
+        let ink = if self.layer.as_ref().is_some_and(|l| l.impact) {
+            c.accent
+        } else {
+            c.gold
+        };
+        f.fill(&Path::circle(p, 26.), alpha(ink, 0.14));
+        f.fill(&Path::circle(p, 17.), alpha(c.bg, 0.9));
+        circle(f, p, 21., alpha(ink, 0.7), 1.);
+        circle(f, p, 16., ink, 1.6);
+        for offset in [Vector::new(21., 0.), Vector::new(0., 21.)] {
+            diamond(f, p + offset, 3., ink);
+            diamond(f, p - offset, 3., ink);
+        }
+        star(f, p, 14., ink);
+        f.fill(&Path::circle(p, 3.2), c.text);
+        if let Some(label) = self.finder.label(self.graph) {
+            tag(
+                f,
+                p - Vector::new(0., 41.),
+                label,
+                ink,
+                &mut Vec::new(),
+                true,
+            );
+        }
     }
 
     fn paint(&self, f: &mut Frame, b: Rectangle, t: &Theme) {
@@ -409,10 +444,12 @@ impl GraphCanvas<'_> {
         }
         crate::art::compass(f, b.size(), c.gold);
         if let Some(layer) = &self.layer {
-            return layer.paint(self, f, b);
+            layer.paint(self, f, b);
+            return self.draw_pin(f, b);
         }
         let mut ranked = self.project_nodes(b);
         let mut occupied = Vec::new();
+        self.reserve_pin(b, &mut occupied);
         if self.display.show_territories {
             self.territories(f, b, &mut occupied, false);
         }
@@ -439,10 +476,12 @@ impl GraphCanvas<'_> {
             }
             self.labels(f, &ranked, &mut occupied);
         }
-        if let Some(i) = self
-            .hovered
-            .filter(|&i| ranked.iter().any(|(idx, _)| *idx == i) && self.selected != Some(i))
-            && let Some(p) = self.project(&self.graph.nodes[i], b)
+        self.draw_pin(f, b);
+        if let Some(i) = self.hovered.filter(|&i| {
+            ranked.iter().any(|(idx, _)| *idx == i)
+                && self.selected != Some(i)
+                && self.finder.located() != Some(i)
+        }) && let Some(p) = self.project(&self.graph.nodes[i], b)
         {
             self.tooltip(f, &self.graph.nodes[i], p.screen, b);
         }
@@ -482,6 +521,9 @@ impl GraphCanvas<'_> {
         label_pass: bool,
     ) {
         for (i, group) in self.graph.territories.iter().enumerate() {
+            if self.finder.filters.members(self.graph, i).is_empty() {
+                continue;
+            }
             let Some(p) = self.camera.project(group.cx, group.cy, group.cz, b) else {
                 continue;
             };
@@ -604,15 +646,11 @@ impl GraphCanvas<'_> {
         let mut shown = 0;
         for &(i, p) in ranked.iter().rev() {
             let node = &self.graph.nodes[i];
-            if self.hovered == Some(i) {
+            if self.hovered == Some(i) || self.finder.located() == Some(i) {
                 continue;
             }
             let focus = self.selected == Some(i) || self.traced_node(i);
-            if !(focus
-                || !self.search_query.is_empty()
-                || p.scale > 1.65
-                || self.graph.nodes.len() < 32)
-            {
+            if !(focus || p.scale > 1.65 || self.graph.nodes.len() < 32) {
                 continue;
             }
             if shown < 14 || focus {
@@ -733,7 +771,7 @@ mod tests {
             hovered: None,
             impacted: &HashSet::new(),
             traced: &[],
-            search_query: "",
+            finder: &Default::default(),
             camera: &camera,
             display: &DisplaySettings::default(),
             cache: &canvas::Cache::default(),
@@ -756,7 +794,15 @@ mod tests {
             .1
         };
         assert_eq!(click(&map), Some(GraphEvent::SelectNode(Some(0))));
-        map.search_query = "absent";
+        let mut filtered = crate::finder::State::new(&graph);
+        filtered.filters.apply(
+            &crate::model::WorkspaceSnapshot {
+                graph: graph.clone(),
+                ..Default::default()
+            },
+            crate::filters::Change::Kind(Some("absent".to_string())),
+        );
+        map.finder = &filtered;
         assert_eq!(click(&map), Some(GraphEvent::SelectNode(None)));
     }
     #[test]
@@ -785,7 +831,7 @@ mod tests {
             hovered: None,
             impacted: &HashSet::new(),
             traced: &[],
-            search_query: "",
+            finder: &Default::default(),
             camera: &far,
             display: &DisplaySettings::default(),
             cache: &canvas::Cache::default(),
@@ -798,11 +844,19 @@ mod tests {
         assert!(detail.len() > crate::model::OVERVIEW_STARS);
         assert!(detail.len() <= VisibleStars::new(b).budget);
         map.camera = &far;
-        map.search_query = "star11999";
+        let mut finder = crate::finder::State::new(&graph);
+        finder.search(&graph, "star11999".to_string());
+        map.finder = &finder;
+        assert_eq!(map.project_nodes(b).len(), overview.len());
+        let mut picked = crate::finder::State::new(&graph);
+        picked.search(&graph, "star11999".to_string());
+        assert!(picked.pick(0));
+        map.finder = &picked;
         let hits = map.project_nodes(b);
-        assert_eq!(hits.len(), 1);
+        assert!(hits.len() > 1);
         assert_eq!(map.hit_test(hits[0].1.screen, b), Some(11999));
-        map.search_query = "";
+        let unpinned = Default::default();
+        map.finder = &unpinned;
         map.selected = Some(11999);
         assert!(
             map.project_nodes(b)

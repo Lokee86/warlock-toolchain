@@ -29,17 +29,17 @@ class BundlePin(unittest.TestCase):
     def test_rejects_mismatched_executable_even_when_marker_matches(self):
         with tempfile.TemporaryDirectory(prefix="warlock-hermes-binary-") as directory:
             root = Path(directory)
-            (root / "VERSION").write_text("0.5.5\n", encoding="utf-8")
+            (root / "VERSION").write_text(f"{WARLOCK_VERSION}\n", encoding="utf-8")
             settings = dict(WARLOCK_HOME=directory, WARLOCK_REPO=directory, PLUGIN_DATA=directory)
             with (
                 patch.dict(os.environ, settings),
-                patch.object(subprocess, "check_output", return_value="warlock-mcp 0.5.4"),
+                patch.object(subprocess, "check_output", return_value="warlock-mcp 0.0.0"),
                 patch.object(subprocess, "call") as start,
                 patch("sys.stderr", new_callable=io.StringIO) as err,
             ):
                 self.assertEqual(launch.main(), 2)
                 start.assert_not_called()
-                self.assertIn("Expected warlock-mcp 0.5.5", err.getvalue())
+                self.assertIn(f"Expected warlock-mcp {WARLOCK_VERSION}", err.getvalue())
 
     def test_catalogue_matches_package_commit(self):
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()

@@ -1,23 +1,27 @@
 use iced::widget::{
-    Canvas, Column, Row, Space, button, column, container, horizontal_rule, row, scrollable, text,
+    Canvas, Column, Space, button, column, container, horizontal_rule, row, scrollable, text,
     text_input,
 };
 use iced::{Alignment, Element, Length};
 
+use std::collections::BTreeMap;
+
 use crate::App;
 use crate::Message;
 use crate::graph_canvas::GraphCanvas;
-use crate::model::{DisplayToggle, GraphNode, ViewTab};
+use crate::model::{DisplayToggle, GraphData, GraphNode, TerritoryCluster, ViewTab};
 use crate::theme::{
-    ACCENT_LIGHT, SEVERITY_HIGH, STATUS_OK, TEXT_MUTED, TEXT_PRIMARY, card_style, language_color,
-    nav_button_style, primary_button_style, rail_style, search_input_style, selected_card_style,
-    severity_color, subtle_button_style,
+    ACCENT_LIGHT, SEVERITY_HIGH, SEVERITY_WARN, STATUS_OK, TEXT_MUTED, TEXT_PRIMARY, card_style,
+    language_color, nav_button_style, primary_button_style, rail_style, search_input_style,
+    selected_card_style, severity_color, subtle_button_style,
 };
 
 pub fn render_app(app: &App) -> Element<'_, Message> {
     let rail = render_rail(app);
     let body = match app.active_tab {
         ViewTab::Graph => render_graph_view(app),
+        ViewTab::Territories => render_territories_view(app),
+        ViewTab::Symbols => render_symbols_view(app),
         ViewTab::Pitlord => render_pitlord_view(app),
         ViewTab::Archivist => render_archivist_view(app),
         ViewTab::Status => render_status_view(app),
@@ -46,21 +50,34 @@ fn render_rail(app: &App) -> Element<'_, Message> {
 
     let nav = column![
         nav_item(
-            &format!("Graph ({})", app.snapshot.graph.nodes.len()),
+            &format!("Arcana · 3D Graph ({})", app.snapshot.graph.nodes.len()),
             ViewTab::Graph,
             app.active_tab
         ),
         nav_item(
-            &format!("Pitlord ({})", app.snapshot.findings.len()),
+            &format!(
+                "Territories · Clusters ({})",
+                app.snapshot.graph.territories.len()
+            ),
+            ViewTab::Territories,
+            app.active_tab
+        ),
+        nav_item(
+            &format!("Lexicon · Symbols ({})", app.snapshot.graph.total_nodes),
+            ViewTab::Symbols,
+            app.active_tab
+        ),
+        nav_item(
+            &format!("Pitlord · Hotspots ({})", app.snapshot.findings.len()),
             ViewTab::Pitlord,
             app.active_tab
         ),
         nav_item(
-            &format!("Archivist ({})", app.snapshot.docs.len()),
+            &format!("Archivist · Codex ({})", app.snapshot.docs.len()),
             ViewTab::Archivist,
             app.active_tab
         ),
-        nav_item("Status & Doctor", ViewTab::Status, app.active_tab),
+        nav_item("Sanctum · Status", ViewTab::Status, app.active_tab),
     ]
     .spacing(6);
 
@@ -289,6 +306,13 @@ fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a, Mes
         .width(Length::Fill),
     );
 
+    details = details.push(
+        button(text("Clear Focus").size(11))
+            .style(subtle_button_style)
+            .padding([6, 10])
+            .on_press(Message::ClearFocus),
+    );
+
     let impact_header = format!("BLAST RADIUS ({})", app.impact.impacted_items.len());
     let mut impact_col = Column::new()
         .spacing(5)
@@ -318,6 +342,7 @@ fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a, Mes
         }
     }
     details = details.push(impact_col);
+    details = details.push(render_neighbors(app));
 
     let file_findings: Vec<_> = app
         .snapshot
@@ -351,6 +376,41 @@ fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a, Mes
     details.into()
 }
 
+fn severity_class(severity: &str) -> &'static str {
+    match severity.to_ascii_lowercase().as_str() {
+        "error" | "high" | "critical" => "high",
+        "warning" | "warn" | "medium" => "warning",
+        _ => "info",
+    }
+}
+
+fn pitlord_summary_row(app: &App) -> Element<'_, Message> {
+    let (mut high, mut warning, mut info) = (0usize, 0usize, 0usize);
+    for finding in &app.snapshot.findings {
+        match severity_class(&finding.severity) {
+            "high" => high += 1,
+            "warning" => warning += 1,
+            _ => info += 1,
+        }
+    }
+    container(
+        row![
+            text(format!("{high} high")).size(12).color(SEVERITY_HIGH),
+            text("·").size(12).color(TEXT_MUTED),
+            text(format!("{warning} warnings"))
+                .size(12)
+                .color(SEVERITY_WARN),
+            text("·").size(12).color(TEXT_MUTED),
+            text(format!("{info} info")).size(12).color(TEXT_MUTED),
+        ]
+        .spacing(8),
+    )
+    .style(card_style)
+    .padding([8, 12])
+    .width(Length::Fill)
+    .into()
+}
+
 fn render_pitlord_view(app: &App) -> Element<'_, Message> {
     let filter = text_input(
         "Filter Pitlord findings by rule, path, or summary...",
@@ -361,10 +421,40 @@ fn render_pitlord_view(app: &App) -> Element<'_, Message> {
     .padding(8)
     .size(13);
 
+    let chips = row![
+        chip(
+            "All",
+            app.pitlord_filter.is_none(),
+            Message::SetPitlordFilter(None)
+        ),
+        chip(
+            "High/Error",
+            app.pitlord_filter.as_deref() == Some("high"),
+            Message::SetPitlordFilter(Some("high".to_owned()))
+        ),
+        chip(
+            "Warning",
+            app.pitlord_filter.as_deref() == Some("warning"),
+            Message::SetPitlordFilter(Some("warning".to_owned()))
+        ),
+        chip(
+            "Info",
+            app.pitlord_filter.as_deref() == Some("info"),
+            Message::SetPitlordFilter(Some("info".to_owned()))
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
     let needle = app.search_query.to_ascii_lowercase();
     let mut list = Column::new().spacing(8);
     let mut shown = 0usize;
     for finding in &app.snapshot.findings {
+        if let Some(want) = &app.pitlord_filter
+            && severity_class(&finding.severity) != want.as_str()
+        {
+            continue;
+        }
         if !needle.is_empty()
             && !finding.rule_id.to_ascii_lowercase().contains(&needle)
             && !finding.path.to_ascii_lowercase().contains(&needle)
@@ -418,7 +508,9 @@ fn render_pitlord_view(app: &App) -> Element<'_, Message> {
     }
 
     column![
-        text("PITLORD FINDINGS").size(12).color(ACCENT_LIGHT),
+        text("PITLORD HOTSPOTS").size(12).color(ACCENT_LIGHT),
+        pitlord_summary_row(app),
+        chips,
         filter,
         scrollable(list).height(Length::Fill),
     ]
@@ -429,7 +521,49 @@ fn render_pitlord_view(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+fn archivist_health_card(app: &App) -> Element<'_, Message> {
+    let docs = &app.snapshot.docs;
+    let errors = docs
+        .iter()
+        .filter(|d| severity_class(&d.severity) == "high")
+        .count();
+    let warnings = docs
+        .iter()
+        .filter(|d| severity_class(&d.severity) == "warning")
+        .count();
+    let (label, color) = if docs.is_empty() {
+        ("Healthy - 0 diagnostics".to_owned(), STATUS_OK)
+    } else {
+        (
+            format!(
+                "{} diagnostics ({} errors · {} warnings)",
+                docs.len(),
+                errors,
+                warnings
+            ),
+            if errors > 0 {
+                SEVERITY_HIGH
+            } else {
+                SEVERITY_WARN
+            },
+        )
+    };
+    container(text(label).size(13).color(color))
+        .style(card_style)
+        .padding(12)
+        .width(Length::Fill)
+        .into()
+}
+
+fn archivist_visible(diag: &crate::model::ArchivistDiagnostic, needle: &str) -> bool {
+    needle.is_empty()
+        || diag.code.to_ascii_lowercase().contains(needle)
+        || diag.path.to_ascii_lowercase().contains(needle)
+        || diag.message.to_ascii_lowercase().contains(needle)
+}
+
 fn render_archivist_view(app: &App) -> Element<'_, Message> {
+    let needle = app.search_query.to_ascii_lowercase();
     let mut list = Column::new().spacing(8);
     if app.snapshot.docs.is_empty() {
         list = list.push(
@@ -443,7 +577,13 @@ fn render_archivist_view(app: &App) -> Element<'_, Message> {
             .width(Length::Fill),
         );
     } else {
-        for diag in app.snapshot.docs.iter().take(200) {
+        for diag in app
+            .snapshot
+            .docs
+            .iter()
+            .filter(|d| archivist_visible(d, &needle))
+            .take(200)
+        {
             let loc = match diag.line {
                 Some(line) => format!("{}:{line}", diag.path),
                 None => diag.path.clone(),
@@ -471,9 +611,18 @@ fn render_archivist_view(app: &App) -> Element<'_, Message> {
     }
 
     column![
-        text("ARCHIVIST DOCUMENTATION HEALTH")
+        text("ARCHIVIST CODEX · DOCUMENTATION HEALTH")
             .size(12)
             .color(ACCENT_LIGHT),
+        archivist_health_card(app),
+        text_input(
+            "Filter diagnostics by code, path, or message...",
+            &app.search_query
+        )
+        .on_input(Message::SearchChanged)
+        .style(search_input_style)
+        .padding(8)
+        .size(13),
         scrollable(list).height(Length::Fill),
     ]
     .spacing(12)
@@ -484,18 +633,29 @@ fn render_archivist_view(app: &App) -> Element<'_, Message> {
 }
 
 fn render_status_view(app: &App) -> Element<'_, Message> {
-    let mut lang_row = Row::new().spacing(10);
+    let max_count = app
+        .snapshot
+        .graph
+        .languages
+        .values()
+        .copied()
+        .max()
+        .unwrap_or(1) as f32;
+    let mut lang_col = Column::new().spacing(6);
     for (lang, count) in &app.snapshot.graph.languages {
-        lang_row = lang_row.push(
-            container(
-                column![
-                    text(lang).size(12).color(language_color(lang)),
-                    text(count.to_string()).size(16).color(TEXT_PRIMARY),
-                ]
-                .spacing(2),
-            )
-            .style(card_style)
-            .padding([8, 12]),
+        let width = 8.0 + 220.0 * (*count as f32) / max_count;
+        lang_col = lang_col.push(
+            row![
+                text(lang)
+                    .size(11)
+                    .color(language_color(lang))
+                    .width(Length::Fixed(80.0)),
+                container(Space::new(Length::Fixed(width), Length::Fixed(8.0)))
+                    .style(crate::theme::bar_style(language_color(lang))),
+                text(count.to_string()).size(11).color(TEXT_MUTED),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
         );
     }
 
@@ -558,7 +718,38 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
         .padding(12)
         .width(Length::Fill),
         text("LANGUAGES IN GRAPH").size(11).color(ACCENT_LIGHT),
-        lang_row,
+        lang_col,
+        text("TELEMETRY").size(11).color(ACCENT_LIGHT),
+        container(
+            column![
+                text(format!(
+                    "{} nodes · {} edges · {} findings · {} docs",
+                    app.snapshot.graph.total_nodes,
+                    app.snapshot.graph.total_edges,
+                    app.snapshot.findings.len(),
+                    app.snapshot.docs.len()
+                ))
+                .size(12)
+                .color(TEXT_PRIMARY),
+                row![
+                    text("Live auto-reload:").size(12).color(TEXT_MUTED),
+                    button(text(if app.live_watch { "ON" } else { "OFF" }).size(11))
+                        .style(if app.live_watch {
+                            primary_button_style
+                        } else {
+                            subtle_button_style
+                        })
+                        .padding([4, 10])
+                        .on_press(Message::ToggleLiveWatch),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(6),
+        )
+        .style(card_style)
+        .padding(12)
+        .width(Length::Fill),
         text("TOOLCHAIN BINARIES").size(11).color(ACCENT_LIGHT),
         bins,
         warnings,
@@ -568,4 +759,267 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
     scrollable(container(content).padding(18).width(Length::Fill))
         .height(Length::Fill)
         .into()
+}
+
+fn related_neighbor_indices(graph: &GraphData, index: usize) -> Vec<usize> {
+    let mut neighbors: Vec<usize> = Vec::new();
+    for edge in &graph.edges {
+        let other = if edge.source == index {
+            edge.target
+        } else if edge.target == index {
+            edge.source
+        } else {
+            continue;
+        };
+        if !neighbors.contains(&other) {
+            neighbors.push(other);
+        }
+        if neighbors.len() >= 14 {
+            break;
+        }
+    }
+    neighbors
+}
+
+fn render_neighbors(app: &App) -> Element<'_, Message> {
+    let mut col = Column::new().spacing(5);
+    let Some(index) = app.selected_node else {
+        return col.into();
+    };
+    if !app.impact.impacted_items.is_empty() {
+        return col.into();
+    }
+    let neighbors = related_neighbor_indices(&app.snapshot.graph, index);
+    col = col.push(
+        text(format!("RELATED NEIGHBORS ({})", neighbors.len()))
+            .size(10)
+            .color(ACCENT_LIGHT),
+    );
+    for other in neighbors {
+        let node = &app.snapshot.graph.nodes[other];
+        col = col.push(
+            button(
+                column![
+                    text(&node.name).size(12).color(TEXT_PRIMARY),
+                    text(&node.path).size(10).color(TEXT_MUTED),
+                ]
+                .spacing(1),
+            )
+            .style(subtle_button_style)
+            .padding([5, 8])
+            .width(Length::Fill)
+            .on_press(Message::FocusNodeIndex(other)),
+        );
+    }
+    col.into()
+}
+
+fn territory_edge_counts(graph: &GraphData) -> BTreeMap<String, (usize, usize)> {
+    let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for edge in &graph.edges {
+        let (a, b) = (
+            &graph.nodes[edge.source].cluster,
+            &graph.nodes[edge.target].cluster,
+        );
+        if a == b {
+            counts.entry(a.clone()).or_default().0 += 1;
+        } else {
+            counts.entry(a.clone()).or_default().1 += 1;
+            counts.entry(b.clone()).or_default().1 += 1;
+        }
+    }
+    counts
+}
+
+fn territory_finding_counts(app: &App) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for finding in &app.snapshot.findings {
+        let cluster = crate::model::node_cluster(&finding.path);
+        *counts.entry(cluster).or_default() += 1;
+    }
+    counts
+}
+
+fn territory_card<'a>(
+    territory: &'a TerritoryCluster,
+    internal: usize,
+    cross: usize,
+    findings: usize,
+) -> Element<'a, Message> {
+    let name = territory.name.clone();
+    container(
+        row![
+            column![
+                text(&territory.name).size(15).color(TEXT_PRIMARY),
+                row![
+                    text(&territory.dominant_language)
+                        .size(11)
+                        .color(language_color(&territory.dominant_language)),
+                    Space::with_width(Length::Fixed(10.0)),
+                    text(format!("{} nodes", territory.count))
+                        .size(11)
+                        .color(TEXT_MUTED),
+                ],
+                text(format!(
+                    "internal edges {internal} - cross-territory {cross} - pitlord {findings}"
+                ))
+                .size(11)
+                .color(TEXT_MUTED),
+            ]
+            .spacing(5)
+            .width(Length::Fill),
+            button(text("Fly to Territory").size(11))
+                .style(subtle_button_style)
+                .padding([7, 12])
+                .on_press(Message::FocusTerritory(name)),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .style(card_style)
+    .padding(14)
+    .width(Length::Fill)
+    .into()
+}
+
+fn render_territories_view(app: &App) -> Element<'_, Message> {
+    let edges = territory_edge_counts(&app.snapshot.graph);
+    let findings = territory_finding_counts(app);
+    let mut grid = Column::new().spacing(10);
+    if app.snapshot.graph.territories.is_empty() {
+        grid = grid.push(
+            text("No territory clusters yet - sync a repository snapshot first.")
+                .size(13)
+                .color(TEXT_MUTED),
+        );
+    }
+    for territory in &app.snapshot.graph.territories {
+        let (internal, cross) = edges.get(&territory.name).copied().unwrap_or((0, 0));
+        let count = findings.get(&territory.name).copied().unwrap_or(0);
+        grid = grid.push(territory_card(territory, internal, cross, count));
+    }
+    column![
+        text("TERRITORIES - TOP-LEVEL CLUSTERS")
+            .size(12)
+            .color(ACCENT_LIGHT),
+        text("Each territory groups graph nodes by their top-level directory - a live map of the codebase's regions.")
+            .size(11)
+            .color(TEXT_MUTED),
+        scrollable(grid).height(Length::Fill),
+    ]
+    .spacing(12)
+    .padding(18)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+fn symbol_kind_filter(node: &GraphNode, kind: Option<&str>, needle: &str) -> bool {
+    if let Some(kind) = kind
+        && !node.kind.eq_ignore_ascii_case(kind)
+    {
+        return false;
+    }
+    needle.is_empty()
+        || node.name.to_lowercase().contains(needle)
+        || node.path.to_lowercase().contains(needle)
+}
+
+fn symbol_row<'a>(index: usize, node: &'a GraphNode) -> Element<'a, Message> {
+    let degree = format!("{} links", node.degree);
+    button(
+        row![
+            text(&node.name)
+                .size(13)
+                .color(TEXT_PRIMARY)
+                .width(Length::FillPortion(3)),
+            text(&node.kind)
+                .size(11)
+                .color(ACCENT_LIGHT)
+                .width(Length::Fixed(70.0)),
+            text(&node.language)
+                .size(11)
+                .color(language_color(&node.language))
+                .width(Length::Fixed(70.0)),
+            text(degree)
+                .size(11)
+                .color(TEXT_MUTED)
+                .width(Length::Fixed(60.0)),
+            text(&node.path)
+                .size(11)
+                .color(TEXT_MUTED)
+                .width(Length::FillPortion(5)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .style(subtle_button_style)
+    .padding([7, 10])
+    .width(Length::Fill)
+    .on_press(Message::FocusNodeIndex(index))
+    .into()
+}
+
+fn render_symbols_view(app: &App) -> Element<'_, Message> {
+    let mut kinds: Vec<String> = app
+        .snapshot
+        .graph
+        .nodes
+        .iter()
+        .map(|n| n.kind.clone())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+
+    let mut chips = row![chip(
+        "All",
+        app.symbol_filter.is_none(),
+        Message::SetSymbolFilter(None)
+    )]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    for kind in kinds.iter().take(8) {
+        let active = app.symbol_filter.as_deref() == Some(kind.as_str());
+        chips = chips.push(chip(
+            kind,
+            active,
+            Message::SetSymbolFilter(Some(kind.clone())),
+        ));
+    }
+
+    let needle = app.search_query.to_lowercase();
+    let mut list = Column::new().spacing(4);
+    let mut shown = 0usize;
+    for (index, node) in app.snapshot.graph.nodes.iter().enumerate() {
+        if !symbol_kind_filter(node, app.symbol_filter.as_deref(), &needle) {
+            continue;
+        }
+        list = list.push(symbol_row(index, node));
+        shown += 1;
+        if shown >= 250 {
+            break;
+        }
+    }
+    if shown == 0 {
+        list = list.push(
+            text("No symbols match the current filters.")
+                .size(13)
+                .color(TEXT_MUTED),
+        );
+    }
+
+    column![
+        text("LEXICON - SYMBOL INDEX").size(12).color(ACCENT_LIGHT),
+        text_input("Search symbols by name or path...", &app.search_query)
+            .on_input(Message::SearchChanged)
+            .style(search_input_style)
+            .padding(8)
+            .size(13),
+        chips,
+        scrollable(list).height(Length::Fill),
+    ]
+    .spacing(10)
+    .padding(18)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }

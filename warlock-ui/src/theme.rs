@@ -147,6 +147,18 @@ pub fn subtle_button_style(_theme: &Theme, status: button::Status) -> button::St
     }
 }
 
+pub fn bar_style(color: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        background: Some(Background::Color(color)),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: Radius::from(3.0),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn search_input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     let border_color = match status {
         text_input::Status::Focused => ACCENT,

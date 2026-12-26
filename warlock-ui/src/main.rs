@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::canvas::Cache;
@@ -16,7 +16,7 @@ mod model;
 mod theme;
 mod views;
 
-use crate::backend::{BackendConfig, load_impact, load_workspace, run_sync};
+use crate::backend::{BackendConfig, load_impact, load_workspace, run_sync, snapshot_mtime};
 use crate::camera::Camera3D;
 use crate::graph_canvas::GraphEvent;
 use crate::model::{DisplaySettings, DisplayToggle, ImpactResult, ViewTab, WorkspaceSnapshot};
@@ -53,6 +53,13 @@ pub enum Message {
     Graph(GraphEvent),
     ToggleDisplay(DisplayToggle),
     SetLanguageFilter(Option<String>),
+    SetPitlordFilter(Option<String>),
+    SetSymbolFilter(Option<String>),
+    ClearFocus,
+    FocusNodeIndex(usize),
+    FocusTerritory(String),
+    ToggleLiveWatch,
+    LiveTick,
     Tick,
 }
 
@@ -67,6 +74,10 @@ pub struct App {
     pub camera: Camera3D,
     pub display: DisplaySettings,
     pub anim_time: f32,
+    pub live_watch: bool,
+    pub last_mtime: Option<SystemTime>,
+    pub pitlord_filter: Option<String>,
+    pub symbol_filter: Option<String>,
     pub busy: bool,
     pub status_message: String,
     pub graph_cache: Cache,
@@ -75,6 +86,7 @@ pub struct App {
 impl App {
     fn boot(config: BackendConfig) -> (Self, Task<Message>) {
         let load_cfg = config.clone();
+        let last_mtime = snapshot_mtime(&config.repo);
         let app = Self {
             config,
             active_tab: ViewTab::Graph,
@@ -86,6 +98,10 @@ impl App {
             camera: Camera3D::default(),
             display: DisplaySettings::default(),
             anim_time: 0.0,
+            live_watch: true,
+            last_mtime,
+            pitlord_filter: None,
+            symbol_filter: None,
             busy: true,
             status_message: "Loading repository snapshot...".to_owned(),
             graph_cache: Cache::default(),
@@ -153,6 +169,7 @@ impl App {
                 self.snapshot = snapshot;
                 self.selected_node = None;
                 self.impact = ImpactResult::default();
+                self.last_mtime = snapshot_mtime(&self.config.repo);
                 self.graph_cache.clear();
                 Task::none()
             }
@@ -162,6 +179,7 @@ impl App {
                 self.snapshot = snapshot;
                 self.selected_node = None;
                 self.impact = ImpactResult::default();
+                self.last_mtime = snapshot_mtime(&self.config.repo);
                 self.graph_cache.clear();
                 Task::none()
             }
@@ -200,6 +218,13 @@ impl App {
             Message::Graph(_)
             | Message::ToggleDisplay(_)
             | Message::SetLanguageFilter(_)
+            | Message::SetPitlordFilter(_)
+            | Message::SetSymbolFilter(_)
+            | Message::ClearFocus
+            | Message::FocusNodeIndex(_)
+            | Message::FocusTerritory(_)
+            | Message::ToggleLiveWatch
+            | Message::LiveTick
             | Message::Tick => self.handle_ui_message(message),
         }
     }
@@ -217,9 +242,84 @@ impl App {
                 self.graph_cache.clear();
                 Task::none()
             }
+            Message::SetPitlordFilter(filter) => {
+                self.pitlord_filter = filter;
+                Task::none()
+            }
+            Message::SetSymbolFilter(filter) => {
+                self.symbol_filter = filter;
+                Task::none()
+            }
+            Message::ClearFocus => self.select_node(None),
+            Message::FocusNodeIndex(index) => self.focus_node(index),
+            Message::FocusTerritory(name) => self.focus_territory(&name),
+            Message::ToggleLiveWatch => {
+                self.live_watch = !self.live_watch;
+                self.status_message = if self.live_watch {
+                    "Live auto-reload enabled".to_owned()
+                } else {
+                    "Live auto-reload paused".to_owned()
+                };
+                Task::none()
+            }
+            Message::LiveTick => self.live_tick(),
             Message::Tick => self.tick(),
             _ => Task::none(),
         }
+    }
+
+    fn focus_node(&mut self, index: usize) -> Task<Message> {
+        self.active_tab = ViewTab::Graph;
+        if let Some(node) = self.snapshot.graph.nodes.get(index) {
+            self.camera.focus_point(node.x, node.y, node.z);
+        }
+        self.select_node(Some(index))
+    }
+
+    fn focus_territory(&mut self, name: &str) -> Task<Message> {
+        self.active_tab = ViewTab::Graph;
+        if let Some(territory) = self
+            .snapshot
+            .graph
+            .territories
+            .iter()
+            .find(|t| t.name == name)
+        {
+            self.camera
+                .focus_point(territory.cx, territory.cy, territory.cz);
+            self.status_message = format!("Flying to territory `{name}`");
+        }
+        Task::none()
+    }
+
+    /// Check for externally-synced snapshot changes (~every 2 s) and trigger a
+    /// background reload when the on-disk snapshot moved forward.
+    fn live_tick(&mut self) -> Task<Message> {
+        if !self.live_watch || self.busy {
+            return Task::none();
+        }
+        let Some(mtime) = snapshot_mtime(&self.config.repo) else {
+            return Task::none();
+        };
+        if self.last_mtime == Some(mtime) {
+            return Task::none();
+        }
+        if self.last_mtime.is_none() {
+            self.last_mtime = Some(mtime);
+            return Task::none();
+        }
+        self.last_mtime = Some(mtime);
+        self.busy = true;
+        self.status_message = "Live update detected - refreshing snapshot...".to_owned();
+        let cfg = self.config.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || load_workspace(&cfg))
+                    .await
+                    .unwrap_or_default()
+            },
+            Message::WorkspaceLoaded,
+        )
     }
 
     fn apply_display_toggle(&mut self, toggle: DisplayToggle) {
@@ -238,6 +338,7 @@ impl App {
         if self.display.auto_rotate {
             self.camera.yaw += 0.004;
         }
+        self.camera.step_easing();
         self.graph_cache.clear();
         Task::none()
     }
@@ -297,11 +398,15 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subs = Vec::new();
+        if self.live_watch {
+            subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::LiveTick));
+        }
         if self.active_tab == ViewTab::Graph {
             subs.push(keyboard::on_key_press(|key, _modifiers| {
                 graph_key_message(&key)
             }));
-            if self.display.auto_rotate {
+            let easing = self.camera.goal_target.is_some() || self.camera.goal_distance.is_some();
+            if self.display.auto_rotate || easing {
                 subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::Tick));
             }
         }

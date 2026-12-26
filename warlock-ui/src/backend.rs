@@ -15,6 +15,22 @@ pub struct BackendConfig {
     pub bundle: Option<PathBuf>,
 }
 
+/// Last-modified time of the synced Arcana (or Lexicon) snapshot marker, used
+/// by live auto-reload to detect external `arcana sync` runs.
+pub fn snapshot_mtime(repo: &std::path::Path) -> Option<std::time::SystemTime> {
+    for candidate in [
+        repo.join(".warlock/arcana/CURRENT"),
+        repo.join(".warlock/lexicon/CURRENT"),
+    ] {
+        if let Ok(meta) = std::fs::metadata(&candidate)
+            && let Ok(mtime) = meta.modified()
+        {
+            return Some(mtime);
+        }
+    }
+    None
+}
+
 impl BackendConfig {
     pub fn resolve_tool(&self, name: &str) -> Result<PathBuf, String> {
         let file = executable_name(name);

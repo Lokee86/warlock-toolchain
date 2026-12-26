@@ -12,6 +12,8 @@ pub struct Camera3D {
     pub distance: f32,
     pub target: [f32; 3],
     pub fov: f32,
+    pub goal_target: Option<[f32; 3]>,
+    pub goal_distance: Option<f32>,
 }
 
 impl Default for Camera3D {
@@ -22,6 +24,8 @@ impl Default for Camera3D {
             distance: 580.0,
             target: [0.0; 3],
             fov: 520.0,
+            goal_target: None,
+            goal_distance: None,
         }
     }
 }
@@ -63,6 +67,7 @@ impl Camera3D {
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
+        self.cancel_easing();
         self.yaw += dx * 0.005;
         self.pitch = (self.pitch + dy * 0.005).clamp(-1.45, 1.45);
     }
@@ -70,6 +75,7 @@ impl Camera3D {
     /// Drag-pan the target in the camera-right / camera-up plane, scaled so the
     /// scene roughly follows the cursor at the current zoom depth.
     pub fn pan(&mut self, dx: f32, dy: f32) {
+        self.cancel_easing();
         let (right, up, _) = self.basis();
         let s = self.distance / PAN_WORLD_PER_PIXEL;
         for i in 0..3 {
@@ -79,12 +85,51 @@ impl Camera3D {
 
     /// `factor > 1` zooms in, `factor < 1` zooms out.
     pub fn zoom(&mut self, factor: f32) {
+        self.cancel_easing();
         self.distance = (self.distance / factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
     }
 
+    /// Queue a smooth glide toward `(x, y, z)` at a comfortable viewing
+    /// distance instead of snapping.
     pub fn focus_point(&mut self, x: f32, y: f32, z: f32) {
-        self.target = [x, y, z];
-        self.distance = 320.0;
+        self.goal_target = Some([x, y, z]);
+        self.goal_distance = Some(300.0);
+    }
+
+    /// Advance any queued focus glide by one tick (exponential lerp `t = 0.16`).
+    /// Returns `true` while the camera is still moving.
+    pub fn step_easing(&mut self) -> bool {
+        const T: f32 = 0.16;
+        const EPSILON: f32 = 0.5;
+        let mut moved = false;
+        if let Some(goal) = self.goal_target {
+            let mut residual = 0.0f32;
+            for i in 0..3 {
+                let delta = goal[i] - self.target[i];
+                self.target[i] += delta * T;
+                residual = residual.max(delta.abs());
+            }
+            if residual <= EPSILON {
+                self.target = goal;
+                self.goal_target = None;
+            }
+            moved = true;
+        }
+        if let Some(goal) = self.goal_distance {
+            let delta = goal - self.distance;
+            self.distance += delta * T;
+            if delta.abs() <= EPSILON {
+                self.distance = goal;
+                self.goal_distance = None;
+            }
+            moved = true;
+        }
+        moved
+    }
+
+    fn cancel_easing(&mut self) {
+        self.goal_target = None;
+        self.goal_distance = None;
     }
 
     /// Camera-basis flight (forward/right/up deltas in world units).
@@ -172,11 +217,33 @@ mod tests {
     }
 
     #[test]
-    fn focus_point_centers_target_and_zooms() {
+    fn focus_point_queues_goal_and_step_easing_converges() {
         let mut camera = Camera3D::default();
         camera.focus_point(10.0, 20.0, 30.0);
+        assert_eq!(camera.goal_target, Some([10.0, 20.0, 30.0]));
+        assert_eq!(camera.goal_distance, Some(300.0));
+        for _ in 0..200 {
+            camera.step_easing();
+        }
         assert_eq!(camera.target, [10.0, 20.0, 30.0]);
-        assert_eq!(camera.distance, 320.0);
+        assert_eq!(camera.distance, 300.0);
+        assert_eq!(camera.goal_target, None);
+        assert_eq!(camera.goal_distance, None);
+        assert!(!camera.step_easing());
+    }
+
+    #[test]
+    fn manual_input_cancels_easing() {
+        let mut camera = Camera3D::default();
+        camera.focus_point(10.0, 20.0, 30.0);
+        camera.pan(5.0, 5.0);
+        assert_eq!(camera.goal_target, None);
+        camera.focus_point(1.0, 2.0, 3.0);
+        camera.orbit(10.0, 0.0);
+        assert_eq!(camera.goal_target, None);
+        camera.focus_point(1.0, 2.0, 3.0);
+        camera.zoom(1.2);
+        assert_eq!(camera.goal_target, None);
     }
 
     #[test]

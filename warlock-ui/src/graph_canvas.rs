@@ -51,10 +51,14 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
                 draw_empty_hint(frame, bounds);
                 return;
             }
+            draw_motes(frame, self, bounds);
+            draw_astrolabe(frame, self, bounds);
             draw_territories(frame, self, bounds);
             draw_edges(frame, self, bounds);
+            draw_ley_pulses(frame, self, bounds);
             draw_nodes(frame, self, bounds);
             draw_tooltip(frame, self, bounds);
+            draw_hud_hint(frame, bounds);
         });
         vec![geometry]
     }
@@ -248,6 +252,112 @@ fn node_color(node: &GraphNode, selected: bool, impacted: bool) -> Color {
 
 fn with_alpha(color: Color, alpha: f32) -> Color {
     Color { a: alpha, ..color }
+}
+
+/// Deterministic low-alpha background motes in 3D space — they parallax with
+/// the camera to make orbit/zoom depth legible.
+fn draw_motes(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
+    for i in 0..45usize {
+        let angle = i as f32 * 2.399_963;
+        let band = (i * 7 % 5) as f32;
+        let y = ((i * 31 % 97) as f32 - 48.0) * 6.0;
+        let r = 300.0 + band * 120.0;
+        let Some(proj) = canvas
+            .camera
+            .project(r * angle.cos(), y, r * angle.sin(), bounds)
+        else {
+            continue;
+        };
+        let radius = 1.2 + ((i * 13) % 3) as f32;
+        frame.fill(
+            &Path::circle(proj.screen, radius),
+            with_alpha(ACCENT_LIGHT, 0.04 + band * 0.018),
+        );
+    }
+}
+
+/// Two faint perspective-projected equatorial rings with cardinal ticks — a
+/// Warlock astrolabe that makes 3D orbit rotation readable.
+fn draw_astrolabe(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
+    let ring_color = with_alpha(ACCENT, 0.09);
+    let tick_color = with_alpha(ACCENT, 0.18);
+    for radius in [220.0f32, 380.0] {
+        let mut prev: Option<Point> = None;
+        for i in 0..=48usize {
+            let angle = i as f32 / 48.0 * std::f32::consts::TAU;
+            let point = canvas
+                .camera
+                .project(radius * angle.cos(), 0.0, radius * angle.sin(), bounds)
+                .map(|p| p.screen);
+            if let (Some(a), Some(b)) = (prev, point) {
+                frame.stroke(
+                    &Path::line(a, b),
+                    Stroke::default().with_color(ring_color).with_width(1.0),
+                );
+            }
+            prev = point;
+        }
+        for tick in 0..4usize {
+            let angle = tick as f32 * std::f32::consts::FRAC_PI_2;
+            let (c, sn) = (angle.cos(), angle.sin());
+            let inner = canvas
+                .camera
+                .project((radius - 9.0) * c, 0.0, (radius - 9.0) * sn, bounds);
+            let outer = canvas
+                .camera
+                .project((radius + 9.0) * c, 0.0, (radius + 9.0) * sn, bounds);
+            if let (Some(a), Some(b)) = (inner, outer) {
+                frame.stroke(
+                    &Path::line(a.screen, b.screen),
+                    Stroke::default().with_color(tick_color).with_width(1.4),
+                );
+            }
+        }
+    }
+}
+
+/// Ambient violet energy motes flowing along the highest-degree edges.
+fn draw_ley_pulses(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
+    if !canvas.display.show_bloom || !canvas.display.show_edges {
+        return;
+    }
+    let nodes = &canvas.graph.nodes;
+    let mut scored: Vec<(usize, usize)> = canvas
+        .graph
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (nodes[e.source].degree + nodes[e.target].degree, i))
+        .collect();
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for (rank, (_, edge_index)) in scored.into_iter().take(16).enumerate() {
+        let edge = &canvas.graph.edges[edge_index];
+        let (na, nb) = (&nodes[edge.source], &nodes[edge.target]);
+        let (Some(pa), Some(pb)) = (
+            canvas.camera.project(na.x, na.y, na.z, bounds),
+            canvas.camera.project(nb.x, nb.y, nb.z, bounds),
+        ) else {
+            continue;
+        };
+        let t = (canvas.anim_time * 0.35 + rank as f32 * 0.23).fract();
+        let pos = Point::new(
+            pa.screen.x + (pb.screen.x - pa.screen.x) * t,
+            pa.screen.y + (pb.screen.y - pa.screen.y) * t,
+        );
+        frame.fill(&Path::circle(pos, 4.5), with_alpha(ACCENT, 0.10));
+        frame.fill(&Path::circle(pos, 1.8), with_alpha(ACCENT_LIGHT, 0.45));
+    }
+}
+
+fn draw_hud_hint(frame: &mut Frame, bounds: Rectangle) {
+    frame.fill_text(Text {
+        content: "Left-drag: Orbit · Right-drag: Pan · Scroll: Zoom · Click: Blast Radius"
+            .to_owned(),
+        position: Point::new(14.0, bounds.height - 24.0),
+        color: with_alpha(TEXT_MUTED, 0.55),
+        size: 10.5.into(),
+        ..Text::default()
+    });
 }
 
 fn draw_empty_hint(frame: &mut Frame, bounds: Rectangle) {

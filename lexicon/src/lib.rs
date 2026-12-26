@@ -10,6 +10,7 @@ pub mod consumer;
 pub mod facts;
 pub(crate) mod fast_hash;
 pub mod identity;
+pub mod inspect;
 pub mod interstack;
 pub mod languages;
 pub mod lookup;
@@ -22,7 +23,8 @@ pub mod watch;
 
 pub use adapters::{
     ADAPTER_CONTRACT_VERSION, AdapterContract, AdapterError, AdapterHost, AdapterMode,
-    AdapterRequest, LanguageAdapter,
+    AdapterRequest, CapabilityLevel, LanguageAdapter, VerificationCapabilities,
+    verification_capabilities,
 };
 pub use api::{DoctorCheck, DoctorReport, Lexicon, LexiconError, StatusReport, doctor, status};
 pub use config::{
@@ -37,10 +39,13 @@ pub use consumer::{
     validate_consumer_name,
 };
 pub use facts::{
-    EdgeRecord, FACT_SCHEMA_VERSION, FactHeader, FactRecord, FactStream, NodeRecord, SourceSpan,
-    UnresolvedRecord, ValidationError,
+    DeclarationFacts, EdgeRecord, FACT_SCHEMA_VERSION, FactHeader, FactRecord, FactStream,
+    NodeRecord, ParameterFact, SourceSpan, UnresolvedRecord, ValidationError,
 };
 pub use identity::{InvalidSha256Id, content_id, node_id, validate_sha256_id};
+pub use inspect::{
+    ARTIFACT_INSPECT_SCHEMA, ArtifactFile, ArtifactInspectReport, ArtifactInspectRequest,
+};
 pub use lookup::{
     DEFAULT_GREP_LIMIT, FindFilter, GrepGroup, GrepHit, GrepOptions, GrepResult, GrepSymbolRef,
     GrepTruncated, LookupDirection, LookupEdge, LookupError, LookupNode, LookupReference,

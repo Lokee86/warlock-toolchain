@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::ast::{Ast, NodeRef, Span};
+use super::declaration_facts;
 use super::function_index::{self, Registration};
 use super::model::{Context, FieldInfo, SourceFile};
 use super::paths::span_value;
@@ -24,6 +25,7 @@ pub(crate) fn structure(
     let qn = format!("{module}::{name}");
     let span = item_span(item);
     let id = add_node(context, "type", &qn, name, source, span, "struct");
+    declaration_facts::attach(context, &id, declaration_facts::item(item, "struct_item"));
     register_type(context, &qn, &id);
     define_and_contain(context, owner, &id, span, &source.relative);
     let Some(body) = item.field("body") else {
@@ -34,6 +36,7 @@ pub(crate) fn structure(
     let mut position = 0;
     let mut field_modifier = None;
     for child in body.children() {
+        let field_visibility;
         let (field_name, field_type, field_span) = if tuple {
             // children() omits comments between the modifier and its field.
             if child.kind() == "visibility_modifier" {
@@ -47,6 +50,7 @@ pub(crate) fn structure(
             position += 1;
             let mut span = child.span();
             let modifier = field_modifier.take();
+            field_visibility = modifier;
             // The struct and every field must be visible to call its constructor.
             let field_scope = super::resolve::modifier_scope(modifier, module, crate_qn);
             if field_scope.len() > constructor_scope.len() {
@@ -62,6 +66,9 @@ pub(crate) fn structure(
             let (Some(name), Some(field_type)) = (child.field("name"), child.field("type")) else {
                 continue;
             };
+            field_visibility = child
+                .children()
+                .find(|node| node.kind() == "visibility_modifier");
             (name.text().into(), field_type, item_span(child))
         };
         context.fields.insert(
@@ -79,6 +86,11 @@ pub(crate) fn structure(
             source,
             field_span,
             "field",
+        );
+        declaration_facts::attach(
+            context,
+            &field_id,
+            declaration_facts::field(field_type, field_visibility),
         );
         context
             .field_ids
@@ -119,6 +131,7 @@ pub(crate) fn enumeration(
     let qn = format!("{module}::{name}");
     let span = item_span(item);
     let id = add_node(context, "type", &qn, name, source, span, "enum");
+    declaration_facts::attach(context, &id, declaration_facts::item(item, "enum_item"));
     register_type(context, &qn, &id);
     define_and_contain(context, owner, &id, span, &source.relative);
     for variant in item.field("body").into_iter().flat_map(Ast::children) {
@@ -166,6 +179,9 @@ pub(crate) fn value_type(
     let id = add_node(
         context, "constant", &qn, name_text, source, span, "constant",
     );
+    let mut declaration = declaration_facts::item(item, item.kind());
+    declaration.declared_type = Some(type_tokens(value_type));
+    declaration_facts::attach(context, &id, declaration);
     context.symbols.insert(qn.clone(), id.clone());
     define_and_contain(context, owner, &id, span, &source.relative);
     context.value_visibility.insert(
@@ -189,6 +205,9 @@ pub(crate) fn alias(
     let qn = format!("{module}::{name}");
     let span = item_span(item);
     let id = add_node(context, "type", &qn, name, source, span, "type-alias");
+    let mut declaration = declaration_facts::item(item, "type_item");
+    declaration.declared_type = Some(type_tokens(value_type));
+    declaration_facts::attach(context, &id, declaration);
     context.symbols.insert(qn.clone(), id.clone());
     context.type_aliases.insert(qn, type_tokens(value_type));
     define_and_contain(context, owner, &id, span, &source.relative);
@@ -209,6 +228,7 @@ pub(crate) fn function(
     let qn = format!("{module}::{name}");
     let span = item_span(item);
     let id = add_node(context, "function", &qn, name, source, span, "function");
+    declaration_facts::attach(context, &id, declaration_facts::signature(item));
     context.symbols.insert(qn.clone(), id.clone());
     define_and_contain(context, owner, &id, span, &source.relative);
     function_index::register(

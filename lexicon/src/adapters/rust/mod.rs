@@ -5,6 +5,7 @@ mod call_resolution;
 mod call_support;
 mod contract;
 mod dataflow;
+mod declaration_facts;
 mod declaration_special;
 mod declarations;
 mod dependencies;

@@ -36,6 +36,7 @@ Those concerns belong to the owning application or consumer documentation.
 | [objects-v1.md](objects-v1.md) | Legacy binary v1 fact-object encoding retained as a reader compatibility contract |
 | [snapshots-v1.md](snapshots-v1.md) | Immutable snapshot manifests, object references, publication order, recovery, and consumer consistency |
 | [runtime-evidence-v1.md](runtime-evidence-v1.md) | Optional run-specific observations and reconciliation with one static snapshot |
+| [declaration-facts-v1.md](declaration-facts-v1.md) | Normalized declaration surface (`visibility`, declared types, signatures, parameters, modifiers) attached to `NodeRecord.attributes["declaration"]` |
 
 ## Versioning policy
 

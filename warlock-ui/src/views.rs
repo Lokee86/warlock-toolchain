@@ -1,5 +1,5 @@
 use iced::widget::{
-    Canvas, Column, Space, button, column, container, horizontal_rule, row, scrollable, text,
+    Canvas, Column, Row, Space, button, column, container, horizontal_rule, row, scrollable, text,
     text_input,
 };
 use iced::{Alignment, Element, Length};
@@ -10,6 +10,7 @@ use crate::App;
 use crate::Message;
 use crate::graph_canvas::GraphCanvas;
 use crate::model::{DisplayToggle, GraphData, GraphNode, TerritoryCluster, ViewTab};
+use crate::source_view;
 use crate::theme::{
     ACCENT_LIGHT, SEVERITY_HIGH, SEVERITY_WARN, STATUS_OK, TEXT_MUTED, TEXT_PRIMARY, card_style,
     language_color, nav_button_style, primary_button_style, rail_style, search_input_style,
@@ -22,8 +23,10 @@ pub fn render_app(app: &App) -> Element<'_, Message> {
         ViewTab::Graph => render_graph_view(app),
         ViewTab::Territories => render_territories_view(app),
         ViewTab::Symbols => render_symbols_view(app),
+        ViewTab::Source => source_view::render_source_view(app),
         ViewTab::Pitlord => render_pitlord_view(app),
         ViewTab::Archivist => render_archivist_view(app),
+        ViewTab::Decisions => source_view::render_decisions_view(app),
         ViewTab::Status => render_status_view(app),
     };
     row![rail, body]
@@ -67,6 +70,7 @@ fn render_rail(app: &App) -> Element<'_, Message> {
             ViewTab::Symbols,
             app.active_tab
         ),
+        nav_item("Explore · Source", ViewTab::Source, app.active_tab),
         nav_item(
             &format!("Pitlord · Hotspots ({})", app.snapshot.findings.len()),
             ViewTab::Pitlord,
@@ -75,6 +79,11 @@ fn render_rail(app: &App) -> Element<'_, Message> {
         nav_item(
             &format!("Archivist · Codex ({})", app.snapshot.docs.len()),
             ViewTab::Archivist,
+            app.active_tab
+        ),
+        nav_item(
+            &format!("Decisions · ADRs ({})", app.adr_docs.len()),
+            ViewTab::Decisions,
             app.active_tab
         ),
         nav_item("Sanctum · Status", ViewTab::Status, app.active_tab),
@@ -161,7 +170,17 @@ fn render_graph_view(app: &App) -> Element<'_, Message> {
         .padding(8)
         .size(13);
 
+    let can_back = app.history_pos > 0;
+    let can_fwd = app.history_pos + 1 < app.history.len();
     let toolbar = row![
+        button(text("<").size(12))
+            .style(subtle_button_style)
+            .padding([8, 10])
+            .on_press_maybe(can_back.then_some(Message::HistoryBack)),
+        button(text(">").size(12))
+            .style(subtle_button_style)
+            .padding([8, 10])
+            .on_press_maybe(can_fwd.then_some(Message::HistoryForward)),
         search,
         button(text("Refresh").size(12))
             .style(subtle_button_style)
@@ -197,6 +216,11 @@ fn render_graph_view(app: &App) -> Element<'_, Message> {
             app.display.show_labels,
             Message::ToggleDisplay(DisplayToggle::Labels)
         ),
+        chip(
+            "Isolate",
+            app.display.isolate_neighborhood,
+            Message::ToggleDisplay(DisplayToggle::Isolate)
+        ),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -222,6 +246,7 @@ fn render_graph_view(app: &App) -> Element<'_, Message> {
         selected: app.selected_node,
         hovered: app.hovered_node,
         impacted: &app.impact.impacted_ids,
+        traced: &app.traced_path,
         search_query: &app.search_query,
         camera: &app.camera,
         display: &app.display,
@@ -307,11 +332,67 @@ fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a, Mes
     );
 
     details = details.push(
-        button(text("Clear Focus").size(11))
-            .style(subtle_button_style)
-            .padding([6, 10])
-            .on_press(Message::ClearFocus),
+        row![
+            button(text("Open Source").size(11))
+                .style(primary_button_style)
+                .padding([6, 10])
+                .on_press(Message::OpenSource {
+                    path: node.path.clone(),
+                    line: node.line,
+                    node: app.selected_node,
+                }),
+            button(text("Clear Focus").size(11))
+                .style(subtle_button_style)
+                .padding([6, 10])
+                .on_press(Message::ClearFocus),
+        ]
+        .spacing(8),
     );
+
+    let is_start = app.path_start == app.selected_node;
+    let path_label = if is_start {
+        "Pinned as Start"
+    } else {
+        "Set Path Start"
+    };
+    let mut path_row = Row::new().spacing(8);
+    path_row = path_row.push(
+        button(text(path_label).size(11))
+            .style(nav_button_style(is_start))
+            .padding([6, 10])
+            .on_press_maybe((!is_start).then_some(Message::SetPathStart)),
+    );
+    if app.path_start.is_some() {
+        path_row = path_row.push(
+            button(text("Clear Path").size(11))
+                .style(subtle_button_style)
+                .padding([6, 10])
+                .on_press(Message::ClearPath),
+        );
+    }
+    details = details.push(path_row);
+    if !app.traced_path.is_empty() {
+        let chain = app
+            .traced_path
+            .iter()
+            .map(|&i| app.snapshot.graph.nodes[i].name.clone())
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        details = details.push(
+            container(
+                column![
+                    text(format!("TRACED PATH ({} hops)", app.traced_path.len() - 1))
+                        .size(10)
+                        .color(crate::theme::STATUS_OK),
+                    text(chain).size(11).color(TEXT_PRIMARY),
+                ]
+                .spacing(4),
+            )
+            .style(card_style)
+            .padding(10)
+            .width(Length::Fill),
+        );
+    }
 
     let impact_header = format!("BLAST RADIUS ({})", app.impact.impacted_items.len());
     let mut impact_col = Column::new()
@@ -483,10 +564,21 @@ fn render_pitlord_view(app: &App) -> Element<'_, Message> {
                 ]
                 .spacing(3)
                 .width(Length::Fill),
-                button(text("View in Graph").size(11))
-                    .style(subtle_button_style)
-                    .padding([6, 10])
-                    .on_press(Message::JumpToPath(jump_path)),
+                column![
+                    button(text("View in Graph").size(11))
+                        .style(subtle_button_style)
+                        .padding([6, 10])
+                        .on_press(Message::JumpToPath(jump_path)),
+                    button(text("Source").size(11))
+                        .style(subtle_button_style)
+                        .padding([6, 10])
+                        .on_press(Message::OpenSource {
+                            path: finding.path.clone(),
+                            line: finding.line,
+                            node: None,
+                        }),
+                ]
+                .spacing(4),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -926,36 +1018,49 @@ fn symbol_kind_filter(node: &GraphNode, kind: Option<&str>, needle: &str) -> boo
 
 fn symbol_row<'a>(index: usize, node: &'a GraphNode) -> Element<'a, Message> {
     let degree = format!("{} links", node.degree);
-    button(
-        row![
-            text(&node.name)
-                .size(13)
-                .color(TEXT_PRIMARY)
-                .width(Length::FillPortion(3)),
-            text(&node.kind)
-                .size(11)
-                .color(ACCENT_LIGHT)
-                .width(Length::Fixed(70.0)),
-            text(&node.language)
-                .size(11)
-                .color(language_color(&node.language))
-                .width(Length::Fixed(70.0)),
-            text(degree)
-                .size(11)
-                .color(TEXT_MUTED)
-                .width(Length::Fixed(60.0)),
-            text(&node.path)
-                .size(11)
-                .color(TEXT_MUTED)
-                .width(Length::FillPortion(5)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-    )
-    .style(subtle_button_style)
-    .padding([7, 10])
-    .width(Length::Fill)
-    .on_press(Message::FocusNodeIndex(index))
+    let src_btn = button(text("Src").size(10))
+        .style(subtle_button_style)
+        .padding([4, 8])
+        .on_press(Message::OpenSource {
+            path: node.path.clone(),
+            line: node.line,
+            node: Some(index),
+        });
+    row![
+        button(
+            row![
+                text(&node.name)
+                    .size(13)
+                    .color(TEXT_PRIMARY)
+                    .width(Length::FillPortion(3)),
+                text(&node.kind)
+                    .size(11)
+                    .color(ACCENT_LIGHT)
+                    .width(Length::Fixed(70.0)),
+                text(&node.language)
+                    .size(11)
+                    .color(language_color(&node.language))
+                    .width(Length::Fixed(70.0)),
+                text(degree)
+                    .size(11)
+                    .color(TEXT_MUTED)
+                    .width(Length::Fixed(60.0)),
+                text(&node.path)
+                    .size(11)
+                    .color(TEXT_MUTED)
+                    .width(Length::FillPortion(5)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .style(subtle_button_style)
+        .padding([7, 10])
+        .width(Length::Fill)
+        .on_press(Message::FocusNodeIndex(index)),
+        src_btn
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
     .into()
 }
 

@@ -8,7 +8,7 @@ use iced::{Color, Point, Rectangle, Renderer, Theme, Vector};
 use crate::camera::{Camera3D, ProjectedPoint};
 use crate::model::{DisplaySettings, GraphData, GraphNode};
 use crate::theme::{
-    ACCENT, ACCENT_LIGHT, BG_CANVAS, BG_RAIL, SEVERITY_WARN, TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT, ACCENT_LIGHT, BG_CANVAS, BG_RAIL, SEVERITY_WARN, STATUS_OK, TEXT_MUTED, TEXT_PRIMARY,
     language_color,
 };
 
@@ -26,6 +26,7 @@ pub struct GraphCanvas<'a> {
     pub selected: Option<usize>,
     pub hovered: Option<usize>,
     pub impacted: &'a HashSet<String>,
+    pub traced: &'a [usize],
     pub search_query: &'a str,
     pub camera: &'a Camera3D,
     pub display: &'a DisplaySettings,
@@ -194,6 +195,40 @@ pub struct CanvasInteraction {
 }
 
 impl GraphCanvas<'_> {
+    /// Neighborhood isolation: when enabled and a node is selected, only the
+    /// selected node, its direct neighbors, impacted nodes, and any traced
+    /// path remain fully visible.
+    fn isolated_set(&self) -> Option<HashSet<usize>> {
+        if !self.display.isolate_neighborhood {
+            return None;
+        }
+        let selected = self.selected?;
+        let mut set: HashSet<usize> = [selected].into_iter().collect();
+        for edge in &self.graph.edges {
+            if edge.source == selected {
+                set.insert(edge.target);
+            }
+            if edge.target == selected {
+                set.insert(edge.source);
+            }
+        }
+        for (index, node) in self.graph.nodes.iter().enumerate() {
+            if self.impacted.contains(&node.id) {
+                set.insert(index);
+            }
+        }
+        set.extend(self.traced.iter().copied());
+        Some(set)
+    }
+
+    fn traced_node(&self, index: usize) -> bool {
+        self.traced.contains(&index)
+    }
+
+    fn traced_edge(&self, a: usize, b: usize) -> bool {
+        self.traced.windows(2).any(|w| w[0] == a && w[1] == b)
+    }
+
     fn project(&self, node: &GraphNode, bounds: Rectangle) -> Option<ProjectedPoint> {
         self.camera.project(node.x, node.y, node.z, bounds)
     }
@@ -406,6 +441,7 @@ fn draw_edges(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
     if !canvas.display.show_edges {
         return;
     }
+    let isolated = canvas.isolated_set();
     let mut proj_map = vec![None; canvas.graph.nodes.len()];
     for (index, proj) in canvas.project_nodes(bounds) {
         proj_map[index] = Some(proj);
@@ -414,33 +450,67 @@ fn draw_edges(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
         let (Some(pa), Some(pb)) = (proj_map[edge.source], proj_map[edge.target]) else {
             continue;
         };
-        let (a, b) = (pa.screen, pb.screen);
-        let touches_selected = canvas
-            .selected
-            .is_some_and(|s| s == edge.source || s == edge.target);
-        let touches_impacted = canvas
-            .impacted
-            .contains(&canvas.graph.nodes[edge.source].id)
-            || canvas
-                .impacted
-                .contains(&canvas.graph.nodes[edge.target].id);
-        let avg_scale = (pa.scale + pb.scale) / 2.0;
-        let base_alpha = (0.30 * avg_scale).clamp(0.04, 0.35);
-        let (color, width) = if touches_selected {
-            (with_alpha(ACCENT_LIGHT, 0.85), 1.7)
-        } else if touches_impacted {
-            (with_alpha(SEVERITY_WARN, 0.7), 1.4)
-        } else {
-            (with_alpha(ACCENT, base_alpha), 1.0)
-        };
-        frame.stroke(
-            &Path::line(a, b),
-            Stroke::default().with_color(color).with_width(width),
-        );
-        if touches_selected || touches_impacted {
-            draw_edge_pulse(frame, a, b, edge_index, canvas.anim_time, color);
-        }
+        draw_single_edge(frame, canvas, edge_index, edge, pa, pb, &isolated);
     }
+}
+
+fn draw_single_edge(
+    frame: &mut Frame,
+    canvas: &GraphCanvas<'_>,
+    edge_index: usize,
+    edge: &crate::model::GraphEdge,
+    pa: ProjectedPoint,
+    pb: ProjectedPoint,
+    isolated: &Option<HashSet<usize>>,
+) {
+    let is_traced = canvas.traced_edge(edge.source, edge.target);
+    if let Some(set) = isolated
+        && !(set.contains(&edge.source) && set.contains(&edge.target))
+        && !is_traced
+    {
+        return;
+    }
+    let (a, b) = (pa.screen, pb.screen);
+    let touches_selected = canvas
+        .selected
+        .is_some_and(|s| s == edge.source || s == edge.target);
+    let touches_impacted = canvas
+        .impacted
+        .contains(&canvas.graph.nodes[edge.source].id)
+        || canvas
+            .impacted
+            .contains(&canvas.graph.nodes[edge.target].id);
+    let (color, width) = edge_style(is_traced, touches_selected, touches_impacted, pa, pb);
+    frame.stroke(
+        &Path::line(a, b),
+        Stroke::default().with_color(color).with_width(width),
+    );
+    if is_traced || touches_selected || touches_impacted {
+        draw_edge_pulse(frame, a, b, edge_index, canvas.anim_time, color);
+    }
+}
+
+fn edge_style(
+    is_traced: bool,
+    touches_selected: bool,
+    touches_impacted: bool,
+    pa: ProjectedPoint,
+    pb: ProjectedPoint,
+) -> (Color, f32) {
+    if is_traced {
+        return (with_alpha(STATUS_OK, 0.9), 1.9);
+    }
+    if touches_selected {
+        return (with_alpha(ACCENT_LIGHT, 0.85), 1.7);
+    }
+    if touches_impacted {
+        return (with_alpha(SEVERITY_WARN, 0.7), 1.4);
+    }
+    let avg_scale = (pa.scale + pb.scale) / 2.0;
+    (
+        with_alpha(ACCENT, (0.30 * avg_scale).clamp(0.04, 0.35)),
+        1.0,
+    )
 }
 
 fn draw_edge_pulse(
@@ -461,9 +531,11 @@ fn draw_nodes(frame: &mut Frame, canvas: &GraphCanvas<'_>, bounds: Rectangle) {
     let mut projected = canvas.project_nodes(bounds);
     projected.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
     let query = canvas.search_query.trim().to_lowercase();
+    let isolated = canvas.isolated_set();
     for (index, proj) in projected {
         let node = &canvas.graph.nodes[index];
-        draw_projected_node(frame, canvas, index, node, proj, &query);
+        let hidden = isolated.as_ref().is_some_and(|set| !set.contains(&index));
+        draw_projected_node(frame, canvas, index, node, proj, &query, hidden);
     }
 }
 
@@ -483,8 +555,9 @@ fn draw_projected_node(
     node: &GraphNode,
     proj: ProjectedPoint,
     query: &str,
+    hidden: bool,
 ) {
-    let dimmed = node_dimmed(canvas, node, query);
+    let dimmed = node_dimmed(canvas, node, query) || hidden;
     let view = NodeView {
         canvas,
         node,
@@ -496,10 +569,23 @@ fn draw_projected_node(
     if canvas.display.show_bloom && !dimmed && node_glows(canvas, index) {
         draw_bloom(frame, &view);
     }
+    if canvas.traced_node(index) {
+        draw_trace_ring(frame, &view);
+    }
     draw_node_core(frame, &view);
     if should_label(&view) {
         draw_label(frame, &view);
     }
+}
+
+fn draw_trace_ring(frame: &mut Frame, view: &NodeView<'_>) {
+    let radius = node_radius(view.node, view.proj.scale) + 3.0;
+    frame.stroke(
+        &Path::circle(view.proj.screen, radius),
+        Stroke::default()
+            .with_color(with_alpha(STATUS_OK, 0.8))
+            .with_width(1.6),
+    );
 }
 
 fn node_dimmed(canvas: &GraphCanvas<'_>, node: &GraphNode, query: &str) -> bool {

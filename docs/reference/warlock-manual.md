@@ -362,16 +362,18 @@ warlock-ui [--repo <path>] [--bundle <path>]
 - `--repo <path>` selects the repository to inspect (defaults to the current working directory); `--bundle <path>` resolves the backend binaries (`arcana`, `pitlord`, `scribe`, `warlock-mcp`, `lexicon`) strictly from `<path>/bin` — `WARLOCK_BUNDLE` is honored as well.
 - `--version` / `-V` prints `warlock-ui <version>`; `--help` / `-h` prints usage; unknown or incomplete flags exit `2` with a `warlock-ui:` error.
 
-The left rail provides six views:
+The left rail provides eight views:
 
 1. **Arcana · 3D Graph** — deterministic 3D territory-cluster layout of the `export_graph` snapshot (capped at 600 renderable nodes) under an orbiting perspective camera: left-drag orbits, right/middle-drag pans, scroll zooms, arrow keys orbit and `+`/`-` zoom, and clicking a node selects it and runs the Arcana `impact` op for the blast radius. Toggle chips control auto-orbit, bloom halos, territory rings, edges, labels, and a per-language filter.
 2. **Territories · Clusters** — a card per top-level-directory cluster (dominant language, node count, internal vs cross-territory edges, Pitlord finding count) with a fly-to camera transition back to the graph.
-3. **Lexicon · Symbols** — searchable, kind-filterable symbol/file explorer across the graph; "Focus in 3D" flies the camera to the node and opens its blast radius.
-4. **Pitlord · Hotspots** — `pitlord scan --json` findings with severity filter chips, a per-severity summary bar, and path links that fly the camera back to the graph.
-5. **Archivist · Codex** — `scribe check --json` diagnostics with a health summary card and live filtering.
-6. **Sanctum · Status** — aggregated `arcana status`, proportional per-language bars, the `warlock-mcp doctor` six-binary parity matrix, repository telemetry, and the live auto-reload toggle.
+3. **Lexicon · Symbols** — searchable, kind-filterable symbol/file explorer across the graph; "Focus in 3D" flies the camera to the node and opens its blast radius, and each row can open the file in the source reader.
+4. **Explore · Source** — a built-in, traversal-safe source reader: breadcrumb with line focus, a line-numbered window (up to 400 lines centered on the focus line), a "Focus in 3D Graph" jump, and a side pane listing the file's symbols, incoming callers / outgoing calls, and Pitlord findings. Reachable from the inspector, symbol rows, and finding cards.
+5. **Pitlord · Hotspots** — `pitlord scan --json` findings with severity filter chips, a per-severity summary bar, and path links that fly the camera back to the graph (plus direct "Source" jumps).
+6. **Archivist · Codex** — `scribe check --json` diagnostics with a health summary card and live filtering.
+7. **Decisions · ADRs** — a two-pane browser over `docs/decisions/*.md` (falling back to `docs/adr/*.md`): decision list on the left, bounded 32 KB document view on the right.
+8. **Sanctum · Status** — aggregated `arcana status`, proportional per-language bars, the `warlock-mcp doctor` six-binary parity matrix, repository telemetry, and the live auto-reload toggle.
 
-While the window is open, a 2-second live watch checks the on-disk `.warlock/arcana` snapshot marker and reloads automatically when an external `arcana sync` lands (toggleable from Sanctum · Status); camera focus transitions (node select, "Fly to Territory", "Focus in 3D", "View in Graph") glide via exponential easing rather than snapping.
+While the window is open, a 2-second live watch checks the on-disk `.warlock/arcana` snapshot marker and reloads automatically when an external `arcana sync` lands (toggleable from Sanctum · Status); camera focus transitions (node select, "Fly to Territory", "Focus in 3D", "View in Graph") glide via exponential easing rather than snapping. The graph toolbar also carries a Back/Forward history of inspected nodes, an **Isolate** toggle that dims everything outside the selected node's neighborhood (direct neighbors, impacted nodes, traced path), and the inspector offers a **call-path tracer**: pin "Set Path Start", select another node, and the directed shortest path over the call graph is highlighted in emerald with a hop-by-hop chain in the inspector.
 
 All backend work runs on a blocking Tokio pool so the UI stays responsive; every tool failure degrades to a listed warning instead of aborting the snapshot load.
 

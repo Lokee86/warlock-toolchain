@@ -13,13 +13,20 @@ mod camera;
 mod graph_canvas;
 mod layout;
 mod model;
+mod source_view;
 mod theme;
 mod views;
 
-use crate::backend::{BackendConfig, load_impact, load_workspace, run_sync, snapshot_mtime};
+use crate::backend::{
+    BackendConfig, load_adrs, load_impact, load_workspace, read_source_preview, run_sync,
+    snapshot_mtime,
+};
 use crate::camera::Camera3D;
 use crate::graph_canvas::GraphEvent;
-use crate::model::{DisplaySettings, DisplayToggle, ImpactResult, ViewTab, WorkspaceSnapshot};
+use crate::model::{
+    AdrDocument, DisplaySettings, DisplayToggle, ImpactResult, SourceFile, ViewTab,
+    WorkspaceSnapshot, shortest_path,
+};
 
 const VERSION: &str = match option_env!("WARLOCK_UI_VERSION") {
     Some(version) => version,
@@ -60,6 +67,21 @@ pub enum Message {
     FocusTerritory(String),
     ToggleLiveWatch,
     LiveTick,
+    OpenSource {
+        path: String,
+        line: Option<u64>,
+        node: Option<usize>,
+    },
+    OpenSourceLine {
+        path: String,
+        line: Option<u64>,
+        node: Option<usize>,
+    },
+    SelectAdr(usize),
+    HistoryBack,
+    HistoryForward,
+    SetPathStart,
+    ClearPath,
     Tick,
 }
 
@@ -78,6 +100,15 @@ pub struct App {
     pub last_mtime: Option<SystemTime>,
     pub pitlord_filter: Option<String>,
     pub symbol_filter: Option<String>,
+    pub source: Option<SourceFile>,
+    pub source_error: Option<String>,
+    pub source_node: Option<usize>,
+    pub adr_docs: Vec<AdrDocument>,
+    pub selected_adr: Option<usize>,
+    pub history: Vec<usize>,
+    pub history_pos: usize,
+    pub path_start: Option<usize>,
+    pub traced_path: Vec<usize>,
     pub busy: bool,
     pub status_message: String,
     pub graph_cache: Cache,
@@ -102,6 +133,15 @@ impl App {
             last_mtime,
             pitlord_filter: None,
             symbol_filter: None,
+            source: None,
+            source_error: None,
+            source_node: None,
+            adr_docs: load_adrs(&load_cfg.repo),
+            selected_adr: None,
+            history: Vec::new(),
+            history_pos: 0,
+            path_start: None,
+            traced_path: Vec::new(),
             busy: true,
             status_message: "Loading repository snapshot...".to_owned(),
             graph_cache: Cache::default(),
@@ -225,6 +265,13 @@ impl App {
             | Message::FocusTerritory(_)
             | Message::ToggleLiveWatch
             | Message::LiveTick
+            | Message::OpenSource { .. }
+            | Message::OpenSourceLine { .. }
+            | Message::SelectAdr(_)
+            | Message::HistoryBack
+            | Message::HistoryForward
+            | Message::SetPathStart
+            | Message::ClearPath
             | Message::Tick => self.handle_ui_message(message),
         }
     }
@@ -264,7 +311,76 @@ impl App {
             }
             Message::LiveTick => self.live_tick(),
             Message::Tick => self.tick(),
+            _ => self.handle_nav_message(message),
+        }
+    }
+
+    fn handle_nav_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::OpenSource { path, line, node }
+            | Message::OpenSourceLine { path, line, node } => self.open_source(path, line, node),
+            Message::SelectAdr(index) => {
+                self.selected_adr = Some(index);
+                Task::none()
+            }
+            Message::HistoryBack => self.history_step(-1),
+            Message::HistoryForward => self.history_step(1),
+            Message::SetPathStart => {
+                self.path_start = self.selected_node;
+                self.traced_path.clear();
+                self.status_message = match self.path_start {
+                    Some(_) => "Path start pinned - select another node to trace the call chain."
+                        .to_owned(),
+                    None => "Select a node first, then pin it as path start.".to_owned(),
+                };
+                self.graph_cache.clear();
+                Task::none()
+            }
+            Message::ClearPath => {
+                self.path_start = None;
+                self.traced_path.clear();
+                self.graph_cache.clear();
+                Task::none()
+            }
             _ => Task::none(),
+        }
+    }
+
+    fn open_source(
+        &mut self,
+        path: String,
+        line: Option<u64>,
+        node: Option<usize>,
+    ) -> Task<Message> {
+        match read_source_preview(&self.config.repo, &path, line) {
+            Ok(file) => {
+                self.source = Some(file);
+                self.source_error = None;
+                self.source_node = node;
+                self.active_tab = ViewTab::Source;
+            }
+            Err(err) => {
+                self.source_error = Some(err);
+                self.active_tab = ViewTab::Source;
+            }
+        }
+        Task::none()
+    }
+
+    fn history_step(&mut self, direction: i32) -> Task<Message> {
+        let next = self.history_pos as i32 + direction;
+        if next < 0 || next as usize >= self.history.len() {
+            return Task::none();
+        }
+        self.history_pos = next as usize;
+        let index = self.history[self.history_pos];
+        self.camera_focus_node(index);
+        self.select_node(Some(index))
+    }
+
+    fn camera_focus_node(&mut self, index: usize) {
+        if let Some(node) = self.snapshot.graph.nodes.get(index) {
+            self.camera.focus_point(node.x, node.y, node.z);
         }
     }
 
@@ -329,6 +445,7 @@ impl App {
             DisplayToggle::Territories => &mut self.display.show_territories,
             DisplayToggle::Edges => &mut self.display.show_edges,
             DisplayToggle::Labels => &mut self.display.show_labels,
+            DisplayToggle::Isolate => &mut self.display.isolate_neighborhood,
         };
         *flag = !*flag;
     }
@@ -369,8 +486,38 @@ impl App {
         }
     }
 
+    fn push_history(&mut self, index: usize) {
+        if self.history.is_empty() {
+            self.history.push(index);
+            self.history_pos = 0;
+            return;
+        }
+        self.history.truncate(self.history_pos + 1);
+        self.history.push(index);
+        self.history_pos = self.history.len() - 1;
+    }
+
+    fn update_traced_path(&mut self, index: usize) {
+        let Some(start) = self.path_start else {
+            return;
+        };
+        self.traced_path = if start == index {
+            Vec::new()
+        } else {
+            shortest_path(&self.snapshot.graph, start, index).unwrap_or_default()
+        };
+    }
+
     fn select_node(&mut self, index: Option<usize>) -> Task<Message> {
         self.selected_node = index;
+        if let Some(i) = index
+            && self.history.get(self.history_pos) != Some(&i)
+        {
+            self.push_history(i);
+        }
+        if let Some(i) = index {
+            self.update_traced_path(i);
+        }
         self.impact = ImpactResult::default();
         self.graph_cache.clear();
         let Some(node) = index.and_then(|i| self.snapshot.graph.nodes.get(i)) else {

@@ -7,8 +7,10 @@ pub enum ViewTab {
     Graph,
     Territories,
     Symbols,
+    Source,
     Pitlord,
     Archivist,
+    Decisions,
     Status,
 }
 
@@ -53,6 +55,7 @@ pub enum DisplayToggle {
     Territories,
     Edges,
     Labels,
+    Isolate,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +65,7 @@ pub struct DisplaySettings {
     pub show_territories: bool,
     pub show_edges: bool,
     pub show_labels: bool,
+    pub isolate_neighborhood: bool,
     pub language_filter: Option<String>,
 }
 
@@ -73,6 +77,7 @@ impl Default for DisplaySettings {
             show_territories: true,
             show_edges: true,
             show_labels: true,
+            isolate_neighborhood: false,
             language_filter: None,
         }
     }
@@ -526,5 +531,114 @@ mod tests {
         let bins = parse_doctor_binaries(&doctor);
         assert_eq!(bins.len(), 1);
         assert!(bins[0].found && bins[0].matches_expected);
+    }
+}
+
+/// A bounded slice of a source file for the Explore pane.
+#[derive(Debug, Clone)]
+pub struct SourceFile {
+    pub path: String,
+    pub start_line: u64,
+    pub lines: Vec<String>,
+    pub focus_line: Option<u64>,
+    pub total_lines: usize,
+}
+
+/// A discovered architecture decision record.
+#[derive(Debug, Clone)]
+pub struct AdrDocument {
+    pub title: String,
+    pub filename: String,
+    pub content: String,
+}
+
+/// Directed breadth-first shortest path over `graph.edges` (`from` → `to`).
+/// Returns the node chain including both endpoints, or `None` when
+/// unreachable.
+pub fn shortest_path(graph: &GraphData, from: usize, to: usize) -> Option<Vec<usize>> {
+    let count = graph.nodes.len();
+    if from >= count || to >= count {
+        return None;
+    }
+    if from == to {
+        return Some(vec![from]);
+    }
+    let mut prev = vec![usize::MAX; count];
+    let mut queue = std::collections::VecDeque::from([from]);
+    prev[from] = from;
+    while let Some(node) = queue.pop_front() {
+        for edge in &graph.edges {
+            if edge.source != node || prev[edge.target] != usize::MAX {
+                continue;
+            }
+            prev[edge.target] = node;
+            if edge.target == to {
+                let mut path = vec![to];
+                let mut cur = to;
+                while cur != from {
+                    cur = prev[cur];
+                    path.push(cur);
+                }
+                path.reverse();
+                return Some(path);
+            }
+            queue.push_back(edge.target);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod shortest_path_tests {
+    use super::*;
+    use crate::model::{GraphEdge, GraphNode};
+
+    fn node(id: usize) -> GraphNode {
+        GraphNode {
+            id: format!("n{id}"),
+            node_id: Some(id as u64),
+            name: format!("node{id}"),
+            kind: "function".to_owned(),
+            language: "rust".to_owned(),
+            path: format!("dir/file{id}.rs"),
+            line: Some(1),
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            degree: 0,
+            cluster: "dir".to_owned(),
+        }
+    }
+
+    fn graph(edges: &[(usize, usize)]) -> GraphData {
+        let mut g = GraphData::default();
+        for i in 0..6 {
+            g.nodes.push(node(i));
+        }
+        for (source, target) in edges {
+            g.edges.push(GraphEdge {
+                source: *source,
+                target: *target,
+                kind: "calls".to_owned(),
+            });
+        }
+        g
+    }
+
+    #[test]
+    fn shortest_path_finds_directed_chain() {
+        let g = graph(&[(0, 1), (1, 2), (2, 3), (0, 4), (4, 3)]);
+        // BFS picks the shorter 0 -> 4 -> 3 route over 0 -> 1 -> 2 -> 3.
+        assert_eq!(shortest_path(&g, 0, 3), Some(vec![0, 4, 3]));
+        assert_eq!(shortest_path(&g, 0, 0), Some(vec![0]));
+        // Directed: no path backwards from 3 to 0.
+        assert_eq!(shortest_path(&g, 3, 0), None);
+        assert_eq!(shortest_path(&g, 5, 0), None);
+        // Equal-length alternatives pick a deterministic BFS result.
+        let g2 = graph(&[(0, 1), (0, 2), (1, 3), (2, 3)]);
+        let path = shortest_path(&g2, 0, 3).unwrap();
+        assert_eq!(path.len(), 3);
+        assert_eq!(path[0], 0);
+        assert_eq!(path[2], 3);
     }
 }

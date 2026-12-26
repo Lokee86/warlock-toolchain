@@ -5,8 +5,8 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use crate::model::{
-    ImpactResult, WorkspaceSnapshot, parse_archivist_diagnostics, parse_doctor_binaries,
-    parse_graph_export, parse_impact, parse_pitlord_findings,
+    AdrDocument, ImpactResult, SourceFile, WorkspaceSnapshot, parse_archivist_diagnostics,
+    parse_doctor_binaries, parse_graph_export, parse_impact, parse_pitlord_findings,
 };
 
 #[derive(Debug, Clone)]
@@ -240,6 +240,105 @@ fn find_on_path(file: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+const SOURCE_PREVIEW_LINES: u64 = 400;
+const ADR_MAX_BYTES: usize = 32 * 1024;
+
+/// Read a bounded, line-numbered slice of `repo/<rel_path>` for the Explore
+/// pane. Path traversal is rejected fail-closed; when `focus_line` is given
+/// for a large file, the window is centered on it.
+pub fn read_source_preview(
+    repo: &std::path::Path,
+    rel_path: &str,
+    focus_line: Option<u64>,
+) -> Result<SourceFile, String> {
+    let rel = std::path::Path::new(rel_path);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "refusing to read `{rel_path}` outside the repository"
+        ));
+    }
+    let full = repo.join(rel);
+    let canonical =
+        std::fs::canonicalize(&full).map_err(|e| format!("cannot read `{rel_path}`: {e}"))?;
+    if let Ok(repo_root) = std::fs::canonicalize(repo)
+        && !canonical.starts_with(&repo_root)
+    {
+        return Err(format!(
+            "refusing to read `{rel_path}` outside the repository"
+        ));
+    }
+    let text = std::fs::read_to_string(&canonical)
+        .map_err(|e| format!("cannot read `{rel_path}`: {e}"))?;
+    let all: Vec<&str> = text.lines().collect();
+    let total = all.len();
+    let start = match focus_line {
+        Some(line) if total as u64 > SOURCE_PREVIEW_LINES => line
+            .saturating_sub(SOURCE_PREVIEW_LINES / 2)
+            .min(total as u64 - SOURCE_PREVIEW_LINES),
+        _ => 0,
+    };
+    let lines: Vec<String> = all
+        .iter()
+        .skip(start as usize)
+        .take(SOURCE_PREVIEW_LINES as usize)
+        .map(|l| (*l).to_owned())
+        .collect();
+    Ok(SourceFile {
+        path: rel_path.to_owned(),
+        start_line: start + 1,
+        lines,
+        focus_line,
+        total_lines: total,
+    })
+}
+
+/// Discover architecture decision records under `docs/decisions/` (or
+/// `docs/adr/`), each bounded to 32 KB.
+pub fn load_adrs(repo: &std::path::Path) -> Vec<AdrDocument> {
+    let mut docs = Vec::new();
+    for dir in [repo.join("docs/decisions"), repo.join("docs/adr")] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<_> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "md"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            if let Some(doc) = read_adr(&path) {
+                docs.push(doc);
+            }
+        }
+        if !docs.is_empty() {
+            break;
+        }
+    }
+    docs
+}
+
+fn read_adr(path: &std::path::Path) -> Option<AdrDocument> {
+    let filename = path.file_name()?.to_string_lossy().into_owned();
+    let bytes = std::fs::read(path).ok()?;
+    let truncated = &bytes[..bytes.len().min(ADR_MAX_BYTES)];
+    let content = String::from_utf8_lossy(truncated).into_owned();
+    let title = content
+        .lines()
+        .find_map(|line| line.strip_prefix("# ").map(str::trim))
+        .filter(|t| !t.is_empty())
+        .unwrap_or(&filename)
+        .to_owned();
+    Some(AdrDocument {
+        title,
+        filename,
+        content,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +381,52 @@ mod tests {
             missing.contains("warlock-ui-definitely-absent"),
             "{missing}"
         );
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn read_source_preview_reads_lines_and_rejects_traversal() {
+        let root = unique_dir("source");
+        let sub = root.join("src");
+        fs::create_dir_all(&sub).unwrap();
+        let content: String = (1..=500).map(|i| format!("line {i}\n")).collect();
+        fs::write(sub.join("main.rs"), &content).unwrap();
+
+        let first = read_source_preview(&root, "src/main.rs", None).unwrap();
+        assert_eq!(first.start_line, 1);
+        assert_eq!(first.lines.len(), 400);
+        assert_eq!(first.total_lines, 500);
+
+        let focused = read_source_preview(&root, "src/main.rs", Some(420)).unwrap();
+        assert!(focused.start_line > 1, "focused window centers on line");
+        assert_eq!(focused.lines.len(), 400);
+
+        let traversal = read_source_preview(&root, "../outside.rs", None);
+        assert!(traversal.is_err(), "traversal must be rejected");
+        let nested = read_source_preview(&root, "src/../../outside.rs", None);
+        assert!(nested.is_err(), "nested traversal must be rejected");
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn load_adrs_reads_decisions_dir() {
+        let root = unique_dir("adrs");
+        let dir = root.join("docs/decisions");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("0001-use-iced.md"),
+            "# Use iced for the GUI\n\nBody.",
+        )
+        .unwrap();
+        fs::write(dir.join("0002-skip.md"), "no heading").unwrap();
+        fs::write(dir.join("ignored.txt"), "# not markdown").unwrap();
+
+        let adrs = load_adrs(&root);
+        assert_eq!(adrs.len(), 2);
+        assert_eq!(adrs[0].title, "Use iced for the GUI");
+        assert_eq!(adrs[1].title, "0002-skip.md");
 
         fs::remove_dir_all(&root).ok();
     }

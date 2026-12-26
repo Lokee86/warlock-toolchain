@@ -219,6 +219,25 @@ def publish_files(files: list[tuple[Path, Path]], source_bin: Path,
             stage.rmdir()
 
 
+def plan_man_files(
+    man_source: Path,
+    bin_dir: Path,
+    selected: list[str],
+    man_dir: Path | None,
+    skip_man: bool,
+) -> list[tuple[Path, Path]]:
+    if skip_man or not man_source.is_dir():
+        return []
+    if man_dir is None and platform.system().lower() == "windows":
+        return []
+    resolved = man_dir.resolve() if man_dir is not None else default_man_dir(bin_dir)
+    return [
+        (man_source / f"{name}.1", resolved / f"{name}.1")
+        for name in selected
+        if (man_source / f"{name}.1").is_file()
+    ]
+
+
 def install(
     source: Path,
     bin_dir: Path,
@@ -235,17 +254,7 @@ def install(
     if {"lexicon", "arcana"}.issubset(selected):
         roots = default_skill_roots() if skill_roots is None else skill_roots
         files.extend((skill, root / "lexicon-arcana" / "SKILL.md") for root in roots)
-    if (
-        not skip_man
-        and man_source.is_dir()
-        and (man_dir is not None or platform.system().lower() != "windows")
-    ):
-        resolved_man_dir = (man_dir.resolve() if man_dir is not None else default_man_dir(bin_dir))
-        files.extend(
-            (man_source / f"{name}.1", resolved_man_dir / f"{name}.1")
-            for name in selected
-            if (man_source / f"{name}.1").is_file()
-        )
+    files.extend(plan_man_files(man_source, bin_dir, selected, man_dir, skip_man))
     hint = " (run python scripts/workflow.py build first)" if is_workspace else ""
     for src, dst in files:
         if not src.is_file():

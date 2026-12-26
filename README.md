@@ -13,6 +13,8 @@ Warlock is a Rust toolchain for local code search, call graphs and architecture 
 
 [![Warlock’s Architecture view maps Reliquary’s 124,189 indexed nodes into 38 regions, with arrows for dependencies and diamonds for Pitlord findings.](docs/assets/warlock-architecture.jpg)](docs/assets/warlock-architecture.jpg)
 
+Drag to orbit the map. [A quarter turn](docs/assets/warlock-side.jpg) separates overlapping regions. Follow the arrows to trace dependencies and look for diamonds marking Pitlord findings.
+
 ## What would a change to `create_path` affect?
 
 In [Reliquary](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), two methods share that name. Search for `create_path`, pick the one in [`rel_writer.rs`](https://github.com/Lokee86/Reliquary/blob/33994fc21bf707cf3c8bb90663a1c8273f0d82ad/crates/reliquary-owner-session/src/session/rel_writer.rs#L86) and choose **Model change**. Try each checkbox on its own.

@@ -10,7 +10,7 @@ use iced::widget::{
     canvas::{Frame, Path, Stroke},
     horizontal_rule, image, row, rule, svg,
 };
-use iced::{Alignment, Color, Element, Point, Size, Vector};
+use iced::{Alignment, Color, Element, Point, Vector};
 
 pub fn portrait(skin: Skin) -> image::Handle {
     static WARLOCK: LazyLock<image::Handle> = LazyLock::new(|| {
@@ -111,28 +111,91 @@ pub fn star(f: &mut Frame, p: Point, r: f32, c: Color) {
     jewel(f, p, r, 0.27, c);
 }
 
-/// Fixed ornament on the glass, independent of the orbiting graph.
-pub fn compass(f: &mut Frame, size: Size, c: Color) {
-    let center = f.center();
-    let r = size.width.min(size.height) * 0.444;
-    for radius in [r, r * 1.023, r * 0.82] {
-        circle(f, center, radius, alpha(c, 0.17), 1.1);
+/// Shared illuminated boundary for a territory in all three views.
+pub fn sphere(f: &mut Frame, p: Point, r: f32, ink: Color, k: f32) {
+    use iced::widget::canvas::{Gradient, Style, gradient::Linear};
+    if r < 6. || r > f.width().max(f.height()) {
+        return;
     }
-    for i in 0..120 {
-        let a = i as f32 * std::f32::consts::TAU / 120.;
-        let v = Vector::new(a.sin(), a.cos());
-        let major = i % 5 == 0;
-        let p = center + v * r;
-        line(
-            f,
-            p,
-            p - v * if major { 9. } else { 3. },
-            alpha(c, if major { 0.5 } else { 0.22 }),
-            1.,
-        );
-        if i % 15 == 0 {
-            star(f, p, if i % 30 == 0 { 8. } else { 5. }, alpha(c, 0.9));
+    let axis = Vector::new(0.6 * r, 0.8 * r);
+    let shade = Linear::new(p - axis, p + axis)
+        .add_stop(0.0, alpha(ink, k * 0.33))
+        .add_stop(0.16, alpha(ink, k * 0.12))
+        .add_stop(0.48, alpha(ink, k * 0.048))
+        .add_stop(0.85, alpha(ink, k * 0.018))
+        .add_stop(1.0, alpha(ink, k * 0.17));
+    let boundary = Path::circle(p, r);
+    f.fill(&boundary, shade);
+    let rim = Linear::new(p - axis, p + axis)
+        .add_stop(0., alpha(ink, k))
+        .add_stop(0.28, alpha(ink, k * 0.48))
+        .add_stop(0.72, alpha(ink, k * 0.17))
+        .add_stop(1., alpha(ink, k * 0.64));
+    f.stroke(
+        &boundary,
+        Stroke {
+            style: Style::Gradient(Gradient::Linear(rim)),
+            width: 1.4,
+            ..Stroke::default()
+        },
+    );
+    circle(f, p, r + 1.8, alpha(ink, k * 0.10), 3.);
+}
+
+/// Project an inclined, graduated ring through the same camera as the
+/// graph. Each tick is fixed in world space and moves with the map.
+fn orbit_ring(f: &mut Frame, camera: &crate::camera::Camera3D, ink: Color, polar: bool) {
+    let (angle, tilt, radius) = if polar {
+        (-1.13_f32, 0.39_f32, 276.)
+    } else {
+        (0.32, -0.43, 282.)
+    };
+    let (sa, ca) = angle.sin_cos();
+    let (st, ct) = tilt.sin_cos();
+    let b = iced::Rectangle::new(Point::ORIGIN, f.size());
+    let fade = ((camera.distance - 340.) / 140.).clamp(0., 1.);
+    let project = |i: usize, r: f32| {
+        let (s, c) = (i as f32 * std::f32::consts::TAU / 144.).sin_cos();
+        camera.project(
+            r * (ca * c - sa * s * st),
+            r * (sa * c + ca * s * st),
+            r * s * ct,
+            b,
+        )
+    };
+    let mut previous = project(0, radius);
+    for i in 1..=144 {
+        let current = project(i, radius);
+        if let (Some(a), Some(b)) = (previous, current) {
+            let near = (1. - (b.depth - camera.distance) / radius) * 0.5;
+            let k = fade * (0.12 + 0.55 * near * near);
+            let strength = if polar { 0.46 } else { 0.85 };
+            line(
+                f,
+                a.screen,
+                b.screen,
+                alpha(ink, k * strength),
+                0.65 + near * 0.65,
+            );
+            if !polar {
+                let tick = if i % 6 == 0 { 8. } else { 3.5 };
+                if let Some(end) = project(i, radius - tick) {
+                    line(f, b.screen, end.screen, alpha(ink, k), 1.);
+                }
+                if i % 18 == 0 {
+                    diamond(f, b.screen, 2. + 4. * near, alpha(ink, (k * 1.7).min(1.)));
+                }
+            }
         }
+        previous = current;
+    }
+}
+
+pub fn compass(f: &mut Frame, c: Color, camera: &crate::camera::Camera3D) {
+    let center = f.center();
+    if camera.distance > 340. {
+        orbit_ring(f, camera, c, true);
+        orbit_ring(f, camera, c, false);
     }
     for sx in [-1., 1.] {
         for sy in [-1., 1.] {

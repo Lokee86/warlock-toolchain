@@ -794,6 +794,7 @@ fn main() -> ExitCode {
         }
     };
     let result = iced::application("Warlock Toolchain", App::update, App::view)
+        .antialiasing(true)
         .subscription(App::subscription)
         .theme(App::theme)
         .font(include_bytes!("../assets/Cinzel.ttf").as_slice())

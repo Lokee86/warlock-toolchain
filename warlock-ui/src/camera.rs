@@ -3,7 +3,7 @@ use iced::{Point, Rectangle};
 const NEAR_PLANE: f32 = 1.0;
 const MIN_DISTANCE: f32 = 5.0;
 const MAX_DISTANCE: f32 = 2600.0;
-const PAN_WORLD_PER_PIXEL: f32 = 520.0;
+pub const FIT_DISTANCE: f32 = 500.;
 
 #[derive(Debug, Clone)]
 pub struct Camera3D {
@@ -21,9 +21,9 @@ impl Default for Camera3D {
         Self {
             yaw: 0.0,
             pitch: 0.0,
-            distance: 580.0,
+            distance: FIT_DISTANCE,
             target: [0.0; 3],
-            fov: 520.0,
+            fov: 445.0,
             goal_target: None,
             goal_distance: None,
         }
@@ -37,10 +37,18 @@ pub struct ProjectedPoint {
     pub scale: f32,
 }
 
+/// The same depth cues apply in every view. Cap magnification for
+/// close-ups, so even the nearest star leaves room for its neighbours.
+pub fn magnification(depth: f32) -> f32 {
+    (FIT_DISTANCE / depth).clamp(0.55, 1.45)
+}
+
+pub fn light(depth: f32) -> f32 {
+    (0.80 + 1.65 * (1. - depth / FIT_DISTANCE)).clamp(0.20, 1.)
+}
+
 impl Camera3D {
-    /// World → screen perspective projection. Returns `None` for points at or
-    /// behind the near plane.
-    pub fn project(&self, x: f32, y: f32, z: f32, bounds: Rectangle) -> Option<ProjectedPoint> {
+    fn view_position(&self, x: f32, y: f32, z: f32) -> [f32; 3] {
         let tx = x - self.target[0];
         let ty = y - self.target[1];
         let tz = z - self.target[2];
@@ -51,11 +59,38 @@ impl Camera3D {
         let (sp, cp) = self.pitch.sin_cos();
         let ry = ty * cp + rz * sp;
         let rz = -ty * sp + rz * cp;
-        let z_cam = rz + self.distance;
+        [rx, ry, rz + self.distance]
+    }
+
+    fn focal_length(&self, bounds: Rectangle) -> f32 {
+        self.fov * (bounds.width.min(bounds.height) / 600.)
+    }
+
+    /// Cull whole volumes against the near and side planes, including
+    /// spheres whose centre has passed the camera during a close orbit.
+    pub fn visible_radius(&self, center: [f32; 3], radius: f32, b: Rectangle) -> Option<f32> {
+        let [x, y, depth] = self.view_position(center[0], center[1], center[2]);
+        let focal = self.focal_length(b);
+        if depth + radius <= NEAR_PLANE || focal <= 0. {
+            return None;
+        }
+        for (offset, span) in [(x, b.width), (y, b.height)] {
+            let slope = span * 0.5 / focal;
+            if offset.abs() - depth * slope > radius * slope.hypot(1.) {
+                return None;
+            }
+        }
+        Some(radius * focal / depth.max(NEAR_PLANE))
+    }
+
+    /// World → screen perspective projection. Returns `None` for points at or
+    /// behind the near plane.
+    pub fn project(&self, x: f32, y: f32, z: f32, bounds: Rectangle) -> Option<ProjectedPoint> {
+        let [rx, ry, z_cam] = self.view_position(x, y, z);
         if z_cam <= NEAR_PLANE {
             return None;
         }
-        let scale = self.fov * (bounds.width.min(bounds.height) / 600.0) / z_cam;
+        let scale = self.focal_length(bounds) / z_cam;
         Some(ProjectedPoint {
             screen: Point::new(
                 bounds.x + bounds.width / 2.0 + rx * scale,
@@ -77,7 +112,7 @@ impl Camera3D {
     pub fn pan(&mut self, dx: f32, dy: f32) {
         self.cancel_easing();
         let (right, up, _) = self.basis();
-        let s = self.distance / PAN_WORLD_PER_PIXEL;
+        let s = self.distance / self.fov;
         for i in 0..3 {
             self.target[i] += (-right[i] * dx + up[i] * dy) * s;
         }
@@ -157,6 +192,31 @@ mod tests {
 
     fn bounds() -> Rectangle {
         Rectangle::new(Point::ORIGIN, iced::Size::new(800.0, 600.0))
+    }
+
+    #[test]
+    fn orbit_swaps_foreground_and_background() {
+        let mut camera = Camera3D::default();
+        let pair = |c: &Camera3D| [-125., 125.].map(|z| c.project(0., 0., z, bounds()).unwrap());
+        let [near, far] = pair(&camera);
+        assert!(near.scale > far.scale && light(near.depth) > light(far.depth));
+        camera.yaw = std::f32::consts::FRAC_PI_2;
+        let [right, left] = pair(&camera);
+        assert!(right.screen.x - left.screen.x > 200.);
+        camera.yaw *= 2.;
+        let [back, front] = pair(&camera);
+        assert!(magnification(front.depth) > magnification(back.depth));
+    }
+
+    #[test]
+    fn volume_culling_includes_partial_regions_at_the_near_and_side_planes() {
+        let c = Camera3D::default();
+        let visible = |x, z| c.visible_radius([x, 0., z], 20., bounds()).is_some();
+        assert!(visible(0., -c.distance - 5.));
+        assert!(!visible(0., -c.distance - 25.));
+        let edge = bounds().width * 0.5 * c.distance / c.fov;
+        assert!(visible(edge + 3., 0.));
+        assert!(!visible(edge + 50., 0.));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Theme, Vector};
 
 use crate::art::{circle, diamond, line, star};
-use crate::camera::{Camera3D, ProjectedPoint};
+use crate::camera::{Camera3D, ProjectedPoint, light, magnification};
 use crate::model::{DisplaySettings, GraphData, GraphNode};
 use crate::theme::{Skin, alpha, colors};
 use iced::{Size, alignment, color};
@@ -284,7 +284,7 @@ impl GraphCanvas<'_> {
             let dy = proj.screen.y - cursor.y;
             let dist = (dx * dx + dy * dy).sqrt();
             let node = &self.graph.nodes[index];
-            let radius = node_radius(node, proj.scale) + 3.0;
+            let radius = node_radius(node, proj.depth) + 3.0;
             if dist > radius.max(10.0) {
                 continue;
             }
@@ -301,7 +301,7 @@ impl GraphCanvas<'_> {
 
 struct VisibleStars {
     bounds: Rectangle,
-    cells: HashSet<(i32, i32)>,
+    cells: HashMap<(i32, i32), Option<usize>>,
     ids: HashSet<usize>,
     budget: usize,
     stars: Vec<(usize, ProjectedPoint)>,
@@ -311,7 +311,7 @@ impl VisibleStars {
     fn new(bounds: Rectangle) -> Self {
         Self {
             bounds,
-            cells: HashSet::new(),
+            cells: HashMap::new(),
             ids: HashSet::new(),
             stars: Vec::new(),
             budget: ((bounds.width * bounds.height / 220.) as usize).clamp(600, 6000),
@@ -327,33 +327,33 @@ impl VisibleStars {
         if !self.bounds.contains(p.screen) || !self.ids.insert(i) {
             return;
         }
-        let cell = ((p.screen.x / 7.) as i32, (p.screen.y / 7.) as i32);
-        if self.cells.insert(cell) || pinned {
-            self.stars.push((i, p));
+        self.insert_projected(i, p, pinned);
+    }
+    fn insert_projected(&mut self, i: usize, p: ProjectedPoint, pinned: bool) {
+        // A cell stores a draw-list index, or None for a protected pin.
+        // Prefer the foreground star even if its region was visited last.
+        let cell = ((p.screen.x / 8.) as i32, (p.screen.y / 8.) as i32);
+        if pinned {
+            self.cells.insert(cell, None);
+        } else if let Some(slot) = self.cells.get(&cell) {
+            if let Some(&index) = slot.as_ref()
+                && p.depth < self.stars[index].1.depth
+            {
+                self.stars[index] = (i, p);
+            }
+            return;
+        } else {
+            self.cells.insert(cell, Some(self.stars.len()));
         }
+        self.stars.push((i, p));
     }
 }
 
 fn detail(camera: &Camera3D, t: &crate::model::TerritoryCluster, b: Rectangle) -> usize {
-    let Some(p) = camera.project(t.cx, t.cy, t.cz, b) else {
-        return if camera.distance < t.radius * 2. {
-            t.count
-        } else {
-            0
-        };
-    };
-    let r = t.radius * p.scale;
-    let extent = if p.depth > t.radius * 1.1 {
-        r * 1.1 * p.depth / (p.depth - t.radius * 1.1)
-    } else {
-        f32::INFINITY
-    };
-    let dx = (p.screen.x - b.center_x()).abs() - b.width * 0.5;
-    let dy = (p.screen.y - b.center_y()).abs() - b.height * 0.5;
-    if dx.max(dy) > extent {
+    let Some(r) = camera.visible_radius([t.cx, t.cy, t.cz], t.radius, b) else {
         return 0;
-    }
-    t.overview.max((r * r / 105.) as usize).max(1).min(t.count)
+    };
+    t.overview.max((r * r / 139.) as usize).max(1).min(t.count)
 }
 
 const STARS: [Color; 7] = [
@@ -375,8 +375,8 @@ pub fn constellation(index: usize, skin: Skin) -> Color {
     }
 }
 
-fn node_radius(node: &GraphNode, scale: f32) -> f32 {
-    ((1.10 + (node.degree.min(7) as f32) * 0.28) * scale.sqrt().sqrt()).clamp(1.1, 3.2)
+fn node_radius(node: &GraphNode, depth: f32) -> f32 {
+    ((1.10 + (node.degree.min(7) as f32) * 0.28) * magnification(depth)).clamp(0.7, 3.6)
 }
 
 impl GraphCanvas<'_> {
@@ -442,7 +442,7 @@ impl GraphCanvas<'_> {
         if veil > 0. {
             f.fill_rectangle(Point::ORIGIN, b.size(), alpha(c.bg, veil));
         }
-        crate::art::compass(f, b.size(), c.gold);
+        crate::art::compass(f, c.gold, self.camera);
         if let Some(layer) = &self.layer {
             layer.paint(self, f, b);
             return self.draw_pin(f, b);
@@ -533,23 +533,15 @@ impl GraphCanvas<'_> {
                 continue;
             }
             if !label_pass {
-                f.fill(&Path::circle(p.screen, r), alpha(color, 0.04));
-                circle(f, p.screen, r, alpha(color, 0.24), 1.15);
                 if self.display.show_bloom {
-                    circle(f, p.screen, r + 3., alpha(color, 0.11), 1.05);
-                    for a in [0., std::f32::consts::PI] {
-                        diamond(
-                            f,
-                            p.screen + Vector::new(a.cos() * r, 0.),
-                            2.8,
-                            alpha(color, 0.9),
-                        );
-                    }
+                    crate::art::sphere(f, p.screen, r, color, light(p.depth) * 0.72);
+                } else {
+                    circle(f, p.screen, r, alpha(color, light(p.depth) * 0.36), 1.);
                 }
                 continue;
             }
             if (r >= 18. || self.graph.territories.len() < 8) && occupied.len() < 16 {
-                let text = short(&group.name, 21);
+                let text = crate::regions::region_title(&group.name, self.graph);
                 let at = p.screen - Vector::new(0., r + 5.);
                 tag(f, at, text, color, occupied, true);
             }
@@ -558,22 +550,21 @@ impl GraphCanvas<'_> {
 
     fn edge_opacity(&self) -> f32 {
         if self.layer.is_some() {
-            0.19
+            0.085 * (self.camera.distance / 300.).clamp(0.4, 1.)
         } else if self.selected.is_some() {
             0.12
         } else if self.camera.distance < 250. {
             0.14
         } else {
-            0.32
+            0.22
         }
     }
 
     pub fn edges(&self, f: &mut Frame, stars: &[(usize, ProjectedPoint)]) {
         let c = self.skin.colors();
-        let points: HashMap<_, _> = stars.iter().map(|&(i, p)| (i, p.screen)).collect();
+        let points: HashMap<_, _> = stars.iter().copied().collect();
         let mut remaining = 2600usize;
         for &(s, a) in stars {
-            let a = a.screen;
             for &id in &self.graph.outgoing[s] {
                 let d = self.graph.edges[id].target;
                 let Some(&b) = points.get(&d) else { continue };
@@ -591,26 +582,31 @@ impl GraphCanvas<'_> {
                     continue;
                 } else {
                     remaining -= 1;
-                    (alpha(c.accent, self.edge_opacity()), 1.)
+                    (
+                        alpha(c.accent, self.edge_opacity() * light(a.depth.max(b.depth))),
+                        1.,
+                    )
                 };
-                line(f, a, b, color, width);
+                line(f, a.screen, b.screen, color, width);
                 if traced || selected {
-                    diamond(f, a + (b - a) * 0.7, 3.5, color);
+                    diamond(f, a.screen + (b.screen - a.screen) * 0.7, 3.5, color);
                 }
             }
         }
     }
 
-    fn star_color(&self, i: usize, hue: Color, impacted: bool) -> Color {
+    fn star_color(&self, i: usize, hue: Color, depth: f32, impacted: bool, traced: bool) -> Color {
         let c = self.skin.colors();
-        if self.traced_node(i) {
+        if traced {
             c.ok
         } else if self.selected == Some(i) {
             c.gold
         } else if impacted {
             c.warn
-        } else {
+        } else if self.hovered == Some(i) {
             hue
+        } else {
+            alpha(hue, light(depth))
         }
     }
 
@@ -620,17 +616,19 @@ impl GraphCanvas<'_> {
         let focus = selected || self.hovered == Some(i);
         let impacted = self.impacted.contains(&node.id);
         let point = p.screen;
-        let r = node_radius(node, p.scale);
-        let color = self.star_color(i, hue, impacted);
+        let r = node_radius(node, p.depth);
+        let traced = self.traced_node(i);
+        let color = self.star_color(i, hue, p.depth, impacted, traced);
+        let k = color.a;
         let bright = focus || impacted || node.degree >= 4;
         let r = if focus { r.max(6.) } else { r };
         if self.display.show_bloom {
             if bright && (focus || p.scale < 2. || impacted) {
-                f.fill(&Path::circle(point, 3.9 * r), alpha(color, 0.09));
+                f.fill(&Path::circle(point, 3.9 * r), alpha(color, 0.09 * k));
             }
-            f.fill(&Path::circle(point, 2.1 * r), alpha(color, 0.13));
+            f.fill(&Path::circle(point, 2.1 * r), alpha(color, 0.13 * k));
         }
-        if focus || self.traced_node(i) {
+        if focus || traced {
             circle(f, point, r + 5., color, 1.35);
         }
         if bright {
@@ -638,7 +636,7 @@ impl GraphCanvas<'_> {
         }
         f.fill(&Path::circle(point, r), color);
         if bright {
-            f.fill(&Path::circle(point, r * 0.5), Color::WHITE);
+            f.fill(&Path::circle(point, r * 0.5), alpha(Color::WHITE, k));
         }
     }
 
@@ -655,7 +653,7 @@ impl GraphCanvas<'_> {
             }
             if shown < 14 || focus {
                 let label = short(&node.name, 26);
-                let pos = p.screen + Vector::new(0., node_radius(node, p.scale) + 17.);
+                let pos = p.screen + Vector::new(0., node_radius(node, p.depth) + 17.);
                 if tag(f, pos, label, self.skin.colors().text, used, false) {
                     shown += 1;
                 }
@@ -750,6 +748,22 @@ fn tag(
 mod tests {
     use super::*;
     use iced::widget::canvas::Program;
+
+    #[test]
+    fn closest_star_wins_a_pixel_cell_unless_the_rear_one_is_pinned() {
+        let b = Rectangle::with_size(Size::new(800., 600.));
+        let c = Camera3D::default();
+        let front = c.project(0., 0., -70., b).unwrap();
+        let rear = c.project(0., 0., 80., b).unwrap();
+        for pinned in [true, false] {
+            let mut view = VisibleStars::new(b);
+            view.insert_projected(0, rear, pinned);
+            view.insert_projected(1, front, false);
+            view.insert_projected(2, rear, false);
+            assert_eq!(view.stars.len(), 1);
+            assert_eq!(view.stars[0].0, usize::from(!pinned));
+        }
+    }
 
     #[test]
     fn click_uses_canvas_origin_once_and_ignores_filtered_stars() {

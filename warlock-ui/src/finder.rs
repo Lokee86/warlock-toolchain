@@ -239,7 +239,8 @@ pub fn update(app: &mut App, action: Action) -> Task<Message> {
             if let Some(region) = region {
                 let t = &app.snapshot.graph.territories[region];
                 app.camera.focus_point(t.cx, t.cy, t.cz);
-                app.camera.goal_distance = Some((t.radius * 2.65).clamp(12., 580.));
+                app.camera.goal_distance =
+                    Some((t.radius * 2.65).clamp(12., crate::camera::FIT_DISTANCE));
             }
         }
     }

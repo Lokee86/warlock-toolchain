@@ -1,10 +1,11 @@
-use crate::{catalog::Catalog, model::TerritoryCluster};
+use crate::{camera::FIT_DISTANCE, catalog::Catalog, model::TerritoryCluster};
 use std::collections::{BTreeMap, HashSet};
 
 const GOLDEN_ANGLE: f32 = 2.399_963_2;
+pub const MAP_RADIUS: f32 = 264.;
 
-/// Every symbol receives a permanent 3D position. Low-discrepancy radii
-/// spread even the first few visible members across the whole region.
+/// Fit the entire volume, including the backs of the regions, inside
+/// the camera's view at any orientation. Filters never move a symbol.
 pub fn compute_layout(graph: &mut Catalog, chosen: &HashSet<usize>) -> Vec<TerritoryCluster> {
     let mut groups = BTreeMap::<String, Vec<usize>>::new();
     for (i, node) in graph.nodes.iter().enumerate() {
@@ -12,8 +13,12 @@ pub fn compute_layout(graph: &mut Catalog, chosen: &HashSet<usize>) -> Vec<Terri
     }
     let mut ordered: Vec<_> = groups.into_iter().collect();
     ordered.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
-    let mut circles = Vec::new();
-    let mut regions = Vec::new();
+    let size = |n: usize| 10. * (n as f32).powf(0.255) + 7.;
+    // Budget projected area so the home view has room for names and arrows.
+    let area: f32 = ordered.iter().map(|(_, v)| size(v.len()).powi(2)).sum();
+    let scale = (MAP_RADIUS * 0.69 / area.max(1.).sqrt()).min(2.6);
+    let mut regions = Vec::with_capacity(ordered.len());
+    let single = ordered.len() == 1;
     for (name, mut members) in ordered {
         members.sort_by_key(|&i| {
             (
@@ -21,99 +26,104 @@ pub fn compute_layout(graph: &mut Catalog, chosen: &HashSet<usize>) -> Vec<Terri
                 std::cmp::Reverse(graph.nodes[i].degree),
             )
         });
-        let r = 10. * (members.len() as f32).powf(0.255) + 7.;
-        let (x, y) = free_center(&circles, r);
-        circles.push((x, y, r));
-        let z = (circles.len() as f32 * GOLDEN_ANGLE).sin() * 22.;
-        regions.push(TerritoryCluster {
+        let radius = size(members.len()) * scale;
+        let [cx, cy, cz] = if single {
+            [0.; 3]
+        } else {
+            free_center(&regions, radius)
+        };
+        let region = TerritoryCluster {
             name,
-            cx: x,
-            cy: y,
-            cz: z,
-            radius: r,
+            cx,
+            cy,
+            cz,
+            radius,
             count: members.len(),
             dominant_language: dominant_language(graph, &members),
             overview: members.iter().take_while(|i| chosen.contains(i)).count(),
             members,
-        });
-    }
-    if !circles.is_empty() {
-        fit_layout(graph, &mut regions, &circles);
+        };
+        place_stars(graph, &region);
+        regions.push(region);
     }
     regions
 }
 
+/// Low-discrepancy samples of a solid ball. Independent sequences control
+/// enclosed volume, latitude and longitude, even for a small visible prefix.
+fn in_ball(index: usize, radius: f32) -> [f32; 3] {
+    let fraction = (index as u32).reverse_bits() as f32 / u32::MAX as f32;
+    let distance = radius * fraction.cbrt();
+    let mut n = index;
+    let mut weight = 1. / 3.;
+    let mut latitude = 0.;
+    while n > 0 {
+        latitude += (n % 3) as f32 * weight;
+        weight /= 3.;
+        n /= 3;
+    }
+    let z = 2. * latitude - 1.;
+    let rho = distance * (1. - z * z).sqrt();
+    let (sin, cos) = (index as f32 * GOLDEN_ANGLE).sin_cos();
+    [rho * cos, rho * sin, distance * z]
+}
+
 fn place_stars(graph: &mut Catalog, t: &TerritoryCluster) {
     for (rank, &i) in t.members.iter().enumerate() {
-        let a = rank as f32 * GOLDEN_ANGLE + 0.21 * (rank as f32 * 7.6).sin();
-        let fraction = (rank as u32).reverse_bits() as f32 / u32::MAX as f32;
-        let d = 0.92 * t.radius * fraction.sqrt();
+        let [dx, dy, dz] = in_ball(rank, 0.92 * t.radius);
         let n = &mut graph.nodes[i];
-        n.x = t.cx + d * a.cos();
-        n.y = t.cy + d * a.sin();
-        n.z = t.cz + (a * 1.7).sin() * t.radius * 0.24;
+        n.x = t.cx + dx;
+        n.y = t.cy + dy;
+        n.z = t.cz + dz;
     }
 }
 
-fn free_center(circles: &[(f32, f32, f32)], r: f32) -> (f32, f32) {
-    if circles.is_empty() {
-        return (0., 0.);
-    }
-    // Avoid a quadratic packing search on wide workspaces. The tail
-    // occupies concentric rings outside the packed core.
+fn free_center(placed: &[TerritoryCluster], radius: f32) -> [f32; 3] {
     const CORE: usize = 96;
-    if circles.len() >= CORE {
-        let gap = circles[CORE - 1].2 * 2. + 12.;
-        let mut radius = circles[..CORE]
-            .iter()
-            .map(|&(x, y, r)| x.hypot(y) + r)
-            .fold(0f32, f32::max)
-            + gap;
-        let mut i = circles.len() - CORE;
-        loop {
-            let capacity = (std::f32::consts::PI / (gap / (radius * 2.)).asin()) as usize;
-            if i < capacity {
-                let a = std::f32::consts::TAU * i as f32 / capacity as f32;
-                return (radius * a.cos(), radius * a.sin());
-            }
-            i -= capacity;
-            radius += gap;
-        }
+    const TRIALS: usize = 256;
+    let extent = MAP_RADIUS - radius;
+    if placed.is_empty() {
+        return [0., 0., -extent * 0.41];
     }
-    // Each trial ring is a fixed 8 world units farther from the center.
-    let mut ring = 1;
-    loop {
-        let distance = ring as f32 * 8.;
-        for step in 0..48 {
-            let a = step as f32 * std::f32::consts::TAU / 48. + 0.35;
-            let (x, y) = (1.22 * distance * a.cos(), distance * a.sin());
-            if circles
+    // Cap the packing work even for repositories with thousands of folders.
+    if placed.len() >= CORE {
+        return in_ball(placed.len() + CORE * TRIALS, extent);
+    }
+    let start = placed.len() * TRIALS;
+    // Alternate near and far candidates so the largest groups also
+    // separate in depth before the smaller regions fill the gaps.
+    let depth = -0.76 * (placed.len() as f32 * GOLDEN_ANGLE + 0.4).cos();
+    (start..start + TRIALS)
+        .map(|i| in_ball(i, extent))
+        .map(|p| {
+            let score = placed
                 .iter()
-                .all(|&(cx, cy, cr)| (x - cx).powi(2) + (y - cy).powi(2) >= (r + cr + 27.).powi(2))
-            {
-                return (x, y);
-            }
-        }
-        ring += 1;
-    }
+                .map(|t| clearance(p, radius, t))
+                .fold(f32::INFINITY, f32::min);
+            (
+                p,
+                score.min(2.1) / (1. + 2.4 * (p[2] / extent - depth).powi(2)),
+            )
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0
 }
 
-fn fit_layout(graph: &mut Catalog, regions: &mut [TerritoryCluster], circles: &[(f32, f32, f32)]) {
-    let (mut left, mut right, mut bottom, mut top) = (0f32, 0f32, 0f32, 0f32);
-    for &(x, y, r) in circles {
-        left = left.min(x - r);
-        right = right.max(x + r);
-        bottom = bottom.min(y - r);
-        top = top.max(y + r);
-    }
-    let scale = (535. / ((right - left) / 1.16).max(top - bottom)).min(2.);
-    for t in regions {
-        t.cx = (t.cx - (left + right) * 0.5) * scale;
-        t.cy = (t.cy - (bottom + top) * 0.5) * scale;
-        t.cz *= scale;
-        t.radius *= scale;
-        place_stars(graph, t);
-    }
+/// Pack by 3D separation, also checking the projected footprints at Fit
+/// and a quarter turn. The oblique views still allow genuine occlusion.
+fn clearance([x, y, z]: [f32; 3], r: f32, t: &TerritoryCluster) -> f32 {
+    let separation =
+        ((x - t.cx).powi(2) + (y - t.cy).powi(2) + (z - t.cz).powi(2)) / (r + t.radius).powi(2);
+    let footprint = |u: f32, depth: f32, v: f32, other_depth: f32| {
+        let a = FIT_DISTANCE + other_depth;
+        let b = FIT_DISTANCE + depth;
+        ((u * a - v * b).powi(2) + (y * a - t.cy * b).powi(2))
+            / ((r + 3.) * a + (t.radius + 3.) * b).powi(2)
+    };
+    let front = footprint(x, z, t.cx, t.cz);
+    let side = footprint(z, x, t.cz, t.cx);
+    (separation * 0.56).min(front).min(side * 2.4)
 }
 
 fn dominant_language(graph: &Catalog, members: &[usize]) -> String {
@@ -178,6 +188,49 @@ mod tests {
             catalog: std::sync::Arc::new(graph),
             territories,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn regions_and_stars_fill_three_axes_and_fit_at_right_angles() {
+        use crate::camera::Camera3D;
+        use iced::{Rectangle, Size};
+        let names: Vec<_> = (0..38).map(|i| format!("region{i}")).collect();
+        let paths: Vec<_> = names.iter().map(String::as_str).collect();
+        let graph = sample_graph(3800, &paths, true);
+        let span = |values: Vec<f32>| {
+            let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let min = values.iter().copied().fold(f32::INFINITY, f32::min);
+            max - min
+        };
+        let b = Rectangle::with_size(Size::new(600., 600.));
+        for (yaw, pitch) in [
+            (0., 0.),
+            (std::f32::consts::FRAC_PI_2, 0.),
+            (0., 1.45),
+            (2.4, 0.9),
+        ] {
+            let camera = Camera3D {
+                yaw,
+                pitch,
+                ..Camera3D::default()
+            };
+            let mut xs = vec![];
+            let mut ys = vec![];
+            for t in &graph.territories {
+                let p = camera.project(t.cx, t.cy, t.cz, b).unwrap();
+                xs.push(p.screen.x);
+                ys.push(p.screen.y);
+                let mut depths = vec![];
+                for &i in &t.members {
+                    let n = &graph.nodes[i];
+                    let star = camera.project(n.x, n.y, n.z, b).unwrap();
+                    assert!(b.contains(star.screen));
+                    depths.push(star.depth);
+                }
+                assert!(span(depths) > t.radius * 1.4);
+            }
+            assert!(span(xs) > b.width * 0.45 && span(ys) > b.height * 0.45);
         }
     }
 

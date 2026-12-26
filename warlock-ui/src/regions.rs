@@ -2,6 +2,7 @@
 //! Every projected point refers to a real territory or an indexed symbol.
 use crate::{
     art::{circle, diamond, line, star},
+    camera::{light, magnification},
     graph_canvas::{GraphCanvas, constellation, short},
     model::GraphData,
     network::{Block, Network, Overlay},
@@ -22,6 +23,8 @@ pub struct Layer<'a> {
 #[derive(Clone, Copy)]
 struct Spot {
     p: Point,
+    world: [f32; 3],
+    depth: f32,
     radius: f32,
     ink: Color,
     active: bool,
@@ -50,7 +53,7 @@ pub fn effect_color(c: Colors, level: usize) -> Color {
 
 // Abbreviate a repeated package prefix only on the sky. The panel and
 // hover text retain the full name and selected paths stay unambiguous.
-fn region_title(name: &str, graph: &GraphData) -> String {
+pub(crate) fn region_title(name: &str, graph: &GraphData) -> String {
     let leaf = name.rsplit('/').next().unwrap_or(name);
     if name.contains('/')
         && let Some((prefix, tail)) = leaf.split_once('-')
@@ -124,7 +127,9 @@ impl Layer<'_> {
                 regions.insert(
                     t.name.clone(),
                     Spot {
+                        world: [t.cx, t.cy, t.cz],
                         p: p.screen,
+                        depth: p.depth,
                         radius: (p.scale * t.radius).max(5.),
                         ink: constellation(h, map.skin),
                         active: false,
@@ -146,11 +151,14 @@ impl Layer<'_> {
                     r.active = true;
                 }
                 map.camera.project(n.x, n.y, n.z, b).map(|p| Spot {
+                    world: [n.x, n.y, n.z],
                     p: p.screen,
+                    depth: p.depth,
                     radius: if i == 0 {
                         10.
                     } else {
-                        5. + (block.members.len() as f32).log2().min(6.)
+                        (5. + (block.members.len() as f32).log2().min(6.))
+                            * magnification(p.depth).clamp(0.8, 1.2)
                     },
                     ink: effect_color(map.skin.colors(), block.level),
                     active: self.adjacent(i),
@@ -206,8 +214,9 @@ impl Layer<'_> {
             .iter()
             .take(max)
             .map(|&i| {
-                let p = scene.spots[i].unwrap().p;
-                Rectangle::new(p - Vector::new(6., 6.), Size::new(12., 12.))
+                let spot = scene.spots[i].unwrap();
+                let r = (spot.radius * 0.65).clamp(6., 58.);
+                Rectangle::new(spot.p - Vector::new(r, r), Size::new(r * 2., r * 2.))
             })
             .collect();
         map.reserve_pin(b, &mut occupied);
@@ -247,28 +256,34 @@ impl Layer<'_> {
             .filter_map(|(i, s)| {
                 let s = s.as_ref()?;
                 let d = cursor.distance(s.p);
-                (d <= s.radius.max(11.)).then_some((i, d))
+                (d <= s.radius.max(11.)).then_some((i, d, s.depth))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
+            .map(|(i, ..)| i)
     }
 
     pub fn paint(&self, map: &GraphCanvas<'_>, f: &mut Frame, b: Rectangle) {
         let scene = self.scene(map, b);
         let c = map.skin.colors();
-        for t in &map.graph.territories {
-            if let Some(&r) = scene.regions.get(&t.name) {
-                region(f, r, self.impact);
-            }
+        let mut regions: Vec<_> = map
+            .graph
+            .territories
+            .iter()
+            .filter_map(|t| scene.regions.get(&t.name))
+            .collect();
+        regions.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+        for &r in regions {
+            region(f, r, self.impact);
         }
-        let stars = map.project_nodes(b);
+        let mut stars = map.project_nodes(b);
         if !self.impact {
             map.edges(f, &stars);
         }
+        stars.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
         for &(i, p) in &stars {
             let n = &map.graph.nodes[i];
             if let Some(&s) = scene.regions.get(&n.cluster) {
-                starlight(f, p.screen, s, n.degree, self.impact);
+                starlight(f, p, s, n.degree, self.impact);
             }
         }
         self.routes(f, &scene, map);
@@ -364,13 +379,22 @@ impl Layer<'_> {
             } else if focus.is_some() || self.impact {
                 0.92
             } else {
-                0.63
+                0.52 * (map.camera.distance / 300.).clamp(0.45, 1.)
             };
             arc(
                 f,
+                map.camera,
                 s,
                 t,
-                alpha(ink, strength),
+                alpha(
+                    ink,
+                    strength
+                        * if focus.is_some() || self.impact {
+                            1.
+                        } else {
+                            light((s.depth + t.depth) * 0.5)
+                        },
+                ),
                 count,
                 self.impact && !self.regional,
             );
@@ -390,44 +414,45 @@ fn region(f: &mut Frame, s: Spot, impact: bool) {
     } else {
         0.32
     };
-    for step in 1..=9 {
-        let radius = r * (0.45 + step as f32 * 0.08);
-        f.fill(&Path::circle(p, radius), alpha(s.ink, k * 0.012));
-    }
-    circle(f, p, r, alpha(s.ink, 0.48 * k), 1.);
-    circle(f, p, r + 3., alpha(s.ink, 0.18 * k), 1.);
-    for sign in [-1., 1.] {
-        diamond(
-            f,
-            p + Vector::new(r * sign, 0.),
-            2.6,
-            alpha(s.ink, 0.85 * k),
-        );
-    }
+    let dim = if s.active && impact {
+        1.
+    } else {
+        light(s.depth)
+    };
+    crate::art::sphere(f, p, r, s.ink, k * dim);
     if s.active && impact {
         circle(f, p, r + 6., alpha(s.ink, 0.48), 1.4);
     }
 }
 
-fn starlight(f: &mut Frame, p: Point, s: Spot, degree: usize, impact: bool) {
-    let k = match (s.active, impact) {
-        (false, true) => 0.10,
-        (false, false) => 0.25,
-        (true, true) => 0.31,
-        _ => 0.95,
-    };
-    let r = if impact {
-        0.9 + (degree.min(10) as f32) * 0.07
-    } else {
-        1.05 + (degree.min(10) as f32) * 0.12
-    };
-    f.fill(&Path::circle(p, r * 2.6), alpha(s.ink, k * 0.16));
+fn starlight(
+    f: &mut Frame,
+    point: crate::camera::ProjectedPoint,
+    s: Spot,
+    degree: usize,
+    impact: bool,
+) {
+    let p = point.screen;
+    let k = light(point.depth)
+        * match (s.active, impact) {
+            (false, true) => 0.10,
+            (false, false) => 0.25,
+            (true, true) => 0.31,
+            _ => 0.95,
+        };
+    let r = magnification(point.depth)
+        * if impact {
+            0.9 + (degree.min(10) as f32) * 0.07
+        } else {
+            0.94 + (degree.min(10) as f32) * 0.10
+        };
+    f.fill(&Path::circle(p, r * 2.6), alpha(s.ink, k * 0.092));
     if degree >= 5 {
         star(f, p, r * 2.5, alpha(s.ink, k * 0.84));
     }
     f.fill(&Path::circle(p, r), alpha(s.ink, k));
     if degree >= 5 {
-        f.fill(&Path::circle(p, 0.9), alpha(Color::WHITE, k));
+        f.fill(&Path::circle(p, r * 0.45), alpha(Color::WHITE, k));
     }
 }
 
@@ -450,8 +475,18 @@ fn beacon(f: &mut Frame, s: Spot, ink: Color) {
 }
 
 fn sun(f: &mut Frame, s: Spot, impact: bool, seed: bool, c: Colors) {
-    let r = if impact { s.radius } else { 3.8 };
-    let k = if s.active { 1. } else { 0.45 };
+    let r = if impact {
+        s.radius
+    } else {
+        3.8 * magnification(s.depth)
+    };
+    let k = if !s.active {
+        0.45
+    } else if impact {
+        1.
+    } else {
+        light(s.depth)
+    };
     let ink = s.ink;
     for step in 1..=7 {
         f.fill(
@@ -473,15 +508,54 @@ fn sun(f: &mut Frame, s: Spot, impact: bool, seed: bool, c: Colors) {
     f.fill(&Path::circle(s.p, r * 0.22), alpha(Color::WHITE, k));
 }
 
-/// The bend is relative to the direction of travel, so reciprocal
-/// dependencies follow different arcs even when they share endpoints.
-fn arc(f: &mut Frame, s: Spot, t: Spot, ink: Color, count: usize, impact: bool) {
+/// Bend in world space so an arc turns with its endpoints. The cross
+/// product with a fixed axis reverses for the reciprocal dependency.
+fn route_control(camera: &crate::camera::Camera3D, b: Rectangle, s: Spot, t: Spot) -> Point {
+    let [x, y, z] = s.world;
+    let [dx, dy, dz] = [t.world[0] - x, t.world[1] - y, t.world[2] - z];
+    let [u, v, w] = if dz.abs() > dx.abs().max(dy.abs()) {
+        [dz, 0., -dx]
+    } else {
+        [dy, -dx, 0.]
+    };
+    let mid = s.p + (t.p - s.p) * 0.5;
+    let chord = t.p - s.p;
+    let length = s.p.distance(t.p);
+    let normal = Vector::new(-chord.y, chord.x) * (1. / length);
+    let offset = camera
+        .project(
+            x + dx * 0.5 + u * 0.17,
+            y + dy * 0.5 + v * 0.17,
+            z + dz * 0.5 + w * 0.17,
+            b,
+        )
+        .map(|p| {
+            let v = p.screen - mid;
+            v.x * normal.x + v.y * normal.y
+        })
+        .unwrap_or(0.);
+    // Keep arrow lanes distinct when the curve turns edge-on.
+    let bend = offset
+        .abs()
+        .clamp((length * 0.04).min(6.), (length * 0.35).min(80.));
+    mid + normal * bend.copysign(offset)
+}
+
+fn arc(
+    f: &mut Frame,
+    camera: &crate::camera::Camera3D,
+    s: Spot,
+    t: Spot,
+    ink: Color,
+    count: usize,
+    impact: bool,
+) {
     let length = s.p.distance(t.p);
     if length < 5. {
         return;
     }
     let unit = (t.p - s.p) * (1. / length);
-    let normal = Vector::new(-unit.y, unit.x);
+
     let trim = |r: f32| {
         if impact {
             r.min(length * 0.27)
@@ -491,7 +565,7 @@ fn arc(f: &mut Frame, s: Spot, t: Spot, ink: Color, count: usize, impact: bool) 
     };
     let from = s.p + unit * trim(s.radius);
     let to = t.p - unit * trim(t.radius);
-    let control = from + (to - from) * 0.5 + normal * (length * 0.15).min(58.);
+    let control = route_control(camera, Rectangle::with_size(f.size()), s, t);
     let path = Path::new(|p| {
         p.move_to(from);
         p.quadratic_curve_to(control, to);
@@ -529,6 +603,10 @@ fn slot(s: Spot, w: f32, b: Rectangle, used: &[Rectangle]) -> Option<Rectangle> 
         (0., -dy * sign),
         (dx, 0.),
         (-dx, 0.),
+        (dx * 0.78, dy * sign * 0.78),
+        (-dx * 0.78, dy * sign * 0.78),
+        (dx * 0.78, -dy * sign * 0.78),
+        (-dx * 0.78, -dy * sign * 0.78),
         (0., dy * sign + 21. * sign),
         (0., -dy * sign - 21. * sign),
     ]

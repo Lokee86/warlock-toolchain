@@ -224,10 +224,10 @@ fn frame_effects(app: &mut App) {
         .find(|t| Some(&t.name) == region)
     {
         camera.focus_point(t.cx, t.cy, t.cz);
-        camera.goal_distance = Some((t.radius * 2.65).clamp(12., 580.));
+        camera.goal_distance = Some((t.radius * 2.65).clamp(12., crate::camera::FIT_DISTANCE));
     } else {
         camera.goal_target = Some([0.; 3]);
-        camera.goal_distance = Some(580.);
+        camera.goal_distance = Some(crate::camera::FIT_DISTANCE);
     }
 }
 

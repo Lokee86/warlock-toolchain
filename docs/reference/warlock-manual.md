@@ -394,7 +394,9 @@ Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (vio
 
 ### Explore the map
 
-**Architecture**, **Constellation** and **What if?** share one orbiting 3D map. Regions group symbols by top-level directory. Each project under `crates`, `packages`, `services` or `apps` has its own region. Single-directory projects use the next path component. A region keeps its position when you change views, lenses or checkboxes. The placement and colors help you navigate. Only the lines represent indexed relationships.
+**Architecture**, **Constellation** and **What if?** share one orbiting 3D map. Regions group symbols by top-level directory. Each project under `crates`, `packages`, `services` or `apps` has its own region. Single-directory projects use the next path component. Regions occupy a volume, and the stars inside each region spread out in all three dimensions. Each region and star keeps its coordinates when you switch views, lenses or checkboxes.
+
+Drag the map a quarter turn to separate regions that overlap. As you orbit, nearby stars look larger and brighter. If two stars share a patch of screen, the nearer one takes priority. Search pins remain visible. Depth and proximity help you navigate. Follow the arrows to read dependencies. The graduated gold ring shows orientation.
 
 Use **Find function or file** in any of the three views, including when expanded. Press **Ctrl+F** (**Command+F** on macOS) and type part of a symbol name, filename or path. Results show the kind and location, with exact names first. Click a result or use **Up**, **Down** and **Enter** to zoom to its ringed star. **Esc** closes the results. A path search locates the file. Search by function or method name to pick a change target. Each file appears once. If it has no file node, the marker uses its first indexed symbol. Click the pinned name to center it again, **Source** to read it or **Clear** to remove the marker.
 

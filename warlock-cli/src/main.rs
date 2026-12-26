@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod commands;
+mod progress;
 mod resolve;
 
 use crate::commands::{

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
+use crate::progress::{ProgressIndicator, should_enable};
 use crate::resolve::{ToolResolver, detect_pitlord_policy};
 
 pub const STATUS_SCHEMA: &str = "warlock.status.v1";
@@ -103,17 +104,29 @@ pub fn run_init(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         OsString::from("--repo"),
         repo_str.clone(),
     ];
+    let progress = ProgressIndicator::start("[1/3] lexicon init…", should_enable(flags.json));
+    let step = std::time::Instant::now();
     let init_out = match effective.run_capture("lexicon", &init_args) {
         Ok(out) => out,
-        Err(message) => return runtime_error(&message),
+        Err(message) => {
+            progress.finish();
+            return runtime_error(&message);
+        }
     };
+    progress.finish_step(
+        "[1/3] lexicon init",
+        init_out.status.success(),
+        step.elapsed(),
+    );
     if !init_out.status.success() {
+        progress.finish();
         return report_step_failure("lexicon init", &init_out, flags.json);
     }
     if let Some(exit) = maybe_run_scribe_init(&effective, &flags.repo, flags.json) {
+        progress.finish();
         return exit;
     }
-    run_sync_steps(&effective, &flags.repo, flags.json)
+    run_sync_steps(&effective, &flags.repo, flags.json, progress, 2, 3)
 }
 
 /// Runs `scribe init` during `warlock init` only when the repository has a
@@ -159,7 +172,8 @@ pub fn run_sync(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let effective = effective_resolver(resolver, flags.bundle);
-    run_sync_steps(&effective, &flags.repo, flags.json)
+    let progress = ProgressIndicator::start("[1/2] lexicon scan…", should_enable(flags.json));
+    run_sync_steps(&effective, &flags.repo, flags.json, progress, 1, 2)
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -176,18 +190,33 @@ fn repo_relative(dir: PathBuf, repo: &Path) -> PathBuf {
     }
 }
 
-fn run_sync_steps(resolver: &ToolResolver, repo: &Path, as_json: bool) -> ExitCode {
+fn run_sync_steps(
+    resolver: &ToolResolver,
+    repo: &Path,
+    as_json: bool,
+    progress: ProgressIndicator,
+    step_base: usize,
+    step_total: usize,
+) -> ExitCode {
     let repo_arg = repo.as_os_str().to_owned();
     let scan_args = [
         OsString::from("scan"),
         OsString::from("--repo"),
         repo_arg.clone(),
     ];
+    let scan_label = format!("[{step_base}/{step_total}] lexicon scan");
+    progress.set_message(format!("{scan_label}…"));
+    let step = std::time::Instant::now();
     let scan_out = match resolver.run_capture("lexicon", &scan_args) {
         Ok(out) => out,
-        Err(message) => return runtime_error(&message),
+        Err(message) => {
+            progress.finish();
+            return runtime_error(&message);
+        }
     };
+    progress.finish_step(&scan_label, scan_out.status.success(), step.elapsed());
     if !scan_out.status.success() {
+        progress.finish();
         return report_step_failure("lexicon scan", &scan_out, as_json);
     }
     let mut sync_args = vec![OsString::from("sync"), OsString::from("--repo"), repo_arg];
@@ -199,13 +228,22 @@ fn run_sync_steps(resolver: &ToolResolver, repo: &Path, as_json: bool) -> ExitCo
         sync_args.push(OsString::from("--state"));
         sync_args.push(repo_relative(dir, repo).into_os_string());
     }
+    let sync_label = format!("[{}/{step_total}] arcana sync", step_base + 1);
+    progress.set_message(format!("{sync_label}…"));
+    let step = std::time::Instant::now();
     let sync_out = match resolver.run_capture("arcana", &sync_args) {
         Ok(out) => out,
-        Err(message) => return runtime_error(&message),
+        Err(message) => {
+            progress.finish();
+            return runtime_error(&message);
+        }
     };
+    progress.finish_step(&sync_label, sync_out.status.success(), step.elapsed());
     if !sync_out.status.success() {
+        progress.finish();
         return report_step_failure("arcana sync", &sync_out, as_json);
     }
+    progress.finish();
     if as_json {
         let payload = json!({
             "schema": SYNC_SCHEMA,
@@ -231,8 +269,9 @@ pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let effective = effective_resolver(resolver, flags.bundle);
+    let progress = ProgressIndicator::start("[1/3] lexicon status…", should_enable(flags.json));
     let repo_arg = flags.repo.as_os_str().to_owned();
-    let lexicon = probe_command(
+    let lexicon = probe_step(
         &effective,
         "lexicon",
         &[
@@ -240,6 +279,8 @@ pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
             OsString::from("--repo"),
             repo_arg.clone(),
         ],
+        &progress,
+        "[1/3] lexicon status",
     );
     let mut arcana_args = vec![
         OsString::from("status"),
@@ -251,8 +292,14 @@ pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         arcana_args.push(repo_relative(dir, &flags.repo).into_os_string());
     }
     arcana_args.push(OsString::from("--json"));
-    let arcana = probe_command(&effective, "arcana", &arcana_args);
-    let scribe = probe_command(
+    let arcana = probe_step(
+        &effective,
+        "arcana",
+        &arcana_args,
+        &progress,
+        "[2/3] arcana status",
+    );
+    let scribe = probe_step(
         &effective,
         "scribe",
         &[
@@ -261,8 +308,11 @@ pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
             repo_arg,
             OsString::from("--json"),
         ],
+        &progress,
+        "[3/3] scribe check",
     );
     let policy = detect_pitlord_policy(&flags.repo);
+    progress.finish();
     let ok = lexicon.ok && arcana.ok && scribe.ok;
     if flags.json {
         let payload = json!({
@@ -330,8 +380,20 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         ],
     };
     pitlord_args.extend(extra);
-    let pitlord = probe_command(&effective, "pitlord", &pitlord_args);
-    let scribe = probe_command(
+    let progress = ProgressIndicator::start("[1/2] pitlord…", should_enable(flags.json));
+    let pitlord_label = if policy.is_some() {
+        "[1/2] pitlord check"
+    } else {
+        "[1/2] pitlord scan"
+    };
+    let pitlord = probe_step(
+        &effective,
+        "pitlord",
+        &pitlord_args,
+        &progress,
+        pitlord_label,
+    );
+    let scribe = probe_step(
         &effective,
         "scribe",
         &[
@@ -340,8 +402,11 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
             repo_arg,
             OsString::from("--json"),
         ],
+        &progress,
+        "[2/2] scribe check",
     );
     let ok = pitlord.ok && scribe.ok;
+    progress.finish();
     if flags.json {
         let payload = json!({
             "schema": REVIEW_SCHEMA,
@@ -520,6 +585,20 @@ impl ProbeResult {
             stderr: message,
         }
     }
+}
+
+fn probe_step(
+    resolver: &ToolResolver,
+    tool: &'static str,
+    args: &[OsString],
+    progress: &ProgressIndicator,
+    label: &str,
+) -> ProbeResult {
+    progress.set_message(format!("{label}…"));
+    let step = std::time::Instant::now();
+    let probe = probe_command(resolver, tool, args);
+    progress.finish_step(label, probe.ok, step.elapsed());
+    probe
 }
 
 fn probe_command(resolver: &ToolResolver, tool: &'static str, args: &[OsString]) -> ProbeResult {

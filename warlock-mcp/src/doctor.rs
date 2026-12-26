@@ -369,6 +369,10 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
+    let progress = crate::progress::ProgressIndicator::start(
+        "warlock-mcp: running diagnostics…",
+        crate::progress::should_enable(parsed.json),
+    );
     let binaries: Vec<Value> = TOOLS
         .iter()
         .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version))
@@ -391,6 +395,7 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         "runtimes": runtimes,
         "repo": repo,
     });
+    progress.finish();
     if parsed.json {
         println!(
             "{}",

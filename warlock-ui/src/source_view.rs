@@ -239,7 +239,9 @@ fn source_side_pane<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
 
 pub fn render_source_view(app: &App) -> Element<'_, Message> {
     if app.source_pending {
-        return container(text("Reading source…")).padding(24).into();
+        return container(text(format!("{} Reading source…", app.spinner_glyph())))
+            .padding(24)
+            .into();
     }
     let Some(source) = &app.source else {
         let hint = match &app.source_error {

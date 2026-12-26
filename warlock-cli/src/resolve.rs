@@ -81,6 +81,9 @@ impl ToolResolver {
         let resolved = self.resolve(tool)?;
         Command::new(&resolved.path)
             .args(args)
+            // Captured children must not draw their own progress: `warlock`
+            // renders step progress on stderr for captured subprocesses.
+            .env("WARLOCK_NO_PROGRESS", "1")
             .output()
             .map_err(|err| format!("failed to launch `{}`: {err}", resolved.path.display()))
     }

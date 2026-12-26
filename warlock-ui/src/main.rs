@@ -2,10 +2,14 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use std::time::Duration;
+
+use iced::keyboard::{self, Key, key::Named};
 use iced::widget::canvas::Cache;
-use iced::{Element, Size, Task, Theme, Vector};
+use iced::{Element, Size, Subscription, Task, Theme, Vector};
 
 mod backend;
+mod camera;
 mod graph_canvas;
 mod layout;
 mod model;
@@ -13,8 +17,9 @@ mod theme;
 mod views;
 
 use crate::backend::{BackendConfig, load_impact, load_workspace, run_sync};
+use crate::camera::Camera3D;
 use crate::graph_canvas::GraphEvent;
-use crate::model::{ImpactResult, ViewTab, WorkspaceSnapshot};
+use crate::model::{DisplaySettings, DisplayToggle, ImpactResult, ViewTab, WorkspaceSnapshot};
 
 const VERSION: &str = match option_env!("WARLOCK_UI_VERSION") {
     Some(version) => version,
@@ -46,6 +51,9 @@ pub enum Message {
     SelectNodeById(String),
     JumpToPath(String),
     Graph(GraphEvent),
+    ToggleDisplay(DisplayToggle),
+    SetLanguageFilter(Option<String>),
+    Tick,
 }
 
 pub struct App {
@@ -56,8 +64,9 @@ pub struct App {
     pub hovered_node: Option<usize>,
     pub impact: ImpactResult,
     pub search_query: String,
-    pub pan: Vector,
-    pub zoom: f32,
+    pub camera: Camera3D,
+    pub display: DisplaySettings,
+    pub anim_time: f32,
     pub busy: bool,
     pub status_message: String,
     pub graph_cache: Cache,
@@ -74,8 +83,9 @@ impl App {
             hovered_node: None,
             impact: ImpactResult::default(),
             search_query: String::new(),
-            pan: Vector::new(0.0, 0.0),
-            zoom: 1.0,
+            camera: Camera3D::default(),
+            display: DisplaySettings::default(),
+            anim_time: 0.0,
             busy: true,
             status_message: "Loading repository snapshot...".to_owned(),
             graph_cache: Cache::default(),
@@ -103,8 +113,7 @@ impl App {
                 Task::none()
             }
             Message::ResetViewport => {
-                self.pan = Vector::new(0.0, 0.0);
-                self.zoom = 1.0;
+                self.camera = Camera3D::default();
                 self.graph_cache.clear();
                 Task::none()
             }
@@ -184,12 +193,53 @@ impl App {
                     .position(|node| node.path == path);
                 if let Some(idx) = index {
                     let node = &self.snapshot.graph.nodes[idx];
-                    self.pan = Vector::new(-node.x, -node.y);
+                    self.camera.focus_point(node.x, node.y, node.z);
                 }
                 self.select_node(index)
             }
-            Message::Graph(event) => self.handle_graph_event(event),
+            Message::Graph(_)
+            | Message::ToggleDisplay(_)
+            | Message::SetLanguageFilter(_)
+            | Message::Tick => self.handle_ui_message(message),
         }
+    }
+
+    fn handle_ui_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Graph(event) => self.handle_graph_event(event),
+            Message::ToggleDisplay(toggle) => {
+                self.apply_display_toggle(toggle);
+                self.graph_cache.clear();
+                Task::none()
+            }
+            Message::SetLanguageFilter(language) => {
+                self.display.language_filter = language;
+                self.graph_cache.clear();
+                Task::none()
+            }
+            Message::Tick => self.tick(),
+            _ => Task::none(),
+        }
+    }
+
+    fn apply_display_toggle(&mut self, toggle: DisplayToggle) {
+        let flag = match toggle {
+            DisplayToggle::Orbit => &mut self.display.auto_rotate,
+            DisplayToggle::Bloom => &mut self.display.show_bloom,
+            DisplayToggle::Territories => &mut self.display.show_territories,
+            DisplayToggle::Edges => &mut self.display.show_edges,
+            DisplayToggle::Labels => &mut self.display.show_labels,
+        };
+        *flag = !*flag;
+    }
+
+    fn tick(&mut self) -> Task<Message> {
+        self.anim_time += 0.033;
+        if self.display.auto_rotate {
+            self.camera.yaw += 0.004;
+        }
+        self.graph_cache.clear();
+        Task::none()
     }
 
     fn handle_graph_event(&mut self, event: GraphEvent) -> Task<Message> {
@@ -200,13 +250,18 @@ impl App {
                 self.graph_cache.clear();
                 Task::none()
             }
-            GraphEvent::Pan(delta) => {
-                self.pan = Vector::new(self.pan.x + delta.x, self.pan.y + delta.y);
+            GraphEvent::Orbit(delta) => {
+                self.camera.orbit(delta.x, delta.y);
                 self.graph_cache.clear();
                 Task::none()
             }
-            GraphEvent::Zoom { factor, cursor: _ } => {
-                self.zoom = (self.zoom * factor).clamp(0.2, 4.5);
+            GraphEvent::Pan(delta) => {
+                self.camera.pan(delta.x, delta.y);
+                self.graph_cache.clear();
+                Task::none()
+            }
+            GraphEvent::Zoom(factor) => {
+                self.camera.zoom(factor);
                 self.graph_cache.clear();
                 Task::none()
             }
@@ -240,9 +295,38 @@ impl App {
         views::render_app(self)
     }
 
+    fn subscription(&self) -> Subscription<Message> {
+        let mut subs = Vec::new();
+        if self.active_tab == ViewTab::Graph {
+            subs.push(keyboard::on_key_press(|key, _modifiers| {
+                graph_key_message(&key)
+            }));
+            if self.display.auto_rotate {
+                subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::Tick));
+            }
+        }
+        Subscription::batch(subs)
+    }
+
     fn theme(&self) -> Theme {
         theme::warlock_theme()
     }
+}
+
+/// Arrow keys orbit the 3D camera; `+`/`-` zoom. Named keys only for orbit so
+/// typing in the search box is never hijacked; `+`/`-`/`=`/`_` are also safe
+/// because text input on the Graph tab is optional anyway.
+fn graph_key_message(key: &Key) -> Option<Message> {
+    let event = match key {
+        Key::Named(Named::ArrowLeft) => GraphEvent::Orbit(Vector::new(-14.0, 0.0)),
+        Key::Named(Named::ArrowRight) => GraphEvent::Orbit(Vector::new(14.0, 0.0)),
+        Key::Named(Named::ArrowUp) => GraphEvent::Orbit(Vector::new(0.0, -9.0)),
+        Key::Named(Named::ArrowDown) => GraphEvent::Orbit(Vector::new(0.0, 9.0)),
+        Key::Character(c) if c.as_str() == "+" || c.as_str() == "=" => GraphEvent::Zoom(1.1),
+        Key::Character(c) if c.as_str() == "-" || c.as_str() == "_" => GraphEvent::Zoom(1.0 / 1.1),
+        _ => return None,
+    };
+    Some(Message::Graph(event))
 }
 
 fn parse_cli() -> Result<Option<BackendConfig>, String> {
@@ -289,6 +373,7 @@ fn main() -> ExitCode {
         }
     };
     let result = iced::application("Warlock Toolchain", App::update, App::view)
+        .subscription(App::subscription)
         .theme(App::theme)
         .window_size(Size::new(1320.0, 840.0))
         .run_with(move || App::boot(config));

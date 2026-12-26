@@ -7,7 +7,7 @@ use iced::{Alignment, Element, Length};
 use crate::App;
 use crate::Message;
 use crate::graph_canvas::GraphCanvas;
-use crate::model::{GraphNode, ViewTab};
+use crate::model::{DisplayToggle, GraphNode, ViewTab};
 use crate::theme::{
     ACCENT_LIGHT, SEVERITY_HIGH, STATUS_OK, TEXT_MUTED, TEXT_PRIMARY, card_style, language_color,
     nav_button_style, primary_button_style, rail_style, search_input_style, selected_card_style,
@@ -129,6 +129,14 @@ fn nav_item<'a>(label: &str, tab: ViewTab, active: ViewTab) -> Element<'a, Messa
         .into()
 }
 
+fn chip<'a>(label: &str, active: bool, message: Message) -> Element<'a, Message> {
+    button(text(label.to_owned()).size(11))
+        .style(nav_button_style(active))
+        .padding([5, 9])
+        .on_press(message)
+        .into()
+}
+
 fn render_graph_view(app: &App) -> Element<'_, Message> {
     let search = text_input("Filter nodes by name or path...", &app.search_query)
         .on_input(Message::SearchChanged)
@@ -146,14 +154,61 @@ fn render_graph_view(app: &App) -> Element<'_, Message> {
     .spacing(8)
     .align_y(Alignment::Center);
 
+    let toggles = row![
+        chip(
+            "Orbit",
+            app.display.auto_rotate,
+            Message::ToggleDisplay(DisplayToggle::Orbit)
+        ),
+        chip(
+            "Bloom",
+            app.display.show_bloom,
+            Message::ToggleDisplay(DisplayToggle::Bloom)
+        ),
+        chip(
+            "Territories",
+            app.display.show_territories,
+            Message::ToggleDisplay(DisplayToggle::Territories)
+        ),
+        chip(
+            "Edges",
+            app.display.show_edges,
+            Message::ToggleDisplay(DisplayToggle::Edges)
+        ),
+        chip(
+            "Labels",
+            app.display.show_labels,
+            Message::ToggleDisplay(DisplayToggle::Labels)
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    let mut language_chips = row![chip(
+        "All",
+        app.display.language_filter.is_none(),
+        Message::SetLanguageFilter(None)
+    )]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    for language in app.snapshot.graph.languages.keys() {
+        let active = app.display.language_filter.as_deref() == Some(language.as_str());
+        language_chips = language_chips.push(chip(
+            language,
+            active,
+            Message::SetLanguageFilter(Some(language.clone())),
+        ));
+    }
+
     let canvas_widget = Canvas::new(GraphCanvas {
         graph: &app.snapshot.graph,
         selected: app.selected_node,
         hovered: app.hovered_node,
         impacted: &app.impact.impacted_ids,
         search_query: &app.search_query,
-        pan: app.pan,
-        zoom: app.zoom,
+        camera: &app.camera,
+        display: &app.display,
+        anim_time: app.anim_time,
         cache: &app.graph_cache,
     })
     .width(Length::Fill)
@@ -161,6 +216,17 @@ fn render_graph_view(app: &App) -> Element<'_, Message> {
 
     let graph_pane = column![
         container(toolbar).padding([12, 14]),
+        container(
+            row![
+                toggles,
+                text("·").size(11).color(TEXT_MUTED),
+                language_chips
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+        )
+        .padding([0, 14])
+        .width(Length::Fill),
         Element::from(canvas_widget).map(Message::Graph),
     ]
     .width(Length::Fill)

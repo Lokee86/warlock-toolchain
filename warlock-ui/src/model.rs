@@ -21,6 +21,9 @@ pub struct GraphNode {
     pub line: Option<u64>,
     pub x: f32,
     pub y: f32,
+    pub z: f32,
+    pub degree: usize,
+    pub cluster: String,
 }
 
 #[derive(Debug, Clone)]
@@ -30,10 +33,54 @@ pub struct GraphEdge {
     pub kind: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct TerritoryCluster {
+    pub name: String,
+    pub cx: f32,
+    pub cy: f32,
+    pub cz: f32,
+    pub radius: f32,
+    pub count: usize,
+    pub dominant_language: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayToggle {
+    Orbit,
+    Bloom,
+    Territories,
+    Edges,
+    Labels,
+}
+
+#[derive(Debug, Clone)]
+pub struct DisplaySettings {
+    pub auto_rotate: bool,
+    pub show_bloom: bool,
+    pub show_territories: bool,
+    pub show_edges: bool,
+    pub show_labels: bool,
+    pub language_filter: Option<String>,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            auto_rotate: true,
+            show_bloom: true,
+            show_territories: true,
+            show_edges: true,
+            show_labels: true,
+            language_filter: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GraphData {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
+    pub territories: Vec<TerritoryCluster>,
     pub id_to_index: HashMap<String, usize>,
     pub languages: BTreeMap<String, usize>,
     pub total_nodes: usize,
@@ -147,6 +194,7 @@ pub fn parse_graph_export(value: &Value) -> GraphData {
         if let Some(n) = numeric_id {
             data.id_to_index.insert(n.to_string(), idx);
         }
+        let cluster = node_cluster(&path);
         data.nodes.push(GraphNode {
             id,
             node_id: numeric_id,
@@ -157,6 +205,9 @@ pub fn parse_graph_export(value: &Value) -> GraphData {
             line: node.get("line").and_then(Value::as_u64),
             x: 0.0,
             y: 0.0,
+            z: 0.0,
+            degree: 0,
+            cluster,
         });
     }
 
@@ -338,6 +389,13 @@ pub fn parse_doctor_binaries(value: &Value) -> Vec<DoctorBinary> {
                 .unwrap_or(false),
         })
         .collect()
+}
+
+pub fn node_cluster(path: &str) -> String {
+    match path.split_once('/') {
+        Some((head, _)) if !head.is_empty() => head.to_owned(),
+        _ => "root".to_owned(),
+    }
 }
 
 fn node_priority(kind: &str) -> u8 {

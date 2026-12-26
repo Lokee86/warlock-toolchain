@@ -115,6 +115,7 @@ def render_homebrew(version: str, digests: dict[str, str], repo: str) -> str:
   def install
     libexec.install "bin", "adapters"
 {links}
+    man1.install Dir["share/man/man1/*.1"] if File.directory?("share/man/man1")
   end
 
   test do

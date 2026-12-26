@@ -465,6 +465,43 @@ class WorkflowSmokeTests(unittest.TestCase):
             self.assertTrue((skills_dir / "lexicon-arcana" / "SKILL.md").is_file())
             self.assertEqual(bundle_installer.default_bin_dir().name, "bin")
 
+    def test_installer_publishes_component_man_pages_into_man_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "bin").mkdir()
+            (root / "share" / "man" / "man1").mkdir(parents=True)
+            selected = ["arcana", "pitlord"]
+            for name in (*selected, "lexicon"):
+                (root / "bin" / bundle_installer.executable_name(name)).write_bytes(name.encode())
+                (root / "share" / "man" / "man1" / f"{name}.1").write_text(
+                    f'.TH {name.upper()} 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"\n',
+                    encoding="utf-8",
+                )
+            man_dir = root / "man-out"
+            bundle_installer.install(root, root / "out", selected, skill_roots=[], man_dir=man_dir)
+            self.assertTrue((man_dir / "arcana.1").is_file())
+            self.assertTrue((man_dir / "pitlord.1").is_file())
+            # Unselected components do not get their man page installed.
+            self.assertFalse((man_dir / "lexicon.1").exists())
+
+    def test_installer_skip_man_and_platform_gating(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "bin").mkdir()
+            (root / "share" / "man" / "man1").mkdir(parents=True)
+            (root / "bin" / bundle_installer.executable_name("arcana")).write_bytes(b"arcana")
+            (root / "share" / "man" / "man1" / "arcana.1").write_text(
+                '.TH ARCANA 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"\n',
+                encoding="utf-8",
+            )
+            man_dir = root / "man-out"
+            out = root / "out"
+            bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir, skip_man=True)
+            self.assertFalse(man_dir.exists())
+            # An explicit --man-dir installs pages even on non-Unix platforms.
+            bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir)
+            self.assertTrue((man_dir / "arcana.1").is_file())
+
 
 if __name__ == "__main__":
     run_smoke()

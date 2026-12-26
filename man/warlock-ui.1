@@ -1,0 +1,97 @@
+.TH WARLOCK\-UI 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+warlock\-ui \- optional native GUI for the Warlock Toolchain
+.SH SYNOPSIS
+.B warlock\-ui
+.RI [ \-\-repo " path" ]
+.RI [ \-\-bundle " path" ]
+.br
+.B warlock ui
+.RI [ \-\-repo " path" ]
+.RI [ \-\-bundle " path" ]
+.SH DESCRIPTION
+.B warlock\-ui
+is the optional native desktop application (built on
+.BR iced )
+for the Warlock Toolchain. It renders the repository's Arcana graph as an
+orbiting 3D map with architecture, constellation, and hypothetical
+change-effect views, Explore and Source readers, Pitlord findings,
+Archivist documentation diagnostics, decisions/ADR browsing, and a Status
+view with live auto-reload of the synced snapshot.
+
+On a fresh checkout the app offers
+.BR "Initialize & sync" ;
+afterward,
+.B "Sync repository"
+runs
+.B "lexicon scan"
+and
+.B "arcana sync"
+in the background. Read-only browsing asks Archivist for diagnostics with
+.BR "scribe check \-\-no\-write\-cache" ,
+so a checkout does not need to be writable.
+.SH OPTIONS
+.TP
+.BI \-\-repo " path"
+Repository to inspect (default: current directory).
+.TP
+.BI \-\-bundle " path"
+Resolve backend toolchain binaries strictly from
+.IB path /bin
+(also
+.BR WARLOCK_BUNDLE ).
+When installed alongside the CLI,
+.B "warlock ui"
+launches the same executable; both
+.B "warlock ui \-\-bundle ./build"
+and
+.B "warlock \-\-bundle ./build ui"
+select the GUI and backends in
+.IR ./build/bin .
+.TP
+.BR \-h ", " \-\-help
+Print usage.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.SH ENVIRONMENT
+.TP
+.B WARLOCK_BUNDLE
+Default bundle directory used to resolve backend tools.
+.TP
+.B LEXICON_ADAPTERS
+Used by the backend
+.B lexicon
+to locate language adapters when not resolvable beside the executable or
+in the bundle.
+.SH FILES
+.TP
+.I .warlock/lexicon/
+Lexicon index state read and updated by backend sync.
+.TP
+.I .warlock/arcana/
+Arcana graph snapshots rendered by the map.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 2
+Unknown flag or missing option value.
+.SH EXAMPLES
+.TP
+Open a checkout:
+.B warlock\-ui \-\-repo ~/src/app
+.TP
+Use a staged bundle for all backends:
+.B warlock\-ui \-\-repo ~/src/app \-\-bundle ./build
+.TP
+Launch through the unified CLI:
+.B warlock ui
+.SH SEE ALSO
+.BR warlock (1),
+.BR lexicon (1),
+.BR arcana (1),
+.BR pitlord (1),
+.BR scribe (1),
+.BR warlock-mcp (1)

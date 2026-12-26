@@ -1,0 +1,160 @@
+.TH ARCANA 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+arcana \- repository graph engine and traversal
+.SH SYNOPSIS
+.B arcana
+.RI [ OPTIONS ]
+.IR command " [" args ...]
+.SH DESCRIPTION
+.B arcana
+ingests published Lexicon snapshots into compact binary graph files
+.RI ( graph.arcana
+and
+.IR repository.arcana )
+under
+.IR .warlock/arcana/ ,
+executes deterministic multi-hop graph queries, and serves a line-delimited
+JSON stdio protocol
+.RB ( arcana.query.v1 )
+for programmatic and agent access.
+.SH COMMANDS
+.TP
+.BI sync " [\-\-repo dir] [\-\-lexicon dir] [\-\-state dir] [\-\-register] [\-\-fail\-on\-warnings]"
+Synchronize the graph from the active Lexicon snapshot (incremental overlay
+or packed rebuild).
+.B \-\-register
+registers Arcana as a Lexicon post-publication consumer;
+.B \-\-fail\-on\-warnings
+turns unrecognized node kinds, relations, or unresolved reasons into a
+non-zero exit.
+.TP
+.BI status " [\-\-repo dir] [\-\-state dir] [\-\-json]"
+Report the Arcana state directory, active snapshot/generation, source
+Lexicon snapshot ID, and compatibility warnings.
+.TP
+.BI "import\-facts" " \-\-facts file \-\-output dir [\-\-adapter name] [\-\-adapter\-version ver]"
+Compile a
+.B facts\-v1
+JSONL file into a verified standalone packed snapshot.
+.TP
+.BI "update\-facts" " \-\-base manifest \-\-facts file \-\-changed path ... \-\-output dir"
+Replace changed-file facts and create a graph overlay on an existing packed
+graph.
+.TP
+.BI query " \-\-graph file \-\-catalogue file \-\-name name [\-\-reverse] [\-\-relation rel]"
+Query exact node names against a packed graph.
+.TP
+.BI impact " (\-\-node id | \-\-name name) [\-\-repo dir] [\-\-state dir] [\-\-kind kind] [\-\-path path] [\-\-relation rel] ... [\-\-max\-depth n] [\-\-limit n] [\-\-json]"
+Show impacted dependents (blast radius) for a graph node.
+.TP
+.BI protocol " \-\-snapshot dir"
+Serve
+.B arcana.query.v1
+JSONL snapshot queries on stdio.
+.TP
+.BI vectorize " [\-\-state dir] [\-\-endpoint url] [\-\-batch\-size n] [\-\-batch\-concurrency n]"
+Build an optional semantic index for the current graph using an
+operator-configured embedding endpoint.
+.TP
+.BI "semantic\-query" " \-\-query text [\-\-state dir] [\-\-expected\-snapshot id] [\-\-endpoint url] [\-\-limit n]"
+Search the current semantic graph index.
+.TP
+.B benchmark
+Compare overlays with packed snapshot rebuilds.
+.TP
+.BR \-h ", " \-\-help
+Print usage.
+.TP
+.BR \-V ", " \-\-version
+Print version information.
+.SH OPTIONS
+.TP
+.BI \-\-repo " dir"
+Select the checkout (default: current directory).
+.TP
+.BI \-\-lexicon " dir"
+Lexicon state directory to sync from (default:
+.IR .warlock/lexicon/ ).
+.TP
+.BI \-\-state " dir"
+Arcana state directory (default:
+.IR .warlock/arcana/ ).
+Relative paths resolve from the working directory.
+.TP
+.B \-\-json
+Emit machine-readable JSON on stdout where supported.
+.TP
+.B \-\-json\-diagnostics
+Emit errors in the
+.B warlock.diagnostic.v1
+JSON envelope on stderr.
+.SH ENVIRONMENT
+.TP
+.B ARCANA_STATE_DIR
+Override the Arcana state directory.
+.TP
+.B LEXICON_STATE_DIR
+Override the Lexicon state directory used as the sync input.
+.TP
+.B WARLOCK_DIAGNOSTIC_FORMAT
+Set to
+.B json
+to force JSON diagnostics envelopes.
+.SH FILES
+.TP
+.I .warlock/arcana/
+Graph snapshots,
+.BR CURRENT ,
+and semantic vectors (legacy fallback:
+.IR .arcana/ ).
+.TP
+.I .warlock/arcana/snapshots/<id>/graph.arcana
+Packed graph data.
+.TP
+.I .warlock/arcana/snapshots/<id>/repository.arcana
+Node catalogue and repository manifest.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Operational error.
+.TP
+.B 2
+Usage error.
+.TP
+.B 3
+State error.
+.TP
+.B 4
+Lock conflict.
+.TP
+.B 5
+External error.
+.TP
+.B 6
+Timeout.
+.TP
+.B 7
+I/O error.
+.SH EXAMPLES
+.TP
+Sync after a Lexicon scan and register for future scans:
+.B arcana sync \-\-repo . \-\-register
+.TP
+Blast radius of a symbol:
+.B arcana impact \-\-name "api::render" \-\-max\-depth 2 \-\-json
+.TP
+One-off lookup on a packed snapshot:
+.B arcana query \-\-graph .warlock/arcana/snapshots/<id>/graph.arcana \-\-catalogue .warlock/arcana/snapshots/<id>/repository.arcana \-\-name "module.symbol"
+.TP
+Agent access:
+.B arcana protocol \-\-snapshot .warlock/arcana/snapshots/<id>
+.SH SEE ALSO
+.BR warlock (1),
+.BR lexicon (1),
+.BR pitlord (1),
+.BR scribe (1),
+.BR warlock-mcp (1),
+.BR warlock-ui (1)

@@ -1,6 +1,6 @@
 # What do the numbers in Warlock mean?
 
-Parent index: [Reference](INDEX.md) · [Desktop manual](warlock-manual.md#optional-native-gui-warlock-ui)
+Parent index: [Reference](INDEX.md) · [Desktop manual](warlock-manual.md#optional-native-gui-warlock-ui) · [All controls](desktop-controls.md)
 
 ## Purpose
 
@@ -19,13 +19,13 @@ Use this guide to read the map, decide which callers to check and tell an existi
 
 ## What does the diamond count?
 
-On the [parameter change map](../assets/warlock-parameters.jpg), look just above the gold star. Read `owner-session · 133 ♦ 7` in two parts.
+On the [parameter change map](../assets/warlock-parameters.jpg), look just above the gold star. Read `owner-session · 133 affected ♦ 7` in two parts.
 
 ![The 133 counts 66 direct plus 67 downstream dependents in owner-session. The diamond marks seven existing Pitlord findings in three files.](../assets/warlock-region-label.svg)
 
 Select **owner-session** to see the split in the side panel. Choose **Open 7 Pitlord findings** to see the findings and their locations. A finding can concern a different function in the same file. The change preview runs without editing code or creating new findings.
 
-Switch to [**Architecture**](../assets/warlock-architecture.jpg) with filters reset. The same region now shows **♦ 152** because the map includes the whole region. Hover over it to see **28,537**, the number of nodes in that region. In **What if?**, the hover count follows the affected symbols instead.
+Switch to [**Architecture**](../assets/warlock-architecture.jpg) with filters reset. The same region now shows **♦ 152** because the map includes the whole region. Hover over it to see [**28,537 nodes** and **152 existing Pitlord findings**](../assets/warlock-hover.jpg). In **What if?**, the hover card breaks down the effects into direct and downstream dependents.
 
 With **Pitlord findings**, a red diamond means at least one finding has high severity. With **Blast radius**, the count includes only Pitlord’s file-level blast radius findings. [See how to read a file warning](#what-does-a-pitlord-warning-measure).
 
@@ -47,7 +47,7 @@ With **Pitlord findings**, a red diamond means at least one finding has high sev
 
 Read **A · 107** beside a checkbox as “this option alone would select 107 direct dependents.” Options with the same letter select exactly the same symbols. Different letters can still overlap, even when the counts match. Use the combined summary below the checkboxes.
 
-When many callers are the same number of steps away, Warlock can group them by file. A label ending in `×6` represents six symbols from the same file at that step.
+When many callers are the same number of steps away, Warlock can group them by file. A label ending in `6 symbols` represents six dependents from the same file at that step. Hover over it to see the hop count.
 
 ## Why do I see 13 of 352?
 
@@ -55,8 +55,8 @@ With only **Change number of parameters** checked, open **Filters** and set **Al
 
 ![The filter matches 5,142 methods in the graph. Of the 352 symbols in the full estimate, 13 are methods, three direct and ten downstream.](../assets/warlock-method-filter.svg)
 
-- **Filters** counts every matching node in the loaded graph. Here, `5142 nodes` means all methods.
-- **Change effects** keeps the full estimate of 107 direct plus 245 downstream dependents.
+- **Filters** counts every matching node in the loaded graph. Here, **5,142 nodes in graph** means all methods. Close the filter row and **Filters · 1 active** tells you one condition is still in effect.
+- **After filters** counts **3 direct** and **10 downstream**. **All affected** keeps the original **107 direct** and **245 downstream**. A method two hops away remains downstream when a filter hides the first hop.
 - **13 of 352 affected shown** counts the methods in that estimate. A hidden caller can leave a gap in a route. **Reset** restores the other affected symbols.
 
 Choosing a search result moves the camera to the match. It leaves the filter and change target in place. The gold target and a search pin can remain visible even when they fall outside the filter.
@@ -78,8 +78,8 @@ If two methods in one region call a method in another, those two call relationsh
 | Where you look | What it counts |
 | --- | --- |
 | **Architecture** · 176 links | Distinct pairs of regions, with direction, for the active lens and filters. The default overview draws the strongest outgoing link per region. Select a region to see more. |
-| **owner-session** · 5,315 relationships | Individual relationships entering or leaving that region under **Dependencies**. |
-| **Territories** · 5,614 cross-territory | All types of edges crossing that territory’s boundary. Both ends count the edge on their own cards. Internal edges stay inside one territory. |
+| **owner-session** · 5,315 edges across regions | Individual relationships entering or leaving that region under **Dependencies**. |
+| **Territories** · 5,614 cross-territory edges | All types of edges crossing that territory’s boundary. Both ends count the edge on their own cards. Internal edges stay inside one territory. |
 | **Constellation** · 282,500 map edges | Edges across the loaded graph, including relationships such as definitions and reads. Zoom changes how many stars and lines the app draws. |
 
 ## What does a Pitlord warning measure?
@@ -89,14 +89,14 @@ In **Architecture**, reset filters, choose **Pitlord findings**, select **owner-
 | What you see | What it covers |
 | --- | --- |
 | **554** in the sidebar | The full scan. The severity totals above the list cover the same scan. |
-| **152 mapped findings** | The selection from the map, before the severity and text filters. |
-| **3** result cards | Two complexity warnings for other functions and one warning about the file. |
+| **152 findings in map selection** | The selection from the map, before the severity and text filters. |
+| **Showing 3 of 152** | Two complexity warnings for other functions and one warning about the file. |
 
 In the first warning, **16** is the function’s cyclomatic complexity, a measure of branching in its control flow. It exceeds the warning threshold of **15**. Open **Source** to inspect the function at `rel_writer.rs:444` (line 444).
 
 In the file warning, **92 direct production-file dependents** means 92 other production files depend on this file. That is about **12% of 786** peer files. **24** is the detector’s trigger for this measure. Use **What if?** for an estimate about a specific function.
 
-**Clear selection** removes the map restriction. Clear the text and choose **All** to see the full scan. On the map, **Files with findings** keeps every node whose file has a finding. Its count is in nodes, even if many share one file.
+**Clear selection** removes the map restriction. Clear the text and choose **All** to see the full scan. On the map, **Nodes in flagged files** keeps every node whose file has a finding. Its count is in nodes, even if many share one file.
 
 ## Which numbers stay put?
 
@@ -104,21 +104,21 @@ The **Symbols** sidebar total stays at 124,189 when you search for `create_path`
 
 | Screen or label | How to read it |
 | --- | --- |
-| **Symbols** · `122 links` on `RelWriter::create_path` | Incoming and outgoing edges of all kinds, including non-call relationships. One neighbor can have multiple edges. The **Related neighbors** heading counts the preview, up to 14 neighbors. |
-| **Arcana impact** · `d1`, `d2` | Dependents up to four hops from the selected symbol, independent of the change checkboxes. `d1` means one hop away and `d2` means two. The inspector lists the first 24. **Traced path** counts hops between successive nodes. |
-| **Source** · `lines 1-400` | The displayed range within the file. Incoming callers and outgoing calls cover the file, with up to 25 distinct symbols outside it in each direction. The inspector’s Pitlord count also covers the file. |
+| **Symbols** · `122 edges` on `RelWriter::create_path` | Incoming and outgoing edges of all kinds, including non-call relationships. One neighbor can have multiple edges. The inspector’s **Neighbors** preview shows up to 14 distinct neighbors. |
+| **Arcana impact** · `1 hop`, `2 hops` | Dependents up to four hops from the selected symbol, independent of the change checkboxes. One hop is one relationship away. The inspector lists the first 24 dependents. **Call path** counts the steps between two selected nodes. |
+| **Source** · `Lines 1–400 of 1008` | The displayed range within the file. Incoming callers and outgoing calls cover the file, with up to 25 distinct symbols outside it in each direction. The inspector’s Pitlord count also covers the file. |
 | **Archivist** and **Decisions** | Documentation diagnostics and loaded decision records, respectively. The Archivist list shows up to 200 matches. |
-| **Status** | The sidebar badge counts workspace warnings. **Languages in graph** counts nodes per language. **Loaded graph** reports nodes, edges, Pitlord findings and Archivist diagnostics. |
+| **Status** | The sidebar badge counts workspace warnings. **Graph nodes by language** counts nodes per language. **Loaded graph and checks** reports nodes, edges, Pitlord findings and Archivist diagnostics. |
 
 ## When can I trust a zero?
 
-1. **Check Status.** If it says **Findings Unavailable**, the current **Territories** cards can still say `pitlord 0`. Treat that as unknown. For a stale snapshot, choose **Sync repository**. For a tool error, resolve the warning and choose **Refresh**.
+1. **Check Status.** A territory shows **0 Pitlord findings** after a successful scan with none in that territory. **Pitlord unavailable** means the check failed. Choose **Check Status** for the cause. For a stale snapshot, choose **Sync repository**. For a tool error, resolve the warning and choose **Refresh**.
 2. **Reset filters.** Zero matching rows can mean the search excluded every result. **Partial** means some nodes were omitted from the map. Links to those nodes can be missing.
-3. **Check the scenario.** With **Rename a parameter** alone, this Rust method shows `0 affected · 1 region`. Its callers pass arguments by position. The one region contains the target. Unindexed or dynamic calls can escape detection, so verify the change in source and run focused tests.
+3. **Check the scenario.** With **Rename a parameter** alone, this Rust method shows **No dependents · target only**. Its callers pass arguments by position. The gold star is still the target. Unindexed or dynamic calls can escape detection, so verify the change in source and run focused tests.
 
 ## Related docs
 
-[Map controls and search](warlock-manual.md#explore-the-map) · [What each change checks](warlock-manual.md#model-a-function-change) · [Demo and screenshots](../assets/INDEX.md)
+[Map controls and search](desktop-controls.md#search-and-filters) · [What each change checks](warlock-manual.md#model-a-function-change) · [Demo and screenshots](../assets/INDEX.md)
 
 ## Notes
 

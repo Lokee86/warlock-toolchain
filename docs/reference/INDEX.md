@@ -5,6 +5,7 @@ Reference pages are split into current Lexicon + Arcana contracts and historical
 ## Current reference
 
 - [Warlock Toolchain Usage Manual](warlock-manual.md) — end-to-end prose manual covering Lexicon, Arcana, Pitlord, Archivist (`scribe`), Warlock MCP, `.warlock/` state layout, and common workflows.
+- [Desktop controls and shortcuts](desktop-controls.md) — navigate each screen, model a change, read source and recover from missing data.
 - [What do the numbers in Warlock mean?](gui-counts.md) — illustrated guide to map labels, filters, possible effects and existing findings.
 - [Warlock MCP](warlock-mcp.md) — local stdio configuration and approvals for the shared Warlock operations.
 - [Installation](installation.md) — active L+A bundle installation, source builds, verification, and troubleshooting.

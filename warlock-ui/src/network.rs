@@ -525,7 +525,13 @@ pub fn affected_regions(c: &Catalog, effects: &Network) -> Network {
         });
         let region = &mut summary.blocks[group];
         region.level = region.level.min(block.level);
+        // These totals describe the filtered view. The effects network
+        // keeps the full scenario. Level zero is the retained target.
+        if block.level != 0 {
+            summary.affected += block.members.len();
+        }
         if block.level == 1 {
+            summary.direct += block.members.len();
             region.direct += block.members.len();
         }
         region.members.extend_from_slice(&block.members);
@@ -786,6 +792,27 @@ mod tests {
         );
         let single = affected_regions(&c, &local);
         assert_eq!(single.blocks.len(), 1);
+        assert_eq!((single.affected, single.direct), (0, 0));
         assert!(single.links.is_empty());
+    }
+
+    #[test]
+    fn filtered_summary_excludes_target_but_preserves_hidden_hop_distances() {
+        let (c, ev) = fixture();
+        let scenario = Scenario {
+            changes: [Change::ReturnCount].into(),
+            parameter: None,
+        };
+        let all = effects(&c, 0, &scenario, &ev);
+        let mut mask = vec![false; c.nodes.len()];
+        for depth in [2, 1, 0] {
+            let block = all.blocks.iter().find(|b| b.level == depth).unwrap();
+            mask[block.members[0]] = true;
+            let fx = effects_filtered(&c, 0, &scenario, &ev, &mask);
+            assert_eq!((fx.affected, fx.direct), (all.affected, all.direct));
+            let visible = affected_regions(&c, &fx);
+            let expected = if depth == 2 { (1, 0) } else { (2, 1) };
+            assert_eq!((visible.affected, visible.direct), expected);
+        }
     }
 }

@@ -15,7 +15,7 @@ Warlock is a collection of local code analysis tools written in Rust. They're se
 
 [![Warlock’s Architecture view shows 38 code regions in a graph of 124,189 nodes, with arrows for dependencies and diamonds for Pitlord findings.](docs/assets/warlock-architecture.jpg)](docs/assets/warlock-architecture.jpg)
 
-Drag to orbit the map. [A quarter turn](docs/assets/warlock-side.jpg) separates overlapping regions. Follow the arrows to trace dependencies and look for diamonds marking Pitlord findings. [What do the numbers mean?](docs/reference/gui-counts.md) · [See the same map in Moonlit Tide and Parchment](docs/assets/INDEX.md#switch-themes).
+Drag to orbit the map. [A quarter turn](docs/assets/warlock-side.jpg) separates overlapping regions. Follow the arrows to trace dependencies and look for diamonds marking Pitlord findings. [What do the numbers mean?](docs/reference/gui-counts.md) · [Desktop controls and shortcuts](docs/reference/desktop-controls.md) · [See the same map in Moonlit Tide and Parchment](docs/assets/INDEX.md#switch-themes).
 
 ## What would a change to `create_path` affect?
 

@@ -4,6 +4,7 @@ use crate::{
     art::{circle, diamond, line, star},
     camera::{light, magnification},
     graph_canvas::{GraphCanvas, constellation, depth_alpha, short},
+    labels::{number, quantity},
     model::GraphData,
     network::{Block, Network, Overlay},
     theme::{Colors, Skin, alpha},
@@ -79,7 +80,11 @@ pub(crate) fn region_title(name: &str, graph: &GraphData) -> String {
 fn title(block: &Block, graph: &GraphData, impact: bool, regional: bool) -> String {
     if regional {
         let count = block.members.len() - usize::from(block.level == 0);
-        return format!("{}  ·  {count}", region_title(&block.name, graph));
+        return format!(
+            "{} · {} affected",
+            region_title(&block.name, graph),
+            number(count)
+        );
     }
     if !impact {
         return region_title(&block.name, graph);
@@ -87,7 +92,49 @@ fn title(block: &Block, graph: &GraphData, impact: bool, regional: bool) -> Stri
     if block.members.len() == 1 {
         return short(&graph.nodes[block.members[0]].name, 24);
     }
-    format!("{} ×{}", short(&block.name, 18), block.members.len())
+    format!(
+        "{} · {}",
+        short(&block.name, 18),
+        quantity(block.members.len(), "symbol")
+    )
+}
+
+pub(crate) fn hover_counts(
+    block: &Block,
+    impact: bool,
+    regional: bool,
+    overlay: Overlay,
+) -> (String, Option<String>) {
+    let size = block.members.len();
+    let summary = if !impact {
+        quantity(size, "node")
+    } else if regional {
+        let affected = size - usize::from(block.level == 0);
+        format!(
+            "{} direct · {} downstream",
+            number(block.direct),
+            number(affected - block.direct)
+        )
+    } else if block.level == 0 {
+        "Change target".to_owned()
+    } else {
+        format!(
+            "{} · {} from target",
+            quantity(size, "symbol"),
+            quantity(block.level, "hop")
+        )
+    };
+    let findings = (!block.findings.is_empty()).then(|| {
+        quantity(
+            block.findings.len(),
+            if overlay == Overlay::Blast {
+                "blast radius finding"
+            } else {
+                "existing Pitlord finding"
+            },
+        )
+    });
+    (summary, findings)
 }
 
 fn badge(map: &GraphCanvas<'_>, b: &Block) -> Option<(String, Color)> {
@@ -100,7 +147,7 @@ fn badge(map: &GraphCanvas<'_>, b: &Block) -> Option<(String, Color)> {
         .any(|&i| crate::views::severity_class(&map.findings[i].severity) == "high");
     let c = map.skin.colors();
     Some((
-        b.findings.len().to_string(),
+        number(b.findings.len()),
         if high { c.error } else { c.warn },
     ))
 }
@@ -275,7 +322,6 @@ impl Layer<'_> {
 
     pub fn paint(&self, map: &GraphCanvas<'_>, f: &mut Frame, b: Rectangle) {
         let scene = self.scene(map, b);
-        let c = map.skin.colors();
         let mut regions: Vec<_> = map
             .graph
             .territories
@@ -304,24 +350,6 @@ impl Layer<'_> {
         for caption in &scene.captions {
             let s = scene.spots[caption.id].unwrap();
             caption.draw(f, s, map.skin, self.selected == Some(caption.id));
-        }
-        if let Some(i) = self.hovered
-            && let Some(Some(s)) = scene.spots.get(i)
-        {
-            let block = &self.network.blocks[i];
-            let name = if self.impact && !self.regional {
-                title(block, map.graph, true, false)
-            } else {
-                block.name.clone()
-            };
-            let count = block.members.len() - usize::from(self.regional && i == 0);
-            let text = format!("{}  ·  {}", short(&name, 38), count);
-            let y = if s.p.y < b.height / 2. {
-                b.height - 24.
-            } else {
-                23.
-            };
-            lettering(f, Point::new(b.center_x(), y), &text, c.gold, map.skin, 14.);
         }
     }
 
@@ -726,6 +754,22 @@ impl Caption {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_distinguishes_members_dependents_and_file_findings() {
+        let block = Block {
+            members: vec![0, 1, 2, 3],
+            direct: 1,
+            findings: vec![4],
+            ..Default::default()
+        };
+        let (label, findings) = hover_counts(&block, true, true, Overlay::Findings);
+        assert_eq!(label, "1 direct · 2 downstream");
+        assert_eq!(findings.as_deref(), Some("1 existing Pitlord finding"));
+        let (label, findings) = hover_counts(&block, false, false, Overlay::Blast);
+        assert_eq!(label, "4 nodes");
+        assert_eq!(findings.as_deref(), Some("1 blast radius finding"));
+    }
     use crate::{
         camera::Camera3D,
         model::{self, DisplaySettings},

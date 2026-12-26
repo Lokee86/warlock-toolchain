@@ -8,7 +8,7 @@ This tree contains shared architecture, decisions, current release/verification 
 - [Architecture decisions](decisions/INDEX.md) — accepted and superseded decisions, including [ADR 0006](decisions/0006-retire-grimoire-lead-with-lexicon-arcana.md).
 - [Reference](reference/INDEX.md) — current installation/Lexicon/Arcana reference plus clearly marked historical Grimoire pages.
 - [Stability and Compatibility Policy](../STABILITY.md) — SemVer tiers and fail-closed guarantees for v1 contracts.
-- [Warlock Toolchain Usage Manual](reference/warlock-manual.md) — how to use the desktop app, CLI tools and MCP server. [Read the numbers in the GUI](reference/gui-counts.md).
+- [Warlock Toolchain Usage Manual](reference/warlock-manual.md) — how to use the desktop app, CLI tools and MCP server. [Desktop controls and shortcuts](reference/desktop-controls.md) · [Read the numbers in the GUI](reference/gui-counts.md).
 - [Warlock in action](assets/INDEX.md) — watch the map walkthrough, compare change estimates and explore the terminal demo.
 - [Warlock operator manual](../warlock-operations/MANUAL.md) — linked host tools, approvals, snapshots, and refactor review.
 - [Lexicon operator how-to](../lexicon/docs/HOWTO.md) — practical setup, semantic querying, refresh, Arcana registration, state ownership, and troubleshooting.

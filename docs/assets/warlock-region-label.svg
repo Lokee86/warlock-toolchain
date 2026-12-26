@@ -9,21 +9,22 @@
   <rect width="920" height="296" rx="16" fill="url(#sky)"/>
   <g fill="none" stroke="#917346" stroke-width="1.5">
     <path d="M26 62V27H61 M859 27H894V62 M26 234V269H61 M859 269H894V234"/>
-    <path d="M107 64H206 M714 64H813"/>
+    <path d="M107 64H123 M797 64H813"/>
   </g>
   <path fill="#ffda85" d="M96 54L99 61L106 64L99 67L96 74L93 67L86 64L93 61Z M824 54L827 61L834 64L827 67L824 74L821 67L814 64L821 61Z"/>
   <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle">
-    <rect x="206" y="26" width="508" height="76" rx="38" fill="#0d0c18" stroke="#544368" stroke-width="2"/>
+    <rect x="123" y="26" width="674" height="76" rx="38" fill="#0d0c18" stroke="#544368" stroke-width="2"/>
     <g font-size="36" fill="#ffda85">
-      <text x="370" y="76">owner-session</text>
-      <text x="506" y="76">·</text>
-      <text x="560" y="76" font-weight="bold">133</text>
-      <path fill="#ff93aa" d="M620 50L633 63L620 76L607 63Z"/>
-      <text x="656" y="76" fill="#ff93aa" font-weight="bold">7</text>
+      <text x="270" y="76">owner-session</text>
+      <text x="408" y="76">·</text>
+      <text x="459" y="76" font-weight="bold">133</text>
+      <text x="575" y="76" font-size="31">affected</text>
+      <path fill="#ff93aa" d="M677 50L690 63L677 76L664 63Z"/>
+      <text x="712" y="76" fill="#ff93aa" font-weight="bold">7</text>
     </g>
     <g stroke-width="2.5" fill="none">
-      <path stroke="#ffda85" d="M560 92V110Q560 126 544 126H238V154"/>
-      <path stroke="#ff93aa" d="M638 92V110Q638 126 654 126H682V154"/>
+      <path stroke="#ffda85" d="M459 92V110Q459 126 443 126H238V154"/>
+      <path stroke="#ff93aa" d="M696 92V110Q696 126 682 126V154"/>
     </g>
     <circle cx="238" cy="154" r="5" fill="#ffda85"/>
     <path d="M682 147L689 154L682 161L675 154Z" fill="#ff93aa"/>

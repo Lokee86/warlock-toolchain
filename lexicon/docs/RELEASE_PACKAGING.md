@@ -37,6 +37,7 @@ build/
     warlock      # combined build
   adapters/      # Lexicon runtime adapter assets
   skills/        # combined build
+  share/man/man1/# Unix man(1) pages (release archives)
   LICENSE.md
   LICENSING.md
   THIRD_PARTY_NOTICES.md

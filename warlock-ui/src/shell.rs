@@ -135,6 +135,8 @@ pub fn heading(app: &App) -> Element<'_, Message> {
     };
     let mode = if app.busy {
         "Working…"
+    } else if app.snapshot.needs_init {
+        "Initialize & sync"
     } else {
         "Sync repository"
     };
@@ -150,7 +152,11 @@ pub fn heading(app: &App) -> Element<'_, Message> {
     let mut line = row![text(name).size(13).style(theme::accent)]
         .align_y(Alignment::Center)
         .spacing(9);
-    if app.window_size.width > 1000. || app.busy || !app.snapshot.warnings.is_empty() {
+    if app.window_size.width > 1000.
+        || app.busy
+        || !app.snapshot.warnings.is_empty()
+        || status.starts_with("Sync failed")
+    {
         line = line
             .push(text("·").style(theme::muted))
             .push(text(status).size(12).color(ink));

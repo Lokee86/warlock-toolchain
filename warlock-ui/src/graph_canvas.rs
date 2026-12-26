@@ -49,10 +49,18 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
+        let mut geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let bounds = Rectangle::new(Point::ORIGIN, bounds.size());
             self.paint(frame, bounds, theme);
         });
+        // Iced 0.13 translates the software canvas primitives but intersects
+        // their clip with the window-space layer before translating it. Adjust
+        // this draw's copy, even when a moved canvas reuses its cached frame.
+        if let Geometry::<Renderer>::Secondary(iced_tiny_skia::Geometry::Cache(cache)) =
+            &mut geometry
+        {
+            cache.clip_bounds = bounds;
+        }
         vec![geometry]
     }
 
@@ -125,6 +133,9 @@ fn wheel_scrolled(delta: mouse::ScrollDelta) -> (canvas::event::Status, Option<G
         mouse::ScrollDelta::Lines { y, .. } => y,
         mouse::ScrollDelta::Pixels { y, .. } => y / 60.0,
     };
+    if scroll == 0. {
+        return (canvas::event::Status::Ignored, None);
+    }
     let factor = if scroll > 0.0 { 1.12 } else { 1.0 / 1.12 };
     (
         canvas::event::Status::Captured,
@@ -166,9 +177,12 @@ impl GraphCanvas<'_> {
         if let Some(button) = state.drag_button {
             let last = state.last_cursor.unwrap_or(cursor);
             let delta = Vector::new(cursor.x - last.x, cursor.y - last.y);
-            if delta.x.abs() + delta.y.abs() > 1.5 {
-                state.drag_moved = true;
+            // Keep the press origin until the whole gesture clears the
+            // threshold. Pixel-by-pixel drags must not also select a node.
+            if !state.drag_moved && last.distance(cursor) <= 1.5 {
+                return (canvas::event::Status::Captured, None);
             }
+            state.drag_moved = true;
             state.last_cursor = Some(cursor);
             let event = if button == mouse::Button::Left {
                 GraphEvent::Orbit(delta)
@@ -238,19 +252,19 @@ impl GraphCanvas<'_> {
         let mut view = VisibleStars::new(b);
         let filters = &self.finder.filters;
         if let Some(i) = self.finder.located().filter(|&i| filters.allows(i)) {
-            view.insert(self, i, true);
+            view.insert(self, i, Priority::Pin);
         }
         if !backdrop {
             for i in self.selected.into_iter().chain(self.traced.iter().copied()) {
                 if filters.allows(i) {
-                    view.insert(self, i, true);
+                    view.insert(self, i, Priority::Pin);
                 }
             }
             let mut nearby: Vec<_> = self.neighbors().into_iter().collect();
             nearby.sort_unstable();
             for i in nearby {
                 if filters.allows(i) {
-                    view.insert(self, i, false);
+                    view.insert(self, i, Priority::Related);
                 }
             }
             if self.display.isolate_neighborhood && self.selected.is_some() {
@@ -267,7 +281,7 @@ impl GraphCanvas<'_> {
                 if view.stars.len() >= view.budget {
                     return view.stars;
                 }
-                view.insert(self, i, false);
+                view.insert(self, i, Priority::Backdrop);
             }
         }
         view.stars
@@ -299,9 +313,17 @@ impl GraphCanvas<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Priority {
+    Backdrop,
+    Related,
+    Impact,
+    Pin,
+}
+
 struct VisibleStars {
     bounds: Rectangle,
-    cells: HashMap<(i32, i32), Option<usize>>,
+    cells: HashMap<(i32, i32), (Priority, usize)>,
     ids: HashSet<usize>,
     budget: usize,
     stars: Vec<(usize, ProjectedPoint)>,
@@ -317,8 +339,8 @@ impl VisibleStars {
             budget: ((bounds.width * bounds.height / 220.) as usize).clamp(600, 6000),
         }
     }
-    fn insert(&mut self, map: &GraphCanvas<'_>, i: usize, pinned: bool) {
-        if !pinned && self.stars.len() >= self.budget {
+    fn insert(&mut self, map: &GraphCanvas<'_>, i: usize, priority: Priority) {
+        if priority != Priority::Pin && self.stars.len() >= self.budget {
             return;
         }
         let Some(p) = map.project(&map.graph.nodes[i], self.bounds) else {
@@ -327,24 +349,27 @@ impl VisibleStars {
         if !self.bounds.contains(p.screen) || !self.ids.insert(i) {
             return;
         }
-        self.insert_projected(i, p, pinned);
+        let priority =
+            if priority == Priority::Related && map.impacted.contains(&map.graph.nodes[i].id) {
+                Priority::Impact
+            } else {
+                priority
+            };
+        self.insert_projected(i, p, priority);
     }
-    fn insert_projected(&mut self, i: usize, p: ProjectedPoint, pinned: bool) {
-        // A cell stores a draw-list index, or None for a protected pin.
-        // Prefer the foreground star even if its region was visited last.
+    fn insert_projected(&mut self, i: usize, p: ProjectedPoint, priority: Priority) {
+        // Pins coexist. Other stars compete by relevance, then by depth.
         let cell = ((p.screen.x / 8.) as i32, (p.screen.y / 8.) as i32);
-        if pinned {
-            self.cells.insert(cell, None);
-        } else if let Some(slot) = self.cells.get(&cell) {
-            if let Some(&index) = slot.as_ref()
-                && p.depth < self.stars[index].1.depth
-            {
-                self.stars[index] = (i, p);
+        if priority != Priority::Pin
+            && let Some((rank, index)) = self.cells.get_mut(&cell)
+        {
+            if priority > *rank || (priority == *rank && p.depth < self.stars[*index].1.depth) {
+                self.stars[*index] = (i, p);
+                *rank = priority;
             }
             return;
-        } else {
-            self.cells.insert(cell, Some(self.stars.len()));
         }
+        self.cells.insert(cell, (priority, self.stars.len()));
         self.stars.push((i, p));
     }
 }
@@ -750,19 +775,99 @@ mod tests {
     use iced::widget::canvas::Program;
 
     #[test]
-    fn closest_star_wins_a_pixel_cell_unless_the_rear_one_is_pinned() {
+    fn depth_breaks_ties_but_never_displaces_an_impact_or_pin() {
         let b = Rectangle::with_size(Size::new(800., 600.));
         let c = Camera3D::default();
         let front = c.project(0., 0., -70., b).unwrap();
         let rear = c.project(0., 0., 80., b).unwrap();
-        for pinned in [true, false] {
+        for priority in [Priority::Backdrop, Priority::Impact, Priority::Pin] {
             let mut view = VisibleStars::new(b);
-            view.insert_projected(0, rear, pinned);
-            view.insert_projected(1, front, false);
-            view.insert_projected(2, rear, false);
+            view.insert_projected(0, rear, priority);
+            view.insert_projected(1, front, Priority::Backdrop);
+            view.insert_projected(2, rear, Priority::Backdrop);
             assert_eq!(view.stars.len(), 1);
-            assert_eq!(view.stars[0].0, usize::from(!pinned));
+            assert_eq!(view.stars[0].0, usize::from(priority == Priority::Backdrop));
         }
+    }
+
+    fn test_map<'a>(
+        graph: &'a GraphData,
+        cache: &'a canvas::Cache,
+        camera: &'a Camera3D,
+        finder: &'a crate::finder::State,
+        impacted: &'a HashSet<String>,
+        display: &'a DisplaySettings,
+    ) -> GraphCanvas<'a> {
+        GraphCanvas {
+            layer: None,
+            skin: Skin::Parchment,
+            overlay: crate::network::Overlay::Off,
+            findings: &[],
+            graph,
+            selected: None,
+            hovered: None,
+            impacted,
+            traced: &[],
+            finder,
+            camera,
+            display,
+            cache,
+        }
+    }
+
+    #[test]
+    fn software_clip_tracks_a_moved_canvas_on_cache_hits() {
+        let renderer = Renderer::Secondary(iced_tiny_skia::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.),
+        ));
+        let graph = crate::model::test_graph(&serde_json::json!({"nodes":[]}));
+        let cache = canvas::Cache::default();
+        let (camera, finder, impacted, display) = Default::default();
+        let map = test_map(&graph, &cache, &camera, &finder, &impacted, &display);
+        for origin in [Point::ORIGIN, Point::new(218., 142.), Point::new(80., 110.)] {
+            let bounds = Rectangle::new(origin, Size::new(700., 600.));
+            let geometry = map.draw(
+                &Default::default(),
+                &renderer,
+                &Theme::Dark,
+                bounds,
+                mouse::Cursor::Unavailable,
+            );
+            let Geometry::<Renderer>::Secondary(iced_tiny_skia::Geometry::Cache(frame)) =
+                &geometry[0]
+            else {
+                panic!("expected cached software geometry");
+            };
+            assert_eq!(frame.clip_bounds, bounds);
+        }
+    }
+
+    #[test]
+    fn slow_drags_do_not_click_and_horizontal_scroll_does_not_zoom() {
+        let graph = crate::model::test_graph(&serde_json::json!({"nodes":[]}));
+        let (cache, camera, finder, impacted, display) = Default::default();
+        let map = test_map(&graph, &cache, &camera, &finder, &impacted, &display);
+        let b = Rectangle::with_size(Size::new(640., 480.));
+        let mut state = CanvasInteraction::default();
+        let left = mouse::Button::Left;
+        button_pressed(&mut state, left, Point::ORIGIN);
+        assert!(
+            map.cursor_moved(&mut state, Point::new(1., 0.), b)
+                .1
+                .is_none()
+        );
+        let end = Point::new(2., 0.);
+        assert_eq!(
+            map.cursor_moved(&mut state, end, b).1,
+            Some(GraphEvent::Orbit(Vector::new(2., 0.)))
+        );
+        assert!(map.button_released(&mut state, left, end, b).1.is_none());
+        assert!(
+            wheel_scrolled(mouse::ScrollDelta::Lines { x: 1., y: 0. })
+                .1
+                .is_none()
+        );
     }
 
     #[test]
@@ -775,21 +880,8 @@ mod tests {
         let n = &graph.nodes[0];
         let cursor =
             mouse::Cursor::Available(camera.project(n.x, n.y, n.z, bounds).unwrap().screen);
-        let mut map = GraphCanvas {
-            layer: None,
-            skin: Skin::Warlock,
-            overlay: crate::network::Overlay::Off,
-            findings: &[],
-            graph: &graph,
-            selected: None,
-            hovered: None,
-            impacted: &HashSet::new(),
-            traced: &[],
-            finder: &Default::default(),
-            camera: &camera,
-            display: &DisplaySettings::default(),
-            cache: &canvas::Cache::default(),
-        };
+        let (cache, finder, impacted, display) = Default::default();
+        let mut map = test_map(&graph, &cache, &camera, &finder, &impacted, &display);
         let click = |map: &GraphCanvas<'_>| {
             let mut state = CanvasInteraction::default();
             let left = mouse::Button::Left;
@@ -835,21 +927,8 @@ mod tests {
             distance: t.radius * 1.8,
             ..Default::default()
         };
-        let mut map = GraphCanvas {
-            layer: None,
-            skin: Skin::Warlock,
-            overlay: crate::network::Overlay::Off,
-            findings: &[],
-            graph: &graph,
-            selected: None,
-            hovered: None,
-            impacted: &HashSet::new(),
-            traced: &[],
-            finder: &Default::default(),
-            camera: &far,
-            display: &DisplaySettings::default(),
-            cache: &canvas::Cache::default(),
-        };
+        let (cache, finder, impacted, display) = Default::default();
+        let mut map = test_map(&graph, &cache, &far, &finder, &impacted, &display);
         let overview = map.project_nodes(b);
         assert!(overview.iter().all(|(i, _)| *i != 11999));
         map.camera = &close;

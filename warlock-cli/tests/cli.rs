@@ -683,9 +683,24 @@ fn ui_reports_optional_component_and_forwards_when_present() {
     let bundle = make_bundle(&temp.path().join("with-ui"), &["warlock-ui"]);
     let output = warlock()
         .args(["--bundle", bundle.to_str().unwrap(), "ui", "--repo", "x"])
+        .env("WARLOCK_BUNDLE", temp.path().join("unrelated"))
         .env("WARLOCK_STUB_LOG", &log)
         .output()
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
-    assert_eq!(logged(&log), ["warlock-ui\t--repo x"]);
+    let expected = format!("warlock-ui\t--repo x --bundle {}", bundle.display());
+    assert_eq!(logged(&log), std::slice::from_ref(&expected));
+
+    let output = warlock()
+        .args(["ui", "--repo", "x", "--bundle", bundle.to_str().unwrap()])
+        .env("WARLOCK_BUNDLE", temp.path().join("unrelated"))
+        .env("WARLOCK_STUB_LOG", &log)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr_text(&output));
+    assert_eq!(logged(&log), [expected.clone(), expected]);
+
+    let missing = warlock().args(["ui", "--bundle"]).output().unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(stderr_text(&missing).contains("missing value"));
 }

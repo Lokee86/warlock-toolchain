@@ -55,6 +55,36 @@ impl Entry {
         }
     }
 
+    fn rank(
+        &self,
+        n: &GraphNode,
+        needle: &str,
+        paths: &std::collections::HashSet<&str>,
+    ) -> Option<(u8, u64)> {
+        let title = if self.file {
+            basename(&self.key)
+        } else {
+            &self.key
+        };
+        let rank = if title == needle || self.key == needle {
+            0
+        } else if title.starts_with(needle) {
+            1
+        } else if title.contains(needle) {
+            2
+        } else if !paths.contains(n.path.as_str()) {
+            return None;
+        } else if self.file {
+            3
+        } else if explorer::function(n) {
+            // Within a file, show targets in source order.
+            return Some((4, n.line.unwrap_or(u64::MAX)));
+        } else {
+            return None;
+        };
+        Some((rank, title.len() as u64))
+    }
+
     fn location(&self, n: &GraphNode) -> String {
         if !self.file
             && let Some(line) = n.line
@@ -91,7 +121,7 @@ impl State {
             if network::component(&graph.nodes[i]) && graph.nodes[i].kind != "directory" {
                 index.push(Entry {
                     node: i,
-                    key: path.to_lowercase(),
+                    key: path.replace('\\', "/").to_lowercase(),
                     file: true,
                 });
             }
@@ -136,31 +166,23 @@ impl State {
         if needle.is_empty() {
             return;
         }
+        // Match each normalized path once. Keep the file pin and offer
+        // its callable symbols even if the query omits their names.
+        let paths: std::collections::HashSet<_> = self
+            .index
+            .iter()
+            .filter(|e| e.file && e.key.contains(&needle))
+            .map(|e| graph.nodes[e.node].path.as_str())
+            .collect();
         let mut matches = Vec::new();
         for (i, e) in self.index.iter().enumerate() {
-            if !e.key.contains(&needle) {
-                continue;
-            }
-            let title = if e.file { basename(&e.key) } else { &e.key };
-            let rank = if title == needle || e.key == needle {
-                0
-            } else if title.starts_with(&needle) {
-                1
-            } else if title.contains(&needle) {
-                2
-            } else {
-                3
-            };
             let n = &graph.nodes[e.node];
+            let Some((rank, order)) = e.rank(n, &needle, &paths) else {
+                continue;
+            };
             let secondary = !e.file && !explorer::function(n);
             matches.push((
-                (
-                    rank,
-                    secondary,
-                    !self.filters.allows(e.node),
-                    title.len(),
-                    e.node,
-                ),
+                (rank, secondary, !self.filters.allows(e.node), order, e.node),
                 i,
             ));
         }
@@ -350,7 +372,7 @@ fn pinned<'a>(app: &'a App, e: &Entry) -> Element<'a, Message> {
     {
         controls = controls.push(text(reason).size(12).style(theme::accent));
     }
-    if network::component(n) {
+    if network::component(n) && n.kind != "directory" {
         controls = controls.push(
             button(text("Source").size(12))
                 .padding([5, 9])
@@ -502,6 +524,30 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn path_search_offers_the_file_then_its_change_targets_once() {
+        let graph = test_graph(&json!({"nodes":[
+            {"node_id":1,"name":"fetch","kind":"function","path":"lib/results.py","line":9},
+            {"node_id":2,"name":"pack","kind":"method","path":"lib/results.py","line":3},
+            {"node_id":3,"name":"results.py","kind":"file","path":"lib/results.py"},
+            {"node_id":4,"name":"other","kind":"function","path":"other/lib.py"}
+        ]}));
+        let mut state = State::new(&graph);
+        for path in ["lib/results.py", r"LIB\results", "results.py"] {
+            state.search(&graph, path.into());
+            let entries: Vec<_> = state.hits.iter().map(|&i| &state.index[i]).collect();
+            assert_eq!(entries.len(), 3);
+            assert!(entries[0].file);
+            assert!(
+                entries[1..]
+                    .iter()
+                    .all(|e| !e.file && explorer::function(&graph.nodes[e.node]))
+            );
+            assert!(state.pick(2));
+            assert_eq!(state.label(&graph).as_deref(), Some("fetch"));
+        }
+    }
+
+    #[test]
     fn functions_outrank_imports_and_each_path_has_one_file_result() {
         let graph = test_graph(&json!({"nodes":[
             {"node_id":1,"name":"run","kind":"import","path":"app/main.py"},
@@ -517,11 +563,13 @@ mod tests {
         assert!(state.pick(1));
         assert_eq!(state.located(), Some(4));
         state.search(&graph, "RUN.py".into());
-        assert_eq!(state.hits.len(), 2);
+        assert_eq!(state.hits.len(), 4);
+        let kinds: Vec<_> = state.hits.iter().map(|&i| state.index[i].file).collect();
+        assert_eq!(kinds, [true, true, false, false]);
         assert!(state.pick(0));
         assert_eq!(state.located(), Some(3));
         state.search(&graph, r"app\main.py".into());
-        assert_eq!(state.hits.len(), 1);
+        assert_eq!(state.hits.len(), 2);
         assert!(state.pick(0));
         assert_eq!(state.label(&graph).as_deref(), Some("main.py"));
         state.search(&graph, "missing".into());

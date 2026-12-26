@@ -146,6 +146,7 @@ pub struct DoctorBinary {
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceSnapshot {
+    pub needs_init: bool,
     pub graph: GraphData,
     pub findings: Vec<PitlordFinding>,
     pub docs: Vec<ArchivistDiagnostic>,

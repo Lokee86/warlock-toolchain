@@ -10,6 +10,7 @@ use tree_sitter::{Node, Parser};
 #[derive(Default, Debug, Clone)]
 pub struct Usage {
     pub used: bool,
+    pub uncertain: bool,
     pub positional: bool,
     pub shape: bool,
     pub keywords: HashSet<String>,
@@ -50,19 +51,50 @@ fn inspect_args(call: Node<'_>, source: &[u8], usage: &mut Usage) {
     }
 }
 
-fn inspect_result(call: Node<'_>, source: &[u8], usage: &mut Usage) {
-    let Some(parent) = call.parent() else {
-        return;
-    };
-    if parent.kind() == "expression_statement" {
-        return;
+// Follow the value, not its spelling. A Go expression list is transparent
+// only for a single value. In a longer list each item has its own slot.
+fn result_expression(mut value: Node<'_>) -> Node<'_> {
+    while let Some(parent) = value.parent() {
+        match parent.kind() {
+            "parenthesized_expression"
+            | "await"
+            | "await_expression"
+            | "try_expression"
+            | "as_expression"
+            | "non_null_expression"
+            | "satisfies_expression" => {}
+            "expression_list"
+                if parent
+                    .named_children(&mut parent.walk())
+                    .filter(|n| !n.is_extra())
+                    .count()
+                    == 1 => {}
+            _ => break,
+        }
+        value = parent;
     }
-    usage.used = true;
+    value
+}
+
+fn unpacks(parent: Node<'_>) -> bool {
+    // Go var declarations repeat the name field. C# var (a,b) has
+    // an unfielded tuple pattern as the declarator's first child.
+    if parent.kind() == "var_spec" {
+        return parent
+            .children_by_field_name("name", &mut parent.walk())
+            .nth(1)
+            .is_some();
+    }
     let target = parent
         .child_by_field_name("left")
         .or_else(|| parent.child_by_field_name("pattern"))
-        .or_else(|| parent.child_by_field_name("name"));
-    let unpacked = target.is_some_and(|n| {
+        .or_else(|| parent.child_by_field_name("name"))
+        .or_else(|| {
+            parent
+                .named_child(0)
+                .filter(|_| parent.kind() == "variable_declarator")
+        });
+    target.is_some_and(|n| {
         matches!(
             n.kind(),
             "tuple_pattern"
@@ -71,27 +103,29 @@ fn inspect_result(call: Node<'_>, source: &[u8], usage: &mut Usage) {
                 | "array_pattern"
                 | "tuple_expression"
         ) || (n.kind() == "expression_list" && n.named_child_count() > 1)
-    });
-    let projected = matches!(
-        parent.kind(),
-        "subscript" | "index_expression" | "element_access_expression"
-    ) || (parent.kind() == "field_expression"
-        && parent
+    })
+}
+
+fn inspect_result(call: Node<'_>, usage: &mut Usage) {
+    let value = result_expression(call);
+    let Some(parent) = value.parent() else {
+        return;
+    };
+    usage.used = parent.kind() != "expression_statement";
+    usage.shape = match parent.kind() {
+        "return_statement" | "return_expression" | "block" | "arrow_expression_clause" => true,
+        "arrow_function" | "lambda" | "lambda_expression" | "closure_expression" => {
+            parent.child_by_field_name("body") == Some(value)
+        }
+        // fetch()[i] depends on result structure. data[fetch()] does not.
+        "subscript" | "index_expression" | "element_access_expression" | "subscript_expression" => {
+            parent.named_child(0) == Some(value)
+        }
+        "field_expression" => parent
             .child_by_field_name("field")
-            .is_some_and(|n| n.kind() == "integer_literal"));
-    let go_tuple = parent.kind() == "expression_list"
-        && parent
-            .parent()
-            .and_then(|p| p.child_by_field_name("left"))
-            .is_some_and(|lhs| lhs.named_child_count() > 1);
-    let prefix = source
-        .get(parent.start_byte()..call.start_byte())
-        .unwrap_or_default();
-    usage.shape |= unpacked
-        || projected
-        || go_tuple
-        || prefix.starts_with(b"return ")
-        || parent.kind() == "block";
+            .is_some_and(|n| n.kind() == "integer_literal"),
+        _ => unpacks(parent),
+    };
 }
 
 fn callee_matches(call: Node<'_>, source: &[u8], name: &str) -> bool {
@@ -108,6 +142,17 @@ fn callee_matches(call: Node<'_>, source: &[u8], name: &str) -> bool {
         ident = child;
     }
     ident.utf8_text(source) == Ok(name)
+}
+
+// A direct call in the same caller does not account for an indirect
+// invocation through a local binding. Do not infer uses from the binding.
+fn binds_function(n: Node<'_>, source: &[u8], name: &str) -> bool {
+    let rhs = match n.kind() {
+        "let_declaration" | "variable_declarator" => n.child_by_field_name("value"),
+        "assignment" | "assignment_expression" => n.child_by_field_name("right"),
+        _ => None,
+    };
+    rhs.is_some_and(|v| v.kind() == "identifier" && v.utf8_text(source) == Ok(name))
 }
 
 pub(crate) fn scan(source: &str, path: &str, name: &str) -> Vec<Usage> {
@@ -131,11 +176,18 @@ pub(crate) fn scan(source: &str, path: &str, name: &str) -> Vec<Usage> {
         {
             let mut usage = Usage {
                 line: n.start_position().row as u64 + 1,
+                uncertain: n.has_error(),
                 ..Default::default()
             };
             inspect_args(n, source.as_bytes(), &mut usage);
-            inspect_result(n, source.as_bytes(), &mut usage);
+            inspect_result(n, &mut usage);
             output.push(usage);
+        } else if binds_function(n, source.as_bytes(), name) {
+            output.push(Usage {
+                line: n.start_position().row as u64 + 1,
+                uncertain: true,
+                ..Default::default()
+            });
         }
         pending.extend(n.named_children(&mut n.walk()));
     }
@@ -203,6 +255,53 @@ pub fn evidence(repo: &Path, c: &Catalog, seed: usize) -> Evidence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forwarded_and_unpacked_results_survive_syntax_wrappers() {
+        for (file, source) in [
+            (
+                "m.py",
+                "async def f():\n a,b = await fetch()\n return ((fetch()))\n",
+            ),
+            (
+                "m.rs",
+                "async fn f(){let (a,b) = fetch().await?; let x = fetch()?.0; fetch() }",
+            ),
+            (
+                "m.go",
+                "package m\nfunc f(){a,b:=fetch(); var x,y = fetch(); return fetch()}",
+            ),
+            (
+                "m.cs",
+                "class C {int F(){var (x,y)=fetch(); (a,b)=fetch(); return fetch()[0];}}",
+            ),
+            (
+                "m.js",
+                "async function f(){let [a,b] = await fetch(); return fetch()[0];}",
+            ),
+            ("m.ts", "const f = () => fetch() as T;"),
+        ] {
+            let sites = scan(source, file, "fetch");
+            assert_eq!(sites.len(), source.matches("fetch()").count(), "{file}");
+            assert!(sites.iter().all(|s| s.used && s.shape), "{file} {sites:?}");
+        }
+    }
+
+    #[test]
+    fn a_scalar_discard_or_nested_call_is_not_tuple_forwarding() {
+        for (file, source, used) in [
+            ("m.py", "(fetch())", false),
+            ("m.py", "x = data[fetch()]", true),
+            ("m.py", "def f():\n return wrap(fetch())\n", true),
+            ("m.rs", "fn f(){let single = (fetch()?);}", true),
+            ("m.go", "package m\nfunc f(){a,b:=fetch(),0}", true),
+            ("m.js", "async function f(){await fetch();}", false),
+        ] {
+            let sites = scan(source, file, "fetch");
+            assert_eq!(sites.len(), 1, "{source}");
+            assert_eq!((sites[0].used, sites[0].shape), (used, false), "{source}");
+        }
+    }
+
     #[test]
     fn nested_caller_owns_only_its_own_sites() {
         let graph = crate::model::test_graph(&serde_json::json!({"nodes":[

@@ -212,11 +212,12 @@ impl App {
             }
             Message::SyncRequested => {
                 self.busy = true;
-                self.status_message = "Running Lexicon scan + Arcana sync...".to_owned();
+                let initialize = self.snapshot.needs_init;
+                self.status_message = "Updating Lexicon and Arcana…".to_owned();
                 let cfg = self.config.clone();
                 Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || run_sync(&cfg))
+                        tokio::task::spawn_blocking(move || run_sync(&cfg, initialize))
                             .await
                             .unwrap_or_else(|e| Err(format!("sync task panicked: {e}")))
                     },

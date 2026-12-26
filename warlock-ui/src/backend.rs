@@ -1,6 +1,6 @@
 use std::env;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -16,20 +16,64 @@ pub struct BackendConfig {
     pub bundle: Option<PathBuf>,
 }
 
-/// Last-modified time of the synced Arcana (or Lexicon) snapshot marker, used
-/// by live auto-reload to detect external `arcana sync` runs.
-pub fn snapshot_mtime(repo: &std::path::Path) -> Option<std::time::SystemTime> {
-    for candidate in [
-        repo.join(".warlock/arcana/CURRENT"),
-        repo.join(".warlock/lexicon/CURRENT"),
-    ] {
-        if let Ok(meta) = std::fs::metadata(&candidate)
-            && let Ok(mtime) = meta.modified()
-        {
-            return Some(mtime);
-        }
+fn state_override(repo: &Path, tool: &str) -> Option<PathBuf> {
+    env::var_os(format!("{}_STATE_DIR", tool.to_ascii_uppercase()))
+        .filter(|v| !v.is_empty())
+        .map(|dir| repo.join(dir))
+}
+
+fn state_root(repo: &Path, tool: &str) -> PathBuf {
+    if let Some(dir) = state_override(repo, tool) {
+        return dir;
     }
-    None
+    let preferred = repo.join(".warlock").join(tool);
+    let legacy = repo.join(format!(".{tool}"));
+    if !preferred.exists() && legacy.exists() {
+        legacy
+    } else {
+        preferred
+    }
+}
+
+// Only offer initialization for absent state. An unreadable or partial
+// store must be reported by Lexicon, never replaced by the GUI.
+fn fresh_checkout(repo: &Path) -> bool {
+    let absent = |dir: PathBuf| {
+        dir.symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    match state_override(repo, "lexicon") {
+        Some(dir) => absent(dir),
+        None => absent(repo.join(".warlock/lexicon")) && absent(repo.join(".lexicon")),
+    }
+}
+
+pub fn snapshot_mtime(repo: &Path) -> Option<std::time::SystemTime> {
+    ["arcana", "lexicon"].into_iter().find_map(|tool| {
+        state_root(repo, tool)
+            .join("CURRENT")
+            .metadata()
+            .ok()?
+            .modified()
+            .ok()
+    })
+}
+
+fn arcana_args(repo: &Path, sync: bool) -> Vec<String> {
+    let mut args = vec![
+        if sync { "sync".into() } else { "status".into() },
+        "--repo".into(),
+        repo.to_string_lossy().into_owned(),
+    ];
+    if let Some(dir) = state_override(repo, "arcana") {
+        args.extend(["--state".into(), dir.to_string_lossy().into_owned()]);
+    }
+    if !sync {
+        args.push("--json".into());
+    } else if let Some(dir) = state_override(repo, "lexicon") {
+        args.extend(["--lexicon".into(), dir.to_string_lossy().into_owned()]);
+    }
+    args
 }
 
 impl BackendConfig {
@@ -64,13 +108,19 @@ impl BackendConfig {
 
 pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
     let mut snapshot = WorkspaceSnapshot {
+        needs_init: fresh_checkout(&config.repo),
         adrs: load_adrs(&config.repo),
         ..Default::default()
     };
     let repo_arg = config.repo.to_string_lossy().into_owned();
 
     // 1. Arcana status (current snapshot directory + lexicon snapshot id)
-    match run_json(config, "arcana", &["status", "--repo", &repo_arg, "--json"]) {
+    let status = arcana_args(&config.repo, false);
+    match run_json(
+        config,
+        "arcana",
+        &status.iter().map(String::as_str).collect::<Vec<_>>(),
+    ) {
         Ok(value) => {
             snapshot.snapshot_id = value
                 .get("lexicon_snapshot_id")
@@ -94,7 +144,18 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
     }
 
     // 3. Pitlord scan findings
-    match run_json(config, "pitlord", &["scan", "--repo", &repo_arg, "--json"]) {
+    match run_json(
+        config,
+        "pitlord",
+        &[
+            "scan",
+            "--analyzers",
+            "architecture,semantic",
+            "--repo",
+            &repo_arg,
+            "--json",
+        ],
+    ) {
         Ok(value) => snapshot.findings = parse_pitlord_findings(&value),
         Err(err) => {
             snapshot.findings_error = Some(err.clone());
@@ -103,7 +164,11 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
     }
 
     // 4. Archivist docs check
-    match run_json(config, "scribe", &["check", "--repo", &repo_arg, "--json"]) {
+    match run_json(
+        config,
+        "scribe",
+        &["check", "--no-write-cache", "--repo", &repo_arg, "--json"],
+    ) {
         Ok(value) => snapshot.docs = parse_archivist_diagnostics(&value),
         Err(err) => {
             snapshot.docs_error = Some(err.clone());
@@ -144,10 +209,29 @@ pub fn load_impact(
     Ok(parse_impact(&value))
 }
 
-pub fn run_sync(config: &BackendConfig) -> Result<WorkspaceSnapshot, String> {
-    let repo_arg = config.repo.to_string_lossy().into_owned();
-    run_checked(config, "lexicon", &["scan", "--repo", &repo_arg])?;
-    run_checked(config, "arcana", &["sync", "--repo", &repo_arg])?;
+pub fn run_sync(config: &BackendConfig, initialize: bool) -> Result<WorkspaceSnapshot, String> {
+    let repo = config.repo.to_string_lossy();
+    if initialize && fresh_checkout(&config.repo) {
+        // init already publishes a snapshot. Only run this on explicit
+        // "Initialize & sync", never during refresh or a failed scan.
+        let adapters = config.bundle.as_ref().map(|b| b.join("adapters"));
+        let mut args = vec!["init", "--repo", &repo];
+        let adapter_path;
+        if let Some(dir) = adapters {
+            let path = std::path::absolute(dir).map_err(|e| e.to_string())?;
+            adapter_path = path.to_string_lossy().into_owned();
+            args.extend(["--adapters", &adapter_path]);
+        }
+        run_checked(config, "lexicon", &args)?;
+    } else {
+        run_checked(config, "lexicon", &["scan", "--repo", &repo])?;
+    }
+    let sync = arcana_args(&config.repo, true);
+    run_checked(
+        config,
+        "arcana",
+        &sync.iter().map(String::as_str).collect::<Vec<_>>(),
+    )?;
     Ok(load_workspace(config))
 }
 
@@ -457,6 +541,24 @@ mod tests {
         let dir = env::temp_dir().join(format!("warlock-ui-{name}-{}-{stamp}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn missing_and_existing_stores_have_distinct_sync_paths() {
+        let repo = unique_dir("state");
+        assert!(fresh_checkout(&repo));
+        let legacy = repo.join(".lexicon");
+        fs::create_dir_all(&legacy).unwrap();
+        assert!(!fresh_checkout(&repo));
+        let old_arcana = repo.join(".arcana");
+        fs::create_dir_all(&old_arcana).unwrap();
+        fs::write(old_arcana.join("CURRENT"), "id").unwrap();
+        assert!(snapshot_mtime(&repo).is_some());
+        fs::create_dir_all(repo.join(".warlock/arcana")).unwrap();
+        assert!(snapshot_mtime(&repo).is_none());
+        fs::rename(legacy, repo.join(".warlock/lexicon")).unwrap();
+        assert!(!fresh_checkout(&repo));
+        fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]

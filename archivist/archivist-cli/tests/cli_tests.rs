@@ -23,6 +23,24 @@ fn invoke(args: &[&str]) -> (i32, String, String) {
 }
 
 #[test]
+fn check_can_report_diagnostics_without_creating_repository_state() {
+    let root = temp_repo("no-write");
+    let repo = root.to_str().unwrap();
+    fs::write(root.join("docs/example.md"), "# Example\n").unwrap();
+    let (code, out, err) = invoke(&["check", "--repo", repo, "--no-write-cache", "--json"]);
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("diagnostics"));
+    assert!(!root.join(".warlock").exists());
+    assert!(!root.join(".archivist").exists());
+    assert_eq!(
+        invoke(&["check", "--repo", repo, "--json"]),
+        (code, out, err)
+    );
+    assert!(root.join(".warlock").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn scribe_cli_full_workflow_and_subcommands() {
     let root = temp_repo("full");
     let root_s = root.to_string_lossy().into_owned();

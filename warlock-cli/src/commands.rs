@@ -377,8 +377,22 @@ pub fn run_ui(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    match resolver.resolve("warlock-ui") {
-        Ok(_) => run_passthrough(resolver, "warlock-ui", args),
+    let flags = match parse_repo_flags(args, true) {
+        Ok(flags) => flags,
+        Err(message) => return usage_error(&message),
+    };
+    let mut forwarded = args.to_vec();
+    if flags.bundle.is_none()
+        && let Some(bundle) = &resolver.bundle
+    {
+        // The GUI resolves its own children. An explicit leading --bundle
+        // must win over an inherited WARLOCK_BUNDLE there too.
+        forwarded.push(OsString::from("--bundle"));
+        forwarded.push(bundle.as_os_str().to_owned());
+    }
+    let effective = effective_resolver(resolver, flags.bundle);
+    match effective.resolve("warlock-ui") {
+        Ok(_) => run_passthrough(&effective, "warlock-ui", &forwarded),
         Err(_) => {
             eprintln!(
                 "warlock ui: optional `warlock-ui` component is not installed.\nThe native GUI is optional. All CLI and MCP commands work without it."

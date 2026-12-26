@@ -232,6 +232,9 @@ fn frame_effects(app: &mut App) {
 }
 
 pub fn update(app: &mut App, action: Action) -> Task<Message> {
+    if matches!(action, Action::Evidence(id, _) if id != app.explorer.request) {
+        return Task::none();
+    }
     if matches!(action, Action::MoreEffects) {
         app.explorer.more += 50;
         return Task::none();
@@ -304,7 +307,7 @@ fn scenario_update(app: &mut App, action: Action) -> Task<Message> {
             }
         }
         Action::Parameter(p) => state.scenario.parameter = Some(p),
-        Action::Evidence(id, result) if id == state.request => {
+        Action::Evidence(_, result) => {
             state.pending = false;
             match result {
                 Ok(e) => state.evidence = e,
@@ -1024,4 +1027,24 @@ fn region_panel(app: &App, i: usize) -> Column<'_, Message> {
         }
     }
     panel
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_evidence_leaves_current_results_and_pagination_alone() {
+        let (mut app, _) = App::boot(crate::backend::BackendConfig {
+            repo: Default::default(),
+            bundle: None,
+        });
+        app.explorer.request = 2;
+        app.explorer.hovered = Some(1);
+        let _ = update(&mut app, Action::MoreEffects);
+        let _ = update(&mut app, Action::Evidence(1, Err("obsolete".into())));
+        assert_eq!(app.explorer.more, 50);
+        assert_eq!(app.explorer.hovered, Some(1));
+        assert!(app.explorer.error.is_none());
+    }
 }

@@ -328,7 +328,7 @@ impl Scenario {
             return Some(("Review call site", None, true));
         };
         for &change in &self.changes {
-            for u in sites {
+            for u in sites.iter().filter(|u| !u.uncertain) {
                 if let Some(reason) = site_reason(change, root, u, self.parameter.as_deref()) {
                     return Some((
                         reason,
@@ -338,7 +338,10 @@ impl Scenario {
                 }
             }
         }
-        None
+        sites
+            .iter()
+            .find(|u| u.uncertain)
+            .map(|u| ("Review indirect or incomplete call", Some(u.line), true))
     }
 }
 
@@ -548,6 +551,48 @@ mod tests {
     use super::*;
     use crate::{model::test_graph, usage};
     use serde_json::json;
+
+    #[test]
+    fn a_discarded_call_does_not_hide_an_unresolved_alias() {
+        let graph = test_graph(&json!({"nodes":[
+            {"node_id":1,"name":"read","kind":"function","path":"lib.rs"},
+            {"node_id":2,"name":"caller","kind":"function","path":"client.rs"}
+        ],"edges":[{"source_node_id":2,"target_node_id":1,"relation":"calls"}]}));
+        let source = "fn caller() -> i32 {\n read();\n let alias = read;\n alias()\n}";
+        let sites = usage::scan(source, "client.rs", "read");
+        let evidence = Evidence::from([(1, sites)]);
+        let scenario = Scenario {
+            changes: [Change::Returns].into(),
+            parameter: None,
+        };
+        let result = effects(&graph.catalog, 0, &scenario, &evidence);
+        assert_eq!(result.direct, 1);
+        assert!(result.uncertain.contains(&1));
+        assert_eq!(result.reason[&1].1, Some(3));
+    }
+
+    #[test]
+    fn forwarding_preserves_the_downstream_blast_radius() {
+        let graph = test_graph(&json!({"nodes":[
+            {"node_id":1,"name":"fetch","kind":"function","path":"lib/results.py"},
+            {"node_id":2,"name":"caller","kind":"function","path":"client.py"},
+            {"node_id":3,"name":"outer","kind":"function","path":"app.py"}
+        ],"edges":[
+            {"source_node_id":2,"target_node_id":1,"relation":"calls"},
+            {"source_node_id":3,"target_node_id":2,"relation":"calls"}
+        ]}));
+        let scenario = Scenario {
+            changes: [Change::ReturnCount].into(),
+            parameter: None,
+        };
+        for expression in ["fetch()", "(fetch())", "((fetch()))"] {
+            let source = format!("def caller():\n    return {expression}\n");
+            let sites = usage::scan(&source, "client.py", "fetch");
+            let result = effects(&graph.catalog, 0, &scenario, &Evidence::from([(1, sites)]));
+            assert_eq!((result.direct, result.affected), (1, 2), "{expression}");
+            assert!(result.uncertain.is_empty());
+        }
+    }
 
     // Model direct callers that exercise different contracts plus an indirect
     // caller and a cycle. Parse the calls instead of mocking their use flags.

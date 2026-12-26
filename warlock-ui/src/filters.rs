@@ -130,9 +130,12 @@ impl Filters {
                                 | "type-alias"
                         ),
                         Group::Files => matches!(n.kind.as_str(), "file" | "module" | "package"),
-                        Group::Called => {
-                            graph.incoming[i].iter().any(|&e| graph.edges[e].is_call())
-                        }
+                        Group::Called => graph.incoming[i].iter().any(|&e| {
+                            matches!(
+                                graph.edges[e].kind.as_str(),
+                                "calls" | "observed-calls" | "possible-calls"
+                            )
+                        }),
                         Group::Isolated => n.degree == 0,
                         Group::Contracts => network::contract(n),
                         Group::Flagged => flagged.contains(n.path.as_str()),
@@ -239,6 +242,25 @@ pub fn bar(app: &App) -> Element<'_, Message> {
 mod tests {
     use super::*;
     use crate::model::{PitlordFinding, test_graph};
+
+    #[test]
+    fn caller_filter_excludes_message_traffic() {
+        let snapshot = WorkspaceSnapshot {
+            graph: test_graph(&serde_json::json!({"nodes":[
+                {"node_id":0,"name":"emit","kind":"function","path":"src/client.rs"},
+                {"node_id":1,"name":"events","kind":"channel","path":"@interstack/events"},
+                {"node_id":2,"name":"log","kind":"function","path":"src/log.rs"}
+            ],"edges":[
+                {"source_node_id":0,"target_node_id":1,"relation":"publishes"},
+                {"source_node_id":0,"target_node_id":2,"relation":"observed-calls"}
+            ]})),
+            ..Default::default()
+        };
+        let mut filters = Filters::default();
+        filters.apply(&snapshot, Change::Group(Group::Called));
+        assert!(!filters.allows(1));
+        assert!(filters.allows(2));
+    }
 
     #[test]
     fn groups_match_different_nodes_and_filters_intersect_in_region_order() {

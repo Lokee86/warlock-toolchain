@@ -41,6 +41,9 @@ struct Scene {
     spots: Vec<Option<Spot>>,
     captions: Vec<Caption>,
     regions: HashMap<String, Spot>,
+    // The camera can enter a cluster and pass its centre while some
+    // members still project. Retain their colour without drawing a fake hub.
+    clipped: HashMap<String, Color>,
 }
 
 pub fn effect_color(c: Colors, level: usize) -> Color {
@@ -113,6 +116,7 @@ impl Layer<'_> {
 
     fn scene(&self, map: &GraphCanvas<'_>, b: Rectangle) -> Scene {
         let mut regions = HashMap::new();
+        let mut clipped = HashMap::new();
         let target = self
             .network
             .blocks
@@ -135,6 +139,12 @@ impl Layer<'_> {
                         active: false,
                     },
                 );
+            } else if map
+                .camera
+                .visible_radius([t.cx, t.cy, t.cz], t.radius, b)
+                .is_some()
+            {
+                clipped.insert(t.name.clone(), constellation(h, map.skin));
             }
         }
         let mut spots = Vec::with_capacity(self.network.blocks.len());
@@ -182,6 +192,7 @@ impl Layer<'_> {
         let mut scene = Scene {
             spots,
             regions,
+            clipped,
             captions: vec![],
         };
         self.place_labels(map, b, &mut scene);
@@ -282,8 +293,10 @@ impl Layer<'_> {
         stars.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
         for &(i, p) in &stars {
             let n = &map.graph.nodes[i];
-            if let Some(&s) = scene.regions.get(&n.cluster) {
-                starlight(f, p, s, n.degree, self.impact);
+            if let Some(s) = scene.regions.get(&n.cluster) {
+                starlight(f, p, s.ink, s.active, n.degree, self.impact);
+            } else if let Some(&ink) = scene.clipped.get(&n.cluster) {
+                starlight(f, p, ink, true, n.degree, self.impact);
             }
         }
         self.routes(f, &scene, map);
@@ -428,13 +441,14 @@ fn region(f: &mut Frame, s: Spot, impact: bool) {
 fn starlight(
     f: &mut Frame,
     point: crate::camera::ProjectedPoint,
-    s: Spot,
+    ink: Color,
+    active: bool,
     degree: usize,
     impact: bool,
 ) {
     let p = point.screen;
     let k = light(point.depth)
-        * match (s.active, impact) {
+        * match (active, impact) {
             (false, true) => 0.10,
             (false, false) => 0.25,
             (true, true) => 0.31,
@@ -446,11 +460,11 @@ fn starlight(
         } else {
             0.94 + (degree.min(10) as f32) * 0.10
         };
-    f.fill(&Path::circle(p, r * 2.6), alpha(s.ink, k * 0.092));
+    f.fill(&Path::circle(p, r * 2.6), alpha(ink, k * 0.092));
     if degree >= 5 {
-        star(f, p, r * 2.5, alpha(s.ink, k * 0.84));
+        star(f, p, r * 2.5, alpha(ink, k * 0.84));
     }
-    f.fill(&Path::circle(p, r), alpha(s.ink, k));
+    f.fill(&Path::circle(p, r), alpha(ink, k));
     if degree >= 5 {
         f.fill(&Path::circle(p, r * 0.45), alpha(Color::WHITE, k));
     }
@@ -676,6 +690,51 @@ mod tests {
         theme::Skin,
     };
     use iced::widget::canvas::Cache;
+
+    #[test]
+    fn a_clipped_region_centre_keeps_visible_members() {
+        let mut graph = model::test_graph(&serde_json::json!({"nodes":[
+            {"node_id":10,"name":"run","path":"crates/core/src/lib.rs"}
+        ]}));
+        let t = &mut graph.territories[0];
+        t.cz -= 10.;
+        t.radius = 12.;
+        let camera = Camera3D {
+            target: [t.cx, t.cy, t.cz],
+            distance: 0.5,
+            yaw: 0.,
+            pitch: 0.,
+            ..Default::default()
+        };
+        let architecture = network::architecture(&graph.catalog, Lens::Calls);
+        let map = GraphCanvas {
+            layer: Some(Layer {
+                network: &architecture,
+                impact: false,
+                regional: false,
+                selected: None,
+                hovered: None,
+            }),
+            skin: Skin::Warlock,
+            overlay: Overlay::Off,
+            findings: &[],
+            graph: &graph,
+            selected: None,
+            hovered: None,
+            impacted: &HashSet::new(),
+            traced: &[],
+            finder: &Default::default(),
+            camera: &camera,
+            display: &DisplaySettings::default(),
+            cache: &Cache::default(),
+        };
+        let bounds = Rectangle::with_size(Size::new(900., 680.));
+        let scene = map.layer.as_ref().unwrap().scene(&map, bounds);
+        assert!(scene.regions.is_empty());
+        let stars = map.project_nodes(bounds);
+        assert_eq!(stars.len(), 1);
+        assert!(scene.clipped.contains_key(&graph.nodes[stars[0].0].cluster));
+    }
 
     #[test]
     fn region_and_impact_picking_share_projected_positions_after_orbit() {

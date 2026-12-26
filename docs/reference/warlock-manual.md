@@ -263,7 +263,7 @@ Archivist (`scribe`) governs Markdown documentation trees, validates links and f
 
 | Command | Purpose | Key flags |
 | --- | --- | --- |
-| `scribe check` | Validate frontmatter, section/size policies, local links, heading fragments, and codemaps | `--repo <PATH>`, `--json` |
+| `scribe check` | Validate frontmatter, section/size policies, local links, heading fragments, and codemaps | `--repo <PATH>`, `--json`, `--no-write-cache` |
 | `scribe sync` | Reconcile marker-bounded `INDEX.md` files, repair uniquely relocated links, normalize frontmatter | `--repo <PATH>`, `--dry-run`, `--json` |
 | `scribe status` | Report documentation root, `.warlock/archivist/` state path, indexed doc count, and undo ledger depth | `--repo <PATH>`, `--json` |
 
@@ -370,25 +370,25 @@ See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (C
 
 The native desktop app uses `iced` and the same repository data as the CLI and MCP server. Build the optional crate separately from the standard release bundle. Its Tree-sitter grammars require a C/C++ compiler at build time.
 
-If you already have the CLI tools on `PATH` and an indexed repository, run this from the Warlock source checkout.
+If you already have the matching CLI tools on `PATH` and an indexed repository, run this from the Warlock source checkout.
 
 ```bash
 cargo run --release --locked -p warlock-ui -- --repo /path/to/repo
 ```
 
-For a first run from source, check the [bundle build requirements](../development/release-workflow.md#requirements). From the Warlock checkout, build the tools and the app, then initialize the repository you want to explore. Replace `/path/to/repo` with its absolute path.
+For a first run from source, check the [bundle build requirements](../development/release-workflow.md#requirements). From the Warlock checkout, build the tools and launch the app. Replace `/path/to/repo` with its absolute path.
 
 ```bash
 python scripts/workflow.py build
 cargo build --release --locked -p warlock-ui
-build/bin/lexicon init --repo /path/to/repo --adapters "$PWD/build/adapters"
-build/bin/arcana sync --repo /path/to/repo --register --fail-on-warnings
 ./target/release/warlock-ui --repo /path/to/repo --bundle ./build
 ```
 
-After initialization, use **Sync repository** to refresh the indexes when source files change.
+On a fresh checkout, choose **Initialize & sync**. Lexicon uses the bundle’s adapters to publish its first snapshot, then Arcana syncs it. On subsequent visits, **Sync repository** scans changed files and updates Arcana. If there is already a Lexicon store, the app leaves initialization to you even when the store is damaged. Check the error before attempting repairs.
 
-Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Use `warlock-ui --help` for usage and `--version` for the version. Unknown flags and missing option values exit with code `2`.
+Opening the app or choosing **Refresh** reads the available snapshot. The GUI asks Archivist for diagnostics with `scribe check --no-write-cache`, so it can browse a read-only checkout. Use a bundle built from the same revision as the GUI. Older versions of Scribe may report an unknown flag. The map and other tools remain available.
+
+Use `--repo <path>` to inspect another repository. The default is the current directory. With `--bundle <path>` or `WARLOCK_BUNDLE`, the GUI looks for tools only in `<path>/bin`. Otherwise it checks beside the executable and then searches `PATH`. When the GUI is installed alongside the CLI, `warlock ui` launches it. Both `warlock ui --bundle ./build` and `warlock --bundle ./build ui` select the same executable and backend tools in `./build/bin`. Use `warlock-ui --help` for usage and `--version` for the version. Unknown flags and missing option values exit with code `2`.
 
 Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (violet and gold, the default), **Moonlit Tide** (teal and silver) and **Parchment** (light paper and dark ink). The choice lasts for the current window. Illustrations and the Cinzel title font are embedded and work offline.
 
@@ -396,11 +396,11 @@ Choose **Theme** at the bottom of the sidebar to switch between **Warlock** (vio
 
 **Architecture**, **Constellation** and **What if?** share one orbiting 3D map. Regions group symbols by top-level directory. Each project under `crates`, `packages`, `services` or `apps` has its own region. Single-directory projects use the next path component. Regions occupy a volume, and the stars inside each region spread out in all three dimensions. Each region and star keeps its coordinates when you switch views, lenses or checkboxes.
 
-Drag the map a quarter turn to separate regions that overlap. As you orbit, nearby stars look larger and brighter. If two stars share a patch of screen, the nearer one takes priority. Search pins remain visible. Depth and proximity help you navigate. Follow the arrows to read dependencies. The graduated gold ring shows orientation.
+Drag the map a quarter turn to separate regions that overlap. As you orbit, nearby stars look larger and brighter. When stars overlap, the map favors pins, affected callers and neighbors of the selection. Among equally relevant stars it favors the nearer one. Depth and proximity help you navigate. Follow the arrows to read dependencies. The graduated gold ring shows orientation.
 
-Use **Find function or file** in any of the three views, including when expanded. Press **Ctrl+F** (**Command+F** on macOS) and type part of a symbol name, filename or path. Results show the kind and location, with exact names first. Click a result or use **Up**, **Down** and **Enter** to zoom to its ringed star. **Esc** closes the results. A path search locates the file. Search by function or method name to pick a change target. Each file appears once. If it has no file node, the marker uses its first indexed symbol. Click the pinned name to center it again, **Source** to read it or **Clear** to remove the marker.
+Use **Find function or file** in any of the three views, including when expanded. Press **Ctrl+F** (**Command+F** on macOS) and type part of a symbol name, filename or path. Results show the kind and location, with exact names first. Click a result or use **Up**, **Down** and **Enter** to zoom to its ringed star. **Esc** closes the results. A path search offers one file pin and lists functions and methods in that file in source order. Try `rel_writer.rs`, then choose `create_path` and click **Model change**. Use **Next** for more matches. If it has no file node, the marker uses its first indexed symbol. Click the pinned name to center it again or **Clear** to remove the marker. **Source** opens a file or symbol. Directory pins have no source preview.
 
-Search leaves neighboring stars, filters and the current change target in place. Open **Filters** to narrow the map by node group, exact kind, language and region. For example, combine **Functions & methods** with **python**, or choose **Files with findings** to keep symbols in files flagged by Pitlord. The controls combine and carry across views. **Reset** restores all nodes. Search still covers the loaded graph and marks a result outside the filters. In **What if?** the target stays visible, the banner counts matching effects and the side panel keeps the full estimate. A hidden intermediate caller leaves a gap in the route.
+Search leaves neighboring stars, filters and the current change target in place. Open **Filters** to narrow the map by node group, exact kind, language and region. For example, combine **Functions & methods** with **python**, or choose **Files with findings** to keep symbols in files flagged by Pitlord. **Has callers** matches resolved, observed and possible calls. Publishing a message to a channel does not make that channel a called function. The controls combine and carry across views. **Reset** restores all nodes. Search still covers the loaded graph and marks a result outside the filters. In **What if?** the target stays visible, the banner counts matching effects and the side panel keeps the full estimate. A hidden intermediate caller leaves a gap in the route.
 
 **Architecture** opens first. Arrows run from the user of a dependency to that dependency. The overview draws the strongest outgoing link by relationship count for each region. Select a region or its name to see its incoming and outgoing links, inspect example source files or model a change. The inspector lists up to 80 links per direction. **Dependencies** includes observed and resolved calls, imports, dependencies, inheritance and references. **Calls** narrows this to observed and resolved calls. **Interstack** shows connections to shared contracts such as configuration keys and state paths. A shared contract can connect code in the same language.
 
@@ -408,7 +408,7 @@ Use **Expand** to give the map the entire window and **Restore** to bring back t
 
 The GUI requests up to 100,000 nodes from Arcana and pins up to 100,000 additional node IDs in the same export to preserve edges across the page boundary. Partial results cannot show links to omitted nodes. The renderer limits labels, stars and lines to keep dense areas readable. Search, call paths and change estimates use the full loaded graph.
 
-**Pitlord findings** place diamonds on matching files’ stars and show counts beside region labels. **Blast radius** highlights regions with Pitlord’s `impact-blast-radius` findings. Select one and open its findings to see the files and direct dependent counts reported by Pitlord. These file-level results are separate from the hypothetical changes below.
+The app requests both architecture and semantic checks. **Pitlord findings** place diamonds on matching files’ stars and show counts beside region labels. **Blast radius** highlights regions with Pitlord’s `impact-blast-radius` findings. Select one and open its findings to see the files and direct dependent counts reported by Pitlord. These file-level results are separate from the hypothetical changes below.
 
 ### Model a function change
 
@@ -420,7 +420,7 @@ The gold star marks the target. Follow arrows outward to potential dependents up
 - **Rename the function** includes calls, imports and references. **Remove the function** also checks reads. **Behavior** follows calls and reads.
 - **Return values** looks for callers that consume results. **Number of return values** looks for destructuring, indexing and forwarded results. **Return type** also includes signature references. The same caller may need review for multiple reasons.
 
-These are read-only estimates. The app inspects the current source of up to 64 direct caller files using Rust, Python, Go, JavaScript, TypeScript and C# grammars. It labels missing call-site evidence and inferred calls for review. Some expressions, such as a parenthesized return or an awaited call, can hide how a caller uses a result. A zero count can miss these callers. The app cannot prove type compatibility or predict runtime behavior. Sync after source edits and verify results with focused tests. Arcana's unfiltered symbol impact and Pitlord's file-level findings remain separate checks.
+These are read-only estimates. The app inspects the current source of up to 64 direct caller files using Rust, Python, Go, JavaScript, TypeScript and C# grammars. It labels missing call-site evidence and inferred calls for review. It follows parentheses, `await` and Rust’s `?` to see whether the result is forwarded or unpacked. For example, `return (fetch())` and `x, y = await fetch()` both count. A standalone `fetch()` or a call used as an index in `data[fetch()]` does not establish a dependency on the number of results. Aliases, dynamic calls and unindexed files can still make the estimate incomplete. The app cannot prove type compatibility or predict runtime behavior. Sync after source edits and verify results with focused tests. Arcana's unfiltered symbol impact and Pitlord's file-level findings remain separate checks.
 
 ### Explore the constellation
 

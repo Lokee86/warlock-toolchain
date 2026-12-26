@@ -5132,6 +5132,7 @@ name = "warlock-ui"
 version = "0.7.0"
 dependencies = [
  "iced",
+ "iced_tiny_skia",
  "image",
  "serde",
  "serde_json",

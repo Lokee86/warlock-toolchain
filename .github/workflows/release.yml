@@ -8,7 +8,7 @@ on:
       version:
         description: Release version without the leading v
         required: true
-        default: "0.6.0"
+        default: "0.7.0"
         type: string
       artifact_tag:
         description: Existing version tag to build as artifacts without publishing
@@ -178,6 +178,10 @@ jobs:
   publish:
     if: ${{ !inputs.artifact_tag }}
     needs: build
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
     permissions:
       contents: write
       id-token: write
@@ -200,6 +204,9 @@ jobs:
           version="${RELEASE_VERSION#v}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
           echo "tag=v${version}" >> "${GITHUB_OUTPUT}"
+          prerelease="false"
+          [[ "${version}" == *-* ]] && prerelease="true"
+          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
       - name: Create checksums
         run: cd dist && sha256sum *.zip > SHA256SUMS.txt
       - uses: actions/setup-python@v6
@@ -221,9 +228,61 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.release.outputs.tag }}
           VERSION: ${{ steps.release.outputs.version }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
           if gh release view "${TAG}" --repo "${GH_REPO}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/* --repo "${GH_REPO}" --clobber
           else
-            gh release create "${TAG}" dist/* --repo "${GH_REPO}" --title "Warlock Toolchain ${VERSION}" --generate-notes
+            args=()
+            [[ "${PRERELEASE}" == "true" ]] && args+=("--prerelease")
+            gh release create "${TAG}" dist/* --repo "${GH_REPO}" --title "Warlock Toolchain ${VERSION}" --generate-notes "${args[@]}"
+          fi
+
+  sync-distribution:
+    needs: publish
+    if: ${{ needs.publish.outputs.prerelease != 'true' }}
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.publish.outputs.tag }}
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 1
+          token: ${{ github.token }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Download published checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download "${TAG}" -p SHA256SUMS.txt -D dist --repo "${GH_REPO}"
+      - name: Sync distribution manifests
+        run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --sync-hermes
+      - name: Verify manifests are in sync
+        run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --check --sync-hermes
+      - name: Open sync pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: chore/sync-distribution-${{ needs.publish.outputs.tag }}
+          CHANGED_PATHS: packaging integrations/hermes tests/test_hermes_warlock.py
+        run: |
+          if [[ -z "$(git status --porcelain -- ${CHANGED_PATHS})" ]]; then
+            echo "::notice::Distribution manifests and Hermes pin already in sync with ${TAG}."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ${CHANGED_PATHS}
+          git commit -m "chore: sync distribution manifests and Hermes pin to ${TAG}"
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+          if [[ "$(gh pr list --head "${BRANCH}" --state open --json number --jq 'length')" == "0" ]]; then
+            gh pr create --base main --head "${BRANCH}" \
+              --title "Sync distribution manifests and Hermes pin to ${TAG}" \
+              --body "Automated post-release sync for \`${TAG}\`. Regenerates the package-manager manifests from the published \`SHA256SUMS.txt\` and re-pins the Hermes integration via \`scripts/sync_distribution.py\`."
           fi

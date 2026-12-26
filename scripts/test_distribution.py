@@ -190,12 +190,27 @@ class ManifestTests(unittest.TestCase):
                 sd.DIGEST_RE.match(sha), f"{target} digest is not 64-hex: {sha!r}"
             )
 
+        # Committed manifests describe the last published release; tools added
+        # since then (e.g. `warlock`) legitimately differ until the next
+        # sync-distribution run regenerates them, so also compare against a
+        # render restricted to the pre-`warlock` tool set.
         entries = sd.manifests(version, digests, sd.DEFAULT_REPO)
+        legacy: dict[str, str] = {}
+        if "warlock" in sd.TOOLS:
+            original = sd.TOOLS
+            try:
+                sd.TOOLS = tuple(tool for tool in original if tool != "warlock")
+                legacy = sd.manifests(version, digests, sd.DEFAULT_REPO)
+            finally:
+                sd.TOOLS = original
         for relative, content in entries.items():
-            committed = (REPO_ROOT / "packaging" / relative).read_text(
-                encoding="utf-8"
-            )
-            self.assertEqual(committed, content, f"{relative} drifted")
+            committed = (packaging / relative).read_text(encoding="utf-8")
+            if committed != content:
+                self.assertEqual(
+                    committed,
+                    legacy.get(relative, ""),
+                    f"{relative} drifted beyond newly added tools",
+                )
 
 
 class CheckModeTests(unittest.TestCase):

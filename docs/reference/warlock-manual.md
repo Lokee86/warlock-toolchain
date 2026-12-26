@@ -4,7 +4,7 @@ Parent index: [Reference Documentation](INDEX.md)
 
 ## Purpose
 
-Provide the comprehensive, end-to-end product and user-surface manual for **Warlock Toolchain** — covering every standalone CLI (`lexicon`, `arcana`, `pitlord`, `scribe`), the 67-tool stdio MCP server (`warlock-mcp`), repository state layout, adapter capabilities, exit codes, and real-world workflows for developers, CI pipelines, and coding agents.
+Provide the comprehensive, end-to-end product and user-surface manual for **Warlock Toolchain** — covering the unified `warlock` front-door CLI and every standalone CLI (`lexicon`, `arcana`, `pitlord`, `scribe`), the 67-tool stdio MCP server (`warlock-mcp`), repository state layout, adapter capabilities, exit codes, and real-world workflows for developers, CI pipelines, and coding agents.
 
 ## Overview
 
@@ -19,6 +19,7 @@ Warlock consists of five independently usable executables:
 | **`pitlord`** | Architecture diagnostics, cyclomatic complexity, `semantic-facts-v1` safety checks, declarative CI policies, baselines, universal ratcheting | `.warlock/pitlord/` | CLI (`scan`, `inspect`, `check`, `diff`, `baseline`, `analyze`, …) |
 | **`scribe`** | Archivist Markdown governance, frontmatter & link validation, atomic moves, hash-guarded undo, codemaps, Okapi BM25 doc search | `.warlock/archivist/` | CLI (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `undo`, …) |
 | **`warlock-mcp`** | Approval-gated stdio JSON-RPC MCP server exposing 67 linked tools and 6 workflow skill guides across all four engines | Operator data dir + `.warlock/` | MCP stdio (`warlock-mcp --repo … --data-dir …`) |
+| **`warlock`** | Unified front-door CLI composing Lexicon + Arcana + Pitlord + Archivist into single commands and forwarding per-tool pass-throughs | None (drives each tool's own state) | CLI (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`) |
 
 Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never replaces them. Every claim traces back to a source file and span, and unprovable relationships remain explicit `unresolved` evidence rather than guesses.
 
@@ -287,6 +288,24 @@ Archivist (`scribe`) governs Markdown documentation trees, validates links and f
 
 ---
 
+## Warlock unified CLI (`warlock`)
+
+`warlock` is the front-door entry point: it composes the standalone tools into single commands and forwards anything else unchanged. Pass `--bundle <path>` (or set `WARLOCK_BUNDLE`) to resolve all toolchain binaries strictly from `<path>/bin`; otherwise `warlock` resolves each tool next to its own executable, then on `PATH`.
+
+Core commands:
+
+- `warlock init [--repo <path>] [--json]` runs `lexicon init`, `lexicon scan`, and `arcana sync` in order and reports `warlock.sync.v1` (`ok`, `failed_step`, `exit_code` on failure).
+- `warlock init --mcp <client> [--repo <path>]` forwards to `warlock-mcp init --client <client>` for ready-to-paste MCP client configs.
+- `warlock sync [--repo <path>] [--json]` runs `lexicon scan` followed by `arcana sync`, failing closed with the failing step's exit code. `LEXICON_STATE_DIR` forwards as `arcana sync --lexicon` and `ARCANA_STATE_DIR` as `--state` (relative paths resolve against `--repo`).
+- `warlock status [--repo <path>] [--json]` probes `lexicon status`, `arcana status` (with `--state` when `ARCANA_STATE_DIR` is set), `scribe check`, and Pitlord policy presence under `warlock.status.v1`; exits `1` when any component fails.
+- `warlock doctor [...]` forwards to `warlock-mcp doctor`, injecting `--bundle` when set.
+- `warlock review [--repo <path>] [--json] [--policy <file>]` runs `pitlord check --policy <file>` when a policy exists — an explicit `--policy` argument wins over auto-detected files (`tools/pitlord/policy.{json,toml}`, `.warlock/pitlord/policy.{json,toml}`, `pitlord.{json,toml}`) — `pitlord scan` otherwise, plus `scribe check`, under `warlock.review.v1`. Conflicting `--policy` values are rejected with a usage error.
+- `warlock watch` → `lexicon demon`; `warlock find` → `lexicon find`; `warlock impact`/`query` → `arcana impact`/`query`.
+- `warlock ui` launches the optional `warlock-ui` local Web UI when installed (a planned v1.0.0 component); exits `1` with a clear message when absent.
+- `warlock lexicon|arcana|pitlord|scribe|mcp [args...]` pass-throughs forward every argument and the child's exit code unchanged.
+
+Unknown commands exit `2`; `--help`/`-h`/`help` and a bare `warlock` print usage; `--version`/`-V`/`version` prints `warlock <version>`.
+
 ## Warlock MCP (`warlock-mcp` and `warlock-operations`)
 
 `warlock-mcp` exposes all four engines behind a single stdio JSON-RPC MCP server with explicit checkout authorization and approval gates for mutating actions.
@@ -307,7 +326,7 @@ See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (C
 
 ### Utility subcommands
 
-- `warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` checks that all five toolchain binaries resolve (bundle, executable directory, or `PATH`) and report version parity, probes the optional `go`/`dotnet`/`node` adapter runtimes as advisories, and reports `.warlock/` health for a given checkout. Exits `0` on full parity, `1` on failures, `2` on bad flags.
+- `warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` checks that all six toolchain binaries resolve (bundle, executable directory, or `PATH`) and report version parity, probes the optional `go`/`dotnet`/`node` adapter runtimes as advisories, and reports `.warlock/` health for a given checkout. Exits `0` on full parity, `1` on failures, `2` on bad flags.
 - `warlock-mcp init --repo <path> [--client <claude-code|cursor|codex|devin|hermes|generic>] [--write <path>] [--force] [--json]` renders a ready-to-paste client configuration (JSON `mcpServers`/`mcp_servers`, or TOML for Codex) with an absolute `--repo` and a data directory that defaults outside the checkout. `--write` refuses to overwrite existing files without `--force`.
 
 ### Discovering tools and skills inside an agent session

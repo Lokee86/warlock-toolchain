@@ -117,6 +117,69 @@ fn parses_import_and_query_arguments() {
 }
 
 #[test]
+fn parses_impact_command() {
+    let command = cli::parse([
+        "impact".to_owned(),
+        "--node".to_owned(),
+        "42".to_owned(),
+        "--relation".to_owned(),
+        "calls".to_owned(),
+        "--relation=references".to_owned(),
+        "--max-depth".to_owned(),
+        "3".to_owned(),
+        "--limit=10".to_owned(),
+        "--json".to_owned(),
+    ])
+    .expect("impact arguments should parse");
+    let Command::Impact(command) = command else {
+        panic!("wrong command")
+    };
+    assert_eq!(command.node, Some(42));
+    assert_eq!(command.name, None);
+    assert_eq!(
+        command.relations,
+        [RelationKind::Calls, RelationKind::References]
+    );
+    assert_eq!(command.max_depth, Some(3));
+    assert_eq!(command.limit, Some(10));
+    assert!(command.json);
+
+    let command = cli::parse([
+        "impact".to_owned(),
+        "--name".to_owned(),
+        "handler".to_owned(),
+        "--repo".to_owned(),
+        "checkout".to_owned(),
+        "--kind".to_owned(),
+        "function".to_owned(),
+        "--path".to_owned(),
+        "src/lib.rs".to_owned(),
+    ])
+    .expect("impact name arguments should parse");
+    let Command::Impact(command) = command else {
+        panic!("wrong command")
+    };
+    assert_eq!(command.name.as_deref(), Some("handler"));
+    assert_eq!(command.kind.as_deref(), Some("function"));
+    assert_eq!(command.path.as_deref(), Some("src/lib.rs"));
+    assert_eq!(
+        command.state,
+        crate::lexicon::default_storage_root(std::path::Path::new("checkout"), "arcana")
+    );
+
+    for args in [
+        vec!["impact"],
+        vec!["impact", "--node", "1", "--name", "x"],
+        vec!["impact", "--name", "x", "--node", "1"],
+    ] {
+        assert!(
+            cli::parse(args.iter().map(|value| (*value).to_owned())).is_err(),
+            "{args:?} must be rejected"
+        );
+    }
+}
+
+#[test]
 fn parses_vector_commands() {
     let command = cli::parse([
         "vectorize".to_owned(),

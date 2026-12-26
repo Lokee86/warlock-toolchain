@@ -42,6 +42,8 @@ fn main() -> ExitCode {
                 .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
             Ok(cli::Command::Query(command)) => cli::run_query(&command)
                 .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
+            Ok(cli::Command::Impact(command)) => cli::run_impact(&command)
+                .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
             Ok(cli::Command::Vectorize(command)) => cli::run_vectorize(&command)
                 .map_err(|e| (cli_diagnostics::vector_class(&e), e.to_string())),
             Ok(cli::Command::SemanticQuery(command)) => cli::run_semantic_query(&command)

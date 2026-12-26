@@ -80,5 +80,6 @@
     "archivist-policy",
     "archivist-search",
     "archivist-watch"
-  ]
+  ],
+  "warlock-cli": []
 }

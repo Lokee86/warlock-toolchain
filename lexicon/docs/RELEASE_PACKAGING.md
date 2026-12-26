@@ -34,6 +34,7 @@ build/
     pitlord      # combined build
     warlock-mcp  # combined build
     scribe       # combined build
+    warlock      # combined build
   adapters/      # Lexicon runtime adapter assets
   skills/        # combined build
   LICENSE.md
@@ -53,7 +54,7 @@ python scripts/workflow.py release --version <version>
 
 The release directory contains independent Lexicon, Arcana, and Pitlord archives plus a combined `lexicon-arcana-bundle-<version>-<platform>-<arch>.zip`.
 
-The combined bundle includes the five commands under `bin/`, Lexicon `adapters/`, the Lexicon + Arcana agent skill, `install.py`, legal files, and `VERSION`. The bundled MCP server uses the same Lexicon adapters. [Warlock MCP setup](../../docs/reference/warlock-mcp.md)
+The combined bundle includes the six commands under `bin/`, Lexicon `adapters/`, the Lexicon + Arcana agent skill, `install.py`, legal files, and `VERSION`. The bundled MCP server uses the same Lexicon adapters. [Warlock MCP setup](../../docs/reference/warlock-mcp.md)
 
 ## Installation
 

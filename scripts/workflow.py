@@ -24,7 +24,7 @@ DEFAULT_DIST = ROOT / "dist"
 LEGAL_FILES = ("LICENSE.md", "LICENSING.md", "THIRD_PARTY_NOTICES.md")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
 ARCANA_PROTOCOL = "arcana.query.v1"
-BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe")
+BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe", "warlock")
 ARCANA_PROTOCOL_VERSION = 1
 ARCANA_REQUIRED_OPERATIONS = {
     "stats", "export_graph", "search_nodes", "neighbors", "impact", "paths", "operational_role"
@@ -150,6 +150,7 @@ def build(
     release_env["ARCANA_RELEASE_VERSION"] = version
     release_env["PITLORD_VERSION"] = version
     release_env["WARLOCK_MCP_VERSION"] = version
+    release_env["WARLOCK_VERSION"] = version
     release_env["SCRIBE_VERSION"] = version
 
     if "lexicon" in selected:
@@ -182,7 +183,11 @@ def build(
         )
         copy_file(ROOT / "target" / "release" / executable_name("pitlord"), bin_dir / executable_name("pitlord"))
 
-    for name, package in (("warlock-mcp", "warlock-mcp"), ("scribe", "archivist-cli")):
+    for name, package in (
+        ("warlock-mcp", "warlock-mcp"),
+        ("scribe", "archivist-cli"),
+        ("warlock", "warlock-cli"),
+    ):
         if name not in selected:
             continue
         run(
@@ -292,6 +297,7 @@ def verify_versions(build_root: Path, version: str, components: Sequence[str] = 
         "pitlord": ("version", f"pitlord {version}"),
         "warlock-mcp": ("--version", f"warlock-mcp {version}"),
         "scribe": ("--version", f"scribe {version}"),
+        "warlock": ("--version", f"warlock {version}"),
     }
     commands = [
         ([build_root / "bin" / executable_name(name), argument], value)
@@ -437,6 +443,7 @@ def test(jobs: int = 1, *, components_only: bool = False) -> None:
         "-p", "pitlord-core", "-p", "pitlord-arcana", "-p", "pitlord-policy",
         "-p", "pitlord-scan", "-p", "pitlord-docguard", "-p", "pitlord-calibrate",
         "-p", "pitlord-report", "-p", "pitlord-cli", "-p", "warlock-operations", "-p", "warlock-mcp",
+        "-p", "warlock-cli",
         "--", "--test-threads", str(jobs),
     ], ROOT, environment)
 
@@ -461,7 +468,7 @@ def install(
     if components is None:
         components = [
             name for name in BUILD_COMPONENTS
-            if name not in ("warlock-mcp", "scribe") or (source_bin / executable_name(name)).is_file()
+            if name not in ("warlock-mcp", "scribe", "warlock") or (source_bin / executable_name(name)).is_file()
         ]
     selected = resolve_install_components(components)
     required = [executable_name(name) for name in selected]

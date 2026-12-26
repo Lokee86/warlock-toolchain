@@ -126,20 +126,27 @@ pub(crate) fn chart(app: &App) -> Element<'_, Message> {
     if app.snapshot.graph.nodes.is_empty() {
         let (title, hint) = if app.busy {
             (
-                "Reading the stars",
-                "Loading the repository graph and diagnostics.",
+                format!(
+                    "{} Reading the stars{}",
+                    app.spinner_glyph(),
+                    app.busy_elapsed_suffix()
+                ),
+                "Loading the repository graph and diagnostics.".to_owned(),
             )
         } else if !app.snapshot.warnings.is_empty() {
             (
-                "Map unavailable",
-                "Check your toolchain and snapshot in Workspace Status.",
+                "Map unavailable".to_owned(),
+                "Check your toolchain and snapshot in Workspace Status.".to_owned(),
             )
         } else if app.snapshot.snapshot_dir.is_some() {
-            ("Empty map", "Arcana returned an empty snapshot.")
+            (
+                "Empty map".to_owned(),
+                "Arcana returned an empty snapshot.".to_owned(),
+            )
         } else {
             (
-                "No snapshot yet",
-                "Sync this repository to reveal its dependencies.",
+                "No snapshot yet".to_owned(),
+                "Sync this repository to reveal its dependencies.".to_owned(),
             )
         };
         let mut content = column![

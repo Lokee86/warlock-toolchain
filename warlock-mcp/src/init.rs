@@ -401,6 +401,10 @@ pub fn run(args: impl Iterator<Item = OsString>, _version: &str) -> ExitCode {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
+    let progress = crate::progress::ProgressIndicator::start(
+        "warlock-mcp: preparing client config…",
+        crate::progress::should_enable(parsed.json),
+    );
     let mut args = vec![
         "--repo".to_owned(),
         displayable(&parsed.repo),
@@ -417,11 +421,13 @@ pub fn run(args: impl Iterator<Item = OsString>, _version: &str) -> ExitCode {
         match write_rendered(target, &rendered.rendered, parsed.force) {
             Ok(()) => written_to = Some(target.display().to_string()),
             Err(error) => {
+                progress.finish();
                 eprintln!("warlock-mcp init: {error}");
                 return ExitCode::FAILURE;
             }
         }
     }
+    progress.finish();
     if parsed.json {
         let report = json!({
             "schema": "warlock.mcp-init.v1",

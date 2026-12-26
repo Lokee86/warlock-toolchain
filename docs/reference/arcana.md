@@ -156,7 +156,7 @@ If direct `query` disagrees with a managed snapshot containing an overlay, use `
 
 | Concern | Current implementation | Verification |
 | --- | --- | --- |
-| CLI parsing/dispatch | `arcana/src/main.rs`, `arcana/src/cli.rs`, `arcana/src/cli_query.rs`, `arcana/src/cli_sync.rs` | Arcana CLI tests |
+| CLI parsing/dispatch | `arcana/src/main.rs`, `arcana/src/progress.rs`, `arcana/src/cli.rs`, `arcana/src/cli_query.rs`, `arcana/src/cli_sync.rs` | Arcana CLI and progress tests |
 | Lexicon synchronization | `arcana/src/cli_sync.rs`, `arcana/src/cli_sync_state.rs`, `arcana/src/lexicon/` | sync/Lexicon tests |
 | Repository fact collection | `arcana/src/repository/facts.rs` | repository parsing and encoding tests |
 | Repository compilation/catalogue | `arcana/src/repository/` | repository tests |
@@ -176,6 +176,6 @@ If direct `query` disagrees with a managed snapshot containing an overlay, use `
 
 ## Notes
 
-See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes.
+See [CLI diagnostics and exit classes](diagnostics.md) for stderr format selection and process exit codes. Interactive non-JSON commands (excluding `protocol`) show a stderr spinner with elapsed time unless `WARLOCK_NO_PROGRESS=1` is set.
 
 Arcana is a deterministic graph provider. Higher-level task interpretation, ranking, and agent orchestration belong to consumers such as Warlock or Pitlord.

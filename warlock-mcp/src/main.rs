@@ -21,6 +21,7 @@ use warlock_operations::{
 
 mod doctor;
 mod init;
+mod progress;
 
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 const INLINE_BYTES: usize = 48_000;

@@ -8,9 +8,9 @@ Use **Warlock Toolchain** from the [desktop app](#optional-native-gui-warlock-ui
 
 ## Overview
 
-Warlock Toolchain is a local, deterministic repository-intelligence suite written in Rust under Apache 2.0. It compiles a repository once into immutable, content-addressed semantic facts and packed binary call graphs, then answers symbol, caller, blast-radius, architecture, and documentation questions in milliseconds to seconds with zero cloud services or LLM calls.
+Warlock is a collection of Rust programs developed together in this repository under Apache 2.0. Each has its own executable. Lexicon indexes your code, Arcana turns that index into a dependency graph, and Pitlord checks the graph for architectural problems. Archivist runs as `scribe` and checks your documentation. All four run locally without a cloud service or language model.
 
-The CLI tools, MCP server and optional desktop app share these components.
+You can use the tools directly, connect a coding agent through Warlock MCP or explore the graph in the optional desktop app. See [installation options](installation.md#overview) for the programs included in each build.
 
 | Executable | Owns | State directory | Primary interface |
 | --- | --- | --- | --- |
@@ -30,20 +30,20 @@ Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never r
 
 ### Installing the toolchain
 
-[Installation](installation.md) covers the v0.6.0 bundle, including all five executables, packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`). One-command installers download the matching release bundle, verify `SHA256SUMS.txt`, and run `install.py`:
+The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The v0.7.0 release includes `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, the language adapters and the agent skill.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh   # Linux/macOS
 irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex        # Windows
 ```
 
-Homebrew, Scoop, and winget manifests ship per release in `warlock-packaging-<version>.zip`. To build from source in the root Rust workspace:
+Homebrew, Scoop and winget manifests ship in `warlock-packaging-<version>.zip`. For the unified [`warlock` command](#warlock-unified-cli-warlock), build the full bundle from `main` in the repository root.
 
 ```bash
-cargo build --release --locked --workspace
+python scripts/workflow.py build --version 0.7.0-dev
 ```
 
-All five release binaries land in `target/release/`. The [Hermes plugin](../development/hermes-plugin.md) requires the v0.5.5 bundle and provides 67 tools and six skills.
+The build puts six commands in `build/bin/` and the language adapters in `build/adapters/`. See [source installation](installation.md#recommended-installation), [desktop setup](#optional-native-gui-warlock-ui) or the [Hermes plugin guide](../development/hermes-plugin.md) for the next steps.
 
 **Language runtime requirements:**
 - **Native Rust adapters (zero external runtime):** Rust, Python, Blood, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript, Generic, and `interstack`.
@@ -381,7 +381,7 @@ cargo run --release --locked -p warlock-ui -- --repo /path/to/repo
 For a first run from source, check the [bundle build requirements](../development/release-workflow.md#requirements). From the Warlock checkout, build the tools and launch the app. Replace `/path/to/repo` with its absolute path.
 
 ```bash
-python scripts/workflow.py build
+python scripts/workflow.py build --version 0.7.0-dev
 cargo build --release --locked -p warlock-ui
 ./target/release/warlock-ui --repo /path/to/repo --bundle ./build
 ```

@@ -450,25 +450,32 @@ impl ProbeResult {
     }
 }
 
-fn probe_command(resolver: &ToolResolver, tool: &'static str, args: &[OsString]) -> ProbeResult {
-    match resolver.run_capture(tool, args) {
-        Ok(output) => {
-            let stdout = stdout_text(&output);
-            let parsed = serde_json::from_str::<Value>(&stdout).unwrap_or(Value::String(stdout));
-            ProbeResult {
-                ok: output.status.success(),
-                exit_code: output.status.code().unwrap_or(1),
-                output: parsed,
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            }
+impl ProbeResult {
+    fn from_output(output: std::process::Output) -> Self {
+        let stdout = stdout_text(&output);
+        let parsed = serde_json::from_str::<Value>(&stdout).unwrap_or(Value::String(stdout));
+        Self {
+            ok: output.status.success(),
+            exit_code: output.status.code().unwrap_or(1),
+            output: parsed,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         }
-        Err(message) => ProbeResult {
+    }
+
+    fn from_error(message: String) -> Self {
+        Self {
             ok: false,
             exit_code: 127,
             output: Value::Null,
             stderr: message,
-        },
+        }
     }
+}
+
+fn probe_command(resolver: &ToolResolver, tool: &'static str, args: &[OsString]) -> ProbeResult {
+    resolver
+        .run_capture(tool, args)
+        .map_or_else(ProbeResult::from_error, ProbeResult::from_output)
 }
 
 fn status_label(probe: &ProbeResult) -> String {

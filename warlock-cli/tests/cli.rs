@@ -704,3 +704,72 @@ fn ui_reports_optional_component_and_forwards_when_present() {
     assert_eq!(missing.status.code(), Some(2));
     assert!(stderr_text(&missing).contains("missing value"));
 }
+
+#[test]
+fn init_runs_scribe_init_when_docs_tree_has_no_archivist_config() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let log = temp.path().join("invocations.log");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    let bundle = make_bundle(
+        &temp.path().join("bundle"),
+        &["lexicon", "arcana", "scribe"],
+    );
+
+    let output = warlock()
+        .args([
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "init",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ])
+        .env("WARLOCK_STUB_LOG", &log)
+        .output()
+        .expect("spawn warlock");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert_eq!(
+        logged(&log),
+        [
+            format!("lexicon\tinit --repo {}", repo.display()),
+            format!("scribe\tinit --repo {}", repo.display()),
+            format!("lexicon\tscan --repo {}", repo.display()),
+            format!("arcana\tsync --repo {}", repo.display()),
+        ]
+    );
+}
+
+#[test]
+fn init_skips_scribe_init_when_archivist_config_exists_or_docs_missing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let log = temp.path().join("invocations.log");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    fs::write(repo.join("archivist.toml"), "docs_root = \"docs\"\n").unwrap();
+    let bundle = make_bundle(&temp.path().join("bundle"), &["lexicon", "arcana"]);
+
+    let output = warlock()
+        .args([
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "init",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ])
+        .env("WARLOCK_STUB_LOG", &log)
+        .output()
+        .expect("spawn warlock");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    // Existing archivist.toml => scribe init is not invoked (and the bundle
+    // does not even provide scribe).
+    assert_eq!(
+        logged(&log),
+        [
+            format!("lexicon\tinit --repo {}", repo.display()),
+            format!("lexicon\tscan --repo {}", repo.display()),
+            format!("arcana\tsync --repo {}", repo.display()),
+        ]
+    );
+}

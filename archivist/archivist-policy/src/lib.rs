@@ -10,4 +10,6 @@ pub use frontmatter::{
     FrontmatterFormat, ParsedFrontmatter, normalize_frontmatter, parse_frontmatter,
     validate_frontmatter,
 };
-pub use policy::{DocumentPolicy, SectionRule, evaluate_document};
+pub use policy::{
+    DocumentPolicy, EvalScope, SectionRule, evaluate_document, evaluate_document_scoped,
+};

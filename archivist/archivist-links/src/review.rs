@@ -231,3 +231,125 @@ impl ReviewQueue {
         Ok(Self { items })
     }
 }
+
+/// Relative state path where declined review decisions are persisted.
+pub const DECLINED_DECISIONS_REL: &str = "review/declined.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeclinedDecision {
+    pub source_file: PathBuf,
+    pub raw_link: String,
+    pub candidate: String,
+    pub reason: String,
+    pub declined_at_secs: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeclinedDecisions {
+    pub items: Vec<DeclinedDecision>,
+}
+
+impl DeclinedDecisions {
+    pub fn load(state_root: &Path) -> Result<Self, ArchivistError> {
+        Ok(
+            archivist_core::state::load_json(state_root, DECLINED_DECISIONS_REL)?
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn save(&self, state_root: &Path) -> Result<(), ArchivistError> {
+        archivist_core::state::save_json(state_root, DECLINED_DECISIONS_REL, self)
+    }
+
+    /// Records a declined candidate; an existing entry for the same
+    /// (source file, raw link, candidate) is replaced with the new reason.
+    pub fn decline(
+        &mut self,
+        source_file: PathBuf,
+        raw_link: impl Into<String>,
+        candidate: impl Into<String>,
+        reason: impl Into<String>,
+    ) {
+        let raw_link = raw_link.into();
+        let candidate = candidate.into();
+        let declined_at_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.items.retain(|item| {
+            !(item.source_file == source_file
+                && item.raw_link == raw_link
+                && item.candidate == candidate)
+        });
+        self.items.push(DeclinedDecision {
+            source_file,
+            raw_link,
+            candidate,
+            reason: reason.into(),
+            declined_at_secs,
+        });
+    }
+
+    /// Removes every declined decision matching (source file, raw link).
+    /// Returns the number of entries removed.
+    pub fn reconsider(&mut self, source_file: &Path, raw_link: &str) -> usize {
+        let before = self.items.len();
+        self.items
+            .retain(|item| !(item.source_file == source_file && item.raw_link == raw_link));
+        before - self.items.len()
+    }
+
+    pub fn is_declined(&self, source_file: &Path, raw_link: &str) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.source_file == source_file && item.raw_link == raw_link)
+    }
+}
+
+/// Plans a `FileUpdate` that rewrites the target of the single link in
+/// `source_abs` whose target equals `raw_link`. Fails closed when zero or more
+/// than one link matches, or when the match cannot be rewritten in place.
+pub fn plan_link_rewrite(
+    source_abs: &Path,
+    raw_link: &str,
+    resolved_target: &str,
+) -> Result<FileUpdate, ArchivistError> {
+    let text = fs::read_to_string(source_abs).map_err(|err| {
+        ArchivistError::Io(std::io::Error::new(
+            err.kind(),
+            format!("{}: {err}", source_abs.display()),
+        ))
+    })?;
+    let stem = source_abs
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("doc");
+    let parsed = parse_markdown(&text, stem);
+    let matches: Vec<&archivist_core::markdown::MarkdownLink> = parsed
+        .links
+        .iter()
+        .filter(|link| link.target == raw_link)
+        .collect();
+    let [link] = matches.as_slice() else {
+        return Err(ArchivistError::InvalidConfig(format!(
+            "expected exactly one link targeting `{raw_link}` in {}, found {}",
+            source_abs.display(),
+            matches.len()
+        )));
+    };
+    let Some(offset) = link.destination_offset else {
+        return Err(ArchivistError::InvalidConfig(format!(
+            "link targeting `{raw_link}` in {} is reference-style and cannot be rewritten in place",
+            source_abs.display()
+        )));
+    };
+    let mut new_text = String::with_capacity(text.len() + resolved_target.len());
+    new_text.push_str(&text[..offset]);
+    new_text.push_str(resolved_target);
+    new_text.push_str(&text[offset + link.target.len()..]);
+    Ok(FileUpdate {
+        path: source_abs.to_path_buf(),
+        old_text: Some(text),
+        new_text,
+    })
+}

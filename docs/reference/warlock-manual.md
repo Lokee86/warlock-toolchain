@@ -19,6 +19,7 @@ Warlock consists of five independently usable executables:
 | **`pitlord`** | Architecture diagnostics, cyclomatic complexity, `semantic-facts-v1` safety checks, declarative CI policies, baselines, universal ratcheting | `.warlock/pitlord/` | CLI (`scan`, `inspect`, `check`, `diff`, `baseline`, `analyze`, …) |
 | **`scribe`** | Archivist Markdown governance, frontmatter & link validation, atomic moves, hash-guarded undo, codemaps, Okapi BM25 doc search | `.warlock/archivist/` | CLI (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `undo`, …) |
 | **`warlock-mcp`** | Approval-gated stdio JSON-RPC MCP server exposing 67 linked tools and 6 workflow skill guides across all four engines | Operator data dir + `.warlock/` | MCP stdio (`warlock-mcp --repo … --data-dir …`) |
+| **`warlock-ui`** *(optional)* | Native `iced` GUI for exploring the Arcana graph, blast radius, Pitlord findings, Archivist diagnostics, and doctor parity | none (read-only) | GUI (`warlock-ui [--repo …] [--bundle …]`) |
 
 Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never replaces them. Every claim traces back to a source file and span, and unprovable relationships remain explicit `unresolved` evidence rather than guesses.
 
@@ -341,6 +342,34 @@ See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (C
 
 #### Archivist — Documentation Governance & Search (9 tools)
 `warlock_archivist_status`, `warlock_archivist_check`, `warlock_archivist_search`, `warlock_archivist_get`, `warlock_archivist_codemap`, `warlock_archivist_review`, `warlock_archivist_sync`, `warlock_archivist_mv`, `warlock_archivist_undo`
+
+---
+
+## Optional native GUI (`warlock-ui`)
+
+`warlock-ui` is an optional native desktop GUI built on `iced` — a read-only explorer over the same state the CLIs and MCP server expose. It ships as a separate crate (`warlock-ui`, `publish = false`) and is **not** part of the default release bundle; build it explicitly:
+
+```bash
+cargo build --release -p warlock-ui
+```
+
+Launch it directly or through the unified front door (`warlock ui` when the `warlock` CLI is installed):
+
+```bash
+warlock-ui [--repo <path>] [--bundle <path>]
+```
+
+- `--repo <path>` selects the repository to inspect (defaults to the current working directory); `--bundle <path>` resolves the backend binaries (`arcana`, `pitlord`, `scribe`, `warlock-mcp`, `lexicon`) strictly from `<path>/bin` — `WARLOCK_BUNDLE` is honored as well.
+- `--version` / `-V` prints `warlock-ui <version>`; `--help` / `-h` prints usage; unknown or incomplete flags exit `2` with a `warlock-ui:` error.
+
+The left rail provides four views:
+
+1. **Graph + Blast Radius** — deterministic directory-clustered force layout of the `export_graph` snapshot (capped at 600 renderable nodes), with pan/zoom, click-to-select, search filtering, and per-language colors; selecting a node runs the Arcana `impact` op and highlights dependents.
+2. **Pitlord Findings** — `pitlord scan --json` findings grouped by rule/severity with path + line links that jump back to the graph.
+3. **Archivist Docs** — `scribe check --json` diagnostics (code, severity, path, line, message).
+4. **Status & Doctor** — aggregated `arcana status`, `warlock-mcp doctor` binary parity, snapshot IDs, and collected backend warnings.
+
+All backend work runs on a blocking Tokio pool so the UI stays responsive; every tool failure degrades to a listed warning instead of aborting the snapshot load.
 
 ---
 

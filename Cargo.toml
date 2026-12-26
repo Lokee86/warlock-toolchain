@@ -7,6 +7,7 @@ members = [
     "arcana",
     "warlock-operations",
     "warlock-mcp",
+    "warlock-ui",
     "pitlord/pitlord-core",
     "pitlord/pitlord-arcana",
     "pitlord/pitlord-policy",

@@ -128,7 +128,8 @@ pub fn command_class(error: &arcana::operator::CliCommandError) -> ExitClass {
     use arcana::operator::CliCommandError as Error;
     match error {
         Error::Io(err) => io_class(err),
-        Error::Query(_) => ExitClass::OperationalError,
+        Error::Query(_) | Error::Request(_) => ExitClass::OperationalError,
+        Error::Protocol(err) => protocol_class(err),
         _ => state_or_io(error),
     }
 }

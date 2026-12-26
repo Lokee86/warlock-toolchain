@@ -1,3 +1,4 @@
+use crate::protocol::ProtocolError;
 use crate::repository::{
     CatalogueError, FactFileError, IncrementalError, RepositoryCompileError, RepositoryFacts,
     RepositorySnapshotError,
@@ -28,6 +29,8 @@ pub enum CliCommandError {
     Snapshot(SnapshotError),
     UnknownEdgeKind(u16),
     MissingCatalogueNode(NodeId),
+    Protocol(ProtocolError),
+    Request(String),
 }
 
 impl fmt::Display for CliCommandError {
@@ -52,6 +55,8 @@ impl fmt::Display for CliCommandError {
                 "catalogue has no metadata for graph node {}",
                 node.0
             ),
+            Self::Protocol(error) => error.fmt(formatter),
+            Self::Request(message) => formatter.write_str(message),
         }
     }
 }
@@ -70,7 +75,8 @@ impl std::error::Error for CliCommandError {
             Self::Incremental(error) => Some(error),
             Self::Overlay(error) => Some(error),
             Self::Snapshot(error) => Some(error),
-            Self::UnknownEdgeKind(_) | Self::MissingCatalogueNode(_) => None,
+            Self::Protocol(error) => Some(error),
+            Self::UnknownEdgeKind(_) | Self::MissingCatalogueNode(_) | Self::Request(_) => None,
         }
     }
 }
@@ -128,6 +134,11 @@ impl From<OverlayError> for CliCommandError {
 impl From<SnapshotError> for CliCommandError {
     fn from(error: SnapshotError) -> Self {
         Self::Snapshot(error)
+    }
+}
+impl From<ProtocolError> for CliCommandError {
+    fn from(error: ProtocolError) -> Self {
+        Self::Protocol(error)
     }
 }
 

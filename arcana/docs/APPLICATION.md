@@ -52,6 +52,7 @@ Rust hosts can call the shared [operator module](../src/operator.rs) in process.
 | `update-facts` | A verified base `repository.manifest`, a complete replacement fact file, and changed paths | One new standalone repository snapshot directory | File-scoped replacement and cumulative edge overlay; node identities must remain unchanged. |
 | `sync` | Lexicon’s immutable snapshot store | Managed `.warlock/arcana` state and atomic `CURRENT` | Chooses existing, overlay, or rebuild mode internally. |
 | `query` | Explicit packed graph and catalogue files | Human-readable stdout | Direct packed-base lookup; does not open `repository.manifest` or apply an overlay. |
+| `impact` | Managed Arcana `CURRENT` (overridable via `--state`/`--repo`) | Human or JSON stdout | One-shot blast-radius query; issues `resolve_symbol`/`impact` ops on the same overlay-aware snapshot `protocol` serves. |
 | `protocol` | One repository snapshot directory plus JSONL stdin | JSONL stdout | Long-lived stdin/stdout session over one validated, overlay-aware snapshot. |
 | `vectorize` | Managed Arcana `CURRENT` plus an embedding endpoint | Cache and index under the Arcana state root | Explicit optional build; ordinary sync and graph queries remain embedding-free. |
 | `semantic-query` | Managed Arcana `CURRENT`, existing vector index, and embedding endpoint | Human or JSON stdout | Semantic entry-point retrieval, not authoritative graph traversal. |
@@ -194,6 +195,25 @@ extends, includes, depends-on, tests, documents, generates
 Without a filter, the renderer can print any relation code known by the current repository model. An unknown filter is a parse error. No exact-name match is a successful result with a `no exact-name matches` message.
 
 Important distinction: `query` does not open `graph.manifest` or `repository.manifest`. Passing `graph.arcana` from an overlaid generation queries only that packed base. Use `protocol` for validated, overlay-aware repository queries.
+
+## `impact`
+
+```text
+arcana impact \
+  (--node <ID> | --name <NAME>) \
+  [--repo <DIRECTORY>] \
+  [--state <DIRECTORY>] \
+  [--kind <KIND>] \
+  [--path <PATH>] \
+  [--relation <RELATION>]... \
+  [--max-depth <N>] \
+  [--limit <N>] \
+  [--json]
+```
+
+This is the human/CLI counterpart to the `arcana.query.v1` `impact` operation. It opens the managed Arcana snapshot — the same overlay-aware repository `protocol` serves — and runs a single blast-radius query without requiring a JSONL session. `--node` targets a graph node ID directly; `--name` resolves the target through `resolve_symbol` first (the first exact-name match wins when several nodes share a name, and `--kind`/`--path` narrow the candidate set). Exactly one of `--node` or `--name` is required.
+
+`--relation` repeats to restrict traversed edge kinds (same filter names as `query`), `--max-depth` bounds traversal depth, `--limit` caps returned dependents, and `--json` prints the raw protocol result object (`node_id`, `seed_count`, `count`, `dependents`, `truncated`). The default text output prints one `depth N: <kind> <qualified-name> (<path>)` line per impacted node. Unknown node IDs and unmatched names fail with an operational error; an empty impacted set is a successful result.
 
 ## `protocol`
 

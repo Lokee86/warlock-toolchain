@@ -1,0 +1,21 @@
+[package]
+name = "warlock-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Unified front-door CLI for the Warlock toolchain"
+publish = false
+
+[[bin]]
+name = "warlock"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -25,16 +25,16 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x86_64
-            sha256: 3da62ce5ccf75e9c4e8020566cbca590b7a084470a16fd36982607047ec0708a
+            sha256: 1bcd66b8c2a43f24b3fd4010c455bb499a4d74a16f6e0028d675806a7f5133e9
           - os: windows-latest
             target: windows-x86_64
-            sha256: d7bff8d24383c7afca79727474bf0e8ee602c7d28f855834b8d94493844adf8c
+            sha256: b9c95d45b49bc897b1c402de573a67db844e211e697c553be7186583560fb32c
           - os: macos-15
             target: darwin-aarch64
-            sha256: e297544d62d9fe4de78eb2d2eeb66e30c0fa077749f5cad43d4fb0341f8b69ed
+            sha256: 0d01550230dbdd92c2d27a5310430c808510c24c5561901cb6b27aa57fc8235a
           - os: macos-15-intel
             target: darwin-x86_64
-            sha256: ac61a16324809a47e16be6e37fa9663a85392d0b89b52c631e81e17be61f9a9c
+            sha256: 244569dfa3d5e5ea473a74bedd12a59349ebc97b85c1d17524870c92dc9d3e00
     runs-on: ${{ matrix.os }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -61,8 +61,8 @@ jobs:
           TARGET: ${{ matrix.target }}
           EXPECTED_SHA256: ${{ matrix.sha256 }}
         run: |
-          archive="lexicon-arcana-bundle-0.5.5-$TARGET.zip"
-          gh release download v0.5.5 --repo Lokee86/warlock-toolchain --pattern "$archive" --dir build
+          archive="lexicon-arcana-bundle-0.7.0-$TARGET.zip"
+          gh release download v0.7.0 --repo Lokee86/warlock-toolchain --pattern "$archive" --dir build
           python -c 'import hashlib, pathlib, sys; digest=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); sys.exit(digest != sys.argv[2])' "build/$archive" "$EXPECTED_SHA256"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             python -m zipfile -e "build/$archive" build/hermes-warlock

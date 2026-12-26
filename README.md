@@ -13,10 +13,11 @@ Stop grepping blind and burning context windows rediscovering how a codebase fit
   <img src="docs/assets/warlock-demo.gif" alt="Warlock Toolchain terminal demo showing lexicon init, arcana sync, lexicon calls, pitlord scan, and scribe check" width="820" />
 </p>
 
-Warlock ships four standalone Rust CLIs and a local MCP server under Apache 2.0:
+Warlock ships five standalone Rust CLIs and a local MCP server under Apache 2.0:
 
 | Tool | What it does |
 | --- | --- |
+| **`warlock`** | Unified front-door CLI: `warlock init` (Lexicon init + scan + Arcana sync, or `--mcp <client>` for MCP config), `warlock sync`, `warlock status` (`warlock.status.v1`), `warlock doctor`, `warlock review` (`warlock.review.v1`), `warlock watch`, `warlock find`/`impact`/`query`, and `lexicon`/`arcana`/`pitlord`/`scribe`/`mcp` pass-throughs. `warlock ui` launches the optional local Web UI when installed. |
 | **`lexicon`** | Polyglot static analyzer across **14 languages** + cross-stack HTTP/message/config linker. Publishes content-addressed facts into `.warlock/lexicon/` and serves instant `find`, `show`, `refs`, `calls`, and symbol-grouped `grep` lookups with automatic incremental refresh. |
 | **`arcana`** | Packed binary repository graph engine (`graph.arcana` + `repository.arcana`). Answers multi-hop traversal, transitive impact, shortest call paths, architecture communities, unresolved references, and serves coding agents over `arcana.query.v1` JSONL. |
 | **`pitlord`** | Structural & semantic architecture linter. Diagnoses dependency knots (SCCs), hub bottlenecks, blast radius, boundary bypasses, unstable dependency direction, [cyclomatic complexity](docs/development/architecture-verification.md#cyclomatic-complexity), swallowed errors, and unobserved outcomes — with CI policies, baselines, and universal ratcheting. |
@@ -65,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/inst
 irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
 ```
 
-Or download the latest release archive from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and `skills/lexicon-arcana/SKILL.md` included), verify `SHA256SUMS.txt`, and run `python install.py`. Homebrew (`packaging/homebrew/warlock-toolchain.rb`), Scoop (`packaging/scoop/warlock-toolchain.json`), and winget (`packaging/winget/Lokee86.WarlockToolchain.yaml`) manifests ship in every release's `warlock-packaging-<VERSION>.zip` asset.
+Or download the latest release archive from [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) (`warlock`, `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, packaged language adapters, and `skills/lexicon-arcana/SKILL.md` included), verify `SHA256SUMS.txt`, and run `python install.py`. Homebrew (`packaging/homebrew/warlock-toolchain.rb`), Scoop (`packaging/scoop/warlock-toolchain.json`), and winget (`packaging/winget/Lokee86.WarlockToolchain.yaml`) manifests ship in every release's `warlock-packaging-<VERSION>.zip` asset.
 
 **Or build from source** (single Rust Cargo workspace):
 
@@ -147,7 +148,7 @@ Warlock Toolchain is designed to **augment** direct source reading and `ripgrep`
 
 The release bundle ships [`skills/lexicon-arcana/SKILL.md`](skills/lexicon-arcana/SKILL.md), ready to drop into coding-agent skill directories.
 
-Warlock v0.6.0 includes **67 MCP tools** and **six built-in skill guides**. [Warlock Usage Manual](docs/reference/warlock-manual.md) · [Configure Warlock MCP](docs/reference/warlock-mcp.md)
+Warlock v0.7.0 includes **67 MCP tools** and **six built-in skill guides**. [Warlock Usage Manual](docs/reference/warlock-manual.md) · [Configure Warlock MCP](docs/reference/warlock-mcp.md)
 
 The [Hermes plugin](integrations/hermes/README.md) ships all six workflow skills (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, `archivist`).
 

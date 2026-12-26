@@ -1,6 +1,6 @@
 # Stability and Compatibility Policy
 
-This document defines the stability tiers and semantic-versioning (`SemVer`) promises for **Warlock Toolchain** (`lexicon`, `arcana`, `pitlord`, `scribe`, and `warlock-mcp`).
+This document defines the stability tiers and semantic-versioning (`SemVer`) promises for **Warlock Toolchain** (`warlock`, `lexicon`, `arcana`, `pitlord`, `scribe`, and `warlock-mcp`).
 
 ## Versioning model
 
@@ -17,6 +17,7 @@ This document defines the stability tiers and semantic-versioning (`SemVer`) pro
 | **Pitlord diagnostics & policy** | `warlock.diagnostic.v1`, policy & baseline schemas (`pitlord schema`) | Versioned JSON schemas | Schema-validated; additive rules/fields without breaking existing baselines |
 | **Archivist governance & undo** | `scribe` CLI, frontmatter/codemap policies, hash-guarded undo ledger | Stable | Atomic hash-guarded writes and rollback guarantees preserved |
 | **Warlock MCP server** | `warlock-mcp` stdio JSON-RPC tool catalog (67 tools); `warlock.doctor.v1` and `warlock.mcp-init.v1` onboarding CLI schemas | Active, approval-gated | Tool names, required arguments, and structured response shapes remain backward-compatible; onboarding schema fields evolve additively |
+| **Unified `warlock` CLI** | `warlock` front-door commands (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`) and `lexicon`/`arcana`/`pitlord`/`scribe`/`mcp` pass-throughs; `warlock.sync.v1`, `warlock.status.v1`, and `warlock.review.v1` JSON schemas | Stable | Command names, `--repo`/`--bundle`/`--json` flags, exit-code classes, and pass-through argument/exit-code fidelity preserved; schema fields evolve additively |
 | **Repository state directory** | `.warlock/{lexicon,arcana,pitlord,archivist}/` | Consolidated layout (legacy `.lexicon`/`.arcana` migration supported) | Format versioned; incompatible storage upgrades require explicit rebuild/migration diagnostics |
 | **Internal Rust crates & private helpers** | `lexicon`, `arcana`, `pitlord-*`, `archivist-*`, `warlock-operations`, `go-semantic` | Internal workspace APIs | Not covered by public SemVer; external consumers should use CLIs, `arcana.query.v1`, or `warlock-mcp` |
 | **External-adapter boundary** | `csharp` (Roslyn) and `typescript` (Node/TS) `facts-v1` + `semantic-facts-v1` subprocess seams | Frozen for `1.x` | Additive-only schema evolution; no breaking wire changes in `1.x` |

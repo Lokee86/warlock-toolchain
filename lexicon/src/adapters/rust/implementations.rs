@@ -1,4 +1,5 @@
 use super::ast::{Ast, NodeRef};
+use super::declaration_facts;
 use super::declarations::{add_node, item_span};
 use super::function_index::{self, Registration};
 use super::model::{Context, FunctionInfo, MethodInfo, PendingImpl, SourceFile};
@@ -48,6 +49,7 @@ pub(crate) fn process(
         let qn = format!("{module}::{type_name}{suffix}::{name}");
         let span = item_span(method);
         let id = add_node(context, "method", &qn, &name, source, span, "impl-method");
+        declaration_facts::attach(context, &id, declaration_facts::signature(method));
         context.symbols.insert(qn.clone(), id.clone());
         context.function_qn_by_id.insert(id.clone(), qn.clone());
         define_and_contain(context, owner, &id, span, &source.relative);

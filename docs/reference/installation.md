@@ -4,7 +4,7 @@ Parent index: [Reference](INDEX.md)
 
 ## Purpose
 
-Define installation and source-build behavior for the active Lexicon + Arcana product family.
+Define installation and source-build behavior for the active Warlock Toolchain product family.
 
 ## Overview
 
@@ -107,11 +107,12 @@ arcana --version
 pitlord version
 scribe --version
 warlock-mcp --version
+warlock --version
 ```
 
 ## Expected result
 
-A complete installation reports the requested version for all five executables, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
+A complete installation reports the requested version for all six executables, exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
 
 For gateway-managed checkouts, use the [approved bundle procedure](#gateway-managed-repositories) above.
 
@@ -148,7 +149,7 @@ cargo test --all-targets --locked --manifest-path arcana/Cargo.toml
 Or via the combined workflow:
 
 ```bash
-python scripts/workflow.py build --version 0.6.0-dev
+python scripts/workflow.py build --version 0.7.0-dev
 ```
 
 ## Agent integration

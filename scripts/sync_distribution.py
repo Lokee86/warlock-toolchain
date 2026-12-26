@@ -21,7 +21,7 @@ REQUIRED_TARGETS = (
     "linux-x86_64",
     "windows-x86_64",
 )
-TOOLS = ("lexicon", "arcana", "pitlord", "scribe", "warlock-mcp")
+TOOLS = ("lexicon", "arcana", "pitlord", "scribe", "warlock-mcp", "warlock")
 DIGEST_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 BUNDLE_RE = re.compile(
     r"^lexicon-arcana-bundle-(?P<version>[^\s]+)-(?P<target>"

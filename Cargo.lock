@@ -2192,6 +2192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "warlock-cli"
+version = "0.7.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "warlock-mcp"
 version = "0.7.0"
 dependencies = [

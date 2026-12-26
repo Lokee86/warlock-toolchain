@@ -7,7 +7,14 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
 
-const TOOLS: &[&str] = &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"];
+const TOOLS: &[&str] = &[
+    "warlock",
+    "lexicon",
+    "arcana",
+    "pitlord",
+    "scribe",
+    "warlock-mcp",
+];
 const RUNTIMES: &[(&str, &str, &[&str])] = &[
     ("go", "version", &["go"]),
     ("dotnet", "--version", &["csharp"]),

@@ -36,7 +36,7 @@ fn help_lists_subcommands() {
 }
 
 #[test]
-fn doctor_json_reports_five_binaries() {
+fn doctor_json_reports_six_binaries() {
     let output = run(&["doctor", "--json"]);
     // Other toolchain binaries are typically absent next to the test binary.
     assert!(matches!(output.status.code(), Some(0) | Some(1)));
@@ -44,16 +44,23 @@ fn doctor_json_reports_five_binaries() {
     assert_eq!(report["schema"], "warlock.doctor.v1");
     assert!(report["expected_version"].is_string());
     let binaries = report["binaries"].as_array().expect("binaries array");
-    assert_eq!(binaries.len(), 5);
+    assert_eq!(binaries.len(), 6);
     let names: Vec<&str> = binaries
         .iter()
         .map(|entry| entry["name"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(
         names,
-        ["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"]
+        [
+            "warlock",
+            "lexicon",
+            "arcana",
+            "pitlord",
+            "scribe",
+            "warlock-mcp"
+        ]
     );
-    let self_entry = &binaries[4];
+    let self_entry = &binaries[5];
     assert_eq!(self_entry["found"], true);
     assert_eq!(self_entry["matches_expected"], true);
     assert!(report["repo"].is_null(), "repo must be null without --repo");

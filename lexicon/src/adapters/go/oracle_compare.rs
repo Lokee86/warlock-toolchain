@@ -70,7 +70,8 @@ pub(super) fn strip_protocol_records(records: &[FactRecord]) -> Vec<FactRecord> 
             FactRecord::Edge(edge)
                 if removed.contains(&edge.source)
                     || removed.contains(&edge.target)
-                    || (edge.relation == "contains" && field_nodes.contains(&edge.target)) =>
+                    || ((edge.relation == "contains" || edge.relation == "defines")
+                        && field_nodes.contains(&edge.target)) =>
             {
                 None
             }

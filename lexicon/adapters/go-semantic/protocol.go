@@ -16,6 +16,7 @@ type request struct {
 	ProtocolVersion uint32    `json:"protocol_version"`
 	RepositoryRoot  string    `json:"repository_root"`
 	Files           []string  `json:"files"`
+	IgnoredGoFiles  []string  `json:"ignored_go_files,omitempty"`
 	Modules         []module  `json:"modules,omitempty"`
 	Execution       execution `json:"execution"`
 }
@@ -68,6 +69,14 @@ func validateRequest(value request) error {
 		}
 		if path.Base(file) != "go.mod" && path.Ext(file) != ".go" {
 			return fmt.Errorf("files[%d]: unsupported semantic input %q", index, file)
+		}
+	}
+	for index, file := range value.IgnoredGoFiles {
+		if err := validateOwner(file); err != nil {
+			return fmt.Errorf("ignored_go_files[%d]: %w", index, err)
+		}
+		if path.Ext(file) != ".go" {
+			return fmt.Errorf("ignored_go_files[%d]: expected a Go source path", index)
 		}
 	}
 	for index, module := range value.Modules {

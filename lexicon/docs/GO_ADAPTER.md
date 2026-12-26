@@ -69,6 +69,8 @@ The helper does not own Lexicon SHA IDs, facts-v1 encoding, snapshot state, obje
 
 For a custom cache inside the checkout, add its repository-relative directory to `.lexiconignore`. For example, use `/local-go-cache/` for a cache at the root. Retry initialization or run `lexicon scan` on an existing index.
 
+The Rust host sends only the paths of individually excluded Go files in the optional `ignored_go_files` request field. The helper uses a Go build overlay to keep those files out of type checking, so a broken ignored sibling cannot remove call edges from valid code. Interstack applies the same Go exclusions before detecting HTTP routes. Files on disk stay unchanged.
+
 Malformed project source still stops analysis. Check the path and parser diagnostic in stderr. If the helper exits without producing a response, Lexicon preserves the diagnostic and reports that no response was returned. A size error means the response exceeded the transport limit.
 
 ## Semantic contract
@@ -105,7 +107,7 @@ Phase 16 additionally calibrated the native adapter against pinned Demon Docs, S
 
 ## Semantic facts
 
-Adapter `0.2.0` / helper `0.17.0` (observation protocol v3) emit `semantic-facts-v1` protocol nodes alongside ordinary facts. The helper collects error-handler evidence (`if err != nil` / `errors.Is` / `errors.As` guards and deferred `recover()` guards, classified `propagate`/`record`/`recover` actions plus `fallback`/`enclosing-propagation`/`intentional-suppression`/`continuation` flows for empty handlers) and `fallible` outcome obligations for error-returning calls with proven `consume` evidence, then ships a `semantic-file` observation per file. Rust materializes the `semantic-capabilities`, `error-handler`, `error-action`/`error-flow`, `outcome-operation`, and `outcome-action` protocol nodes and validates every observed kind and owner fail-closed. Generated sources (header markers plus `*_gen.go`, `*.pb.go`, `*_string.go`, `zz_generated.*.go`) emit no semantic protocol nodes while keeping all structural facts.
+Adapter `0.2.0` / helper `0.17.1` (observation protocol v3) emit `semantic-facts-v1` protocol nodes alongside ordinary facts. The helper collects error-handler evidence (`if err != nil` / `errors.Is` / `errors.As` guards and deferred `recover()` guards, classified `propagate`/`record`/`recover` actions plus `fallback`/`enclosing-propagation`/`intentional-suppression`/`continuation` flows for empty handlers) and `fallible` outcome obligations for error-returning calls with proven `consume` evidence, then ships a `semantic-file` observation per file. Rust materializes the `semantic-capabilities`, `error-handler`, `error-action`/`error-flow`, `outcome-operation`, and `outcome-action` protocol nodes and validates every observed kind and owner fail-closed. Generated sources (header markers plus `*_gen.go`, `*.pb.go`, `*_string.go`, `zz_generated.*.go`) emit no semantic protocol nodes while keeping all structural facts.
 
 ## Incremental behavior
 

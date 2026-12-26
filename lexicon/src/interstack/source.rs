@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use crate::ScanExecutionError;
-use crate::repository::{go_module_cache_entry, go_test_input};
+use crate::repository::go_module_cache_entry;
+use crate::{IgnorePolicy, ScanExecutionError};
 
 use super::model::{SourceFile, normalize_source_path};
 
@@ -21,7 +21,13 @@ pub(crate) fn collect_source_files(
     allowed_languages: &HashSet<String>,
 ) -> Result<Vec<SourceFile>, ScanExecutionError> {
     let mut descriptors = Vec::new();
-    walk(root, root, allowed_languages, &mut descriptors)?;
+    walk(
+        root,
+        root,
+        &IgnorePolicy::load(root)?,
+        allowed_languages,
+        &mut descriptors,
+    )?;
     descriptors.sort_by(|left, right| left.relative.cmp(&right.relative));
     load_sources(&descriptors)
 }
@@ -34,7 +40,13 @@ pub(crate) fn has_untracked_sources(
     tracked: &HashSet<String>,
 ) -> Result<bool, ScanExecutionError> {
     let mut descriptors = Vec::new();
-    walk(root, root, allowed_languages, &mut descriptors)?;
+    walk(
+        root,
+        root,
+        &IgnorePolicy::load(root)?,
+        allowed_languages,
+        &mut descriptors,
+    )?;
     Ok(descriptors
         .iter()
         .any(|file| !tracked.contains(&file.relative)))
@@ -42,12 +54,14 @@ pub(crate) fn has_untracked_sources(
 
 pub(crate) fn load_single_source(
     root: &Path,
+    policy: &IgnorePolicy,
     relative_path: &str,
     expected_content_id: &str,
     allowed_languages: &HashSet<String>,
 ) -> Result<Option<SourceFile>, ScanExecutionError> {
     let relative = normalize_source_path(relative_path);
-    if ignored_source_path(&relative) {
+    let path = root.join(&relative);
+    if ignored_source_path(&relative, &path, policy) {
         return Ok(None);
     }
     if relative.split('/').rev().skip(1).any(ignored_directory)
@@ -58,7 +72,6 @@ pub(crate) fn load_single_source(
     {
         return Ok(None);
     }
-    let path = root.join(&relative);
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
@@ -87,6 +100,7 @@ pub(crate) fn load_single_source(
 fn walk(
     root: &Path,
     directory: &Path,
+    policy: &IgnorePolicy,
     allowed: &HashSet<String>,
     result: &mut Vec<SourceDescriptor>,
 ) -> Result<(), ScanExecutionError> {
@@ -107,7 +121,7 @@ fn walk(
             {
                 continue;
             }
-            walk(root, &path, allowed, result)?;
+            walk(root, &path, policy, allowed, result)?;
             continue;
         }
 
@@ -116,7 +130,7 @@ fn walk(
             .map_err(|error| ScanExecutionError::new(error.to_string()))?
             .to_string_lossy();
         let relative = normalize_source_path(&relative);
-        if ignored_source_path(&relative) {
+        if ignored_source_path(&relative, &path, policy) {
             continue;
         }
         let extension = path
@@ -223,9 +237,10 @@ fn ignored_directory(name: &str) -> bool {
     )
 }
 
-fn ignored_source_path(path: &str) -> bool {
-    go_test_input(Path::new(path))
-        || path.split('/').any(|part| {
+fn ignored_source_path(relative: &str, path: &Path, policy: &IgnorePolicy) -> bool {
+    // Go route detection reads raw text, so it must honor the Go inventory exclusions.
+    (relative.ends_with(".go") && policy.ignored(path, false))
+        || relative.split('/').any(|part| {
             matches!(
                 part.to_ascii_lowercase().as_str(),
                 "test" | "tests" | "spec" | "fixtures"
@@ -251,9 +266,13 @@ fn full_and_incremental_walks_agree_on_go_cache_and_fixture_boundaries() {
     let root = std::env::temp_dir().join(format!("interstack-go-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let allowed = HashSet::from(["go".to_string(), "python".to_string()]);
+    fs::write(root.join(".lexiconignore"), "/local-cache/\n/hidden.go\n").unwrap();
+    let policy = IgnorePolicy::load(&root).unwrap();
     let content = b"package example\n";
     for relative in [
         ".devenv/state/app.go",
+        "local-cache/routes.go",
+        "hidden.go",
         "pkg/mod/example.org/tools@v1.2.3/main.go",
         "testdata/nested/bad.go",
     ] {
@@ -261,9 +280,15 @@ fn full_and_incremental_walks_agree_on_go_cache_and_fixture_boundaries() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
         assert!(
-            load_single_source(&root, relative, &crate::content_id(content), &allowed)
-                .unwrap()
-                .is_none()
+            load_single_source(
+                &root,
+                &policy,
+                relative,
+                &crate::content_id(content),
+                &allowed
+            )
+            .unwrap()
+            .is_none()
         );
     }
     fs::write(root.join("testdata/keep.py"), "x = 1\n").unwrap();
@@ -280,7 +305,16 @@ fn changed_source_cannot_be_cached_under_a_previous_digest() {
     let file = dir.join("example.py");
     fs::write(&file, b"answer = 42").unwrap();
     let allowed = HashSet::from(["python".to_string()]);
-    let read = |bytes| load_single_source(&dir, "example.py", &crate::content_id(bytes), &allowed);
+    let policy = IgnorePolicy::load(&dir).unwrap();
+    let read = |bytes| {
+        load_single_source(
+            &dir,
+            &policy,
+            "example.py",
+            &crate::content_id(bytes),
+            &allowed,
+        )
+    };
     assert!(read(b"answer = 42").unwrap().is_some());
     assert!(read(b"answer = 1").is_err());
     fs::remove_file(file).unwrap();

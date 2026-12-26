@@ -240,6 +240,7 @@ fn semantic_request(
     Ok(protocol::Request::new(
         path_string(repository)?,
         inventory.semantic_files(),
+        inventory.ignored_go_files.clone(),
         inventory
             .modules
             .iter()

@@ -55,10 +55,17 @@ func loadSemanticModuleIndexProfiled(
 	if profile != nil {
 		loadStarted = time.Now()
 	}
+	// go list reads package siblings directly from disk. Mask excluded files
+	// with an unsatisfiable build constraint, leaving dependencies and tests intact.
+	overlay := make(map[string][]byte, len(value.IgnoredGoFiles))
+	for _, file := range value.IgnoredGoFiles {
+		overlay[filepath.Join(value.RepositoryRoot, filepath.FromSlash(file))] = []byte("//go:build ignore && !ignore\n\npackage ignored\n")
+	}
 	roots, err := packages.Load(&packages.Config{
-		Mode:  packages.LoadAllSyntax | packages.NeedModule,
-		Dir:   root,
-		Tests: true,
+		Overlay: overlay,
+		Mode:    packages.LoadAllSyntax | packages.NeedModule,
+		Dir:     root,
+		Tests:   true,
 	}, "./...")
 	if profile != nil {
 		profile.PackageLoad += time.Since(loadStarted)

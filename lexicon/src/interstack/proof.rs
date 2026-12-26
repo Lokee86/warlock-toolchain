@@ -199,7 +199,7 @@ pub(crate) fn try_incremental_refresh(
     else {
         return Ok(None);
     };
-    let mut refresh = Refresh::new(store, source_root);
+    let mut refresh = Refresh::new(store, source_root)?;
     let Some(delta) = refresh.delta(ordinary, &proof)? else {
         return Ok(None);
     };
@@ -297,6 +297,7 @@ impl FileDelta {
 struct Refresh<'a> {
     store: &'a Store,
     source_root: &'a Path,
+    policy: crate::IgnorePolicy,
     languages: HashSet<String>,
     files: HashMap<String, (&'a LanguageEntry, &'a FileEntry)>,
     objects: HashMap<String, (Library, FileNodeSignatures)>,
@@ -304,15 +305,16 @@ struct Refresh<'a> {
 }
 
 impl<'a> Refresh<'a> {
-    fn new(store: &'a Store, source_root: &'a Path) -> Self {
-        Self {
+    fn new(store: &'a Store, source_root: &'a Path) -> Result<Self, ScanExecutionError> {
+        Ok(Self {
             store,
             source_root,
+            policy: crate::IgnorePolicy::load(source_root)?,
             languages: HashSet::new(),
             files: HashMap::new(),
             objects: HashMap::new(),
             sources: HashMap::new(),
-        }
+        })
     }
 
     fn delta(
@@ -386,6 +388,7 @@ impl<'a> Refresh<'a> {
             let (_, file) = self.files[key];
             let source = load_single_source(
                 self.source_root,
+                &self.policy,
                 &file.path,
                 &file.content_id,
                 &self.languages,

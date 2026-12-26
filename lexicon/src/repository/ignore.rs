@@ -185,7 +185,7 @@ pub(crate) fn go_module_cache_entry(relative: &Path) -> bool {
 }
 
 // Other languages can legitimately use files under testdata.
-pub(crate) fn go_test_input(relative: &Path) -> bool {
+fn go_test_input(relative: &Path) -> bool {
     let Some(name) = relative.file_name().and_then(|name| name.to_str()) else {
         return false;
     };

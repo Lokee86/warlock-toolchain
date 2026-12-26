@@ -158,7 +158,7 @@ Archives use sorted entries and fixed timestamps for deterministic packaging. Lo
 
 ## GitHub release workflow
 
-`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.6.0`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all five executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
+`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.7.0`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all five executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
 
 Each release job runs the MCP stdio contract fixture, installs the combined ZIP in a temporary directory, checks all five executable versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
 
@@ -167,13 +167,17 @@ Each release job runs the MCP stdio contract fixture, installs the combined ZIP 
 `scripts/sync_distribution.py` deterministically renders the package-manager manifests from a release `SHA256SUMS.txt` (failing closed when any of the four required targets is missing or malformed) and can re-pin the Hermes plugin:
 
 ```bash
-python scripts/sync_distribution.py --version 0.6.0 --checksums dist/SHA256SUMS.txt [--check]
-python scripts/sync_distribution.py --version 0.9.0 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version 0.3.0
+python scripts/sync_distribution.py --version 0.7.0 --checksums dist/SHA256SUMS.txt [--check]
+python scripts/sync_distribution.py --version 0.7.0 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version 0.3.0
 ```
 
 It writes `packaging/homebrew/warlock-toolchain.rb` (macOS arm/intel + Linux x86-64, `libexec` layout keeping `bin`/`adapters` co-located), `packaging/scoop/warlock-toolchain.json`, and `packaging/winget/Lokee86.WarlockToolchain.yaml` (manifest 1.6 singleton). `--check` verifies committed manifests without writing and exits 1 on drift. `--sync-hermes` updates `WARLOCK_VERSION` in `integrations/hermes/launch.py` and `tests/test_hermes_warlock.py`, refreshes the pinned `v<version>`/`warlock-mcp <version>` strings in the Hermes README, and optionally bumps the plugin `"version"` in `integrations/hermes/plugin.json` and the README.
 
-The `publish` job in `release.yml` checks out `scripts/`, runs `sync_distribution.py --version <VER> --checksums dist/SHA256SUMS.txt --out-dir dist/packaging`, zips the result as `warlock-packaging-<VERSION>.zip`, and uploads it with the four platform ZIPs and `SHA256SUMS.txt`. The checked-in `packaging/` manifests are generated at the current release version; regenerate them with the same command before tagging.
+The `publish` job in `release.yml` checks out `scripts/`, runs `sync_distribution.py --version <VER> --checksums dist/SHA256SUMS.txt --out-dir dist/packaging`, zips the result as `warlock-packaging-<VERSION>.zip`, and uploads it with the four platform ZIPs and `SHA256SUMS.txt`. The checked-in `packaging/` manifests are generated at the current release version; regenerate them with the same command before tagging. Releases whose version carries a pre-release suffix (`v0.7.0-rc1`) are detected automatically (`version` containing `-`) and published with `gh release create --prerelease`; re-uploads to an existing release clobber assets regardless.
+
+### Post-release distribution sync
+
+After a **stable** `publish` (skipped when the version is a prerelease), the `sync-distribution` job in `release.yml` keeps the committed distribution surfaces current without a manual commit to `main`. It checks out `main`, downloads the published `SHA256SUMS.txt`, runs `sync_distribution.py --version <VER> --checksums dist/SHA256SUMS.txt --sync-hermes`, verifies the result with `--check --sync-hermes`, and — only when `packaging/`, `integrations/hermes/`, or `tests/test_hermes_warlock.py` actually changed — pushes `chore/sync-distribution-<tag>` and opens (or reuses) a `Sync distribution manifests and Hermes pin to <tag>` PR against `main`. The job needs **Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests"** enabled in the repository for `gh pr create` to succeed.
 
 `install.sh` (POSIX) and `install.ps1` (PowerShell) are the one-command installers: OS/arch detection, bundle + `SHA256SUMS.txt` download, fail-closed SHA-256 verification, extraction, and `install.py` forwarding (`--bin-dir`, `--adapters-dir`, `--component`, `--skip-skills`). They support `--version`/`latest`, `--repo`, `--base-url` (mirrors and tests), and `--dry-run`. `scripts/test_distribution.py` covers manifest rendering, `--check` drift detection, `--sync-hermes`, and live local-HTTP installer runs including checksum-tamper failures.
 
@@ -225,7 +229,7 @@ Before external publication:
 | Bundle installer | `scripts/install.py` | workflow smoke checks |
 | One-command installers and package manifests | `install.sh`, `install.ps1`, `scripts/sync_distribution.py`, `packaging/` | `scripts/test_distribution.py` |
 | Pull request checks | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | Root smoke and component tests on all four release targets |
-| GitHub release | [.github/workflows/release.yml](../../.github/workflows/release.yml) | release job |
+| GitHub release and post-release distribution sync | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish`, `sync-distribution` jobs) | release tag; `chore/sync-distribution-<tag>` PR |
 | Provenance attestations and optional macOS/Windows signing | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish` attest step, `build` signing hooks) | `gh attestation verify` on published bundles |
 | Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
 | Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |

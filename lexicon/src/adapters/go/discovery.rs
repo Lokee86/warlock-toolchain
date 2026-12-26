@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use crate::{AdapterError, content_id};
+use crate::{AdapterError, IgnorePolicy, content_id};
 
 use super::module_ownership;
 
@@ -22,6 +22,7 @@ pub(crate) struct Module {
 pub(crate) struct Inventory {
     pub repository: String,
     pub directories: Vec<String>,
+    pub ignored_go_files: Vec<String>,
     pub files: Vec<SourceFile>,
     pub modules: Vec<Module>,
 }
@@ -49,7 +50,17 @@ impl Inventory {
 pub(crate) fn discover(root: &Path) -> Result<Inventory, AdapterError> {
     let mut directories = Vec::new();
     let mut paths = Vec::new();
-    walk(root, root, &mut directories, &mut paths)?;
+    let mut ignored_go_files = Vec::new();
+    let policy = IgnorePolicy::load(root).map_err(|error| AdapterError::new(error.to_string()))?;
+    walk(
+        root,
+        root,
+        &policy,
+        &mut directories,
+        &mut paths,
+        &mut ignored_go_files,
+    )?;
+    ignored_go_files.sort();
     directories.sort();
     paths.sort();
 
@@ -70,39 +81,49 @@ pub(crate) fn discover(root: &Path) -> Result<Inventory, AdapterError> {
     Ok(Inventory {
         repository,
         directories,
+        ignored_go_files,
         files,
         modules,
     })
 }
 
-fn walk(
-    root: &Path,
-    directory: &Path,
-    directories: &mut Vec<String>,
-    files: &mut Vec<String>,
-) -> Result<(), AdapterError> {
+fn sorted_entries(directory: &Path) -> Result<Vec<fs::DirEntry>, AdapterError> {
     let mut entries = fs::read_dir(directory)
         .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
     entries.sort_by_key(|entry| entry.file_name());
+    Ok(entries)
+}
 
-    for entry in entries {
+fn walk(
+    root: &Path,
+    directory: &Path,
+    policy: &IgnorePolicy,
+    directories: &mut Vec<String>,
+    files: &mut Vec<String>,
+    ignored_go_files: &mut Vec<String>,
+) -> Result<(), AdapterError> {
+    for entry in sorted_entries(directory)? {
         let path = entry.path();
         let kind = entry
             .file_type()
             .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        if policy.ignored_direct_child(&path, &name, kind.is_dir()) {
+            if !kind.is_dir() && name.ends_with(".go") {
+                ignored_go_files.push(relative(root, &path)?);
+            }
+            continue;
+        }
         if kind.is_dir() {
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
-            if crate::ignored_directory(&name) {
+            if name == "testdata" {
                 continue;
             }
             directories.push(relative(root, &path)?);
-            walk(root, &path, directories, files)?;
-            continue;
-        }
-        if semantic_input(&path) {
+            walk(root, &path, policy, directories, files, ignored_go_files)?;
+        } else if kind.is_file() && semantic_input(&path) {
             files.push(relative(root, &path)?);
         }
     }

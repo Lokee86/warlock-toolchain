@@ -57,6 +57,8 @@ Every adapter must:
 - avoid executing analyzed application code or manifests;
 - emit a full stream when file ownership cannot be determined safely.
 
+The [Go adapter](../docs/GO_ADAPTER.md#source-discovery) applies repository ignores before it sends files to the semantic helper. It skips Go `testdata/` fixtures and extracted module versions under `pkg/mod/`. A parse error in project source still stops analysis and identifies the file.
+
 Incremental-capable adapters additionally accept changed and removed file scopes defined by [facts-v1](../spec/facts-v1.md). Shared synthetic records may replace the complete shared set only when the stream declares `shared_complete: true`.
 
 ## Relationship policy

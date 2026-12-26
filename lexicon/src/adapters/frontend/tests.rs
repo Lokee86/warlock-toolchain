@@ -38,6 +38,15 @@ fn malformed_frontend_response_is_rejected() {
 }
 
 #[test]
+fn empty_frontend_response_preserves_diagnostic_without_reporting_a_size_error() {
+    let root = TempDirectory::new("empty");
+    let runner = scripted_frontend(&root.path, "", "parse bad.go: expected package", 1);
+    let error = run(&runner, 1).unwrap_err().to_string();
+    assert!(error.contains("parse bad.go: expected package"), "{error}");
+    assert!(!error.contains("too large"), "{error}");
+}
+
+#[test]
 fn frontend_protocol_mismatch_is_rejected() {
     let root = TempDirectory::new("protocol");
     let runner = scripted_frontend(&root.path, r#"{"protocol_version":2}"#, "", 0);
@@ -94,9 +103,9 @@ fn scripted_frontend(root: &Path, stdout: &str, stderr: &str, exit_code: i32) ->
         fs::write(
             &script,
             format!(
-                "$null = [Console]::In.ReadLine()\n[Console]::Out.WriteLine('{}')\n[Console]::Error.WriteLine('{}')\nexit {}\n",
-                stdout.replace("'", "''"),
+                "$null = [Console]::In.ReadLine()\n[Console]::Error.WriteLine('{}')\n[Console]::Out.WriteLine('{}')\nexit {}\n",
                 stderr.replace("'", "''"),
+                stdout.replace("'", "''"),
                 exit_code
             ),
         )
@@ -124,9 +133,9 @@ fn scripted_frontend(root: &Path, stdout: &str, stderr: &str, exit_code: i32) ->
         fs::write(
             &script,
             format!(
-                "#!/bin/sh\nIFS= read -r request\nprintf '%s\\n' '{}'\nprintf '%s\\n' '{}' >&2\nexit {}\n",
-                stdout.replace("'", "'\\''"),
+                "#!/bin/sh\nIFS= read -r request\nprintf '%s\\n' '{}' >&2\nprintf '%s\\n' '{}'\nexit {}\n",
                 stderr.replace("'", "'\\''"),
+                stdout.replace("'", "'\\''"),
                 exit_code
             ),
         )

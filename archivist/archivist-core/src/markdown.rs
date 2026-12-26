@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -411,4 +412,16 @@ fn mask_inline_code_spans(line: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+/// Returns `true` when a document is retained historical evidence rather than
+/// an active contract: its title marks it historical or it lives under
+/// `docs/decisions/` (ADR files legitimately name retired implementations).
+pub fn is_historical_document(rel_path: &Path, title: &str) -> bool {
+    if crate::normalize_rel_path(rel_path).starts_with("docs/decisions/") {
+        return true;
+    }
+    title
+        .split(|c: char| !(c.is_alphanumeric()))
+        .any(|word| word.eq_ignore_ascii_case("historical"))
 }

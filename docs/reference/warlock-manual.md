@@ -261,23 +261,34 @@ Define explicit area ownership, allowed import edges, and complexity limits in a
 
 Archivist (`scribe`) governs Markdown documentation trees, validates links and frontmatter, maintains code maps, and indexes sections for fast local Okapi BM25 search.
 
+### Setup and authoring
+
+| Command | Purpose | Key flags |
+| --- | --- | --- |
+| `scribe init` | Write a default `archivist.toml`, create the docs root and `.warlock/archivist/` state dir, and add the state dir to `.gitignore` | `--repo <PATH>`, `--docs-root <DIR>`, `--force`, `--json` |
+| `scribe config paths` / `scribe config show` | Report resolved repo/docs/config/state paths or the full resolved configuration | `--repo <PATH>`, `--json` |
+| `scribe schema init` | Write the five starter document schemas (`general`, `architecture`, `reference`, `guide`, `decision`) | `--repo <PATH>`, `--force`, `--json` |
+| `scribe new <TYPE> <PATH>` | Author a new document with YAML frontmatter and required schema sections under `docs_root` | `--repo <PATH>`, `--force`, `--json` |
+
+`warlock init` invokes `scribe init` automatically when `<repo>/docs` exists and no `archivist.toml`/`demon-docs.toml` is present; a missing `scribe` binary is skipped gracefully.
+
 ### Validation and reconciliation
 
 | Command | Purpose | Key flags |
 | --- | --- | --- |
-| `scribe check` | Validate frontmatter, section/size policies, local links, heading fragments, and codemaps | `--repo <PATH>`, `--json`, `--no-write-cache` |
-| `scribe sync` | Reconcile marker-bounded `INDEX.md` files, repair uniquely relocated links, normalize frontmatter | `--repo <PATH>`, `--dry-run`, `--json` |
+| `scribe check` | Validate frontmatter, section/size policies, local links, heading fragments, codemap paths on disk, drift guards, and workspace coverage | `--repo <PATH>`, `--arcana <SNAP>`, `--json`, `--no-write-cache`, `--changed-from <REF>`, `--coverage`, `--all`/`--docs`/`--frontmatter`/`--format`/`--links`/`--indexes`/`--reverse` |
+| `scribe sync` | Reconcile marker-bounded `INDEX.md` files, repair uniquely relocated links, normalize frontmatter, render `[reverse_index].roots` files | `--repo <PATH>`, `--dry-run`, `--fix-frontmatter`, selector flags, `--json` |
 | `scribe status` | Report documentation root, `.warlock/archivist/` state path, indexed doc count, and undo ledger depth | `--repo <PATH>`, `--json` |
 
 ### Link-aware moves, review queue, and hash-guarded undo
 
 - **`scribe mv <SRC> <DST>`:** Moves a Markdown document and atomically rewrites every inbound and outbound relative link across the documentation tree.
-- **`scribe review`:** Lists or clears ambiguous broken-link repair candidates that could not be uniquely resolved automatically.
+- **`scribe review`:** Lists or clears ambiguous broken-link repair candidates that could not be uniquely resolved automatically. `review decline`/`declined`/`reconsider` persist human rejections in `review/declined.json`, and `review select` rewrites a single ambiguous link to a chosen target with full `scribe undo` support.
 - **`scribe undo`:** Rolls back the most recent Archivist file transaction if and only if every affected file still matches its recorded post-write SHA-256 hash (refusing to overwrite manual edits made afterward).
 
 ### Code maps and reverse indexes
 
-- **`scribe codemap`:** Verifies authored `doc -> code` entries against the repository/graph, recommends code targets for a document, or renders a reverse `code -> docs` lookup table so developers know which docs to update when a file changes.
+- **`scribe codemap`:** `inspect` lists authored `doc -> code` entries; `check` verifies them against the filesystem (`CODEMAP_MISSING_PATH`) and optionally an Arcana snapshot; `fix` rewrites managed codemap blocks to drop stale targets (`--dry-run` previews); `verify`/`recommend`/`reverse-index` cover Arcana verification, candidate suggestions, and the reverse `code -> docs` lookup table. Historical docs and `## Historical` sections are skipped.
 
 ### BM25 documentation search and bounded reading
 
@@ -297,7 +308,7 @@ Archivist (`scribe`) governs Markdown documentation trees, validates links and f
 
 Core commands:
 
-- `warlock init [--repo <path>] [--json]` runs `lexicon init`, `lexicon scan`, and `arcana sync` in order and reports `warlock.sync.v1` (`ok`, `failed_step`, `exit_code` on failure).
+- `warlock init [--repo <path>] [--json]` runs `lexicon init`, `scribe init` (only when `<repo>/docs` exists and no `archivist.toml`/`demon-docs.toml` yet; skipped gracefully when `scribe` is unavailable), `lexicon scan`, and `arcana sync` in order and reports `warlock.sync.v1` (`ok`, `failed_step`, `exit_code` on failure).
 - `warlock init --mcp <client> [--repo <path>]` forwards to `warlock-mcp init --client <client>` for ready-to-paste MCP client configs.
 - `warlock sync [--repo <path>] [--json]` runs `lexicon scan` followed by `arcana sync`, failing closed with the failing step's exit code. `LEXICON_STATE_DIR` forwards as `arcana sync --lexicon` and `ARCANA_STATE_DIR` as `--state` (relative paths resolve against `--repo`).
 - `warlock status [--repo <path>] [--json]` probes `lexicon status`, `arcana status` (with `--state` when `ARCANA_STATE_DIR` is set), `scribe check`, and Pitlord policy presence under `warlock.status.v1`; exits `1` when any component fails.

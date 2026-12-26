@@ -128,15 +128,23 @@ impl FrontendRunner {
                 format!("read semantic frontend response: {error}"),
             ));
         }
-        if frame.is_empty() || frame.len() as u64 > MAX_RESPONSE_BYTES {
+        if frame.len() as u64 > MAX_RESPONSE_BYTES {
             return Err(terminate(
                 &mut child,
                 stderr_thread,
-                "semantic frontend response frame is empty or too large".into(),
+                "semantic frontend response frame is too large".into(),
             ));
         }
         while matches!(frame.last(), Some(b'\n' | b'\r')) {
             frame.pop();
+        }
+
+        if frame.is_empty() {
+            return Err(terminate(
+                &mut child,
+                stderr_thread,
+                "semantic frontend returned no response".into(),
+            ));
         }
 
         let response_bytes = frame.len() as u64;

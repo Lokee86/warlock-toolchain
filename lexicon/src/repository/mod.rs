@@ -12,6 +12,7 @@ mod walk;
 
 pub use error::RepositoryError;
 pub use git::StateRepository;
+pub(crate) use ignore::go_module_cache_entry;
 pub use ignore::{IGNORE_FILE_NAME, IgnorePolicy, ignored_directory};
 pub use mirror::SourceMirror;
 pub(crate) use mirror::SyncSummary;

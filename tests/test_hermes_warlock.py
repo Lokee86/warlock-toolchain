@@ -151,7 +151,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 names = {tool.name for tool in tools}
                 self.assertEqual(len(names), len(tools))
-                # This job runs the pinned v0.5.5 release. The source catalog is tested by warlock-mcp.
+                # This job runs the pinned v{WARLOCK_VERSION} release. The source catalog is tested by warlock-mcp.
                 self.assertEqual(len(names), 67)
                 self.assertSetEqual(
                     {name.removeprefix("warlock_archivist_") for name in names if name.startswith("warlock_archivist_")},

@@ -22,7 +22,7 @@ from integrations.hermes import launch
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "integrations" / "hermes"
 BUNDLE = os.environ.get("WARLOCK_TEST_BUNDLE")
-WARLOCK_VERSION = "0.5.5"
+WARLOCK_VERSION = "0.7.0"
 
 
 class BundlePin(unittest.TestCase):

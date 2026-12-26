@@ -52,6 +52,7 @@ const IGNORED_DIRECTORIES: &[&str] = &[
     "target",
     "dist",
     "build",
+    ".devenv",
     ".venv",
     "venv",
     "__pycache__",
@@ -115,11 +116,18 @@ impl IgnorePolicy {
         if relative.as_os_str().is_empty() {
             return false;
         }
+        let directory = if is_dir {
+            relative
+        } else {
+            relative.parent().unwrap_or(relative)
+        };
         if self
             .custom_state
             .as_ref()
             .is_some_and(|state| path.starts_with(state))
             || contains_ignored_directory(relative)
+            || directory.ancestors().any(go_module_cache_entry)
+            || (!is_dir && go_test_input(relative))
         {
             return true;
         }
@@ -142,7 +150,17 @@ impl IgnorePolicy {
     /// Fast check for a direct child during a top-down traversal where every
     /// ancestor directory has already been checked and pruned if ignored.
     pub(crate) fn ignored_direct_child(&self, path: &Path, name: &str, is_dir: bool) -> bool {
-        if is_dir && (ignored_directory(name) || self.custom_state.as_deref() == Some(path)) {
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return true;
+        };
+        if is_dir {
+            if ignored_directory(name)
+                || self.custom_state.as_deref() == Some(path)
+                || go_module_cache_entry(relative)
+            {
+                return true;
+            }
+        } else if go_test_input(relative) {
             return true;
         }
         let Some(matcher) = self.matcher.as_ref() else {
@@ -154,6 +172,25 @@ impl IgnorePolicy {
 
 pub fn ignored_directory(name: &str) -> bool {
     IGNORED_DIRECTORIES.contains(&name)
+}
+
+// A project may own a package named pkg/mod. Only prune extracted module versions.
+pub(crate) fn go_module_cache_entry(relative: &Path) -> bool {
+    let Some(name) = relative.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.rsplit_once("@v")
+        .is_some_and(|(_, version)| version.starts_with(|c: char| c.is_ascii_digit()))
+        && relative.ancestors().any(|path| path.ends_with("pkg/mod"))
+}
+
+// Other languages can legitimately use files under testdata.
+pub(crate) fn go_test_input(relative: &Path) -> bool {
+    let Some(name) = relative.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    (name.ends_with(".go") || matches!(name, "go.mod" | "go.sum"))
+        && relative.iter().any(|part| part == "testdata")
 }
 
 fn contains_ignored_directory(path: &Path) -> bool {

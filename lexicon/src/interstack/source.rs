@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use crate::ScanExecutionError;
+use crate::repository::{go_module_cache_entry, go_test_input};
 
 use super::model::{SourceFile, normalize_source_path};
 
@@ -49,7 +50,12 @@ pub(crate) fn load_single_source(
     if ignored_source_path(&relative) {
         return Ok(None);
     }
-    if relative.split('/').rev().skip(1).any(ignored_directory) {
+    if relative.split('/').rev().skip(1).any(ignored_directory)
+        || Path::new(&relative)
+            .ancestors()
+            .skip(1)
+            .any(go_module_cache_entry)
+    {
         return Ok(None);
     }
     let path = root.join(&relative);
@@ -93,11 +99,11 @@ fn walk(
         let entry = entry?;
         let path = entry.path();
         if entry.file_type()?.is_dir() {
-            if path != root
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(ignored_directory)
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(ignored_directory)
+                || path.strip_prefix(root).is_ok_and(go_module_cache_entry)
             {
                 continue;
             }
@@ -197,6 +203,7 @@ fn ignored_directory(name: &str) -> bool {
     matches!(
         name,
         ".git"
+            | ".devenv"
             | ".lexicon"
             | ".arcana"
             | ".grimoire"
@@ -217,12 +224,13 @@ fn ignored_directory(name: &str) -> bool {
 }
 
 fn ignored_source_path(path: &str) -> bool {
-    path.split('/').any(|part| {
-        matches!(
-            part.to_ascii_lowercase().as_str(),
-            "test" | "tests" | "spec" | "fixtures"
-        )
-    })
+    go_test_input(Path::new(path))
+        || path.split('/').any(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                "test" | "tests" | "spec" | "fixtures"
+            )
+        })
 }
 
 fn source_language(extension: &str) -> Option<&'static str> {
@@ -236,6 +244,33 @@ fn source_language(extension: &str) -> Option<&'static str> {
         ".rs" => Some("rust"),
         _ => None,
     }
+}
+
+#[test]
+fn full_and_incremental_walks_agree_on_go_cache_and_fixture_boundaries() {
+    let root = std::env::temp_dir().join(format!("interstack-go-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let allowed = HashSet::from(["go".to_string(), "python".to_string()]);
+    let content = b"package example\n";
+    for relative in [
+        ".devenv/state/app.go",
+        "pkg/mod/example.org/tools@v1.2.3/main.go",
+        "testdata/nested/bad.go",
+    ] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+        assert!(
+            load_single_source(&root, relative, &crate::content_id(content), &allowed)
+                .unwrap()
+                .is_none()
+        );
+    }
+    fs::write(root.join("testdata/keep.py"), "x = 1\n").unwrap();
+    let sources = collect_source_files(&root, &allowed).unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].path, "testdata/keep.py");
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

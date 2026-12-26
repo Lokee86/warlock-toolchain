@@ -63,6 +63,14 @@ The private Go helper owns:
 
 The helper does not own Lexicon SHA IDs, facts-v1 encoding, snapshot state, object storage, repository crawling, or publication.
 
+## Source discovery
+
+`warlock init` and `lexicon init` use the same Go inventory. The Rust adapter applies the [repository ignore policy](APPLICATION.md#watch-behavior) before reading manifests or sending paths to the helper. It skips `.devenv/`, `vendor/`, Go `testdata/` directories and versioned module directories under `pkg/mod/`. A fixture project can still be analyzed by selecting its own directory as the repository root.
+
+For a custom cache inside the checkout, add its repository-relative directory to `.lexiconignore`. For example, use `/local-go-cache/` for a cache at the root. Retry initialization or run `lexicon scan` on an existing index.
+
+Malformed project source still stops analysis. Check the path and parser diagnostic in stderr. If the helper exits without producing a response, Lexicon preserves the diagnostic and reports that no response was returned. A size error means the response exceeded the transport limit.
+
 ## Semantic contract
 
 The adapter models multi-module Go repositories, including:

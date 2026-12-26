@@ -43,19 +43,40 @@ fn packaged_go_semantic_helper_runs_from_adapter_root() {
     )
     .unwrap();
 
+    for dir in [
+        ".devenv/state/go/pkg/mod/golang.org/x/tools@v0.40.0/cmd/fiximports/testdata/src/bad",
+        ".devenv/state/generated",
+        "gopath/pkg/mod/example.com/tools@v1.0.0/cmd",
+        "vendor/example.com/invalid",
+        "cmd/testdata/bad",
+        "local-cache",
+    ] {
+        let dir = repository.join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("bad.go"), "// intentionally malformed fixture\n").unwrap();
+    }
+    fs::write(repository.join(".lexiconignore"), "/local-cache/\n").unwrap();
+
     let host = AdapterHost::new(&adapter_root);
-    let analysis = host
-        .analyze(&AdapterRequest {
-            language: "go".into(),
-            repository,
-            workers: 1,
-            shards: 1,
-            merge_fan_in: 2,
-            ..AdapterRequest::default()
-        })
-        .unwrap();
+    let request = AdapterRequest {
+        language: "go".into(),
+        repository,
+        workers: 1,
+        shards: 1,
+        merge_fan_in: 2,
+        ..AdapterRequest::default()
+    };
+    let analysis = host.analyze(&request).unwrap();
 
     assert_eq!(analysis.header.language, "go");
     assert_eq!(analysis.header.repository, "example.com/packaged");
     assert!(!analysis.records.is_empty());
+
+    fs::write(request.repository.join("broken.go"), "// no package\n").unwrap();
+    let error = host.analyze(&request).unwrap_err().to_string();
+    assert!(
+        error.contains("structural analysis failed: parse broken.go"),
+        "{error}"
+    );
+    assert!(!error.contains("too large"), "{error}");
 }

@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use crate::{AdapterError, content_id};
+use crate::{AdapterError, IgnorePolicy, content_id};
 
 use super::module_ownership;
 
@@ -49,7 +49,8 @@ impl Inventory {
 pub(crate) fn discover(root: &Path) -> Result<Inventory, AdapterError> {
     let mut directories = Vec::new();
     let mut paths = Vec::new();
-    walk(root, root, &mut directories, &mut paths)?;
+    let policy = IgnorePolicy::load(root).map_err(|error| AdapterError::new(error.to_string()))?;
+    walk(root, root, &policy, &mut directories, &mut paths)?;
     directories.sort();
     paths.sort();
 
@@ -78,6 +79,7 @@ pub(crate) fn discover(root: &Path) -> Result<Inventory, AdapterError> {
 fn walk(
     root: &Path,
     directory: &Path,
+    policy: &IgnorePolicy,
     directories: &mut Vec<String>,
     files: &mut Vec<String>,
 ) -> Result<(), AdapterError> {
@@ -92,17 +94,18 @@ fn walk(
         let kind = entry
             .file_type()
             .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        if policy.ignored_direct_child(&path, &name, kind.is_dir()) {
+            continue;
+        }
         if kind.is_dir() {
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
-            if crate::ignored_directory(&name) {
+            if name == "testdata" {
                 continue;
             }
             directories.push(relative(root, &path)?);
-            walk(root, &path, directories, files)?;
-            continue;
-        }
-        if semantic_input(&path) {
+            walk(root, &path, policy, directories, files)?;
+        } else if kind.is_file() && semantic_input(&path) {
             files.push(relative(root, &path)?);
         }
     }

@@ -419,9 +419,13 @@ fn extract_mcp_init_args(args: &[OsString]) -> Option<Result<Vec<OsString>, Stri
             forwarded.push(arg.clone());
         }
     }
-    if !has_flag(&forwarded, "--repo")
-        && let Ok(cwd) = env::current_dir()
-    {
+    if !has_flag(&forwarded, "--repo") {
+        let cwd = match env::current_dir() {
+            Ok(path) => path,
+            Err(err) => {
+                return Some(Err(format!("failed to read current directory: {err}")));
+            }
+        };
         forwarded.push(OsString::from("--repo"));
         forwarded.push(cwd.into_os_string());
     }

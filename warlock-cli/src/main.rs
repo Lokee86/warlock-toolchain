@@ -87,18 +87,31 @@ fn dispatch(resolver: &ToolResolver, command: &str, tail: &[OsString]) -> ExitCo
         "sync" => run_sync(resolver, tail),
         "status" => run_status(resolver, tail),
         "review" => run_review(resolver, tail),
+        "ui" => run_ui(resolver, tail),
+        other => dispatch_shortcut_or_passthrough(resolver, other, tail).unwrap_or_else(|| {
+            usage_error(&format!(
+                "unknown command `{other}`; run `warlock --help` for available commands"
+            ))
+        }),
+    }
+}
+
+fn dispatch_shortcut_or_passthrough(
+    resolver: &ToolResolver,
+    command: &str,
+    tail: &[OsString],
+) -> Option<ExitCode> {
+    let code = match command {
         "watch" => run_shortcut(resolver, "lexicon", "demon", tail),
         "find" => run_shortcut(resolver, "lexicon", "find", tail),
         "impact" => run_shortcut(resolver, "arcana", "impact", tail),
         "query" => run_shortcut(resolver, "arcana", "query", tail),
-        "ui" => run_ui(resolver, tail),
         "lexicon" => run_passthrough(resolver, "lexicon", tail),
         "arcana" => run_passthrough(resolver, "arcana", tail),
         "pitlord" => run_passthrough(resolver, "pitlord", tail),
         "scribe" => run_passthrough(resolver, "scribe", tail),
         "mcp" => run_passthrough(resolver, "warlock-mcp", tail),
-        other => usage_error(&format!(
-            "unknown command `{other}`; run `warlock --help` for available commands"
-        )),
-    }
+        _ => return None,
+    };
+    Some(code)
 }

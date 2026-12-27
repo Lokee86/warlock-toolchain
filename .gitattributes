@@ -1,3 +1,14 @@
 # Preserve exact LF bytes for frozen content-hashed test and evaluation fixtures across platforms.
 lexicon/testdata/** text eol=lf
 lexicon/evaluation/** text eol=lf
+
+# Vendored tree-sitter-blood grammar (see lexicon/tree-sitter-blood/README.md):
+# exclude upstream-generated/vendored sources from GitHub language statistics
+# and collapse them in diffs. parser.c and node-types.json are `tree-sitter
+# generate` output; scanner.c, the tree_sitter headers and grammar.js are
+# upstream-authored sources vendored verbatim.
+lexicon/tree-sitter-blood/src/parser.c linguist-generated
+lexicon/tree-sitter-blood/src/scanner.c linguist-vendored
+lexicon/tree-sitter-blood/src/tree_sitter/** linguist-vendored
+lexicon/tree-sitter-blood/grammar.js linguist-vendored
+lexicon/tree-sitter-blood/node-types.json linguist-generated

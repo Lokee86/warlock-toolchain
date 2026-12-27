@@ -17,11 +17,13 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sync_distribution as sd  # noqa: E402
+import submit_hermes_catalog as catalog  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 VERSION = "0.9.0-rc1"
@@ -155,6 +157,12 @@ class ManifestTests(unittest.TestCase):
             encoding="utf-8"
         )
         version = scoop["version"]
+        ci = json.loads((packaging / "hermes/release.json").read_text(encoding="utf-8"))
+        for name in ("integrations/hermes/launch.py", "tests/test_hermes_warlock.py"):
+            self.assertEqual(sd.read_hermes_pin(REPO_ROOT / name)[0], ci["version"], name)
+        self.assertEqual(set(ci["sha256"]), set(sd.REQUIRED_TARGETS))
+        for value in ci["sha256"].values():
+            self.assertRegex(value, sd.DIGEST_RE)
         brew_version = re.search(r'^  version "(.+)"$', brew, re.M)
         self.assertIsNotNone(brew_version, "Homebrew formula missing version")
         self.assertEqual(brew_version.group(1), version)
@@ -185,32 +193,29 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(winget_pair.group(1).lower(), scoop_windows.lower())
         digests["windows-x86_64"] = scoop_windows
         self.assertEqual(sorted(digests), sorted(sd.REQUIRED_TARGETS))
+        if ci["version"] == version:
+            self.assertEqual(ci["sha256"], digests)
         for target, sha in digests.items():
             self.assertTrue(
                 sd.DIGEST_RE.match(sha), f"{target} digest is not 64-hex: {sha!r}"
             )
 
-        # Committed manifests describe the last published release; tools added
-        # since then (e.g. `warlock`) legitimately differ until the next
-        # sync-distribution run regenerates them, so also compare against a
-        # render restricted to the pre-`warlock` tool set.
-        entries = sd.manifests(version, digests, sd.DEFAULT_REPO)
-        legacy: dict[str, str] = {}
-        if "warlock" in sd.TOOLS:
-            original = sd.TOOLS
-            try:
-                sd.TOOLS = tuple(tool for tool in original if tool != "warlock")
-                legacy = sd.manifests(version, digests, sd.DEFAULT_REPO)
-            finally:
-                sd.TOOLS = original
-        for relative, content in entries.items():
-            committed = (packaging / relative).read_text(encoding="utf-8")
-            if committed != content:
-                self.assertEqual(
-                    committed,
-                    legacy.get(relative, ""),
-                    f"{relative} drifted beyond newly added tools",
-                )
+        for relative, expected in sd.manifests(version, digests, sd.DEFAULT_REPO).items():
+            self.assertEqual((packaging / relative).read_text(encoding="utf-8"), expected, relative)
+
+    def test_release_before_unified_cli_has_no_missing_executables(self):
+        entries = sd.manifests("0.7.1", DIGESTS, sd.DEFAULT_REPO)
+        self.assertNotIn('bin/"warlock"', entries["homebrew/warlock-toolchain.rb"])
+        self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
+        self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
+        self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
+        self.assertIn("warlock", sd.bundle_tools("0.7.2"))
+
+    def test_prerelease_suffix_does_not_change_tool_selection(self):
+        for version in ("0.7.2.rc1", "0.7.2-rc.1"):
+            entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+            self.assertIn(f"bundle-{version}-", entries["homebrew/warlock-toolchain.rb"])
+            self.assertEqual(sd.bundle_tools(version), sd.TOOLS)
 
 
 class CheckModeTests(unittest.TestCase):
@@ -222,6 +227,12 @@ class CheckModeTests(unittest.TestCase):
             base = ["--version", VERSION, "--checksums", str(sums), "--out-dir", str(out)]
             self.assertEqual(sd.main(base), 0)
             self.assertEqual(sd.main(base + ["--check"]), 0)
+            ci = out / "hermes/release.json"
+            self.assertFalse(ci.exists())
+            ci.parent.mkdir()
+            ci.write_text("{}", encoding="utf-8")
+            self.assertEqual(sd.main(base), 0)
+            self.assertEqual(ci.read_text(), "{}")
             scoop = out / "scoop" / "warlock-toolchain.json"
             scoop.write_text(scoop.read_text() + "\n# drift\n", encoding="utf-8")
             self.assertEqual(sd.main(base + ["--check"]), 1)
@@ -291,6 +302,11 @@ class HermesSyncTests(unittest.TestCase):
                 self.assertEqual(sd.main(base + ["--sync-hermes"]), 0)
                 self.assertIn(f'"{VERSION}"', launch.read_text(encoding="utf-8"))
                 self.assertEqual(sd.main(base + ["--check", "--sync-hermes"]), 0)
+                ci = out / "hermes/release.json"
+                self.assertEqual(json.loads(ci.read_text()), {"version": VERSION, "sha256": DIGESTS})
+                ci.write_text("{}", encoding="utf-8")
+                self.assertEqual(sd.main(base + ["--check", "--sync-hermes"]), 1)
+                self.assertEqual(ci.read_text(), "{}")
             finally:
                 sd.REPO_ROOT = old_root
             after = {
@@ -298,6 +314,58 @@ class HermesSyncTests(unittest.TestCase):
                 for p in (root / "integrations/hermes").iterdir()
             }
             self.assertNotEqual(before["launch.py"], after["launch.py"])
+
+    def test_auto_bumps_once_and_refuses_rollbacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_root(Path(tmp))
+            self.assertEqual(len(sd.sync_hermes(root, "0.7.1", "auto")), 4)
+            self.assertEqual(sd.check_hermes(root, "0.7.1", "auto"), [])
+            self.assertEqual(sd.sync_hermes(root, "0.7.1", "auto"), [])
+            self.assertIn("plugin 0.2.2", (root / "integrations/hermes/README.md").read_text())
+            manifest = root / "integrations/hermes/plugin.json"
+            self.assertEqual(json.loads(manifest.read_text())["version"], "0.2.2")
+            with self.assertRaisesRegex(ValueError, "roll Hermes back"):
+                sd.sync_hermes(root, "0.7.0", "auto")
+            self.assertEqual(sd.next_plugin_version("0.7.9", "0.7.10", "0.2.9"), "0.2.10")
+
+    def test_failed_write_restores_pins_and_retry_bumps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_root(Path(tmp))
+            blocked = root / "tests/test_hermes_warlock.py"
+            original_write = Path.write_text
+
+            def fail_on_tests(self, content, *args, **kwargs):
+                if self == blocked:
+                    raise OSError("simulated write failure")
+                return original_write(self, content, *args, **kwargs)
+
+            with patch.object(Path, "write_text", fail_on_tests):
+                with self.assertRaises(OSError):
+                    sd.sync_hermes(root, "0.9.0", "auto")
+            for name in (
+                "integrations/hermes/launch.py",
+                "tests/test_hermes_warlock.py",
+            ):
+                self.assertIn(
+                    '"0.5.5"',
+                    (root / name).read_text(encoding="utf-8"),
+                    name,
+                )
+            changed = sd.sync_hermes(root, "0.9.0", "auto")
+            self.assertEqual(len(changed), 4)
+            manifest = root / "integrations/hermes/plugin.json"
+            self.assertEqual(
+                json.loads(manifest.read_text(encoding="utf-8"))["version"],
+                "0.2.2",
+            )
+            self.assertEqual(sd.check_hermes(root, "0.9.0", "auto"), [])
+
+    def test_missing_pin_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_root(Path(tmp))
+            (root / "tests/test_hermes_warlock.py").write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "WARLOCK_VERSION"):
+                sd.check_hermes(root, "0.7.1", "auto")
 
     def test_sync_hermes_release_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -309,6 +377,48 @@ class HermesSyncTests(unittest.TestCase):
             self.assertEqual(plugin["version"], "0.2.1")
             readme = (root / "integrations/hermes/README.md").read_text()
             self.assertIn("plugin 0.2.1", readme)
+
+
+class CatalogSubmissionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.entry = self.root / catalog.ENTRY
+        self.entry.parent.mkdir()
+        self.current = 'version: "0.2.9"\nsha: "' + "a" * 40 + '"\n'
+        self.entry.write_text(self.current, encoding="utf-8")
+        self.candidate = 'version: "0.2.10"\ndescription: "Disclosure"\nsha: "' + "b" * 40 + '"\n'
+
+    @patch.object(catalog, "run")
+    def test_current_or_older_plugin_never_pushed(self, run):
+        for candidate in (self.current, self.current.replace("0.2.9", "0.2.8")):
+            catalog.submit(self.root, candidate, "run")
+        run.assert_not_called()
+
+    @patch.object(catalog, "run", return_value="https://github.com/example/pull/1")
+    def test_already_submitted_version_does_not_push(self, run):
+        catalog.submit(self.root, self.candidate, "run")
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("state=all&head=Lokee86:catalog/warlock-0.2.10", run.call_args.args[3])
+        self.assertEqual(self.entry.read_text(encoding="utf-8"), self.current)
+
+    @patch.object(catalog, "run", return_value="")
+    def test_new_version_pushes_only_to_fork_and_opens_upstream_pr(self, run):
+        catalog.submit(self.root, self.candidate, "run")
+        self.assertEqual(self.entry.read_text(encoding="utf-8"), self.candidate)
+        calls = [call.args for call in run.call_args_list]
+        push = next(args for args in calls if "push" in args)
+        self.assertEqual(push[-2:], (catalog.FORK, "HEAD:refs/heads/catalog/warlock-0.2.10"))
+        self.assertEqual(calls[-1][1:6], ("gh", "pr", "create", "--repo", catalog.UPSTREAM))
+        self.assertIn("Disclosure", calls[-1][-1])
+        self.assertIn("b" * 40, calls[-1][-1])
+
+    @patch.object(catalog, "run", return_value="existing-ref")
+    def test_retry_checks_existing_tree_without_force_push(self, run):
+        catalog.push(self.root, "existing")
+        self.assertEqual(run.call_args.args[1:3], ("git", "diff"))
+        self.assertFalse(any("push" in call.args for call in run.call_args_list))
 
 
 def make_bundle(directory: Path, target: str) -> tuple[str, str]:

@@ -132,6 +132,8 @@ Later successful Lexicon scans can invoke the registered one-shot Arcana sync. E
 
 The [Rust adapter](../../lexicon/adapters/rust/README.md#calls-in-macro-arguments) records resolved function and path calls inside expression-like macro arguments. These edges describe the written arguments. Custom expansion can change which calls execute.
 
+When the [Rust adapter](../../lexicon/adapters/rust/README.md) knows a callee invokes a function argument as a callback, it records a `possible-calls` edge from the enclosing caller to the closure or named target so impact traversal can reach callback bodies.
+
 The [Rust adapter](../../lexicon/adapters/rust/README.md) resolves local Cargo path dependencies to the dependency's importable library target. `depends-on` edges do not claim runtime coupling to that package's helper binaries, tests, examples or benches.
 
 The Kotlin adapter treats XML comments and CDATA sections in `pom.xml` as non-markup content, so dependencies declared inside them are not indexed.

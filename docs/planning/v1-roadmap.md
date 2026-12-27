@@ -16,10 +16,11 @@ This document is a planning roadmap, not an implementation claim. Completed item
 
 ### 1. Contract freeze and CLI consistency (pre-1.0 breaking-change window)
 
-- Standardize CLI ergonomics across all six binaries (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, `warlock`):
-  - uniform `--repo <PATH>` support (including `arcana sync --repo` and `arcana status`);
-  - uniform `--json` shorthand alongside `--format json|text|sarif`;
-  - uniform `version` / `--version` and structured `warlock.diagnostic.v1` exit codes.
+- Plan the [Lexicon and Arcana refactor](lexicon-arcana-refactor.md) before the interface freeze. Complete the [clean cutover](arcana-migration.md) in a pre-1.0 minor release. Update first-party clients together and publish rebuild instructions.
+- Standardize CLI ergonomics across the five proposed command-line binaries (`arcana`, `pitlord`, `scribe`, `warlock-mcp`, `warlock`) and check the optional UI separately.
+  - Support `--repo <PATH>` consistently, including `arcana scan` and `arcana status`.
+  - Provide `--json` shorthand alongside `--format json|text|sarif`.
+  - Align `version`, `--version` and structured `warlock.diagnostic.v1` exit codes.
 - Publish and enforce [STABILITY.md](../../STABILITY.md) covering SemVer guarantees for `facts-v1`, `semantic-facts-v1`, `arcana.query.v1`, `warlock.diagnostic.v1`, `.warlock/` state layout, and `warlock-mcp` tool schemas.
 - Freeze the external-adapter boundary (either migrating `csharp` and `typescript` to the `go-semantic` observation-helper model or formally freezing their `facts-v1` subprocess seam for `1.x`). **Implemented:** `STABILITY.md` formally freezes the `csharp` (Roslyn) and `typescript` (Node/TS) `facts-v1` + `semantic-facts-v1` subprocess seams for `1.x` (additive-only schema evolution); `go-semantic` protocol `v3` stays an internal seam.
 
@@ -39,7 +40,7 @@ This document is a planning roadmap, not an implementation claim. Completed item
 ### 4. Engineering-standards documentation and adoption
 
 - Retire stale pre-`0.2.0` Rust-migration warnings in active operational docs and enforce version/count consistency in `scripts/check_docs.py`.
-- Maintain a comprehensive [Warlock Toolchain Usage Manual](../reference/warlock-manual.md) covering every CLI command, flag, exit code, `.warlock/` state artifact, all 67 MCP tools by family, Pitlord policy/analyzers, Archivist governance, and end-to-end playbooks.
+- Maintain a comprehensive [Warlock Toolchain Usage Manual](../reference/warlock-manual.md) covering every CLI command, flag, exit code, `.warlock/` state artifact, the MCP catalog by family, Pitlord policy/analyzers, Archivist governance, and end-to-end playbooks.
 - Keep [README.md](../../README.md) adoption-focused with a reproducible terminal demo `.gif`, clear quickstart, real benchmark numbers, and full language/capability visibility.
 
 ## Milestone plan

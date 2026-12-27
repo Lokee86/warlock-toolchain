@@ -23,7 +23,7 @@ This tree contains shared architecture, decisions, current release/verification 
 - [Development](development/INDEX.md) — active verification/release practice plus retained benchmark/research evidence.
 - [Agent benchmark findings](development/agent-benchmark-findings.md) — historical Grimoire and current Lexicon + Arcana experiment results.
 - [Limits](limits/INDEX.md) — current toolchain and transition limitations.
-- [Planning](planning/INDEX.md) — unfinished retirement and product-family work.
+- [Planning](planning/INDEX.md) — [Lexicon and Arcana refactor](planning/lexicon-arcana-refactor.md), cutover gates and product roadmaps.
 - [Documentation policy](documentation-policy.md) — current ownership and historical-material rules.
 - [Documentation procedure](documentation-procedure.md) — required documentation/update verification workflow.
 

@@ -172,17 +172,23 @@ Each release job runs the MCP stdio contract fixture, installs the combined ZIP 
 `scripts/sync_distribution.py` deterministically renders the package-manager manifests from a release `SHA256SUMS.txt` (failing closed when any of the four required targets is missing or malformed) and can re-pin the Hermes plugin:
 
 ```bash
-python scripts/sync_distribution.py --version 0.7.0 --checksums dist/SHA256SUMS.txt [--check]
-python scripts/sync_distribution.py --version 0.7.0 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version 0.3.0
+python scripts/sync_distribution.py --version 0.7.1 --checksums dist/SHA256SUMS.txt [--check]
+python scripts/sync_distribution.py --version 0.7.1 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version auto
 ```
 
 It writes `packaging/homebrew/warlock-toolchain.rb` (macOS arm/intel + Linux x86-64, `libexec` layout keeping `bin`/`adapters` co-located), `packaging/scoop/warlock-toolchain.json`, and `packaging/winget/Lokee86.WarlockToolchain.yaml` (manifest 1.6 singleton). `--check` verifies committed manifests without writing and exits 1 on drift. `--sync-hermes` updates `WARLOCK_VERSION` in `integrations/hermes/launch.py` and `tests/test_hermes_warlock.py`, refreshes the pinned `v<version>`/`warlock-mcp <version>` strings in the Hermes README, and optionally bumps the plugin `"version"` in `integrations/hermes/plugin.json` and the README.
+
+The generated [Hermes release file](../../packaging/hermes/release.json) supplies the same version and four archive digests to CI. Use `--sync-hermes --hermes-plugin-version auto` to increment the plugin patch number once when the stable bundle advances. Repeating a release preserves the plugin version. Automatic sync rejects a downgrade. Pass an exact plugin version instead for a deliberate version choice, or omit the plugin option for a bundle-only edit. Repeat the sync command with `--check` to verify all files without writing.
 
 The `publish` job in `release.yml` checks out `scripts/`, runs `sync_distribution.py --version <VER> --checksums dist/SHA256SUMS.txt --out-dir dist/packaging`, zips the result as `warlock-packaging-<VERSION>.zip`, and uploads it with the four platform ZIPs and `SHA256SUMS.txt`. The checked-in `packaging/` manifests are generated at the current release version; regenerate them with the same command before tagging. Releases whose version carries a pre-release suffix (`v0.7.0-rc1`) are detected automatically (`version` containing `-`) and published with `gh release create --prerelease`; re-uploads to an existing release clobber assets regardless.
 
 ### Post-release distribution sync
 
-After a **stable** `publish` (skipped when the version is a prerelease), the `sync-distribution` job in `release.yml` keeps the committed distribution surfaces current without a manual commit to `main`. It checks out `main`, downloads the published `SHA256SUMS.txt`, runs `sync_distribution.py --version <VER> --checksums dist/SHA256SUMS.txt --sync-hermes`, verifies the result with `--check --sync-hermes`, and — only when `packaging/`, `integrations/hermes/`, or `tests/test_hermes_warlock.py` actually changed — pushes `chore/sync-distribution-<tag>` and opens (or reuses) a `Sync distribution manifests and Hermes pin to <tag>` PR against `main`. The job needs **Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests"** enabled in the repository for `gh pr create` to succeed.
+After a stable release, `sync-distribution` checks out `main`, downloads the published checksums and runs the automatic sync and read-only check above. When files change, the job pushes `chore/sync-distribution-<tag>` and opens or reuses a Warlock PR. A retry reuses an identical branch. Inspect any different existing branch before reconciling it, as the job refuses to overwrite it.
+
+The built-in token needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**. Alternatively set the `WARLOCK_RELEASE_TOKEN` Actions secret to a credential with read access to Warlock and permission to create pull requests. A dedicated credential lets the PR trigger CI. The checkout still uses the built-in token for the branch push. If PR creation fails, use the comparison link in the job summary and check the credential or setting before retrying. A successful upload alone does not update the checked-in pins.
+
+After merge, the [Hermes catalogue handoff](hermes-plugin.md#catalogue-submission) runs on `main` after the platform tests pass. The upstream project reviews the separate submission.
 
 `install.sh` (POSIX) and `install.ps1` (PowerShell) are the one-command installers: OS/arch detection, bundle + `SHA256SUMS.txt` download, fail-closed SHA-256 verification, extraction, and `install.py` forwarding (`--bin-dir`, `--adapters-dir`, `--component`, `--skip-skills`). They support `--version`/`latest`, `--repo`, `--base-url` (mirrors and tests), and `--dry-run`. `scripts/test_distribution.py` covers manifest rendering, `--check` drift detection, `--sync-hermes`, and live local-HTTP installer runs including checksum-tamper failures.
 
@@ -211,7 +217,7 @@ GitHub releases are titled `Warlock Toolchain <version>`.
 
 ## Hermes plugin verification
 
-The `hermes-plugin.yml` workflow verifies the pinned Warlock v0.7.0 archive digest on Windows and Linux x86-64, Apple Silicon, and Intel Mac. The smoke suite exercises the bundled stdio server in stock Hermes and tests form approval. The catalogue validator runs on Linux. [Hermes Warlock plugin](hermes-plugin.md)
+The `hermes-plugin.yml` workflow verifies the pinned Warlock archive digest from `packaging/hermes/release.json` on Windows and Linux x86-64, Apple Silicon, and Intel Mac. The smoke suite exercises the bundled stdio server in stock Hermes and tests form approval. The catalogue validator runs on Linux. [Hermes Warlock plugin](hermes-plugin.md)
 
 `scripts/test_distribution.py` additionally verifies that the committed `packaging/` manifests byte-for-byte match the `sync_distribution.manifests()` renderer at the version and SHA-256 digests extracted from the committed manifests themselves, so release bumps do not require manual test edits.
 

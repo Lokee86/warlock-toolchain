@@ -263,12 +263,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: gh release download "${TAG}" -p SHA256SUMS.txt -D dist --repo "${GH_REPO}"
       - name: Sync distribution manifests
-        run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --sync-hermes
+        run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version auto
       - name: Verify manifests are in sync
-        run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --check --sync-hermes
+        run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --check --sync-hermes --hermes-plugin-version auto
       - name: Open sync pull request
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.WARLOCK_RELEASE_TOKEN || github.token }}
           BRANCH: chore/sync-distribution-${{ needs.publish.outputs.tag }}
           CHANGED_PATHS: packaging integrations/hermes tests/test_hermes_warlock.py
         run: |
@@ -280,9 +280,24 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add ${CHANGED_PATHS}
           git commit -m "chore: sync distribution manifests and Hermes pin to ${TAG}"
-          git push --force origin "HEAD:refs/heads/${BRANCH}"
-          if [[ "$(gh pr list --head "${BRANCH}" --state open --json number --jq 'length')" == "0" ]]; then
+          ref="refs/heads/${BRANCH}"
+          existing=$(git ls-remote origin "$ref")
+          if [[ -n "$existing" ]]; then
+            git fetch --depth=1 origin "$ref"
+            if ! git diff --quiet FETCH_HEAD HEAD; then
+              echo "::error::${BRANCH} already exists with different contents. Review it before retrying."
+              exit 1
+            fi
+          else
+            git push origin "HEAD:$ref"
+          fi
+          open=$(gh pr list --head "${BRANCH}" --state open --json number --jq 'length')
+          if [[ "$open" == "0" ]]; then
+            echo "Review [the sync branch]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...${BRANCH}?expand=1)." >> "$GITHUB_STEP_SUMMARY"
             gh pr create --base main --head "${BRANCH}" \
               --title "Sync distribution manifests and Hermes pin to ${TAG}" \
-              --body "Automated post-release sync for \`${TAG}\`. Regenerates the package-manager manifests from the published \`SHA256SUMS.txt\` and re-pins the Hermes integration via \`scripts/sync_distribution.py\`."
+              --body "Automated post-release sync for \`${TAG}\`. Refresh package manifests, Hermes plugin and verified CI bundle hashes from the published checksums." || {
+                echo "::error::The sync branch was pushed. Check PR permissions for WARLOCK_RELEASE_TOKEN or the Actions PR setting. See the job summary to open the PR manually."
+                exit 1
+              }
           fi

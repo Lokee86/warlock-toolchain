@@ -35,13 +35,13 @@ fn category(kind: DependencyKind) -> &'static str {
 }
 
 pub(crate) fn add_dependencies(context: &mut Context, metadata: &[Metadata]) {
-    let mut package_targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut package_targets: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     for crate_context in &context.crates {
         if let Some((package, _)) = crate_context.qn.split_once("::") {
             package_targets
                 .entry(package.to_string())
                 .or_default()
-                .push(crate_context.node_id.clone());
+                .push((crate_context.node_id.clone(), crate_context.is_library));
         }
     }
     for values in package_targets.values_mut() {
@@ -53,6 +53,7 @@ pub(crate) fn add_dependencies(context: &mut Context, metadata: &[Metadata]) {
         let Some(source_id) = package_targets
             .get(&package.name)
             .and_then(|values| values.first())
+            .map(|(node_id, _)| node_id)
         else {
             continue;
         };
@@ -91,10 +92,16 @@ pub(crate) fn add_dependencies(context: &mut Context, metadata: &[Metadata]) {
             if let Some(target) = &dependency.target {
                 attributes.insert("target".into(), Value::String(target.to_string()));
             }
-            let targets = if is_local {
+            let targets: Vec<String> = if is_local {
                 package_targets
                     .get(&dependency.name)
-                    .cloned()
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter(|(_, is_library)| *is_library)
+                            .map(|(node_id, _)| node_id.clone())
+                            .collect()
+                    })
                     .unwrap_or_default()
             } else {
                 Vec::new()

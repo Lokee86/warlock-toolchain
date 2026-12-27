@@ -81,7 +81,7 @@ man -w warlock
 man warlock
 ```
 
-If your system uses a fixed manual search path, add the parent of `man1` with `export MANPATH="$HOME/.local/share/man:${MANPATH:-}"`. For an uninstalled build, use `man -M "$PWD/build/share/man" arcana`. Preview the optional desktop manual directly with `man ./man/warlock-ui.1`.
+If `man -w` points to an older page in a linked directory, use the printed `man -M` command to read the new copy. To prioritize the default installation, add the parent of `man1` with `export MANPATH="$HOME/.local/share/man:${MANPATH:-}"`. For an uninstalled build, use `man -M "$PWD/build/share/man" arcana`. Preview the optional desktop manual directly with `man ./man/warlock-ui.1`.
 
 The Python installers and `install.sh` accept `--man-dir <DIR>` for the directory containing the `.1` files and `--skip-man` to omit them. Windows requires an explicit `--man-dir`.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -577,6 +578,32 @@ class WorkflowSmokeTests(unittest.TestCase):
                 self.assertEqual(Path(page.strip()), bundle_installer.default_man_dir(bin_dir) / "arcana.1")
                 self.assertIn(b"repository graph engine", subprocess.check_output(["man", "arcana"], env=env))
             self.assertEqual(competing.read_bytes(), b"old manual")
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("man"), "requires Linux man")
+    def test_direct_lookup_preserves_linked_manual(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "bin").mkdir()
+            (root / "bin/arcana").touch()
+            (root / "share/man/man1").mkdir(parents=True)
+            shutil.copyfile(workflow.ROOT / "man/arcana.1", root / "share/man/man1/arcana.1")
+            old = root / "older/man1/arcana.1"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"old manual")
+            tools = root / "custom/tools"
+            tools.mkdir(parents=True)
+            (tools / "man").symlink_to(old.parent.parent, target_is_directory=True)
+            with mock.patch("builtins.print") as output:
+                bundle_installer.install(root, tools, ["arcana"])
+            lines = [call.args[0] for call in output.call_args_list]
+            self.assertTrue(any("man may prefer older pages" in line for line in lines))
+            prefix = "read directly with "
+            command = shlex.split(next(line.removeprefix(prefix) for line in lines if line.startswith(prefix)))
+            self.assertEqual(command, ["man", "-M", str(tools / "share/man"), "arcana"])
+            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", LC_ALL="C", MANPAGER="cat")
+            self.assertIn(b"repository graph engine", subprocess.check_output(command, env=env))
+            self.assertTrue((tools / "man").is_symlink())
+            self.assertEqual(old.read_bytes(), b"old manual")
 
     def test_installer_publishes_component_man_pages_into_man_dir(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

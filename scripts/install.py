@@ -332,6 +332,9 @@ def report_install(selected: list[str], bin_dir: Path, manuals: list[tuple[Path,
     if manuals:
         page = manuals[0][1]
         print(f"manuals installed to {page.parent}")
+        local_man = bin_dir / "man"
+        if page.parent.parent == bin_dir / "share/man" and redirected(local_man) and local_man.is_dir():
+            print(f"note: man may prefer older pages in the linked directory {local_man}")
         command = ["man", "-M", str(page.parent.parent), page.stem] if page.parent.name == "man1" else ["man", str(page)]
         print(f"read directly with {shlex.join(command)}")
     if not is_on_path(bin_dir):

@@ -117,7 +117,7 @@ jobs:
         run: python scripts/workflow.py build --output "$RUNNER_TEMP/warlock" --jobs 4
       - name: Smoke test the packaged C# adapter in MSBuild mode
         env:
-          LEXICON_CSHARP_EXE: "$RUNNER_TEMP/warlock/adapters/csharp/lexicon-csharp"
+          LEXICON_CSHARP_EXE: "${{ runner.temp }}/warlock/adapters/csharp/lexicon-csharp"
         run: python lexicon/adapters/csharp/tests/test_adapter.py
       - name: Compare both revisions with the same bundle
         env:

@@ -12,7 +12,9 @@ use crate::repository::{
     RepositoryUpdateBase, plan_compact_delta_edge_changes_from_store,
     repository_artifact_file_checksum,
 };
-use crate::repository_store::{RepositoryStoreFile, rewrite_repository_store};
+use crate::repository_store::{
+    RepositoryStoreFile, RepositoryStoreWriteError, rewrite_repository_store,
+};
 use crate::snapshot::OverlayChanges;
 
 use crate::cli_commands::CliCommandError;
@@ -322,13 +324,18 @@ fn write_incremental_snapshot(
             }
         };
 
-    let rewrite = rewrite_repository_store(
+    let rewrite = match rewrite_repository_store(
         output.join(REPOSITORY_STORE_FILE),
         &mut base_store,
         &plan.changed_paths,
         &delta.repository,
-    )
-    .map_err(CliCommandError::from)?;
+    ) {
+        Ok(rewrite) => rewrite,
+        Err(RepositoryStoreWriteError::ReplacementNodeSetMismatch) => {
+            return rebuild_snapshot(lexicon_root, output, current, RebuildReason::ChangedNodeSet);
+        }
+        Err(error) => return Err(CliCommandError::from(error).into()),
+    };
     let store_checksum = repository_artifact_file_checksum(output.join(REPOSITORY_STORE_FILE))?;
     let repository_id = rewrite.repository_identity(store_checksum);
     let current_id = delta.metadata.id().to_owned();

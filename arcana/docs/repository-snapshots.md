@@ -116,7 +116,7 @@ The snapshot tests cover identity, graph release, repeated queries, missing keys
 | Managed Lexicon synchronization | `src/cli_sync.rs`, `src/cli_sync_state.rs`, `src/cli_sync_build.rs`, `src/repository/incremental_store.rs`, `src/repository_store/reader_incremental.rs` | sync, ownership-index, and store-backed incremental tests |
 | Compaction | `src/snapshot/compaction.rs` | compaction tests |
 
-Overlays may change edges only. Node-set changes require a packed rebuild.
+Overlays may change edges only. Node-set changes require a packed rebuild. When the replacement delta cannot be rewritten into the managed store without changing the owned node set (for example, a file's scope nodes that are recorded without path ownership), managed sync treats the mismatch as recoverable and performs a clean `changed-node-set` rebuild instead of failing the sync, preserving the same result as an initial import.
 
 ## Related docs
 

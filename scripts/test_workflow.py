@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
+import check_docs
 import install as bundle_installer
 import workflow
 
@@ -100,6 +104,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 (installed / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").is_file()
             )
             self.assertTrue((skills / "lexicon-arcana" / "SKILL.md").is_file())
+            self.assertFalse((installed / "share/man").exists())
             self.assertFalse((installed / "grimoire.exe").exists())
 
             workflow.install(build, root / "full", skill_roots=[])
@@ -437,7 +442,10 @@ class WorkflowSmokeTests(unittest.TestCase):
             repo = root / "repo"
             scripts_dir = repo / "scripts"
             scripts_dir.mkdir(parents=True)
+            (repo / "bin").mkdir()
             (repo / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (repo / "man").mkdir()
+            (repo / "man/arcana.1").write_bytes(b"manual")
             release = repo / "target" / "release"
             release.mkdir(parents=True)
             for name in ("lexicon", "arcana", "pitlord"):
@@ -456,7 +464,9 @@ class WorkflowSmokeTests(unittest.TestCase):
                 [],
                 [skills_dir],
                 adapters_dir=adapters_dir,
+                man_dir=root / "manuals",
             )
+            self.assertEqual((root / "manuals/arcana.1").read_bytes(), b"manual")
             self.assertTrue((bin_dir / bundle_installer.executable_name("lexicon")).is_file())
             self.assertTrue((bin_dir / bundle_installer.executable_name("arcana")).is_file())
             self.assertTrue((bin_dir / bundle_installer.executable_name("pitlord")).is_file())
@@ -464,6 +474,69 @@ class WorkflowSmokeTests(unittest.TestCase):
             self.assertFalse((bin_dir / "adapters").exists())
             self.assertTrue((skills_dir / "lexicon-arcana" / "SKILL.md").is_file())
             self.assertEqual(bundle_installer.default_bin_dir().name, "bin")
+
+    def test_manual_requires_exact_section_headings(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch.object(check_docs, "ROOT", Path(raw)), \
+                mock.patch.object(check_docs, "REQUIRED_DOCUMENTS", ()), \
+                mock.patch.object(check_docs, "REQUIRED_MAN_PAGES", ("test.1",)):
+            page = Path(raw) / "test.1"
+            page.write_text(".TH TEST 1\n.SH NAMES\n.SH SYNOPSIS\n.SH DESCRIPTION\n.SH SEE ALSO\n", encoding="utf-8")
+            self.assertEqual(check_docs.validate_required_documents(), ["test.1: missing required section .SH NAME"])
+
+    def test_component_build_and_workflow_install_include_manual(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as raw,
+            mock.patch("platform.system", return_value="Linux"),
+            mock.patch.object(workflow, "ROOT", Path(raw)),
+            mock.patch.object(workflow, "LEGAL_FILES", ()),
+            mock.patch.object(workflow, "cargo_command", return_value="cargo"),
+            mock.patch.object(workflow, "run"),
+            mock.patch.object(workflow, "verify_versions"),
+        ):
+            root = Path(raw)
+            (root / "target/release").mkdir(parents=True)
+            (root / "target/release/pitlord").write_bytes(b"bin")
+            (root / "man").mkdir()
+            (root / "man/pitlord.1").write_bytes(b"manual")
+            build = workflow.build("dev", root / "custom-build", components=["pitlord"])
+            self.assertEqual((build / "share/man/man1/pitlord.1").read_bytes(), b"manual")
+            args = ["install", "--source", str(build), "--component", "pitlord", "--bin-dir", str(root / "bin")]
+            self.assertEqual(workflow.main(args), 0)
+            self.assertEqual((root / "share/man/man1/pitlord.1").read_bytes(), b"manual")
+            custom = root / "manuals"
+            self.assertEqual(workflow.main([*args, "--man-dir", str(custom), "--skip-man"]), 0)
+            self.assertFalse(custom.exists())
+            self.assertEqual(workflow.main([*args, "--man-dir", str(custom)]), 0)
+            self.assertEqual((custom / "pitlord.1").read_bytes(), b"manual")
+
+    def test_existing_build_falls_back_to_checkout_manual(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch("platform.system", return_value="Linux"):
+            root = Path(raw)
+            (root / "Cargo.toml").touch()
+            (root / "build/bin").mkdir(parents=True)
+            (root / "build/bin/arcana").write_bytes(b"bin")
+            (root / "man").mkdir()
+            (root / "man/arcana.1").write_bytes(b"manual")
+            bundle_installer.install(root / "build", root / "tools", ["arcana"])
+            self.assertEqual((root / "tools/share/man/man1/arcana.1").read_bytes(), b"manual")
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("man"), "requires Linux man")
+    def test_man_finds_and_renders_installed_manual_from_path(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "Cargo.toml").touch()
+            (root / "build/bin").mkdir(parents=True)
+            (root / "build/bin/arcana").touch()
+            (root / "man").mkdir()
+            shutil.copyfile(workflow.ROOT / "man/arcana.1", root / "man/arcana.1")
+            for directory in ("bin", "tools"):
+                bin_dir = root / directory
+                workflow.install(root, bin_dir, ["arcana"])
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", MANPAGER="cat", LC_ALL="C")
+                env.pop("MANPATH", None)
+                page = subprocess.check_output(["man", "-w", "arcana"], env=env, text=True)
+                self.assertEqual(Path(page.strip()), bundle_installer.default_man_dir(bin_dir) / "arcana.1")
+                self.assertIn(b"repository graph engine", subprocess.check_output(["man", "arcana"], env=env))
 
     def test_installer_publishes_component_man_pages_into_man_dir(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

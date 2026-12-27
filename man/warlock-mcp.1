@@ -26,22 +26,17 @@ warlock\-mcp \- stdio JSON-RPC MCP server for the Warlock Toolchain
 .SH DESCRIPTION
 .B warlock\-mcp
 exposes all Warlock Toolchain engines behind a single stdio JSON-RPC MCP
-server (67 tools across Lexicon, Arcana, Pitlord, and Archivist families
-plus the
+server (Lexicon, Arcana, Pitlord, and Archivist tools plus the
 .B warlock_status
 and
 .B warlock_help
-session tools). Read-only tools run directly against authorized snapshots;
-mutating tools require explicit operator consent via MCP approval / form
-elicitation.
+session tools). Read-only tools can query snapshots or read files in the authorized
+checkout. Mutating tools require operator confirmation through MCP form elicitation.
 .SH COMMANDS
 .TP
-.B serve (default)
-With
-.B \-\-repo
-and
-.BR \-\-data\-dir ,
-serve MCP requests on stdio for the authorized checkout.
+.BI "\-\-repo" " path \-\-data\-dir path"
+Serve MCP requests on stdio for the authorized checkout.
+Omit the subcommand to start the server.
 .TP
 .BI doctor " [\-\-repo path] [\-\-bundle path] [\-\-json]"
 Check that all six toolchain binaries resolve (bundle, executable
@@ -78,8 +73,7 @@ Operator data directory for grants, approvals, and server state (required
 to serve).
 .TP
 .BI \-\-bundle " path"
-Resolve toolchain binaries strictly from
-.IB path /bin .
+Supply the toolchain bundle containing the language adapters and Arcana executable.
 .TP
 .BI \-\-consumer\-presets " path"
 Additional consumer preset definitions for the server.
@@ -92,10 +86,6 @@ Machine-readable output for
 .B doctor
 and
 .BR init .
-.SH ENVIRONMENT
-.TP
-.B WARLOCK_BUNDLE
-Default bundle directory used to resolve toolchain binaries.
 .SH FILES
 .TP
 .I .warlock/

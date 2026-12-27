@@ -17,6 +17,11 @@ import zipfile
 from pathlib import Path
 from typing import Iterable, Sequence
 
+if __package__:
+    from .install import add_man_options, install
+else:
+    from install import add_man_options, install
+
 ROOT = Path(__file__).resolve().parents[1]
 PITLORD_VERSION = "v0.1.2"
 DEFAULT_BUILD = ROOT / "build"
@@ -58,13 +63,6 @@ def pitlord_command() -> str:
     raise FileNotFoundError(
         "Pitlord is required; build the workspace binary with "
         "`cargo build --release --locked -p pitlord-cli` or set PITLORD"
-    )
-
-
-def default_skill_roots() -> tuple[Path, ...]:
-    return (
-        Path.home() / ".agents" / "skills",
-        Path.home() / ".hermes" / "skills",
     )
 
 
@@ -204,6 +202,8 @@ def build(
             output / "skills" / "lexicon-arcana" / "SKILL.md",
         )
 
+    for name in selected:
+        copy_file(ROOT / "man" / f"{name}.1", output / "share" / "man" / "man1" / f"{name}.1")
     verify_versions(output, version, selected)
     return output
 
@@ -455,47 +455,6 @@ def resolve_install_components(components: Sequence[str]) -> list[str]:
     return selected
 
 
-def install(
-    source: Path,
-    bin_dir: Path,
-    components: Sequence[str] | None = None,
-    skill_roots: Sequence[Path] | None = None,
-) -> None:
-    """Install selected Lexicon + Arcana components and their combined agent skill."""
-    source = source.resolve()
-    bin_dir = bin_dir.resolve()
-    source_bin = source / "bin"
-    if components is None:
-        components = [
-            name for name in BUILD_COMPONENTS
-            if name not in ("warlock-mcp", "scribe", "warlock") or (source_bin / executable_name(name)).is_file()
-        ]
-    selected = resolve_install_components(components)
-    required = [executable_name(name) for name in selected]
-    for name in required:
-        if not (source_bin / name).is_file():
-            raise FileNotFoundError(f"combined build is missing {source_bin / name}")
-
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    for name in required:
-        copy_file(source_bin / name, bin_dir / name)
-    if "lexicon" in selected:
-        adapters = source / "adapters"
-        if not adapters.is_dir():
-            raise FileNotFoundError(f"combined build is missing {adapters}")
-        destination = bin_dir / "adapters"
-        if destination.exists():
-            shutil.rmtree(destination)
-        shutil.copytree(adapters, destination)
-    if {"lexicon", "arcana"}.issubset(selected):
-        skill = source / "skills" / "lexicon-arcana" / "SKILL.md"
-        if not skill.is_file():
-            raise FileNotFoundError(f"combined build is missing {skill}")
-        for skills_dir in default_skill_roots() if skill_roots is None else skill_roots:
-            copy_file(skill, Path(skills_dir) / "lexicon-arcana" / "SKILL.md")
-    print(f"installed {', '.join(selected)} to {bin_dir}")
-
-
 def _fixed_zip(source: Path, archive: Path) -> None:
     archive.parent.mkdir(parents=True, exist_ok=True)
     executable_names = {*BUILD_COMPONENTS, "install.py"}
@@ -636,6 +595,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     install_parser.add_argument("--component", action="append", choices=BUILD_COMPONENTS, dest="components", help="component to install; repeatable; includes MCP and scribe when bundled by default")
     install_parser.add_argument("--skills-dir", action="append", type=Path, dest="skills_dirs", help="agent skills root receiving lexicon-arcana/SKILL.md; repeatable; defaults to ~/.agents/skills and ~/.hermes/skills")
     install_parser.add_argument("--skip-skills", action="store_true", help="install binaries without installing the Lexicon + Arcana agent skill")
+    add_man_options(install_parser)
 
     release_parser = subparsers.add_parser("release", help="test, build, package, and checksum a release")
     release_parser.add_argument("--version", required=True)
@@ -660,6 +620,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.bin_dir,
                 args.components,
                 skill_roots,
+                man_dir=args.man_dir,
+                skip_man=args.skip_man,
             )
         elif args.command == "release":
             test(args.jobs)

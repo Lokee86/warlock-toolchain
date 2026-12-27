@@ -21,10 +21,12 @@ keeps read-only checks free of filesystem writes (for example when browsing
 a read-only checkout from
 .BR warlock-ui ).
 .TP
-.BI sync " [\-\-repo path] [\-\-dry\-run] [\-\-json]"
+.BI sync " [\-\-repo path] [\-\-dry\-run] [\-\-fix\-frontmatter] [\-\-json]"
 Reconcile marker-bounded
 .B INDEX.md
-files, repair uniquely relocated links, and normalize frontmatter.
+files and repair uniquely relocated links. Add
+.B \-\-fix\-frontmatter
+to normalize frontmatter.
 .TP
 .BI mv " src dst [\-\-repo path] [\-\-json]"
 Move a Markdown document and atomically rewrite every inbound and outbound
@@ -39,24 +41,19 @@ Roll back the most recent Archivist file transaction if and only if every
 affected file still matches its recorded post-write SHA-256 hash; refuses
 to overwrite manual edits made afterward.
 .TP
-.BI codemap " verify|recommend|reverse\-index [\-\-repo path] [\-\-arcana dir] [\-\-json]"
-.B verify
-checks authored
-.I doc \-> code
-entries against an Arcana snapshot
-.RB ( \-\-arcana
-required);
-.B recommend
-suggests code targets for a document;
-.B reverse\-index
-renders a
-.I code \-> docs
-lookup table.
+.BI "codemap verify" " \-\-arcana snapshot [\-\-repo path] [\-\-json]"
+Check authored code references against an Arcana snapshot.
+.TP
+.BI "codemap recommend" " path \-\-arcana snapshot [\-\-repo path] [\-\-json]"
+Suggest code targets for a document.
+.TP
+.BI "codemap reverse\-index" " [\-\-repo path] [\-\-arcana snapshot] [\-\-json]"
+List documents that refer to each code target.
 .TP
 .BI search " query [\-\-repo path] [\-\-limit n] [\-\-json]"
 Section-level Okapi BM25 search over indexed repository Markdown docs.
 .TP
-.BI get " path [\-\-repo path] [\-\-start n] [\-\-end n] [\-\-json]"
+.BI get " path [\-\-repo path] [\-\-from line] [\-\-lines count] [\-\-json]"
 Bounded line-range reader for documentation files.
 .TP
 .BI status " [\-\-repo path] [\-\-json]"
@@ -64,8 +61,11 @@ Report documentation root,
 .I .warlock/archivist/
 state path, indexed doc count, and undo ledger depth.
 .TP
-.BR watch ", " demon " [\-\-repo path]"
-Keep the BM25 index warm as Markdown files change.
+.BI watch " [\-\-repo path]"
+Watch for Markdown changes and refresh the search index.
+.TP
+.BI demon " status|stop [\-\-repo path]"
+Check or stop the watcher.
 .TP
 .BR version ", " help
 Print the version or usage.
@@ -79,11 +79,6 @@ Arcana snapshot directory for codemap verification.
 .TP
 .B \-\-json
 Emit machine-readable JSON on stdout.
-.TP
-.B \-\-json\-diagnostics
-Emit errors in the
-.B warlock.diagnostic.v1
-JSON envelope on stderr.
 .TP
 .B \-\-dry\-run
 Preview
@@ -127,8 +122,11 @@ I/O error.
 Validate a documentation tree:
 .B scribe check \-\-repo .
 .TP
-Verify codemap entries against the graph:
-.B scribe codemap verify \-\-arcana .warlock/arcana/snapshots/<id>
+Verify codemap entries against the active snapshot.
+.nf
+snapshot=$(arcana status | sed \-n 's/^snapshot=//p')
+scribe codemap verify \-\-arcana "$snapshot"
+.fi
 .TP
 Move a doc and repair links:
 .B scribe mv docs/old.md docs/guide/new.md

@@ -42,10 +42,15 @@ Replace changed-file facts and create a graph overlay on an existing packed
 graph.
 .TP
 .BI query " \-\-graph file \-\-catalogue file \-\-name name [\-\-reverse] [\-\-relation rel]"
-Query exact node names against a packed graph.
+Query exact node names against the packed base graph using a separate TSV
+catalogue. For a managed snapshot with overlays, use
+.BR protocol .
 .TP
-.BI impact " (\-\-node id | \-\-name name) [\-\-repo dir] [\-\-state dir] [\-\-kind kind] [\-\-path path] [\-\-relation rel] ... [\-\-max\-depth n] [\-\-limit n] [\-\-json]"
-Show impacted dependents (blast radius) for a graph node.
+.BI impact " (\-\-node id | \-\-name name) \-\-state snapshot [\-\-kind kind] [\-\-path path] [\-\-relation rel] ... [\-\-max\-depth n] [\-\-limit n] [\-\-json]"
+Show dependents of a graph node. Pass the snapshot directory printed by
+.B arcana status
+as
+.BR \-\-state .
 .TP
 .BI protocol " \-\-snapshot dir"
 Serve
@@ -56,7 +61,7 @@ JSONL snapshot queries on stdio.
 Build an optional semantic index for the current graph using an
 operator-configured embedding endpoint.
 .TP
-.BI "semantic\-query" " \-\-query text [\-\-state dir] [\-\-expected\-snapshot id] [\-\-endpoint url] [\-\-limit n]"
+.BI "semantic\-query" " \-\-query text [\-\-state dir] [\-\-expected\-snapshot id] [\-\-endpoint url] [\-\-limit n] [\-\-json]"
 Search the current semantic graph index.
 .TP
 .B benchmark
@@ -70,7 +75,12 @@ Print version information.
 .SH OPTIONS
 .TP
 .BI \-\-repo " dir"
-Select the checkout (default: current directory).
+Select a checkout and use its default state directories, ignoring environment
+overrides. Explicit
+.B \-\-state
+and
+.B \-\-lexicon
+paths take precedence.
 .TP
 .BI \-\-lexicon " dir"
 Lexicon state directory to sync from (default:
@@ -83,11 +93,6 @@ Relative paths resolve from the working directory.
 .TP
 .B \-\-json
 Emit machine-readable JSON on stdout where supported.
-.TP
-.B \-\-json\-diagnostics
-Emit errors in the
-.B warlock.diagnostic.v1
-JSON envelope on stderr.
 .SH ENVIRONMENT
 .TP
 .B ARCANA_STATE_DIR
@@ -112,7 +117,8 @@ and semantic vectors (legacy fallback:
 Packed graph data.
 .TP
 .I .warlock/arcana/snapshots/<id>/repository.arcana
-Node catalogue and repository manifest.
+Binary repository metadata. The manifest is stored separately in
+.IR repository.manifest .
 .SH EXIT STATUS
 .TP
 .B 0
@@ -143,14 +149,22 @@ I/O error.
 Sync after a Lexicon scan and register for future scans:
 .B arcana sync \-\-repo . \-\-register
 .TP
-Blast radius of a symbol:
-.B arcana impact \-\-name "api::render" \-\-max\-depth 2 \-\-json
+Get the active snapshot and find dependents of a symbol.
+.nf
+snapshot=$(arcana status | sed \-n 's/^snapshot=//p')
+arcana impact \-\-state "$snapshot" \-\-name parse_config \-\-max\-depth 2 \-\-json
+.fi
 .TP
-One-off lookup on a packed snapshot:
-.B arcana query \-\-graph .warlock/arcana/snapshots/<id>/graph.arcana \-\-catalogue .warlock/arcana/snapshots/<id>/repository.arcana \-\-name "module.symbol"
+Inspect a packed graph with a separately exported catalogue.
+.nf
+arcana query \-\-graph "$snapshot/graph.arcana" \e
+  \-\-catalogue debug\-catalogue.tsv \-\-name parse_config
+.fi
 .TP
-Agent access:
-.B arcana protocol \-\-snapshot .warlock/arcana/snapshots/<id>
+Serve queries for the same snapshot.
+.nf
+arcana protocol \-\-snapshot "$snapshot"
+.fi
 .SH SEE ALSO
 .BR warlock (1),
 .BR lexicon (1),

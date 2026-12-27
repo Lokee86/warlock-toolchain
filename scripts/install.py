@@ -9,6 +9,7 @@ import tempfile
 import os
 import platform
 import shutil
+from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -33,9 +34,8 @@ def default_skill_roots() -> tuple[Path, ...]:
 
 
 def default_man_dir(bin_dir: Path) -> Path:
-    if bin_dir.name == "bin":
-        return bin_dir.parent / "share" / "man" / "man1"
-    return Path.home() / ".local" / "share" / "man" / "man1"
+    prefix = bin_dir.parent if bin_dir.name == "bin" else bin_dir
+    return prefix / "share" / "man" / "man1"
 
 
 def resolve_layout(source: Path) -> tuple[Path, Path, Path, Path, bool]:
@@ -43,12 +43,14 @@ def resolve_layout(source: Path) -> tuple[Path, Path, Path, Path, bool]:
     source = source.resolve()
     if source.name == "scripts" and (source.parent / "Cargo.toml").is_file():
         source = source.parent
-    workspace = (source / "Cargo.toml").is_file() and not (source / "bin").is_dir()
+    workspace = (source / "Cargo.toml").is_file()
     payload = source / "build" if workspace else source
     binaries = payload / "bin"
     if workspace and not binaries.is_dir():
         binaries = source / "target" / "release"
     man_dir = source / "man" if workspace else payload / "share" / "man" / "man1"
+    if not man_dir.is_dir() and source.name == "build" and (source.parent / "Cargo.toml").is_file():
+        man_dir = source.parent / "man"
     return (
         binaries,
         payload / "adapters",
@@ -79,8 +81,8 @@ def overlap(first: Path, second: Path) -> bool:
     return first.is_relative_to(second) or second.is_relative_to(first)
 
 
-def resolve_components(components: list[str], source_bin: Path | None = None) -> list[str]:
-    selected = list(dict.fromkeys(components))
+def resolve_components(components: Sequence[str] | None, source_bin: Path | None = None) -> list[str]:
+    selected = list(dict.fromkeys(components or ()))
     if not selected:
         defaults = ["lexicon", "arcana"]
         if source_bin is not None:
@@ -241,7 +243,7 @@ def plan_man_files(
 def install(
     source: Path,
     bin_dir: Path,
-    components: list[str],
+    components: Sequence[str] | None = None,
     skill_roots: list[Path] | tuple[Path, ...] | None = None,
     adapters_dir: Path | None = None,
     man_dir: Path | None = None,
@@ -319,6 +321,20 @@ def install(
         print(f"note: add {bin_dir} to your PATH to run commands directly")
 
 
+def add_man_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--man-dir",
+        type=Path,
+        default=None,
+        help="directory receiving Unix man pages (default: share/man/man1 beside bin or inside a custom directory)",
+    )
+    parser.add_argument(
+        "--skip-man",
+        action="store_true",
+        help="install binaries without installing Unix man pages",
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -358,17 +374,7 @@ def main() -> int:
         action="store_true",
         help="install binaries without installing the Lexicon + Arcana agent skill",
     )
-    parser.add_argument(
-        "--man-dir",
-        type=Path,
-        default=None,
-        help="directory receiving Unix man pages (default: <prefix>/share/man/man1 next to bin, or ~/.local/share/man/man1)",
-    )
-    parser.add_argument(
-        "--skip-man",
-        action="store_true",
-        help="install binaries without installing Unix man pages",
-    )
+    add_man_options(parser)
     args = parser.parse_args()
     try:
         bin_dir = args.bin_dir if args.bin_dir is not None else default_bin_dir()
@@ -376,7 +382,7 @@ def main() -> int:
         install(
             args.source,
             bin_dir,
-            args.components or [],
+            args.components,
             skill_roots,
             adapters_dir=args.adapters_dir,
             man_dir=args.man_dir,

@@ -1,4 +1,4 @@
-use crate::call_model::CallEvent;
+use crate::call_model::{CallEvent, CallResolution};
 use crate::call_resolution;
 use crate::flow::Analyzer;
 use crate::model::ValueSet;
@@ -149,7 +149,18 @@ pub(crate) fn method_call(analyzer: &mut Analyzer<'_>, value: &syn::ExprMethodCa
     let method = value.method.to_string();
     let mut resolution =
         call_resolution::method_call(analyzer.context, analyzer.function, &receiver, &method);
-    propagate_known_callback(analyzer, &method, &receiver, &args);
+    let invoked = propagate_known_callback(analyzer, &method, &receiver, &args);
+    if !invoked.is_empty() {
+        record(
+            analyzer,
+            value,
+            CallResolution {
+                targets: invoked,
+                possible: true,
+                ..Default::default()
+            },
+        );
+    }
     merge_callback_return(analyzer, &method, &args, &mut resolution.return_value);
     let mut propagated = Vec::with_capacity(args.len() + 1);
     propagated.push(receiver);
@@ -370,7 +381,7 @@ fn propagate_known_callback(
     method: &str,
     receiver: &ValueSet,
     arguments: &[ValueSet],
-) {
+) -> std::collections::BTreeSet<String> {
     let item = receiver
         .contained_values
         .first()
@@ -388,9 +399,13 @@ fn propagate_known_callback(
         .cloned()
         .unwrap_or_else(|| item.clone());
     if method == "map_or_else" {
-        propagate_callback(analyzer, arguments.first(), &[]);
-        propagate_callback(analyzer, arguments.get(1), std::slice::from_ref(&item));
-        return;
+        let mut invoked = propagate_callback(analyzer, arguments.first(), &[]);
+        invoked.extend(propagate_callback(
+            analyzer,
+            arguments.get(1),
+            std::slice::from_ref(&item),
+        ));
+        return invoked;
     }
     let (callback_index, inputs): (usize, Vec<ValueSet>) = match method {
         "sort_by" => (0, vec![item.clone(), item]),
@@ -401,22 +416,22 @@ fn propagate_known_callback(
         "map_err" | "or_else" => (0, vec![error]),
         "fold" | "try_fold" => {
             let Some(initial) = arguments.first() else {
-                return;
+                return std::collections::BTreeSet::new();
             };
             (1, vec![initial.clone(), item])
         }
-        _ => return,
+        _ => return std::collections::BTreeSet::new(),
     };
-    propagate_callback(analyzer, arguments.get(callback_index), &inputs);
+    propagate_callback(analyzer, arguments.get(callback_index), &inputs)
 }
 
 fn propagate_callback(
     analyzer: &mut Analyzer<'_>,
     callback: Option<&ValueSet>,
     inputs: &[ValueSet],
-) {
+) -> std::collections::BTreeSet<String> {
     let Some(callback) = callback else {
-        return;
+        return std::collections::BTreeSet::new();
     };
     for target in &callback.callables {
         for (index, input) in inputs.iter().enumerate() {
@@ -428,6 +443,7 @@ fn propagate_callback(
                 .merge(input);
         }
     }
+    callback.callables.clone()
 }
 
 fn merge_callback_return(

@@ -10,6 +10,7 @@ let
   adapters = {
     csharp = callPackage ./adapters/csharp.nix { };
     go-semantic = callPackage ./adapters/go-semantic.nix { };
+    rust = callPackage ./adapters/rust.nix { };
     typescript = callPackage ./adapters/typescript.nix { };
   };
 

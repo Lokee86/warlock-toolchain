@@ -316,12 +316,8 @@ fn write_incremental_snapshot(
     let previous_overlay = previous_arcana.overlay_changes();
     let (mut base_store, delta, delta_changes) =
         match plan_incremental_delta(lexicon_root, current, &plan, &previous_arcana)? {
-            IncrementalDelta::Ready {
-                base_store,
-                delta,
-                changes,
-            } => (base_store, delta, changes),
-            IncrementalDelta::Rebuild(reason) => {
+            Ok(ready) => ready,
+            Err(reason) => {
                 return rebuild_snapshot(lexicon_root, output, current, reason);
             }
         };
@@ -362,36 +358,25 @@ fn write_incremental_snapshot(
     })
 }
 
-enum IncrementalDelta {
-    Ready {
-        base_store: RepositoryStoreFile,
-        delta: CompactLexiconDelta,
-        changes: OverlayChanges,
-    },
-    Rebuild(RebuildReason),
-}
+type ReadyDelta = (RepositoryStoreFile, CompactLexiconDelta, OverlayChanges);
 
 fn plan_incremental_delta(
     lexicon_root: &Path,
     current: &LexiconSnapshotMetadata,
     plan: &IncrementalPlan,
     previous_arcana: &RepositoryUpdateBase,
-) -> Result<IncrementalDelta, SyncError> {
+) -> Result<Result<ReadyDelta, RebuildReason>, SyncError> {
     let mut base_store = match previous_arcana.open_incremental_store() {
         Ok(store) => store,
         Err(error) => {
-            return Ok(IncrementalDelta::Rebuild(classify_repository_error(
-                error, false,
-            )?));
+            return Ok(Err(classify_repository_error(error, false)?));
         }
     };
     let delta =
         match load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store) {
             Ok(delta) => delta,
             Err(crate::lexicon::LexiconSnapshotError::Malformed("unknown relationship node")) => {
-                return Ok(IncrementalDelta::Rebuild(
-                    RebuildReason::DanglingEdgeEndpoint,
-                ));
+                return Ok(Err(RebuildReason::DanglingEdgeEndpoint));
             }
             Err(error) => return Err(error.into()),
         };
@@ -402,28 +387,20 @@ fn plan_incremental_delta(
     ) {
         Ok(changes) => changes,
         Err(IncrementalError::NodeSetChanged { .. }) => {
-            return Ok(IncrementalDelta::Rebuild(RebuildReason::ChangedNodeSet));
+            return Ok(Err(RebuildReason::ChangedNodeSet));
         }
         Err(IncrementalError::Compile(
             RepositoryCompileError::MissingEdgeEndpoint { .. }
             | RepositoryCompileError::MissingUnresolvedSource { .. },
         )) => {
-            return Ok(IncrementalDelta::Rebuild(
-                RebuildReason::DanglingEdgeEndpoint,
-            ));
+            return Ok(Err(RebuildReason::DanglingEdgeEndpoint));
         }
         Err(IncrementalError::Store(error)) if !has_unexpected_io(&error) => {
-            return Ok(IncrementalDelta::Rebuild(
-                RebuildReason::PreviousGenerationInvalid,
-            ));
+            return Ok(Err(RebuildReason::PreviousGenerationInvalid));
         }
         Err(error) => return Err(error.into()),
     };
-    Ok(IncrementalDelta::Ready {
-        base_store,
-        delta,
-        changes,
-    })
+    Ok(Ok((base_store, delta, changes)))
 }
 
 fn rebuild_loaded_snapshot(

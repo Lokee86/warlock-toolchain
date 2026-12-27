@@ -28,36 +28,18 @@ export type TypeScriptProgram = {
   program: ts.Program;
 };
 
-function largestFileSummary(root: string, files: string[]): string {
-  let largestPath = "";
-  let largestBytes = -1;
-  for (const relativePath of files) {
-    try {
-      const size = fs.statSync(path.join(root, relativePath.split("/").join(path.sep))).size;
-      if (size > largestBytes) {
-        largestBytes = size;
-        largestPath = relativePath;
-      }
-    } catch {
-      // Ignore stat errors while formatting a diagnostic.
-    }
-  }
-  return largestPath ? `; largest: ${largestPath} (${largestBytes} bytes)` : "";
-}
 
 export function wrapStackOverflowError(
   error: unknown,
-  root: string,
   files: string[],
   phase: string,
   currentFile?: string,
 ): never {
   if (error instanceof RangeError) {
     const location = currentFile ? ` on ${currentFile}` : "";
-    const detail = currentFile ? "" : largestFileSummary(root, files);
     throw new Error(
       `TypeScript adapter stack overflow during ${phase}${location} `
-      + `(${files.length} files in program${detail}): ${error.message}. `
+      + `(${files.length} files in program): ${error.message}. `
       + "Exclude generated, vendored, or cache directories in .lexiconignore.",
     );
   }
@@ -102,7 +84,7 @@ export function createTypeScriptProgram(root: string, files: string[]): TypeScri
     const program = ts.createProgram({ rootNames, options, host });
     return { checker: program.getTypeChecker(), program };
   } catch (error) {
-    wrapStackOverflowError(error, root, files, "program creation");
+    wrapStackOverflowError(error, files, "program creation");
   }
 }
 

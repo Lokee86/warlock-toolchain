@@ -46,7 +46,7 @@ export function buildFacts(repositoryPath: string, changedFiles?: string[], remo
     try {
       extractDeclarations(context, facts);
     } catch (error) {
-      wrapStackOverflowError(error, root, files, "declaration extraction", context.relativePath);
+      wrapStackOverflowError(error, files, "declaration extraction", context.relativePath);
     }
   }
   try {
@@ -60,7 +60,7 @@ export function buildFacts(repositoryPath: string, changedFiles?: string[], remo
     emitDataflow(facts, checker);
     resolveRelationships(facts);
   } catch (error) {
-    wrapStackOverflowError(error, root, files, "semantic analysis");
+    wrapStackOverflowError(error, files, "semantic analysis");
   }
   return emitFacts(facts, changedFiles, removedFiles);
 }

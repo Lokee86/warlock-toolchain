@@ -59,6 +59,27 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function globStar(pattern: string, index: number): [string, number] {
+  if (pattern[index + 1] !== "*") return ["[^/]*", index];
+  const atStart = index === 0 || pattern[index - 1] === "/";
+  if (atStart && pattern[index + 2] === "/") return ["(?:.*/)?", index + 2];
+  return [".*", index + 1];
+}
+
+function globCharClass(pattern: string, index: number): [string, number] {
+  let close = index + 1;
+  if (close < pattern.length && (pattern[close] === "!" || pattern[close] === "^")) close += 1;
+  if (close < pattern.length && pattern[close] === "]") close += 1;
+  while (close < pattern.length && pattern[close] !== "]") {
+    if (pattern[close] === "\\" && close + 1 < pattern.length) close += 1;
+    close += 1;
+  }
+  if (close >= pattern.length) return ["\\[", index];
+  let body = pattern.slice(index + 1, close);
+  if (body.startsWith("!")) body = "^" + body.slice(1);
+  return [`[${body}]`, close];
+}
+
 function globToRegex(pattern: string, anchored: boolean): RegExp {
   let source = "";
   for (let index = 0; index < pattern.length; index += 1) {
@@ -67,37 +88,15 @@ function globToRegex(pattern: string, anchored: boolean): RegExp {
       source += escapeRegex(pattern[index + 1]);
       index += 1;
     } else if (ch === "*") {
-      if (pattern[index + 1] === "*") {
-        const atStart = index === 0 || pattern[index - 1] === "/";
-        const followedBySlash = pattern[index + 2] === "/";
-        if (atStart && followedBySlash) {
-          source += "(?:.*/)?";
-          index += 2;
-        } else {
-          source += ".*";
-          index += 1;
-        }
-      } else {
-        source += "[^/]*";
-      }
+      const [part, next] = globStar(pattern, index);
+      source += part;
+      index = next;
     } else if (ch === "?") {
       source += "[^/]";
     } else if (ch === "[") {
-      let close = index + 1;
-      if (close < pattern.length && (pattern[close] === "!" || pattern[close] === "^")) close += 1;
-      if (close < pattern.length && pattern[close] === "]") close += 1;
-      while (close < pattern.length && pattern[close] !== "]") {
-        if (pattern[close] === "\\" && close + 1 < pattern.length) close += 1;
-        close += 1;
-      }
-      if (close < pattern.length) {
-        let body = pattern.slice(index + 1, close);
-        if (body.startsWith("!")) body = "^" + body.slice(1);
-        source += `[${body}]`;
-        index = close;
-      } else {
-        source += "\\[";
-      }
+      const [part, next] = globCharClass(pattern, index);
+      source += part;
+      index = next;
     } else {
       source += escapeRegex(ch);
     }

@@ -2354,3 +2354,47 @@ pub fn caller() -> Vec<i32> {
         "demo::demo::ignored",
     );
 }
+
+#[test]
+fn rust_known_callback_invocations_emit_possible_calls_to_closures() {
+    let repo = TempRepository::new("rust-callback-possible-calls");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        "fn helper(line: &str, entry: &str) -> bool { line == entry }\n\
+         pub fn run(lines: &str, entry: &str) -> bool {\n\
+        \x20   lines.lines().any(|line| helper(line, entry))\n\
+         }\n\
+         fn stored(lines: &str, entry: &str) -> impl Fn(&str) -> bool + '_ {\n\
+        \x20   |line| helper(line, entry)\n\
+         }\n",
+    );
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let run = node(&analysis.records, "demo::demo::run");
+    let target_qn = |id: &str| {
+        analysis
+            .records
+            .iter()
+            .find_map(|record| match record {
+                FactRecord::Node(node) if node.id == id => Some(node.qualified_name.as_str()),
+                _ => None,
+            })
+            .unwrap_or("")
+    };
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "possible-calls"
+                && edge.source == run.id
+                && target_qn(&edge.target).starts_with("demo::demo::run::closure@")
+    )));
+    assert!(!analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if matches!(edge.relation.as_str(), "calls" | "possible-calls")
+                && target_qn(&edge.target).starts_with("demo::demo::stored::closure@")
+    )));
+}

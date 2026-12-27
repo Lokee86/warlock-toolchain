@@ -615,3 +615,60 @@ fn discovers_nested_cargo_workspace_without_root_manifest() {
                 .is_some_and(|path| path.starts_with("native/vector-engine/"))
     }));
 }
+
+#[test]
+fn known_callback_invocations_emit_possible_calls_to_closures() {
+    let dir = std::env::temp_dir().join(format!(
+        "lexicon-rust-callback-{}-{}",
+        std::process::id(),
+        "demo"
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |relative: &str, contents: &str| {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        "src/lib.rs",
+        "fn helper(line: &str, entry: &str) -> bool { line == entry }\n\
+         pub fn run(lines: &str, entry: &str) -> bool {\n\
+        \x20   lines.lines().any(|line| helper(line, entry))\n\
+         }\n\
+         fn stored(lines: &str, entry: &str) -> impl Fn(&str) -> bool + '_ {\n\
+        \x20   |line| helper(line, entry)\n\
+         }\n",
+    );
+    let dir = dir.canonicalize().unwrap();
+    let records: Vec<Value> = orchestrator::generate(&dir, None, None)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    let run = node_id(&records, "demo::demo::run");
+    let target_qn = |id: &str| {
+        records
+            .iter()
+            .find(|record| record["record"] == "node" && record["id"] == id)
+            .and_then(|record| record["qualified_name"].as_str())
+            .unwrap_or("")
+    };
+    assert!(records.iter().any(|record| {
+        record["record"] == "edge"
+            && record["relation"] == "possible-calls"
+            && record["source"] == run
+            && target_qn(record["target"].as_str().unwrap_or_default())
+                .starts_with("demo::demo::run::closure@")
+    }));
+    assert!(!records.iter().any(|record| {
+        record["record"] == "edge"
+            && (record["relation"] == "calls" || record["relation"] == "possible-calls")
+            && target_qn(record["target"].as_str().unwrap_or_default())
+                .starts_with("demo::demo::stored::closure@")
+    }));
+}

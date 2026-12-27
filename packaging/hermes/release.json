@@ -1,0 +1,9 @@
+{
+  "version": "0.7.1",
+  "sha256": {
+    "darwin-aarch64": "db0d39a6b2f7d4e406ebf64866d54793e4c17ae8dbf12d1ce9d431854670e880",
+    "darwin-x86_64": "370d97cd6afac064a077fbeac880033f56ddcdaf57ee9d54a3c8f1f55d2e9bea",
+    "linux-x86_64": "93cf6725faddf55c361f9141a87795b53fb620c1d2f78f2231b7d2ce98f89e94",
+    "windows-x86_64": "9a23ca4bad3ae21a88744832b0765ca8298c72ac304e940bcd39992959feca2b"
+  }
+}

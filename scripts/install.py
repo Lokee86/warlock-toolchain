@@ -37,8 +37,11 @@ def default_skill_roots() -> tuple[Path, ...]:
 def default_man_dir(bin_dir: Path) -> Path:
     if bin_dir.name in ("bin", "sbin"):
         return bin_dir.parent / "share" / "man" / "man1"
+    manual_root = bin_dir / "man"
+    if redirected(manual_root) or (manual_root.exists() and not manual_root.is_dir()):
+        return bin_dir / "share" / "man" / "man1"
     # man-db tries this before a sibling share/man from another installation.
-    return bin_dir / "man" / "man1"
+    return manual_root / "man1"
 
 
 def resolve_layout(source: Path) -> tuple[Path, Path, Path, Path, bool]:

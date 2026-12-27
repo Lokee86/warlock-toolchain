@@ -522,6 +522,22 @@ class WorkflowSmokeTests(unittest.TestCase):
             bundle_installer.install(root / "build", root / "tools", ["arcana"])
             self.assertEqual((root / "tools/man/man1/arcana.1").read_bytes(), b"manual")
 
+    def test_custom_bin_preserves_existing_man_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch("platform.system", return_value="Linux"):
+            root = Path(raw)
+            (root / "bin").mkdir()
+            (root / "bin/arcana").write_bytes(b"arcana")
+            (root / "share/man/man1").mkdir(parents=True)
+            (root / "share/man/man1/arcana.1").write_bytes(b"manual")
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "man").write_bytes(b"existing command")
+            (tools / "man").chmod(0o755)
+            bundle_installer.install(root, tools, ["arcana"])
+            self.assertEqual((tools / "man").read_bytes(), b"existing command")
+            self.assertEqual((tools / "arcana").read_bytes(), b"arcana")
+            self.assertEqual((tools / "share/man/man1/arcana.1").read_bytes(), b"manual")
+
     def test_checkout_prefers_manual_staged_with_binary(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)

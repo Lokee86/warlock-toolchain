@@ -71,7 +71,7 @@ For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arca
 
 The source build stages one page per built command in `build/share/man/man1`. Both Python installers prefer those pages even if the checkout changes afterward. Cargo-only builds and older checkout builds use the pages in `man/`.
 
-On macOS and Linux, installs into `<prefix>/bin` or `<prefix>/sbin` use `<prefix>/share/man/man1`. Other binary directories use `<bin-dir>/man/man1`, which [man-db searches before a sibling `share/man`](https://man7.org/linux/man-pages/man5/manpath.5.html) for unmapped paths. The installer prints the destination and a command to read the installed copy directly.
+On macOS and Linux, installs into `<prefix>/bin` or `<prefix>/sbin` use `<prefix>/share/man/man1`. Other binary directories use `<bin-dir>/man/man1`, which [man-db searches before a sibling `share/man`](https://man7.org/linux/man-pages/man5/manpath.5.html) for unmapped paths. If `<bin-dir>/man` is a file or link, the installer preserves it and uses `<bin-dir>/share/man/man1`. The installer prints the destination and a command to read the installed copy directly.
 
 To check a default install, run these commands in the same shell.
 

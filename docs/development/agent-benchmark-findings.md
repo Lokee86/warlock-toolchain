@@ -345,6 +345,7 @@ Task definitions, raw reports, machine summaries, telemetry, cited source ranges
 ## Related docs
 
 - [Testing and benchmarks](testing-and-benchmarks.md)
+- [Homunculus and Cerberus benchmark findings](homunculus-cerberus-benchmarks.md)
 - [Discovery quality](retrieval-quality.md)
 - [Current limitations](../limits/current-limitations.md)
 - [Roadmap](../planning/roadmap.md)

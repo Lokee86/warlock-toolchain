@@ -12,7 +12,7 @@ The [Warlock tools](../../README.md#tools) are separate programs developed in th
 
 | What you install | Commands you get |
 | --- | --- |
-| [Warlock v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
+| [Warlock v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
 | [Full build from `main`](#recommended-installation) | The same five commands plus [`warlock`](warlock-manual.md#warlock-unified-cli-warlock), which runs the other tools for you |
 | [Optional desktop app](warlock-manual.md#optional-native-gui-warlock-ui) | Build `warlock-ui` separately from the same revision as the command-line tools |
 
@@ -95,7 +95,7 @@ The `lexicon-arcana-bundle` archive is the Warlock distribution. It includes the
 
 [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) provides macOS bundles for Apple Silicon (`darwin-aarch64`) and Intel (`darwin-x86_64`), plus Windows and Linux x86-64 bundles.
 
-From an extracted combined bundle, run `python install.py` in the bundle directory. The same destination and component options apply.
+Verify the archive against `SHA256SUMS.txt` from the same release before extracting it. To try Warlock without installing anything, run the programs from the extracted `bin/` directory and keep the adjacent `adapters/` directory in place. For a regular installation, run `python install.py` from the extracted bundle. The same destination and component options apply.
 
 ## Component selection
 
@@ -111,7 +111,7 @@ If you install only `warlock-mcp`, [`warlock-mcp doctor`](warlock-mcp.md#command
 
 ## Verify the installation
 
-Check the five commands shared by v0.7.0 and the current source build.
+Check the five commands shared by the release bundles and the current source build.
 
 ```bash
 lexicon version
@@ -119,14 +119,13 @@ arcana --version
 pitlord version
 scribe --version
 warlock-mcp --version
-warlock --version
 ```
 
 For a full build from `main`, also run `warlock --version`.
 
 ## Expected result
 
-A complete installation reports the requested version for all six executables — every installed command reports the same bundle version — exposes Lexicon runtime adapters when Lexicon is installed, and can produce a Lexicon snapshot that Arcana accepts for synchronization and bounded graph queries.
+Each installed command should report the same bundle version. A full installation also provides Lexicon’s language adapters and can produce a snapshot that Arcana accepts.
 
 For gateway-managed checkouts, use the [approved bundle procedure](#gateway-managed-repositories) above.
 
@@ -168,13 +167,13 @@ python scripts/workflow.py build --version 0.7.0-dev
 
 ## Agent integration
 
-The retired Grimoire MCP/skill surface is not installed. Agents and higher-level consumers should combine:
+Installing the tools does not connect a client, index a checkout or start a watcher. There are two ways to use Warlock with an agent.
 
-- direct source/Git/file tools for exact implementation evidence;
-- Lexicon semantic facts/snapshots when language-semantic ownership is useful;
-- Arcana protocol queries for bounded graph questions.
+**CLI skill.** When you install both Lexicon and Arcana, `install.py` copies [`lexicon-arcana/SKILL.md`](../../skills/lexicon-arcana/SKILL.md) into both `~/.agents/skills/` and `~/.hermes/skills/` by default. Agents that load this skill get instructions for using the commands through their existing shell access. CLI lookups can rescan edited files and trigger registered programs. Use `--no-refresh` on a lookup to query the saved snapshot.
 
-The production skill is `skills/lexicon-arcana/SKILL.md`. It discovers repository-owned Lexicon and Arcana state through the public component commands, uses Lexicon for semantic facts and Arcana for bounded graph questions, and keeps direct source inspection authoritative. The separate skill under `evaluation/skills/` remains a frozen benchmark condition and may use benchmark-only environment variables; it is not installed.
+To skip these copies, run `python install.py --skip-skills` from the extracted bundle, or pass `--skip-skills` to `install.sh` or `-SkipSkills` to `install.ps1`. To install the skill in just one location, run `python install.py --skills-dir /path/to/skills`. The benchmark skill under `evaluation/skills/` stays separate.
+
+**MCP server.** [Connect a client to one checkout](warlock-mcp.md#try-it-on-one-checkout) using the extracted bundle. No CLI skill is required. Check [which reads run immediately and which operations require confirmation](warlock-mcp.md#what-you-authorize) before enabling the connection.
 
 ## Optional Arcana semantic vectors
 

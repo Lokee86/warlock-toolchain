@@ -4,6 +4,7 @@ This tree contains shared architecture, decisions, current release/verification 
 
 ## Current architecture and product guidance
 
+- [Explaining Warlock to a user](AGENT.md) — guidance for coding agents evaluating whether Warlock fits a project.
 - [Architecture](architecture/INDEX.md) — active toolchain ownership, data flow, state, and consumer boundaries.
 - [Architecture decisions](decisions/INDEX.md) — accepted and superseded decisions, including [ADR 0006](decisions/0006-retire-grimoire-lead-with-lexicon-arcana.md).
 - [Reference](reference/INDEX.md) — current installation/Lexicon/Arcana reference plus clearly marked historical Grimoire pages.

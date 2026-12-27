@@ -45,4 +45,4 @@ Choose **Theme** at the bottom of the sidebar. Both screenshots show the same Re
 
 ## Terminal walkthrough
 
-The [terminal demo](warlock-demo.gif) follows `lexicon init`, `arcana sync`, `lexicon calls`, `pitlord scan` and `scribe check`. Follow the [quick start](../../README.md#60-second-quick-start) to index your own repository.
+The [terminal demo](warlock-demo.gif) follows `lexicon init`, `arcana sync`, `lexicon calls`, `pitlord scan` and `scribe check`. Follow the [quick start](../../README.md#quick-start) to index your own repository.

@@ -328,6 +328,38 @@ class HermesSyncTests(unittest.TestCase):
                 sd.sync_hermes(root, "0.7.0", "auto")
             self.assertEqual(sd.next_plugin_version("0.7.9", "0.7.10", "0.2.9"), "0.2.10")
 
+    def test_failed_write_restores_pins_and_retry_bumps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_root(Path(tmp))
+            blocked = root / "tests/test_hermes_warlock.py"
+            original_write = Path.write_text
+
+            def fail_on_tests(self, content, *args, **kwargs):
+                if self == blocked:
+                    raise OSError("simulated write failure")
+                return original_write(self, content, *args, **kwargs)
+
+            with patch.object(Path, "write_text", fail_on_tests):
+                with self.assertRaises(OSError):
+                    sd.sync_hermes(root, "0.9.0", "auto")
+            for name in (
+                "integrations/hermes/launch.py",
+                "tests/test_hermes_warlock.py",
+            ):
+                self.assertIn(
+                    '"0.5.5"',
+                    (root / name).read_text(encoding="utf-8"),
+                    name,
+                )
+            changed = sd.sync_hermes(root, "0.9.0", "auto")
+            self.assertEqual(len(changed), 4)
+            manifest = root / "integrations/hermes/plugin.json"
+            self.assertEqual(
+                json.loads(manifest.read_text(encoding="utf-8"))["version"],
+                "0.2.2",
+            )
+            self.assertEqual(sd.check_hermes(root, "0.9.0", "auto"), [])
+
     def test_missing_pin_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.make_root(Path(tmp))

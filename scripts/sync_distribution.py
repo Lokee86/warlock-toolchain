@@ -279,13 +279,31 @@ def hermes_plan(
 
 
 def sync_hermes(root: Path, version: str, plugin_version: str | None) -> list[Path]:
-    """Write the pinned Warlock release (and optionally plugin) versions."""
+    """Write the pinned Warlock release (and optionally plugin) versions.
+
+    Every pin file advances or none do: when a write fails midway, files
+    already updated are restored so a retry replans from a consistent
+    tree instead of seeing the launcher pin ahead of plugin.json and
+    losing an automatic plugin bump.
+    """
+    originals: dict[Path, bytes] = {}
     changed = []
-    for name, content in hermes_plan(root, version, plugin_version).items():
-        path = root / name
-        if path.read_text(encoding="utf-8") != content:
-            path.write_text(content, encoding="utf-8", newline="\n")
-            changed.append(path)
+    try:
+        for name, content in hermes_plan(root, version, plugin_version).items():
+            path = root / name
+            if path.read_text(encoding="utf-8") != content:
+                originals[path] = path.read_bytes()
+                path.write_text(content, encoding="utf-8", newline="\n")
+                changed.append(path)
+    except Exception:
+        for path, original in reversed(list(originals.items())):
+            try:
+                path.write_bytes(original)
+            except OSError:
+                print(
+                    f"sync_distribution: could not restore {path}", file=sys.stderr
+                )
+        raise
     return changed
 
 

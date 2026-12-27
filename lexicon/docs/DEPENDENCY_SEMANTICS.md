@@ -37,6 +37,7 @@ The parsers read manifest text or JSON/TOML data only. They never execute manife
 - GDScript/Godot: enabled editor plugins, autoload entries, explicit `res://` resource/script paths in `project.godot`, and literal local `preload`/`load` references.
 - Blood: literal `deps` and `test_deps` entries in `package.blood` manifests; package names resolving uniquely to a scanned workspace package emit `local` `depends-on` edges, and other names emit synthetic `dependency:blood:<name>` package modules. Manifests are parsed with the tree-sitter grammar, never evaluated.
 - Rust: Cargo normal/development/build/target/path dependencies through Cargo metadata, plus resolved local Rust module imports.
+- Kotlin: literal `pom.xml` `<dependencies>` entries and Gradle Kotlin/Groovy dependency declarations. Maven `dependencyManagement`, `profiles`, `plugin`, and `parent` sections are excluded, and XML comments and CDATA sections are treated as non-markup content — a dependency declared inside them is not indexed.
 
 Unsupported forms include dynamic manifest construction, dependency execution, unresolved package-manager aliases, non-literal Ruby dependency calls, computed Godot paths, and unresolved Rust/Cargo metadata entries. These are not treated as proven dependency edges.
 

@@ -5,41 +5,52 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE.md)
 [![Rust](https://img.shields.io/badge/rust-workspace-orange?style=flat-square)](Cargo.toml)
 
-**ripgrep tells you where a name appears. Warlock shows you what it refers to and what might break if you change it.**
-
-Warlock is a collection of local code analysis tools written in Rust. They're separate programs built in this repository and [installed together](#tools).
-
-**Lexicon** finds definitions and callers. **Arcana** traces dependencies. **Pitlord** checks your architecture. **Archivist** (`scribe`) checks your docs. Explore the graph in the optional desktop app or connect a coding agent through the bundled `warlock-mcp` server. Analysis runs offline without a language model.
-
-**[Watch the 28-second demo (MP4)](docs/assets/warlock-map.mp4)** · [Quick start](#60-second-quick-start) · [Run the GUI](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) · [Connect an agent](#built-for-coding-agents)
+**Find the callers and tests worth checking before you change a function.**
 
 [![Warlock’s Architecture view shows 38 code regions in a graph of 124,189 nodes, with arrows for dependencies and diamonds for Pitlord findings.](docs/assets/warlock-architecture.jpg)](docs/assets/warlock-architecture.jpg)
 
-Drag to orbit the map. [A quarter turn](docs/assets/warlock-side.jpg) separates overlapping regions. Follow the arrows to trace dependencies and look for diamonds marking Pitlord findings. [What do the numbers mean?](docs/reference/gui-counts.md) · [Desktop controls and shortcuts](docs/reference/desktop-controls.md) · [See the same map in Moonlit Tide and Parchment](docs/assets/INDEX.md#switch-themes).
+[Watch the 28-second demo](docs/assets/warlock-map.mp4) · [Quick start](#quick-start) · [Agent access](#what-can-an-agent-do) · [Supported languages](#supported-languages)
 
-## What would a change to `create_path` affect?
+Warlock maps your code locally, without a language model. Arrows show dependencies and diamonds mark architecture findings.
 
-In [this Reliquary snapshot](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), `rg -w create_path` matches **186 lines in 69 files**. After indexing, `lexicon find create_path` identifies **two methods**, `PhyWriter::create_path` and `RelWriter::create_path`. What if we change only the second one?
+In [Reliquary](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), `rg -w create_path` matches **186 lines in 69 files**. `lexicon find create_path` narrows that to **two methods**. Pick one to [see which callers depend on its return value](#explore-a-change-on-the-desktop).
 
-In the map, [search for `rel_writer.rs`](docs/assets/warlock-search.jpg), choose **Next** and pick [`create_path` at line 86](https://github.com/Lokee86/Reliquary/blob/33994fc21bf707cf3c8bb90663a1c8273f0d82ad/crates/reliquary-owner-session/src/session/rel_writer.rs#L86). Choose **Model change** and try each checkbox on its own.
+## Would you use Warlock?
 
-| Change the number of parameters | Change the number of return values |
-| :--- | :--- |
-| [![Seven regions with the target in gold and direct dependents in pink.](docs/assets/warlock-parameters.jpg)](docs/assets/warlock-parameters.jpg) | [![Six regions with a single direct caller and downstream dependents in green.](docs/assets/warlock-returns.jpg)](docs/assets/warlock-returns.jpg) |
-| **352** symbols across **7** regions · 107 direct, 245 downstream | **150** symbols across **6** regions · 1 direct, 149 downstream |
+We designed Warlock primarily for coding agents to install and use. You can also use it yourself in the terminal or desktop app. If you’re unsure how it works or whether it’s worth using, give your agent this prompt.
 
-Why the difference? The first check includes calls and signature references. The second looks for code that unpacks, indexes or forwards the result. Here, [`create_current_path`](docs/assets/warlock-caller.jpg) returns the result directly. Search for it to highlight the caller while keeping `create_path` as the change target.
+```text
+What does this tool do, would you use it, and why?
+https://github.com/Lokee86/warlock-toolchain
+```
 
-These estimates follow indexed relationships up to four hops. They can miss callers, so use the map to pick where to read code and run tests. [Follow the demo step by step](docs/assets/INDEX.md) · [How change estimates work](docs/reference/warlock-manual.md#model-a-function-change)
+You can also point your agent to [`docs/AGENT.md`](docs/AGENT.md) to help it assess Warlock for your project. No installation required.
 
-## 60-Second Quick Start
+## What can an agent do?
 
-### 1. Install
+An agent can trace callers, read source and suggest tests. Try this after [connecting it to an indexed copy of Warlock](docs/reference/warlock-mcp.md#try-it-on-one-checkout).
 
-**Install the CLI tools** on Windows or Linux x86-64, or on Apple Silicon or Intel Macs.
+> Use only Warlock MCP. Check `warlock_status`. Stop if the index or graph is missing or out of sync. If `build_analysis_scope` kept only the edited file, which test would fail? Cite the assertion. Make no changes.
+
+**On connection**, Warlock MCP lets the agent read text files in one checkout, even before indexing. Index exclusions don’t block direct reads. Your client may send results to its model provider. Choose a trusted checkout without secrets.
+
+**With approval**, Warlock can index code, save reports, edit Markdown, run Clippy or send data to an optional embedding service. Indexing writes `.warlock/` and may update `.gitignore`. The agent’s separate shell, editor and Git permissions still apply.
+
+[Access and approvals](docs/reference/warlock-mcp.md#what-you-authorize) · [MCP setup](docs/reference/warlock-mcp.md#try-it-on-one-checkout) · [CLI skill](skills/lexicon-arcana/SKILL.md) · [Hermes plugin](integrations/hermes/README.md)
+
+## Quick start
+
+### 1. Get the tools
+
+Download a [release archive](https://github.com/Lokee86/warlock-toolchain/releases/latest), verify it against `SHA256SUMS.txt`, extract it and add `bin/` to your session’s `PATH`. No agent or installation required.
+
+<details>
+<summary>Install on Linux, macOS or Windows</summary>
+
+These installers also copy the CLI skill into `~/.agents/skills/` and `~/.hermes/skills/`. Agents can follow it using their existing shell permissions. [Skip or relocate the skill](docs/reference/installation.md#agent-integration).
 
 ```bash
-# Linux / macOS — one command: download, verify SHA-256, install
+# Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh
 ```
 
@@ -48,51 +59,58 @@ curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/inst
 irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
 ```
 
-For a manual install, download the [release archive](https://github.com/Lokee86/warlock-toolchain/releases/latest), verify `SHA256SUMS.txt` and run `python install.py`. See the [installation guide](docs/reference/installation.md) for language runtimes, adapters and package managers. Run `lexicon doctor` to check your environment.
+[Platforms, runtimes and source builds](docs/reference/installation.md)
 
-Building from source? Follow the [bundle and desktop build instructions](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) to prepare the CLI tools, adapters and optional GUI together.
+</details>
 
-### 2. Index a repository once
+### 2. Try the caller lookup
 
-```bash
-# Extract semantic facts directly from your working tree (no repo mirroring)
-lexicon init --repo /path/to/repo
-
-# Build the packed Arcana graph and register automatic syncs on future scans
-arcana sync --repo /path/to/repo --register --fail-on-warnings
-arcana status --repo /path/to/repo
-```
-
-### 3. Open the map or use the CLI
-
-The [optional desktop app](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately. For the full set of checks, build the tools and app from the same revision. With the CLI tools on your `PATH`, run this from the Warlock source checkout to open the repository you just indexed.
+From the root of a fresh clone of this repository, index the Rust code and find who calls `build_analysis_scope`.
 
 ```bash
-cargo run --release --locked -p warlock-ui -- --repo /path/to/repo
+lexicon init --repo . --languages rust
+lexicon find build_analysis_scope --repo . --limit 1 --no-refresh
+lexicon calls build_analysis_scope --repo . --no-refresh
 ```
 
-Press **Ctrl+F** (**Command+F** on macOS) in any map view to find a symbol or file. Use [Filters](docs/assets/warlock-constellation.jpg) to narrow the graph by kind, language or region.
+The `in` rows show who calls the [Rust function](lexicon/src/scope.rs#L8). Here are the two callers with IDs and module paths omitted.
 
-For a terminal workflow, try these queries.
+```text
+in  calls  execute_plan
+in  calls  package_scoped_incremental_matches_full_changed_owner
+```
+
+[`execute_plan`](lexicon/src/scan/execute.rs#L152) prepares files for a scan. The [Go adapter test](lexicon/src/adapters/go/incremental_tests.rs#L121-L132) shows why scanning just the edited file would fail. When `pkg/a.go` changes, the scan must also include `pkg/b.go` from the same package.
+
+`--no-refresh` uses the saved index. Omit it to check for edits. Static analysis [can miss callers](docs/limits/current-limitations.md), so verify the source and run the tests.
+
+### 3. Map your own repository
+
+From a trusted project’s root, run the following commands. For an existing index, replace `lexicon init` with `lexicon scan`.
 
 ```bash
-# Instant symbol, caller, and symbol-grouped grep lookups (auto-refreshes changed files)
-lexicon find ScanEngine --repo /path/to/repo --kind type
-lexicon refs ScanEngine --repo /path/to/repo
-lexicon calls handle_request --repo /path/to/repo
-lexicon grep "ScanRatchet" --repo /path/to/repo
-
-# See the real architectural communities & coupling knots in seconds
-pitlord inspect --repo /path/to/repo
-
-# Run structural + semantic architecture diagnostics (add --json or --format sarif for CI)
-pitlord scan --repo /path/to/repo --analyzers architecture,semantic
-
-# Check docs, search with BM25, and preview index/link reconciliation
-scribe check --repo /path/to/repo
-scribe search "installation" --repo /path/to/repo
-scribe sync --repo /path/to/repo --dry-run
+lexicon init --repo .
+arcana sync --repo . --fail-on-warnings
+arcana status --repo .
 ```
+
+Once `arcana status` shows `synced=true`, [open the desktop map](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) or [connect an agent](docs/reference/warlock-mcp.md#try-it-on-one-checkout). Add [`--register`](lexicon/docs/HOWTO.md) to `arcana sync` for automatic syncs on future scans.
+
+<details>
+<summary>Check architecture and documentation from the terminal</summary>
+
+```bash
+# Inspect dependency cycles and run architecture and error-handling checks
+pitlord inspect --repo .
+pitlord scan --repo . --analyzers architecture,semantic
+
+# Check docs, search them and preview link and index changes
+scribe check --repo .
+scribe search "installation" --repo .
+scribe sync --repo . --dry-run
+```
+
+</details>
 
 <details>
 <summary>Watch the terminal walkthrough</summary>
@@ -103,21 +121,34 @@ scribe sync --repo /path/to/repo --dry-run
 
 </details>
 
+## Explore a change on the desktop
+
+In the [Reliquary demo](docs/assets/INDEX.md), [search for `rel_writer.rs`](docs/assets/warlock-search.jpg), select [`RelWriter::create_path`](https://github.com/Lokee86/Reliquary/blob/33994fc21bf707cf3c8bb90663a1c8273f0d82ad/crates/reliquary-owner-session/src/session/rel_writer.rs#L86-L94) and choose **Model change**. Try each option separately.
+
+| Change the number of parameters | Change the number of return values |
+| :--- | :--- |
+| [![Seven regions with the target in gold and direct dependents in pink.](docs/assets/warlock-parameters.jpg)](docs/assets/warlock-parameters.jpg) | [![Six regions with a single direct caller and downstream dependents in green.](docs/assets/warlock-returns.jpg)](docs/assets/warlock-returns.jpg) |
+| **352** symbols across **7** regions · 107 direct, 245 downstream | **150** symbols across **6** regions · 1 direct, 149 downstream |
+
+These estimates follow up to four levels of dependencies. Parameter changes include calls and signature references. Return changes focus on code that uses the result, such as [`create_current_path`](docs/assets/warlock-caller.jpg), which forwards it directly.
+
+[How estimates work](docs/reference/warlock-manual.md#model-a-function-change) · [Map counts](docs/reference/gui-counts.md) · [Controls](docs/reference/desktop-controls.md) · [Themes](docs/assets/INDEX.md#switch-themes)
+
 ---
 
 ## Tools
 
-The [Warlock v0.7.0 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) installs these five programs by default. You can also [install individual tools](docs/reference/installation.md#component-selection).
+The [v0.7.1 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) includes five [individually installable tools](docs/reference/installation.md#component-selection).
 
-| Warlock tool | Command | What it does |
+| Tool | Command | Use it to |
 | --- | --- | --- |
-| [Lexicon](docs/reference/lexicon.md) | `lexicon` | Index 14 languages. Find definitions, references and calls, including connections across HTTP endpoints, messages and configuration. |
-| [Arcana](docs/reference/arcana.md) | `arcana` | Build a graph from Lexicon’s index. Trace call paths, find transitive dependents and inspect unresolved references. |
-| [Pitlord](#what-pitlord-catches) | `pitlord` | Flag dependency cycles, bottlenecks, large blast radii and [complex functions](docs/development/architecture-verification.md#cyclomatic-complexity). Compare findings with a baseline in CI. |
-| [Archivist](docs/reference/warlock-manual.md#archivist-scribe-documentation-governance-and-bm25-search) | `scribe` | Search documentation, validate Markdown, reconcile indexes and update links when files move. |
-| [Warlock MCP](docs/reference/warlock-mcp.md) | `warlock-mcp` | Give coding agents access to 67 tools and six workflow guides through a local server with approval controls. |
+| [Lexicon](docs/reference/lexicon.md) | `lexicon` | Index source files and find definitions, references and callers. |
+| [Arcana](docs/reference/arcana.md) | `arcana` | Trace call paths and find downstream dependencies. |
+| [Pitlord](#what-pitlord-catches) | `pitlord` | Check architecture, complexity and error handling. |
+| [Archivist](archivist/docs/README.md) | `scribe` | Search docs, check Markdown and repair links after moves. |
+| [Warlock MCP](docs/reference/warlock-mcp.md) | `warlock-mcp` | Connect a coding agent to one checkout through the Model Context Protocol. |
 
-The [source build](docs/reference/installation.md#recommended-installation) on `main` also includes the [`warlock` command](docs/reference/warlock-manual.md#warlock-unified-cli-warlock). It calls the same programs for you. For example, `warlock find create_path` runs `lexicon find create_path`. If you also build and install [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui), `warlock ui` opens the desktop app.
+The [source build](docs/reference/installation.md#recommended-installation) adds the unified [`warlock` command](docs/reference/warlock-manual.md#warlock-unified-cli-warlock). Build [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) separately for the desktop map.
 
 ## Benchmarks
 
@@ -130,60 +161,32 @@ The [source build](docs/reference/installation.md#recommended-installation) on `
 | Architecture community map (`pitlord inspect`) | **2.4 s** |
 | Full 12-analyzer architecture + semantic audit (`pitlord scan`) | **11.8 s** |
 
-### Coding-agent impact (Detekt investigation benchmark)
+### Coding-agent impact on one Detekt investigation
 
-On a frozen real-world investigation, giving a coding agent Lexicon + Arcana alongside standard file/grep tools cut:
+On one Detekt investigation, an agent took **470 seconds** with file and search tools. With a prepared index, dependency graph and explicit stopping instructions, it took **301 seconds** and used **113k** fresh input tokens versus **195k**. Both answers passed the grounding check.
 
-- **−36% wall time** (`470.2 s` → `300.6 s`)
-- **−42% fresh input tokens** (`195k` → `113k`)
-- **−23% total input tokens** (`1.906M` → `1.472M`)
-- **−24% agent turns** (`25` → `19`)
-
-while preserving full answer quality and source grounding. *(Task-specific benchmark — see [Agent benchmark findings](docs/development/agent-benchmark-findings.md).)*
+With the original skill wording, the same tools took **533 seconds**. [Compare the prompts, timing and scoring](docs/development/agent-benchmark-findings.md#september-3-detekt-bounded-completion-experiment).
 
 ---
 
 ## Supported Languages
 
-| Surface | Engine | Semantics |
-| --- | --- | --- |
-| **Rust, Python, Blood** | Native Rust (in-process) | Full declarations, imports, `implements`/`overrides`, calls, dataflow, Pitlord AST complexity, and `semantic-facts-v1` (error handlers + fallible/async outcomes) |
-| **Java, Kotlin, Ruby** | Native Rust (in-process) | Declarations, imports, inheritance, calls, dataflow, Pitlord AST complexity, and `semantic-facts-v1` (Java/Kotlin: error handlers + outcome obligations; Ruby: error-handling only) |
-| **C/C++, GDScript, LotusScript** | Native Rust (in-process) | Declarations, imports/includes, inheritance, call resolution, conservative dataflow, Pitlord AST complexity (excluding LotusScript) |
-| **Go** | Native Rust + `go-semantic` helper | Full `go/packages` + SSA/VTA type-checked resolution and `semantic-facts-v1` (error handlers + fallible outcomes) |
-| **C#** | Native Rust + packaged Roslyn binary | Full Roslyn compiler symbol & call semantics and `semantic-facts-v1` (error handlers + async outcomes) |
-| **TypeScript, JavaScript, Svelte** | Native Rust + Node/TS bridge | TypeScript compiler-backed symbols, imports, calls, and `semantic-facts-v1` |
-| **Cross-stack (`interstack`)** | Native Rust (built-in) | Links HTTP routes ↔ clients, message queues, CLI/process spawns, and shared config keys across languages |
-| **Generic fallback** | Native Rust | Conservative structural surface for other text/source files |
+Warlock indexes 14 languages. [Analysis depth varies by language](docs/reference/warlock-manual.md#supported-languages-and-capability-matrix).
 
-See the full [adapter capability matrix](docs/reference/warlock-manual.md#supported-languages-and-capability-matrix) in the Usage Manual.
+| Analysis | Languages |
+| --- | --- |
+| Built in | Rust, Python, Blood, Java, Kotlin, Ruby, C/C++, GDScript, LotusScript |
+| With packaged helpers | Go, C#, TypeScript, JavaScript, Svelte |
+
+Across languages, Warlock links HTTP routes to clients, message producers to consumers and code that shares configuration keys.
 
 ---
 
 ## What Pitlord Catches
 
-Plain `pitlord scan` runs 11 architecture and complexity analyzers. Pass `--analyzers architecture,semantic` to run all 13 graph/AST/semantic analyzers, or `--analyzers all` to also run Clippy on Rust workspaces.
+Plain `pitlord scan` checks for dependency cycles, bottlenecks, boundary violations and [complex functions](docs/development/architecture-verification.md#cyclomatic-complexity). Add `--analyzers architecture,semantic` to flag swallowed errors and unchecked results, or `--analyzers all` to include Clippy on Rust workspaces.
 
-- **Architecture, coupling & complexity:** dependency pressure, dependency knots (strongly connected component cycles), dependency depth, unstable dependency direction, hub bottlenecks, transitive impact blast radius, boundary cohesion, boundary bypasses, symbol & cross-file intermediary bypasses, and AST cyclomatic complexity.
-- **Semantic safety:** swallowed errors (`try`/`except`/`catch` handlers that drop failures silently) and unobserved fallible/async outcomes (fail-closed per language capability).
-- **CI enforcement & ratcheting:** define explicit architectural & complexity policies with `pitlord check` (plus one-way `--baseline ... --ratchet`), and ratchet legacy scan debt across all 13 detectors with `pitlord scan --ratchet`.
-
----
-
-## Built for Coding Agents
-
-Warlock Toolchain is designed to **augment** direct source reading and `ripgrep`, never replace them:
-
-1. Use `lexicon find / show / refs / calls` to jump straight to semantic owners and callers (with automatic incremental refresh; pass `--no-refresh` to skip working-tree checks).
-2. Use `arcana` (`arcana.query.v1` JSONL protocol or `warlock-mcp`) when you need multi-hop impact, shortest call chains, or architectural communities.
-3. Use `pitlord inspect / scan` before refactoring to see load-bearing boundaries, coupling knots, and error-handling gaps.
-4. Read the owning source files directly to verify and edit.
-
-The release bundle ships [`skills/lexicon-arcana/SKILL.md`](skills/lexicon-arcana/SKILL.md), ready to drop into coding-agent skill directories.
-
-Warlock v0.7.0 includes **67 MCP tools** and **six built-in skill guides**. [Warlock Usage Manual](docs/reference/warlock-manual.md) · [Configure Warlock MCP](docs/reference/warlock-mcp.md)
-
-The [Hermes plugin](integrations/hermes/README.md) ships all six workflow skills (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, `archivist`).
+In CI, use `pitlord check` to enforce your architecture rules and [`pitlord scan --ratchet`](docs/development/warlock-self-review.md) to flag regressions.
 
 ---
 
@@ -192,27 +195,27 @@ The [Hermes plugin](integrations/hermes/README.md) ships all six workflow skills
 ```text
 your working tree (Git or non-Git)
    │
-   ▼  lexicon init / scan            (racy-stat direct scan, zero repo duplication)
+   ▼  lexicon init / scan            (index source files and record changes)
 .warlock/lexicon/                    content-addressed binary v2 facts + snapshots
    │
    ▼  arcana sync --repo .           (incremental overlays or packed rebuild)
 .warlock/arcana/                     binary graph.arcana + repository.arcana
    │
-   ├─► lexicon find / refs / calls / grep   (instant semantic lookups)
+   ├─► lexicon find / refs / calls / grep   (definitions, references and callers)
    ├─► arcana status / query / protocol     (multi-hop graph, impact, paths, agent JSONL)
    ├─► pitlord inspect / scan / check       (architecture, CC, semantic safety, CI ratchets)
    ├─► scribe check / search / sync / mv    (docs, links, codemaps & BM25 in .warlock/archivist/)
    ├─► warlock-ui                           (optional 3D map, change estimates and findings)
-   └─► warlock-mcp                          (67 approval-gated MCP tools + 6 workflow skills)
+   └─► warlock-mcp                          (67 tools, 6 workflow guides, per-operation approvals)
 ```
 
-Each layer is **deterministic**, **immutable**, and **independently usable** — `lexicon`, `arcana`, `pitlord`, and `scribe` all work standalone or together. Generated state defaults to hidden `.warlock/`, is added to `.gitignore` automatically on write, and all tools permanently ignore VCS, editor, compiler-cache (`.blood/`, `target/`), and AI-agent metadata folders. Commit `.lexiconignore` or `.docignore` for shared repo-specific exclusions.
+Use `.lexiconignore` and `.docignore` to narrow what gets indexed. [Generated state](docs/reference/state-and-migration.md) defaults to `.warlock/`.
 
 ---
 
 ## Development
 
-[See Warlock review its own changes](docs/development/warlock-self-review.md). Reproduce the exact analysis and Pitlord ratchet report that CI runs on pull requests:
+[See how Warlock reviews its own changes in CI.](docs/development/warlock-self-review.md)
 
 ```bash
 # Build all workspace crates

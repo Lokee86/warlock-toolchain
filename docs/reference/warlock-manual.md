@@ -30,7 +30,7 @@ Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never r
 
 ### Installing the toolchain
 
-The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The v0.7.0 bundle includes all six executables (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, `warlock`), the packaged language adapters, and the agent skill (`skills/lexicon-arcana/SKILL.md`).
+The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The [v0.7.1 and v0.7.0 bundles](installation.md#overview) include five commands (`lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`), the packaged language adapters and the [optional CLI skill](installation.md#agent-integration).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh   # Linux/macOS
@@ -326,21 +326,17 @@ Unknown commands exit `2`; `--help`/`-h`/`help` and a bare `warlock` print usage
 
 ### Checkout grants and approval model
 
-Start the server with an explicit repository and operator data directory:
+Review [what you authorize](warlock-mcp.md#what-you-authorize) before you [connect a client](warlock-mcp.md#try-it-on-one-checkout). The client starts the server with a repository, a data directory and the path to the extracted bundle.
 
 ```bash
-warlock-mcp --repo /path/to/repo --data-dir /path/to/warlock-data
+warlock-mcp --repo /path/to/repo --data-dir /path/to/warlock-data --bundle /path/to/bundle
 ```
 
-- **Read-only tools** (lookup, graph queries, diagnostics, BM25 search) run directly against authorized snapshots.
-- **Mutating tools** (initial indexing, language changes, GC apply, consumer changes, Pitlord policy saves, Archivist moves/syncs/undos) require explicit operator consent via MCP approval / form elicitation.
-- **Setup diagnostics:** Always call `warlock_status` first in an agent session to confirm the authorized checkout, binary versions, available adapters, and current snapshot IDs.
-
-See [Warlock MCP Reference](warlock-mcp.md) for client configuration snippets (Claude Code, Cursor, Codex, Hermes, and generic stdio clients).
+Call `warlock_status` first to confirm the checkout, adapters and published snapshots. Lexicon lookups and Arcana graph queries use saved snapshots. Archivist can read current file contents without a snapshot or a Warlock prompt. Operations such as indexing, saving policies, moving documents and sending embedding requests require approval.
 
 ### Utility subcommands
 
-- `warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` checks that all six toolchain binaries resolve (bundle, executable directory, or `PATH`) and report version parity, probes the optional `go`/`dotnet`/`node` adapter runtimes as advisories, and reports `.warlock/` health for a given checkout. Exits `0` on full parity, `1` on failures, `2` on bad flags.
+- `warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` checks that the [commands for your build](warlock-mcp.md#command-line) resolve from the bundle, executable directory or `PATH` and report matching versions. It probes the optional `go`, `dotnet` and `node` runtimes and reports `.warlock/` health for a given checkout. Exits `0` on full parity, `1` on failures, `2` on bad flags.
 - `warlock-mcp init --repo <path> [--client <claude-code|cursor|codex|devin|hermes|generic>] [--write <path>] [--force] [--json]` renders a ready-to-paste client configuration (JSON `mcpServers`/`mcp_servers`, or TOML for Codex) with an absolute `--repo` and a data directory that defaults outside the checkout. `--write` refuses to overwrite existing files without `--force`.
 
 ### Discovering tools and skills inside an agent session

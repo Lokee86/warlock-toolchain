@@ -1,0 +1,234 @@
+use std::collections::BTreeMap;
+use std::io::{self, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+
+use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, File, Metadata, OpenOptions};
+use sha2::{Digest, Sha256};
+
+use crate::{Failure, Result};
+
+type Id = (u64, u64);
+const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+
+pub(crate) struct Checkout {
+    pub path: PathBuf,
+    root: Id,
+    // Missing parent directories are part of the reviewed plan, too.
+    parents: BTreeMap<String, Option<Id>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Pass {
+    Prepare,
+    Validate,
+    Apply,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct Original {
+    id: Id,
+    pub hash: String,
+}
+
+pub(crate) fn hash(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+fn id(meta: &Metadata) -> Id {
+    (meta.dev(), meta.ino())
+}
+
+fn redirected(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use cap_fs_ext::OsMetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    meta.is_symlink()
+}
+
+fn lookup(dir: &Dir, name: &str) -> io::Result<Option<Metadata>> {
+    match dir.symlink_metadata(name) {
+        Ok(meta) if redirected(&meta) => Err(io::Error::other(
+            "Symlinks and reparse points are forbidden.",
+        )),
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn open_root(path: &Path) -> io::Result<Dir> {
+    Dir::open_ambient_dir(path, cap_std::ambient_authority())
+}
+
+impl Checkout {
+    pub fn open(root: &Path) -> Result<Self> {
+        let path = root.canonicalize().map_err(|e| Failure::io(".", e))?;
+        let metadata = open_root(&path)
+            .and_then(|dir| dir.dir_metadata())
+            .map_err(|e| Failure::io(".", e))?;
+        Ok(Self {
+            path,
+            root: id(&metadata),
+            parents: BTreeMap::new(),
+        })
+    }
+
+    fn root_handle(&self) -> Result<Dir> {
+        let dir = open_root(&self.path).map_err(|e| Failure::io(".", e))?;
+        if id(&dir.dir_metadata().map_err(|e| Failure::io(".", e))?) != self.root {
+            return Err(Failure::stale("."));
+        }
+        Ok(dir)
+    }
+
+    // Walk one component at a time relative to open directory handles. Never reopen
+    // an approved file by a concatenated, attacker-replaceable ambient path.
+    fn directory(&mut self, relative: &str, pass: Pass) -> Result<Option<Dir>> {
+        let mut parent = self.root_handle()?;
+        if relative == "." {
+            return Ok(Some(parent));
+        }
+        let mut prefix = String::new();
+        for component in relative.split('/') {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(component);
+            let current = lookup(&parent, component).map_err(|e| Failure::io(&prefix, e))?;
+            if current.is_none() {
+                self.pin(&prefix, None, pass)?;
+                if pass != Pass::Apply {
+                    return Ok(None);
+                }
+                parent
+                    .create_dir(component)
+                    .map_err(|e| Failure::io(&prefix, e))?;
+            }
+            parent = parent
+                .open_dir_nofollow(component)
+                .map_err(|e| Failure::io(&prefix, e))?;
+            let meta = parent.dir_metadata().map_err(|e| Failure::io(&prefix, e))?;
+            if redirected(&meta) {
+                return Err(Failure::stale(&prefix));
+            }
+            if current.is_none() {
+                self.parents.insert(prefix.clone(), Some(id(&meta)));
+            } else {
+                self.pin(&prefix, Some(id(&meta)), pass)?;
+            }
+        }
+        Ok(Some(parent))
+    }
+
+    fn pin(&mut self, prefix: &str, current: Option<Id>, pass: Pass) -> Result<()> {
+        if let Some(previous) = self.parents.get(prefix) {
+            if *previous != current {
+                return Err(Failure::stale(prefix));
+            }
+        } else if pass == Pass::Prepare || current.is_none() && pass == Pass::Apply {
+            self.parents.insert(prefix.to_owned(), current);
+        } else {
+            return Err(Failure::stale(prefix));
+        }
+        Ok(())
+    }
+
+    pub fn cwd(&mut self, cwd: &str, pass: Pass, planned: bool) -> Result<PathBuf> {
+        if self.directory(cwd, pass)?.is_none() && !planned {
+            return Err(Failure::conflict(cwd, "Missing check directory"));
+        }
+        Ok(self.path.join(cwd))
+    }
+
+    pub fn inspect(&mut self, path: &str, pass: Pass) -> Result<Option<(File, Original, String)>> {
+        let (relative, name) = split(path);
+        let Some(dir) = self.directory(relative, pass)? else {
+            return Ok(None);
+        };
+        let Some(info) = lookup(&dir, name).map_err(|e| Failure::io(path, e))? else {
+            return Ok(None);
+        };
+        if !info.is_file() || info.permissions().readonly() {
+            return Err(Failure::conflict(path, "Expected a writable regular file"));
+        }
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).follow(FollowSymlinks::No);
+        let mut file = dir
+            .open_with(name, &opts)
+            .map_err(|e| Failure::io(path, e))?;
+        let meta = checked_info(path, &file)?;
+        let text = read_text(path, &mut file)?;
+        let original = Original {
+            id: id(&meta),
+            hash: hash(&text),
+        };
+        Ok(Some((file, original, text)))
+    }
+
+    pub fn create(&mut self, path: &str) -> Result<File> {
+        let (relative, name) = split(path);
+        let dir = self
+            .directory(relative, Pass::Apply)?
+            .ok_or_else(|| Failure::stale(path))?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true).follow(FollowSymlinks::No);
+        dir.open_with(name, &opts).map_err(|e| Failure::io(path, e))
+    }
+
+    pub fn matches(&mut self, path: &str, text: &str) -> Result<bool> {
+        let (relative, name) = split(path);
+        let dir = self
+            .directory(relative, Pass::Validate)?
+            .ok_or_else(|| Failure::stale(path))?;
+        let mut opts = OpenOptions::new();
+        opts.read(true).follow(FollowSymlinks::No);
+        let mut file = dir
+            .open_with(name, &opts)
+            .map_err(|e| Failure::io(path, e))?;
+        checked_info(path, &file)?;
+        Ok(read_text(path, &mut file)? == text)
+    }
+}
+
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or((".", path))
+}
+
+fn checked_info(path: &str, file: &File) -> Result<Metadata> {
+    let meta = file.metadata().map_err(|e| Failure::io(path, e))?;
+    if !meta.is_file() || redirected(&meta) || meta.nlink() != 1 {
+        return Err(Failure::conflict(
+            path,
+            "Only single-link regular files are allowed",
+        ));
+    }
+    Ok(meta)
+}
+
+fn read_text(path: &str, file: &mut File) -> Result<String> {
+    let mut data = String::new();
+    file.take(FILE_LIMIT + 1)
+        .read_to_string(&mut data)
+        .map_err(|e| Failure::io(path, e))?;
+    if data.len() as u64 > FILE_LIMIT || data.contains('\0') {
+        return Err(Failure::conflict(
+            path,
+            "Expected UTF-8 text up to 16 MiB without NULs",
+        ));
+    }
+    Ok(data)
+}
+
+pub(crate) fn write(path: &str, mut file: File, text: &str) -> Result<()> {
+    checked_info(path, &file)?;
+    file.rewind()
+        .and_then(|_| file.write_all(text.as_bytes()))
+        .and_then(|_| file.set_len(text.len() as u64))
+        .and_then(|_| file.flush())
+        .map_err(|e| Failure::io(path, e))
+}

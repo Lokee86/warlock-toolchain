@@ -446,6 +446,8 @@ class WorkflowSmokeTests(unittest.TestCase):
             (repo / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
             (repo / "man").mkdir()
             (repo / "man/arcana.1").write_bytes(b"manual")
+            (repo / "build/share/man/man1").mkdir(parents=True)
+            (repo / "build/share/man/man1/arcana.1").write_bytes(b"unrelated build")
             release = repo / "target" / "release"
             release.mkdir(parents=True)
             for name in ("lexicon", "arcana", "pitlord"):
@@ -518,7 +520,25 @@ class WorkflowSmokeTests(unittest.TestCase):
             (root / "man").mkdir()
             (root / "man/arcana.1").write_bytes(b"manual")
             bundle_installer.install(root / "build", root / "tools", ["arcana"])
-            self.assertEqual((root / "tools/share/man/man1/arcana.1").read_bytes(), b"manual")
+            self.assertEqual((root / "tools/man/man1/arcana.1").read_bytes(), b"manual")
+
+    def test_checkout_prefers_manual_staged_with_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "Cargo.toml").touch()
+            (root / "build/bin").mkdir(parents=True)
+            (root / "build/bin" / bundle_installer.executable_name("arcana")).touch()
+            (root / "build/share/man/man1").mkdir(parents=True)
+            (root / "build/share/man/man1/arcana.1").write_bytes(b"built")
+            (root / "man").mkdir()
+            (root / "man/arcana.1").write_bytes(b"edited later")
+            bundle_installer.install(root / "scripts", root / "out", ["arcana"], man_dir=root / "manuals")
+            self.assertEqual((root / "manuals/arcana.1").read_bytes(), b"built")
+
+    def test_conventional_binary_directories_share_manual_prefix(self) -> None:
+        prefix = Path("/usr/local")
+        for name in ("bin", "sbin"):
+            self.assertEqual(bundle_installer.default_man_dir(prefix / name), prefix / "share/man/man1")
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("man"), "requires Linux man")
     def test_man_finds_and_renders_installed_manual_from_path(self) -> None:
@@ -529,7 +549,10 @@ class WorkflowSmokeTests(unittest.TestCase):
             (root / "build/bin/arcana").touch()
             (root / "man").mkdir()
             shutil.copyfile(workflow.ROOT / "man/arcana.1", root / "man/arcana.1")
-            for directory in ("bin", "tools"):
+            competing = root / "custom/share/man/man1/arcana.1"
+            competing.parent.mkdir(parents=True)
+            competing.write_bytes(b"old manual")
+            for directory in ("standard/bin", "custom/tools"):
                 bin_dir = root / directory
                 workflow.install(root, bin_dir, ["arcana"])
                 env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", MANPAGER="cat", LC_ALL="C")
@@ -537,6 +560,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 page = subprocess.check_output(["man", "-w", "arcana"], env=env, text=True)
                 self.assertEqual(Path(page.strip()), bundle_installer.default_man_dir(bin_dir) / "arcana.1")
                 self.assertIn(b"repository graph engine", subprocess.check_output(["man", "arcana"], env=env))
+            self.assertEqual(competing.read_bytes(), b"old manual")
 
     def test_installer_publishes_component_man_pages_into_man_dir(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

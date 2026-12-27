@@ -81,14 +81,14 @@ func (scanner *structuralScanner) addStructFields(
 		declaredType := scanner.expressionText(field.Type)
 		names := field.Names
 		if len(names) == 0 {
-			names = []*ast.Ident{ast.NewIdent(embeddedFieldName(field.Type))}
+			name := embeddedFieldIdent(field.Type)
+			if name == nil {
+				continue
+			}
+			names = []*ast.Ident{name}
 		}
 		for _, name := range names {
-			pos := name.Pos()
-			if !pos.IsValid() {
-				pos = field.Pos()
-			}
-			position := scanner.set.PositionFor(pos, false)
+			position := scanner.set.PositionFor(name.Pos(), false)
 			identity := fmt.Sprintf("field:%s:%s:%d:%d:%s",
 				importPath, owner, position.Line, position.Column, name.Name)
 			metadata := typeMetadata(container, local)
@@ -99,14 +99,10 @@ func (scanner *structuralScanner) addStructFields(
 			if err == nil {
 				metadata["declaration"] = string(declaration)
 			}
-			spanEnd := name.End()
-			if !name.Pos().IsValid() {
-				spanEnd = field.End()
-			}
 			scanner.add("field",
 				identity,
 				name.Name, owner,
-				sourceSpan(scanner.set, pos, spanEnd),
+				sourceSpan(scanner.set, name.Pos(), name.End()),
 				metadata)
 		}
 	}
@@ -190,13 +186,21 @@ func (scanner *structuralScanner) expressionText(expression ast.Expr) string {
 	return buffer.String()
 }
 
-func embeddedFieldName(expression ast.Expr) string {
-	name := expressionName(expression)
-	name = strings.TrimPrefix(name, "*")
-	if index := strings.LastIndex(name, "."); index >= 0 {
-		return name[index+1:]
+// Go keys embedded fields at the type identifier, even in *pkg.T[A, B].
+func embeddedFieldIdent(expression ast.Expr) *ast.Ident {
+	switch e := ast.Unparen(expression).(type) {
+	case *ast.Ident:
+		return e
+	case *ast.SelectorExpr:
+		return e.Sel
+	case *ast.StarExpr:
+		return embeddedFieldIdent(e.X)
+	case *ast.IndexExpr:
+		return embeddedFieldIdent(e.X)
+	case *ast.IndexListExpr:
+		return embeddedFieldIdent(e.X)
 	}
-	return name
+	return nil
 }
 
 func exportVisibility(name string) string {

@@ -215,6 +215,8 @@ func (visitor *dataflowVisitor) addObject(identifier *ast.Ident, write bool, for
 	case *types.Var:
 		if value.IsField() {
 			kind = "field"
+			// External test packages can add a second _test suffix.
+			namespace = moduleImportPath(visitor.index.request, targetOwner)
 		}
 	}
 	target := fmt.Sprintf("%s:%s:%s:%d:%d:%s",

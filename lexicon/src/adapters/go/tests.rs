@@ -196,6 +196,48 @@ func G(v any) int {
 }
 
 #[test]
+fn local_type_fields_keep_reads_and_writes_in_external_tests() {
+    let root = TempDirectory::new("local-fields");
+    let path = "client_test/client_test.go";
+    let lex = index_go_fixture(
+        &root,
+        path,
+        r#"package client_test
+import "time"
+type Key[T any] struct{ V T }
+func F() {
+ type Data struct {
+  *Key[int]
+  time.Time
+  Value int
+ }
+ var v Data
+ v.Key = nil
+ v.Time = time.Time{}
+ v.Value = 1
+ _, _, _ = v.Key, v.Time, v.Value
+}
+"#,
+    );
+    let lookup = crate::SnapshotLookup::load(lex.store(), "CURRENT").unwrap();
+    let parent = lookup
+        .resolve(&format!("{path}::Data@5:7"))
+        .unwrap()
+        .node
+        .id;
+    for field in ["Key@6:4", "Time@7:8", "Value@8:3"] {
+        let refs = lookup.refs(&format!("{path}::{field}"), 10).unwrap();
+        for relation in ["defines", "reads", "writes"] {
+            assert!(
+                refs.iter().any(|r| matches!(r, crate::LookupReference::Edge(e)
+                    if e.edge.relation == relation && (relation != "defines" || e.edge.source == parent))),
+                "{field} missing {relation}"
+            );
+        }
+    }
+}
+
+#[test]
 fn shadowed_local_type_keeps_package_lookup_in_repeated_test_suffix_path() {
     let root = TempDirectory::new("shadowed-type");
     let lex = index_go_fixture(

@@ -145,19 +145,64 @@ fn local_type_conversion_materializes_a_distinct_target() {
     )));
 }
 
+fn index_go_fixture(root: &TempDirectory, path: &str, source: &str) -> crate::Lexicon {
+    let repo = root.path.join("repo");
+    let file = repo.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(repo.join("go.mod"), "module example.com/app\n\ngo 1.22\n").unwrap();
+    fs::write(file, source).unwrap();
+    let mut host = AdapterHost::new(root.path.join("adapters"));
+    host.register("go", Arc::new(GoAdapter::with_frontend(real_helper())));
+    crate::Lexicon::initialize_with_host_and_languages(&repo, host, &["go".into()])
+        .unwrap()
+        .0
+}
+
+#[test]
+fn local_type_members_keep_their_own_container_and_callers() {
+    let root = TempDirectory::new("local-members");
+    let lex = index_go_fixture(
+        &root,
+        "main.go",
+        r#"package app
+func F(v any) int {
+ type Data struct { Value int }
+ type Getter interface { Get() int }
+ x := v.(Data)
+ return x.Value + v.(Getter).Get()
+}
+func G(v any) int {
+ type Getter interface { Get() int }
+ return v.(Getter).Get()
+}
+"#,
+    );
+    let lookup = crate::SnapshotLookup::load(lex.store(), "CURRENT").unwrap();
+    for (member, parent, caller, relation) in [
+        ("Value@3:21", "Data@3:7", "F", "reads"),
+        ("Get@4:26", "Getter@4:7", "F", "calls"),
+        ("Get@9:26", "Getter@9:7", "G", "calls"),
+    ] {
+        let refs = lookup.refs(&format!("main.go::{member}"), 10).unwrap();
+        for (edge, source) in [("defines", parent), (relation, caller)] {
+            let expected = lookup.resolve(&format!("main.go::{source}")).unwrap();
+            assert!(
+                refs.iter()
+                    .any(|r| matches!(r, crate::LookupReference::Edge(e)
+                if e.edge.relation == edge && e.edge.source == expected.node.id))
+            );
+        }
+    }
+}
+
 #[test]
 fn shadowed_local_type_keeps_package_lookup_in_repeated_test_suffix_path() {
     let root = TempDirectory::new("shadowed-type");
-    let repo = root.path.join("repo");
-    fs::create_dir_all(repo.join("client_test_test")).unwrap();
-    fs::write(repo.join("go.mod"), "module example.com/app\n\ngo 1.22\n").unwrap();
-    fs::write(repo.join("client_test_test/main.go"),
+    let lex = index_go_fixture(
+        &root,
+        "client_test_test/main.go",
         "package client\ntype Item string\nfunc F(n int) any {\n type Item int\n return Item(n)\n}\n",
-    ).unwrap();
-    let mut host = AdapterHost::new(root.path.join("adapters"));
-    host.register("go", Arc::new(GoAdapter::with_frontend(real_helper())));
-    let (lex, _) =
-        crate::Lexicon::initialize_with_host_and_languages(&repo, host, &["go".into()]).unwrap();
+    );
     let lookup = crate::SnapshotLookup::load(lex.store(), "CURRENT").unwrap();
     let package = lookup
         .resolve("client_test_test/main.go::Item")
@@ -176,17 +221,10 @@ fn shadowed_local_type_keeps_package_lookup_in_repeated_test_suffix_path() {
 #[test]
 fn moving_local_type_in_a_closure_matches_a_full_rebuild() {
     let root = TempDirectory::new("move-local-type");
-    let repo = root.path.join("repo");
-    fs::create_dir(&repo).unwrap();
-    fs::write(repo.join("go.mod"), "module example.com/app\n\ngo 1.22\n").unwrap();
     let source = "package app\nfunc Run(n int) any {\n type alias int\n return func() any { return alias(n) }()\n}\n";
-    let file = repo.join("main.go");
-    fs::write(&file, source).unwrap();
-    let mut host = AdapterHost::new(root.path.join("adapters"));
-    host.register("go", Arc::new(GoAdapter::with_frontend(real_helper())));
+    let lex = index_go_fixture(&root, "main.go", source);
+    let file = root.path.join("repo/main.go");
     let languages = ["go".to_owned()];
-    let (lex, _) =
-        crate::Lexicon::initialize_with_host_and_languages(&repo, host, &languages).unwrap();
     fs::write(file, source.replace("type alias", "\n type alias")).unwrap();
     let scan = lex.scan().unwrap();
     assert_eq!(

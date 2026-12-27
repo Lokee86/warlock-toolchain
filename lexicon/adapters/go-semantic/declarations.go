@@ -33,16 +33,7 @@ func (scanner *structuralScanner) addDeclaration(
 			if !ok {
 				continue
 			}
-			identity := "type:" + importPath + ":" + typeSpec.Name.Name
-			scanner.add("type", identity, typeSpec.Name.Name, owner,
-				sourceSpan(scanner.set, typeSpec.Pos(), typeSpec.End()),
-				containerMetadata(pkgIdentity))
-			if interfaceType, ok := typeSpec.Type.(*ast.InterfaceType); ok {
-				scanner.addInterfaceMethods(owner, importPath, identity, typeSpec.Name.Name, interfaceType)
-			}
-			if structType, ok := typeSpec.Type.(*ast.StructType); ok {
-				scanner.addStructFields(owner, importPath, identity, typeSpec.Name.Name, structType)
-			}
+			scanner.addType(owner, importPath, pkgIdentity, typeSpec, false)
 		}
 	case *ast.FuncDecl:
 		kind, identity := declarationIdentity(importPath, owner, value)
@@ -55,9 +46,33 @@ func (scanner *structuralScanner) addDeclaration(
 	}
 }
 
+func (scanner *structuralScanner) addType(owner, importPath, parent string, spec *ast.TypeSpec, local bool) {
+	receiver := spec.Name.Name
+	if local {
+		receiver = localTypeName(owner, receiver, scanner.set.PositionFor(spec.Name.Pos(), false))
+	}
+	identity := "type:" + importPath + ":" + receiver
+	scanner.add("type", identity, spec.Name.Name, owner,
+		sourceSpan(scanner.set, spec.Pos(), spec.End()), typeMetadata(parent, local))
+	switch body := spec.Type.(type) {
+	case *ast.InterfaceType:
+		scanner.addInterfaceMethods(owner, importPath, identity, receiver, body, local)
+	case *ast.StructType:
+		scanner.addStructFields(owner, importPath, identity, body, local)
+	}
+}
+
+func typeMetadata(parent string, local bool) map[string]string {
+	metadata := containerMetadata(parent)
+	if local {
+		metadata["local"] = "true"
+	}
+	return metadata
+}
+
 func (scanner *structuralScanner) addStructFields(
-	owner, importPath, container, _ string,
-	structType *ast.StructType,
+	owner, importPath, container string,
+	structType *ast.StructType, local bool,
 ) {
 	if structType.Fields == nil {
 		return
@@ -76,7 +91,7 @@ func (scanner *structuralScanner) addStructFields(
 			position := scanner.set.PositionFor(pos, false)
 			identity := fmt.Sprintf("field:%s:%s:%d:%d:%s",
 				importPath, owner, position.Line, position.Column, name.Name)
-			metadata := containerMetadata(container)
+			metadata := typeMetadata(container, local)
 			declaration, err := json.Marshal(declarationFacts{
 				Visibility:   exportVisibility(name.Name),
 				DeclaredType: declaredType,
@@ -193,7 +208,7 @@ func exportVisibility(name string) string {
 
 func (scanner *structuralScanner) addInterfaceMethods(
 	owner, importPath, container, interfaceName string,
-	interfaceType *ast.InterfaceType,
+	interfaceType *ast.InterfaceType, local bool,
 ) {
 	if interfaceType.Methods == nil {
 		return
@@ -206,11 +221,13 @@ func (scanner *structuralScanner) addInterfaceMethods(
 			continue
 		}
 		for _, name := range field.Names {
-			scanner.add("method",
-				interfaceMethodIdentity(importPath, interfaceName, name.Name),
-				name.Name, owner,
-				sourceSpan(scanner.set, field.Pos(), field.End()),
-				containerMetadata(container))
+			identity := interfaceMethodIdentity(importPath, interfaceName, name.Name)
+			if local {
+				pos := scanner.set.PositionFor(name.Pos(), false)
+				scanner.localMethods[methodPosition{owner, pos.Offset}] = identity
+			}
+			scanner.add("method", identity, name.Name, owner,
+				sourceSpan(scanner.set, field.Pos(), field.End()), typeMetadata(container, local))
 		}
 	}
 }
@@ -221,10 +238,7 @@ func (scanner *structuralScanner) collectBodyDeclarations(
 ) {
 	ast.Inspect(body, func(node ast.Node) bool {
 		if spec, ok := node.(*ast.TypeSpec); ok {
-			position := scanner.set.PositionFor(spec.Name.Pos(), false)
-			identity := localTypeIdentity(importPath, owner, spec.Name.Name, position)
-			scanner.add("type", identity, spec.Name.Name, owner,
-				sourceSpan(scanner.set, spec.Pos(), spec.End()), containerMetadata(parent))
+			scanner.addType(owner, importPath, parent, spec, true)
 			return true
 		}
 		literal, ok := node.(*ast.FuncLit)

@@ -11,6 +11,7 @@ import (
 )
 
 type semanticIndex struct {
+	localMethods             map[methodPosition]string
 	request                  request
 	roots                    []*packages.Package
 	packages                 []*packages.Package

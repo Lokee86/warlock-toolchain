@@ -153,7 +153,7 @@ func typeIdentityFromType(req request, value types.Type, files *token.FileSet, o
 		obj := named.Obj()
 		if isLocalType(obj) {
 			pos := files.PositionFor(obj.Pos(), false)
-			return localTypeIdentity(moduleImportPath(req, owner), owner, obj.Name(), pos)
+			return "type:" + moduleImportPath(req, owner) + ":" + localTypeName(owner, obj.Name(), pos)
 		}
 		return typeIdentity(req.Modules, named)
 	}

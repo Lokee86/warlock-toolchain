@@ -175,6 +175,18 @@ func (visitor *dataflowVisitor) visitExpr(expression ast.Expr) {
 	}
 }
 
+// Local types and their methods already have declaration and call evidence.
+// Reading the identifier is not a read of a same-named variable.
+func (index *semanticIndex) isLocalTypeOrMethod(object types.Object, owner string, offset int) bool {
+	switch value := object.(type) {
+	case *types.TypeName:
+		return isLocalType(value)
+	case *types.Func:
+		return index.localMethods[methodPosition{owner, offset}] != ""
+	}
+	return false
+}
+
 func (visitor *dataflowVisitor) addObject(identifier *ast.Ident, write bool, forceWrite ...bool) {
 	object := visitor.pkg.TypesInfo.ObjectOf(identifier)
 	if object == nil || object.Pkg() == nil {
@@ -193,13 +205,11 @@ func (visitor *dataflowVisitor) addObject(identifier *ast.Ident, write bool, for
 	if !ok {
 		return
 	}
+	if visitor.index.isLocalTypeOrMethod(object, targetOwner, position.Offset) {
+		return
+	}
 	kind := "variable"
 	switch value := object.(type) {
-	case *types.TypeName:
-		if isLocalType(value) {
-			// A conversion refers to its declaration, not a variable read.
-			return
-		}
 	case *types.Const:
 		kind = "constant"
 	case *types.Var:

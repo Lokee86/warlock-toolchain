@@ -160,6 +160,9 @@ func (index *semanticIndex) resolveFunctionCall(
 				"missing", namespace, function.Name(), "interface", location,
 			)}
 		}
+		if target := index.localMethods[methodPosition{targetOwner, position.Offset}]; target != "" {
+			return []callsiteObservation{resolvedCall(caller, target, "interface", owner, location)}
+		}
 		return []callsiteObservation{resolvedCallWithTargetProvenance(
 			caller,
 			semanticID,

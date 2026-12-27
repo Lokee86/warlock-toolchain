@@ -199,7 +199,9 @@ fn node_location(
             let path = required(metadata, "path")?.to_owned();
             Ok((path.clone(), path))
         }
-        DeclarationKind::Type if !required(metadata, "container")?.starts_with("package:") => {
+        DeclarationKind::Type | DeclarationKind::Field | DeclarationKind::Method
+            if metadata.get("local").is_some_and(|value| value == "true") =>
+        {
             let selector = format!("{owner}::{name}@{}:{}", span.start_line, span.start_column);
             Ok((owner.to_owned(), selector))
         }

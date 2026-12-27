@@ -26,8 +26,8 @@ func interfaceMethodIdentity(importPath, interfaceName, methodName string) strin
 	return "interface-method:" + importPath + ":" + interfaceName + "." + methodName
 }
 
-func localTypeIdentity(importPath, owner, name string, position token.Position) string {
-	return "type:" + importPath + ":" + name + "@" + owner + "#" +
+func localTypeName(owner, name string, position token.Position) string {
+	return name + "@" + owner + "#" +
 		itoa(position.Line) + "." + itoa(position.Column)
 }
 

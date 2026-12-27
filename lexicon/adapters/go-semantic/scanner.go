@@ -9,12 +9,20 @@ import (
 	"time"
 )
 
+// Structural and typed syntax trees have different file sets. The relative
+// owner and byte offset identify the same interface method in both.
+type methodPosition struct {
+	owner  string
+	offset int
+}
+
 type structuralScanner struct {
 	request      request
 	set          *token.FileSet
 	observations []observation
 	files        []structuralFile
 	closures     map[string]bool
+	localMethods map[methodPosition]string
 }
 
 func scanStructural(value request) (response, error) {
@@ -28,7 +36,7 @@ func scanStructuralProfiled(value request) (response, performanceProfile, error)
 }
 
 func scanStructuralWithProfile(value request, profile *performanceProfile) (response, error) {
-	scanner := &structuralScanner{request: value, set: token.NewFileSet()}
+	scanner := &structuralScanner{request: value, set: token.NewFileSet(), localMethods: make(map[methodPosition]string)}
 	files := append([]string(nil), value.Files...)
 	sort.Strings(files)
 	var parsingStarted time.Time
@@ -59,6 +67,7 @@ func scanStructuralWithProfile(value request, profile *performanceProfile) (resp
 		}
 		index, moduleDiagnostics := loadSemanticModuleIndexProfiled(value, module, profile)
 		index.structuralClosures = scanner.closures
+		index.localMethods = scanner.localMethods
 		diagnostics = append(diagnostics, moduleDiagnostics...)
 
 		var relationshipsStarted time.Time

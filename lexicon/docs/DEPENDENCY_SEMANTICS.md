@@ -32,7 +32,7 @@ The parsers read manifest text or JSON/TOML data only. They never execute manife
 - C/C++: quoted and system include directives, with repository-local headers resolved conservatively by relative path, exact path, or unique basename. Compiler package and linker dependencies are not inferred.
 - Go: `go.mod` `require` entries, including blocks, `replace` entries, and repository-local Go imports.
 - Python: literal `[project].dependencies`, `[project.optional-dependencies]`, `requirements*.txt` fallback, editable local requirements, and repository-local Python imports.
-- Ruby: literal `Gemfile` `gem` calls, literal gemspec runtime/development dependency calls, `require_relative`, and `load`/`require` remain conservative for non-local targets.
+- Ruby: literal `Gemfile` `gem` calls (single- or double-quoted), `group :development|:test|:build|:optional|:peer` scoping, literal gemspec `add_(development_|runtime_)?dependency` calls, `require_relative`, and `load`/`require` remain conservative for non-local targets. `#` comments are stripped before classification.
 - TypeScript/JavaScript/Svelte: `package.json` runtime/dev/peer/optional sections, `file:`/`link:` paths, relative imports, and unique `tsconfig`/`jsconfig` path-mapped imports.
 - GDScript/Godot: enabled editor plugins, autoload entries, explicit `res://` resource/script paths in `project.godot`, and literal local `preload`/`load` references.
 - Blood: literal `deps` and `test_deps` entries in `package.blood` manifests; package names resolving uniquely to a scanned workspace package emit `local` `depends-on` edges, and other names emit synthetic `dependency:blood:<name>` package modules. Manifests are parsed with the tree-sitter grammar, never evaluated.

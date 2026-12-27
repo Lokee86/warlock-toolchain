@@ -1,13 +1,14 @@
 use crate::adapters::rust::call_resolution;
 use crate::adapters::rust::flow::Analyzer;
 use crate::adapters::rust::model::ValueSet;
+use std::collections::BTreeSet;
 
 pub(crate) fn propagate_known_callback(
     analyzer: &mut Analyzer<'_>,
     method: &str,
     receiver: &ValueSet,
     arguments: &[ValueSet],
-) {
+) -> BTreeSet<String> {
     let item = receiver
         .contained_values
         .first()
@@ -25,9 +26,13 @@ pub(crate) fn propagate_known_callback(
         .cloned()
         .unwrap_or_else(|| item.clone());
     if method == "map_or_else" {
-        propagate_callback(analyzer, arguments.first(), &[]);
-        propagate_callback(analyzer, arguments.get(1), std::slice::from_ref(&item));
-        return;
+        let mut invoked = propagate_callback(analyzer, arguments.first(), &[]);
+        invoked.extend(propagate_callback(
+            analyzer,
+            arguments.get(1),
+            std::slice::from_ref(&item),
+        ));
+        return invoked;
     }
     let (callback_index, inputs): (usize, Vec<ValueSet>) = match method {
         "sort_by" => (0, vec![item.clone(), item]),
@@ -38,22 +43,22 @@ pub(crate) fn propagate_known_callback(
         "map_err" | "or_else" => (0, vec![error]),
         "fold" | "try_fold" => {
             let Some(initial) = arguments.first() else {
-                return;
+                return BTreeSet::new();
             };
             (1, vec![initial.clone(), item])
         }
-        _ => return,
+        _ => return BTreeSet::new(),
     };
-    propagate_callback(analyzer, arguments.get(callback_index), &inputs);
+    propagate_callback(analyzer, arguments.get(callback_index), &inputs)
 }
 
 fn propagate_callback(
     analyzer: &mut Analyzer<'_>,
     callback: Option<&ValueSet>,
     inputs: &[ValueSet],
-) {
+) -> BTreeSet<String> {
     let Some(callback) = callback else {
-        return;
+        return BTreeSet::new();
     };
     call_resolution::propagate_arguments(
         analyzer.context,
@@ -61,6 +66,7 @@ fn propagate_callback(
         inputs,
         &mut analyzer.result.parameter_updates,
     );
+    callback.callables.clone()
 }
 
 pub(crate) fn merge_callback_return(

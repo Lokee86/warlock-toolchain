@@ -163,7 +163,18 @@ fn method_call(analyzer: &mut Analyzer<'_>, call: Ast<'_>, field: Ast<'_>) -> Va
     let args = arguments(analyzer, call);
     let mut resolution =
         call_resolution::method_call(analyzer.context, analyzer.function, &receiver, method);
-    propagate_known_callback(analyzer, method, &receiver, &args);
+    let invoked = propagate_known_callback(analyzer, method, &receiver, &args);
+    if !invoked.is_empty() {
+        record(
+            analyzer,
+            call,
+            CallResolution {
+                targets: invoked,
+                possible: true,
+                ..Default::default()
+            },
+        );
+    }
     merge_callback_return(analyzer, method, &args, &mut resolution.return_value);
     if !resolution.targets.is_empty() {
         let mut propagated = Vec::with_capacity(args.len() + 1);

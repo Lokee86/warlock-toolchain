@@ -17,6 +17,7 @@ mod explorer;
 mod filters;
 mod finder;
 mod graph_canvas;
+mod labels;
 mod layout;
 mod model;
 mod network;
@@ -98,10 +99,15 @@ pub enum Message {
     SpinnerTick,
 }
 
+struct FindingScope {
+    name: String,
+    indices: std::collections::HashSet<usize>,
+}
+
 pub struct App {
     explorer: explorer::State,
     finder: finder::State,
-    finding_scope: Option<std::collections::HashSet<usize>>,
+    finding_scope: Option<FindingScope>,
     pub config: BackendConfig,
     pub active_tab: ViewTab,
     pub snapshot: WorkspaceSnapshot,

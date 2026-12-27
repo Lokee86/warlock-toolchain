@@ -3,6 +3,7 @@ use iced::{Alignment, ContentFit, Element, Length};
 
 use crate::{
     App, Message, art,
+    labels::{hint_at, number},
     model::ViewTab,
     theme::{self, DISPLAY, Skin},
 };
@@ -69,6 +70,32 @@ pub fn rail(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+fn navigation_help(app: &App, t: ViewTab) -> &'static str {
+    let s = &app.snapshot;
+    match t {
+        ViewTab::Graph => "Explore architecture, inspect symbols or model a change.",
+        ViewTab::Territories => {
+            "Path groups across the loaded graph, including groups outside the architecture view."
+        }
+        ViewTab::Symbols => {
+            "All loaded nodes, including files, symbols and directories. Searches only narrow the list."
+        }
+        ViewTab::Source => "Read the last file opened from the map, symbol index or findings.",
+        ViewTab::Pitlord if s.findings_error.is_some() => {
+            "Pitlord unavailable. Check Status for the scan error."
+        }
+        ViewTab::Pitlord => {
+            "Findings in the entire Pitlord scan, before selection or search filters."
+        }
+        ViewTab::Archivist if s.docs_error.is_some() => {
+            "Documentation check unavailable. Check Status for details."
+        }
+        ViewTab::Archivist => "Documentation diagnostics from the full Archivist check.",
+        ViewTab::Decisions => "Architecture decision records loaded from this repository.",
+        ViewTab::Status => "Workspace warnings, including tool and snapshot errors.",
+    }
+}
+
 fn navigation(app: &App, t: ViewTab, compact: bool) -> Element<'_, Message> {
     let s = &app.snapshot;
     let (label, count) = match t {
@@ -89,18 +116,21 @@ fn navigation(app: &App, t: ViewTab, compact: bool) -> Element<'_, Message> {
         .spacing(10)
         .align_y(Alignment::Center);
     if let Some(count) = count.filter(|_| !app.busy) {
-        let mut badge = text(count.to_string()).size(12);
+        let mut badge = text(number(count)).size(12);
         if t == ViewTab::Status {
             badge = badge.color(app.skin.colors().warn);
         }
         body = body.push(badge);
     }
-    button(body)
-        .padding([if compact { 6 } else { 10 }, 10])
-        .style(theme::nav_button_style(selected))
-        .on_press(Message::SelectTab(t))
-        .width(Length::Fill)
-        .into()
+    hint_at(
+        button(body)
+            .padding([if compact { 6 } else { 10 }, 10])
+            .style(theme::nav_button_style(selected))
+            .on_press(Message::SelectTab(t))
+            .width(Length::Fill),
+        navigation_help(app, t),
+        iced::widget::tooltip::Position::Right,
+    )
 }
 
 fn title(tab: ViewTab) -> &'static str {
@@ -174,7 +204,10 @@ pub fn heading(app: &App) -> Element<'_, Message> {
         .spacing(3)
         .width(Length::Fill);
     container(
-        row![info, refresh, sync]
+        row![info,
+            hint_at(refresh, "Reload the published snapshot and checks. This resets selections and map filters.", iced::widget::tooltip::Position::Bottom),
+            hint_at(sync, "Index the current source and rebuild the local graph. This resets selections and map filters.", iced::widget::tooltip::Position::Bottom)
+        ]
             .spacing(10)
             .align_y(Alignment::Center),
     )

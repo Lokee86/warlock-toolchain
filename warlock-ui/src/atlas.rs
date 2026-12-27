@@ -1,7 +1,9 @@
 use crate::{
     App, Message, art,
-    graph_canvas::{GraphCanvas, GraphEvent, constellation},
+    graph_canvas::{GraphCanvas, GraphEvent, constellation, short},
+    labels::{hint, number, quantity},
     model::{DisplayToggle, ViewTab},
+    network::Overlay,
     theme::{self, DISPLAY},
 };
 use iced::widget::{
@@ -30,11 +32,21 @@ pub fn map(app: &App) -> Element<'_, Message> {
 }
 
 fn action<'a>(label: &'a str, msg: Option<Message>) -> Element<'a, Message> {
-    button(text(label).size(13))
+    let button = button(text(label).size(13))
         .style(theme::subtle_button_style)
         .padding([7, 11])
-        .on_press_maybe(msg)
-        .into()
+        .on_press_maybe(msg);
+    match label {
+        "‹" => hint(button, "Previous symbol in selection history"),
+        "›" => hint(button, "Next symbol in selection history"),
+        "Fit" => hint(
+            button,
+            "Reset the camera. Return from change details to the regional overview.",
+        ),
+        "-" => hint(button, "Zoom out"),
+        "+" => hint(button, "Zoom in"),
+        _ => button.into(),
+    }
 }
 
 fn toolbar(app: &App) -> Element<'_, Message> {
@@ -105,6 +117,9 @@ pub(crate) fn chart(app: &App) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill);
     let mut layers = stack![sky, Element::from(canvas).map(Message::Graph)];
+    if let Some(card) = map_hover(app) {
+        layers = layers.push(card);
+    }
     if app.finder.filters.active() && app.finder.filters.count(&app.snapshot.graph) == 0 {
         let notice = row![
             text("No nodes match these filters").size(13),
@@ -178,6 +193,108 @@ pub(crate) fn chart(app: &App) -> Element<'_, Message> {
     layers.into()
 }
 
+fn region_hover(
+    app: &App,
+    layer: crate::regions::Layer<'_>,
+) -> Option<(Column<'static, Message>, [f32; 3])> {
+    let g = &app.snapshot.graph;
+    let block = layer.network.blocks.get(layer.hovered?)?;
+    let (name, center) = if layer.impact && !layer.regional {
+        let n = g.nodes.get(*block.members.first()?)?;
+        (
+            if block.members.len() == 1 {
+                &n.name
+            } else {
+                &block.name
+            },
+            [n.x, n.y, n.z],
+        )
+    } else {
+        let t = g.territories.iter().find(|t| t.name == block.name)?;
+        (&block.name, [t.cx, t.cy, t.cz])
+    };
+    let (summary, findings) =
+        crate::regions::hover_counts(block, layer.impact, layer.regional, app.explorer.overlay);
+    let info = Column::new()
+        .push(text(short(name, 42)).size(13).style(theme::gold))
+        .push(text(summary).size(13))
+        .push_maybe(findings.map(|label| text(label).size(13).color(app.skin.colors().warn)));
+    Some((info, center))
+}
+
+fn star_hover(app: &App) -> Option<(Column<'static, Message>, [f32; 3])> {
+    let g = &app.snapshot.graph;
+    let index = app.hovered_node.filter(|&i| app.finder.filters.allows(i))?;
+    let n = g.nodes.get(index)?;
+    let location = match n.line {
+        Some(line) => format!("{} · line {line}", short(&n.path, 36)),
+        None => short(&n.path, 46),
+    };
+    let mut info = Column::new()
+        .push(text(short(&n.name, 42)).size(13).style(theme::gold))
+        .push(
+            text(format!(
+                "{} · {} · {}",
+                n.kind,
+                n.language,
+                quantity(n.degree, "edge")
+            ))
+            .size(13),
+        )
+        .push(text(location).size(12).style(theme::muted));
+    let overlay = app.explorer.overlay;
+    let count = app
+        .snapshot
+        .findings
+        .iter()
+        .filter(|f| f.path == n.path && overlay.shows(f))
+        .count();
+    if count > 0 {
+        let unit = if overlay == Overlay::Blast {
+            "blast radius finding"
+        } else {
+            "Pitlord finding"
+        };
+        info = info.push(
+            text(format!("{} in this file", quantity(count, unit)))
+                .size(13)
+                .color(app.skin.colors().warn),
+        );
+    }
+    Some((info, [n.x, n.y, n.z]))
+}
+
+// A separate widget keeps canvas text from painting over the explanation.
+fn map_hover(app: &App) -> Option<Element<'_, Message>> {
+    let (info, [x, y, z]) = match app.explorer.layer() {
+        Some(layer) => region_hover(app, layer)?,
+        None => star_hover(app)?,
+    };
+    let info = info.spacing(3).align_x(Alignment::Center);
+    // Projection preserves the vertical half regardless of the panel width.
+    let bounds = iced::Rectangle::with_size(app.window_size);
+    let projected = app.camera.project(x, y, z, bounds)?;
+    let side = if projected.screen.y < bounds.center_y() {
+        iced::alignment::Vertical::Bottom
+    } else {
+        iced::alignment::Vertical::Top
+    };
+    Some(
+        container(
+            container(info)
+                .padding([8, 14])
+                .max_width(350)
+                .style(theme::selected_card_style),
+        )
+        .padding(6)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(side)
+        .into(),
+    )
+}
+
 pub(crate) fn controls(app: &App) -> Element<'_, Message> {
     let orbit = button(text("Orbit").size(13))
         .style(theme::nav_button_style(app.display.auto_rotate))
@@ -195,8 +312,30 @@ pub(crate) fn controls(app: &App) -> Element<'_, Message> {
                 (app.history_pos + 1 < app.history.len()).then_some(Message::HistoryForward),
             ));
     }
-    if app.window_size.width > 1120. || !app.show_inspector {
-        bar = bar.push(
+    let overlay = app.explorer.overlay;
+    if overlay != Overlay::Off && app.snapshot.findings_error.is_none() {
+        let (key, help) = match overlay {
+            Overlay::Blast => (
+                "Blast radius",
+                "Diamonds mark file-level Pitlord blast radius findings. Red includes high severity.",
+            ),
+            _ => (
+                "Existing findings",
+                "Diamonds count existing Pitlord findings in the files represented here. Red means at least one high-severity finding.",
+            ),
+        };
+        bar = bar.push(hint(
+            row![
+                art::finding_key(),
+                text(key).size(12).color(app.skin.colors().warn)
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+            help,
+        ));
+    }
+    if app.window_size.width > 1200. || app.explorer.expanded {
+        bar = bar.push(Space::with_width(6)).push(
             text("Drag to orbit  ·  Right-drag to pan")
                 .size(12)
                 .style(theme::muted),
@@ -260,7 +399,7 @@ fn overview(app: &App) -> Element<'_, Message> {
                 row![
                     swatch,
                     name,
-                    text(count.to_string()).size(12).style(theme::muted)
+                    text(number(count)).size(12).style(theme::muted)
                 ]
                 .align_y(Alignment::Center)
                 .spacing(10),
@@ -279,11 +418,20 @@ fn overview(app: &App) -> Element<'_, Message> {
         );
     }
     let count = if app.finder.filters.active() {
-        format!("{shown} matches in {} nodes", g.nodes.len())
+        format!(
+            "{}{} of {} nodes match",
+            if g.truncated { "Partial · " } else { "" },
+            number(shown),
+            number(g.nodes.len())
+        )
     } else if g.truncated {
-        format!("{} of {} nodes", g.nodes.len(), g.total_nodes)
+        format!(
+            "Partial · {} of {} nodes",
+            number(g.nodes.len()),
+            number(g.total_nodes)
+        )
     } else {
-        format!("{} nodes", g.nodes.len())
+        format!("{} loaded nodes", number(g.nodes.len()))
     };
     column![
         text("Map overview")
@@ -291,15 +439,10 @@ fn overview(app: &App) -> Element<'_, Message> {
             .size(19)
             .style(theme::gold),
         text(count).size(16),
-        text(format!(
-            "{} map edges  ·  {} territories",
-            g.edges.len(),
-            g.territories.len()
-        ))
-        .size(12)
-        .style(theme::muted),
+        hint(text(format!("Full map · {} edges · {} territories",number(g.edges.len()),number(g.territories.len()))).size(12).style(theme::muted),
+            "All loaded relationships and path groups, before filters. Zooming changes the number drawn."),
         art::rule(),
-        text("TERRITORIES").size(12).style(theme::gold),
+        text("TERRITORIES · NODE COUNTS").size(12).style(theme::gold),
         text("Choose a region to focus the map or select a star to inspect it.")
             .size(13)
             .style(theme::muted),

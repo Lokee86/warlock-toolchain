@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 342" width="920" height="342" role="img" aria-labelledby="title desc">
+  <title id="title">Which way do the arrows point?</title>
+  <desc id="desc">In this example the app calls the writer and the writer calls storage, each in its own region. The Architecture arrows point toward storage. For a change to storage, What if? follows the same chain back to the writer, a direct dependent, and the app, a downstream dependent.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#241b39"/><stop offset="1" stop-color="#100f1d"/>
+    </linearGradient>
+    <g id="star">
+      <circle r="28" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2"/>
+      <path d="M0 -21L4 -4L21 0L4 4L0 21L-4 4L-21 0L-4 -4Z" fill="currentColor"/>
+    </g>
+    <g id="arrow" fill="currentColor">
+      <path d="M0 -1.5H176V-7L194 0L176 7V1.5H0Z"/>
+    </g>
+  </defs>
+  <rect width="920" height="342" rx="16" fill="url(#sky)"/>
+  <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle">
+    <text x="460" y="42" font-size="23" fill="#ffda85" font-weight="bold">Architecture (Calls) · Who calls whom?</text>
+    <g color="#c9aeff">
+      <use href="#star" x="180" y="97"/><use href="#star" x="460" y="97"/><use href="#star" x="740" y="97"/>
+      <use href="#arrow" x="223" y="97"/><use href="#arrow" x="503" y="97"/>
+    </g>
+    <g fill="#faf4ff" font-size="22">
+      <text x="180" y="154">App</text>
+      <text x="460" y="154">Writer</text>
+      <text x="740" y="154">Storage</text>
+    </g>
+    <path stroke="#635275" stroke-width="1.5" d="M40 175H880"/>
+    <text x="460" y="213" font-size="23" fill="#ffda85" font-weight="bold">What if? · Who might a storage change affect?</text>
+    <use href="#star" color="#81e7c2" x="180" y="263"/>
+    <use href="#star" color="#ff94ac" x="460" y="263"/>
+    <use href="#star" color="#ffda85" x="740" y="263"/>
+    <use href="#arrow" color="#ff94ac" transform="translate(697 263) rotate(180)"/>
+    <use href="#arrow" color="#81e7c2" transform="translate(417 263) rotate(180)"/>
+    <g font-size="21" font-weight="bold">
+      <text x="180" y="319" fill="#81e7c2">App · downstream</text>
+      <text x="460" y="319" fill="#ff94ac">Writer · direct</text>
+      <text x="740" y="319" fill="#ffda85">Storage · target</text>
+    </g>
+  </g>
+</svg>

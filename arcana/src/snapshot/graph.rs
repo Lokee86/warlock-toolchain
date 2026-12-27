@@ -102,6 +102,10 @@ impl GraphSnapshot {
         self.neighbors_iter(node, Direction::Reverse)
     }
 
+    pub fn overlay_changes(&self) -> super::OverlayChanges {
+        self.overlay.as_ref().map_or_default(GraphOverlay::changes)
+    }
+
     pub fn materialize_base_dataset(&self) -> Result<GraphDataset, QueryError> {
         let mut edges = Vec::with_capacity(self.manifest.base_edge_count as usize);
         for source in 0..self.base.node_count() {

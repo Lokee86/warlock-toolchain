@@ -344,3 +344,281 @@ fn strict_sync_rechecks_unchanged_warnings_before_advancing_current() {
         );
     }
 }
+
+fn neighbor_names(
+    snapshot: &crate::repository::RepositoryQuerySnapshot,
+    name: &str,
+    reverse: bool,
+) -> Vec<String> {
+    let id = snapshot.node_ids_by_name(name).unwrap()[0];
+    let neighbors = if reverse {
+        snapshot.graph().reverse_neighbors(id).unwrap()
+    } else {
+        snapshot.graph().forward_neighbors(id).unwrap()
+    };
+    let mut names: Vec<String> = neighbors
+        .into_iter()
+        .map(|n| snapshot.entry(n.node).unwrap().unwrap().fact.name)
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn successive_disjoint_overlays_revert_and_repeated_open_match_clean_control() {
+    use super::cli_sync_compact_test_support::write_multi_file_snapshot;
+    use crate::repository::RepositoryQuerySnapshot;
+
+    let temp = TestDirectory::new();
+    let lexicon = temp.path.join(".lexicon");
+    let state = temp.path.join(".arcana");
+    let control = temp.path.join(".arcana-control");
+    fs::create_dir_all(lexicon.join("objects")).unwrap();
+    fs::create_dir_all(lexicon.join("snapshots")).unwrap();
+
+    let shared = write_object(
+        &lexicon,
+        None,
+        None,
+        vec![node(
+            &sha_id("multi-repo"),
+            "repository",
+            ".lexicon-repository",
+            "repo",
+        )],
+    );
+    let (a1, a2, ac) = (
+        sha_id("alpha_one"),
+        sha_id("alpha_two"),
+        sha_id("alpha_call"),
+    );
+    let (b1, b2, bc) = (sha_id("beta_one"), sha_id("beta_two"), sha_id("beta_call"));
+    let make_obj = |file: &str, label: &str, nodes: Vec<serde_json::Value>| {
+        let content = sha_id(label);
+        let obj = write_object(&lexicon, Some(file), Some(&content), nodes);
+        (content, obj)
+    };
+    let alpha_a1 = make_obj(
+        "alpha.gd",
+        "a1",
+        vec![
+            node(&a1, "function", "alpha.gd", "alpha_one"),
+            node(&a2, "function", "alpha.gd", "alpha_two"),
+            node(&ac, "function", "alpha.gd", "alpha_call"),
+            edge(&ac, &a1),
+        ],
+    );
+    let alpha_a2 = make_obj(
+        "alpha.gd",
+        "a2",
+        vec![
+            node(&a1, "function", "alpha.gd", "alpha_one"),
+            node(&a2, "function", "alpha.gd", "alpha_two"),
+            node(&ac, "function", "alpha.gd", "alpha_call"),
+            edge(&ac, &a2),
+        ],
+    );
+    let beta_b1 = make_obj(
+        "beta.gd",
+        "b1",
+        vec![
+            node(&b1, "function", "beta.gd", "beta_one"),
+            node(&b2, "function", "beta.gd", "beta_two"),
+            node(&bc, "function", "beta.gd", "beta_call"),
+            edge(&bc, &b1),
+        ],
+    );
+    let beta_b2 = make_obj(
+        "beta.gd",
+        "b2",
+        vec![
+            node(&b1, "function", "beta.gd", "beta_one"),
+            node(&b2, "function", "beta.gd", "beta_two"),
+            node(&bc, "function", "beta.gd", "beta_call"),
+            edge(&bc, &b2),
+        ],
+    );
+
+    let publish = |label: &str, a: &(String, String), b: &(String, String)| {
+        let id = write_multi_file_snapshot(
+            &lexicon,
+            label,
+            &shared,
+            &[("alpha.gd", &a.0, &a.1), ("beta.gd", &b.0, &b.1)],
+        );
+        fs::write(lexicon.join("CURRENT"), format!("{id}\n")).unwrap();
+        id
+    };
+    let sync = |target: &std::path::Path| {
+        run_sync(&SyncCommand {
+            lexicon: lexicon.clone(),
+            state: target.to_path_buf(),
+            register: false,
+            fail_on_warnings: false,
+        })
+        .unwrap()
+    };
+    let open = |target: &std::path::Path, id: &str| {
+        let dir = target
+            .join("snapshots")
+            .join(id.strip_prefix("sha256:").unwrap());
+        RepositoryQuerySnapshot::open(dir.join("repository.manifest")).unwrap()
+    };
+
+    // Initial build
+    let s0 = publish("s0", &alpha_a1, &beta_b1);
+    assert!(sync(&state).contains("mode=rebuild"));
+    let g0 = open(&state, &s0);
+    assert_eq!(neighbor_names(&g0, "alpha_call", false), vec!["alpha_one"]);
+    assert_eq!(neighbor_names(&g0, "beta_call", false), vec!["beta_one"]);
+    assert!(neighbor_names(&g0, "alpha_two", true).is_empty());
+
+    // First overlay: alpha.gd -> alpha_two
+    let s1 = publish("s1", &alpha_a2, &beta_b1);
+    assert!(sync(&state).contains("mode=overlay"));
+    let g1 = open(&state, &s1);
+    assert_eq!(neighbor_names(&g1, "alpha_call", false), vec!["alpha_two"]);
+    assert_eq!(neighbor_names(&g1, "beta_call", false), vec!["beta_one"]);
+    assert_eq!(neighbor_names(&g1, "alpha_two", true), vec!["alpha_call"]);
+
+    // Second overlay: beta.gd -> beta_two (disjoint from alpha.gd)
+    let s2 = publish("s2", &alpha_a2, &beta_b2);
+    assert!(sync(&state).contains("mode=overlay"));
+    assert!(sync(&control).contains("mode=rebuild"));
+    for graph in [open(&state, &s2), open(&control, &s2)] {
+        assert_eq!(
+            neighbor_names(&graph, "alpha_call", false),
+            vec!["alpha_two"]
+        );
+        assert_eq!(neighbor_names(&graph, "beta_call", false), vec!["beta_two"]);
+        assert_eq!(
+            neighbor_names(&graph, "alpha_two", true),
+            vec!["alpha_call"]
+        );
+        assert_eq!(neighbor_names(&graph, "beta_two", true), vec!["beta_call"]);
+    }
+
+    // Repeated open returns mode=existing and preserves composed answers
+    assert!(sync(&state).contains("mode=existing"));
+    let g2_again = open(&state, &s2);
+    assert_eq!(
+        neighbor_names(&g2_again, "alpha_call", false),
+        vec!["alpha_two"]
+    );
+    assert_eq!(
+        neighbor_names(&g2_again, "beta_call", false),
+        vec!["beta_two"]
+    );
+    assert_eq!(
+        neighbor_names(&g2_again, "alpha_two", true),
+        vec!["alpha_call"]
+    );
+
+    // Third overlay: revert alpha.gd -> alpha_one while keeping beta.gd -> beta_two
+    let s3 = publish("s3", &alpha_a1, &beta_b2);
+    assert!(sync(&state).contains("mode=overlay"));
+    let g3 = open(&state, &s3);
+    assert_eq!(neighbor_names(&g3, "alpha_call", false), vec!["alpha_one"]);
+    assert_eq!(neighbor_names(&g3, "beta_call", false), vec!["beta_two"]);
+    assert!(neighbor_names(&g3, "alpha_two", true).is_empty());
+    assert_eq!(neighbor_names(&g3, "beta_two", true), vec!["beta_call"]);
+
+    // Fourth overlay: revert beta.gd -> beta_one (composed overlay returns to empty)
+    let s4 = publish("s4", &alpha_a1, &beta_b1);
+    assert!(sync(&state).contains("mode=overlay"));
+    let s4_dir = state
+        .join("snapshots")
+        .join(s4.strip_prefix("sha256:").unwrap());
+    assert!(!s4_dir.join("overlay.arcana").exists());
+    let g4 = open(&state, &s4);
+    assert_eq!(neighbor_names(&g4, "alpha_call", false), vec!["alpha_one"]);
+    assert_eq!(neighbor_names(&g4, "beta_call", false), vec!["beta_one"]);
+}
+
+#[test]
+fn unverified_overlay_generation_triggers_clean_rebuild_for_existing_and_next_sync() {
+    use super::cli_sync_compact_test_support::write_multi_file_snapshot;
+
+    let temp = TestDirectory::new();
+    let lexicon = temp.path.join(".lexicon");
+    let state = temp.path.join(".arcana");
+    fs::create_dir_all(lexicon.join("objects")).unwrap();
+    fs::create_dir_all(lexicon.join("snapshots")).unwrap();
+
+    let shared = write_object(
+        &lexicon,
+        None,
+        None,
+        vec![node(
+            &sha_id("recover-repo"),
+            "repository",
+            ".lexicon-repository",
+            "repo",
+        )],
+    );
+    let (src, t1, t2, t3) = (
+        sha_id("recover-src"),
+        sha_id("recover-t1"),
+        sha_id("recover-t2"),
+        sha_id("recover-t3"),
+    );
+
+    let make = |label: &str, target: &str| {
+        let content = sha_id(label);
+        let obj = write_object(
+            &lexicon,
+            Some("a.gd"),
+            Some(&content),
+            vec![
+                node(&src, "function", "a.gd", "caller"),
+                node(&t1, "function", "a.gd", "t1"),
+                node(&t2, "function", "a.gd", "t2"),
+                node(&t3, "function", "a.gd", "t3"),
+                edge(&src, target),
+            ],
+        );
+        let id = write_multi_file_snapshot(&lexicon, label, &shared, &[("a.gd", &content, &obj)]);
+        fs::write(lexicon.join("CURRENT"), format!("{id}\n")).unwrap();
+        id
+    };
+    let sync = || {
+        run_sync(&SyncCommand {
+            lexicon: lexicon.clone(),
+            state: state.clone(),
+            register: false,
+            fail_on_warnings: false,
+        })
+        .unwrap()
+    };
+
+    make("r0", &t1);
+    assert!(sync().contains("mode=rebuild"));
+    let s1 = make("r1", &t2);
+    assert!(sync().contains("mode=overlay"));
+
+    let s1_dir = state
+        .join("snapshots")
+        .join(s1.strip_prefix("sha256:").unwrap());
+    fs::remove_file(s1_dir.join("overlay.format")).unwrap();
+
+    let recovered = sync();
+    assert!(
+        recovered.contains("mode=rebuild reason=unverified-overlay-generation"),
+        "{recovered}"
+    );
+    assert!(!s1_dir.join("overlay.arcana").exists());
+
+    let s2 = make("r2", &t3);
+    assert!(sync().contains("mode=overlay"));
+    let s2_dir = state
+        .join("snapshots")
+        .join(s2.strip_prefix("sha256:").unwrap());
+    fs::remove_file(s2_dir.join("overlay.format")).unwrap();
+
+    make("r3", &t1);
+    let rebuilt_next = sync();
+    assert!(
+        rebuilt_next.contains("mode=rebuild reason=unverified-overlay-generation"),
+        "{rebuilt_next}"
+    );
+}

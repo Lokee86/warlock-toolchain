@@ -20,6 +20,10 @@ use crate::cli_update::write_graph_update;
 
 use super::cli_sync::{SyncError, snapshot_directory};
 
+const OVERLAY_FORMAT_FILE: &str = "overlay.format";
+const OVERLAY_FORMAT_VALUE: &str = "composed-v1
+";
+
 pub(super) struct SnapshotWrite {
     pub(super) mode: &'static str,
     pub(super) reason: Option<String>,
@@ -40,6 +44,7 @@ pub(super) enum RebuildReason {
     ChangedNodeSet,
     DanglingEdgeEndpoint,
     PreviousCompatibilityWarnings,
+    UnverifiedOverlayGeneration,
 }
 
 impl RebuildReason {
@@ -63,6 +68,7 @@ impl RebuildReason {
             Self::ChangedNodeSet => "changed-node-set".to_owned(),
             Self::DanglingEdgeEndpoint => "dangling-edge-endpoint".to_owned(),
             Self::PreviousCompatibilityWarnings => "previous-compatibility-warnings".to_owned(),
+            Self::UnverifiedOverlayGeneration => "unverified-overlay-generation".to_owned(),
         }
     }
 }
@@ -120,6 +126,12 @@ pub(super) fn plan_snapshot(
     let previous_manifest = previous_directory.join("repository.manifest");
     if !previous_manifest.try_exists()? {
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
+    }
+
+    if has_unverified_overlay(&previous_directory)? {
+        return Ok(SyncPlan::Rebuild(
+            RebuildReason::UnverifiedOverlayGeneration,
+        ));
     }
 
     // Deltas inspect only changed objects. Re-evaluate earlier omissions even
@@ -216,9 +228,26 @@ fn plan_existing_output(output: &Path, current_id: &str) -> Result<SyncPlan, Syn
         return Ok(SyncPlan::Rebuild(RebuildReason::CurrentGenerationInvalid));
     }
 
+    if has_unverified_overlay(output)? {
+        return Ok(SyncPlan::Rebuild(
+            RebuildReason::UnverifiedOverlayGeneration,
+        ));
+    }
+
     match RepositoryQuerySnapshot::open(output.join("repository.manifest")) {
         Ok(_) => Ok(SyncPlan::Existing),
         Err(error) => Ok(SyncPlan::Rebuild(classify_repository_error(error, true)?)),
+    }
+}
+
+fn has_unverified_overlay(directory: &Path) -> Result<bool, SyncError> {
+    if !directory.join("overlay.arcana").try_exists()? {
+        return Ok(false);
+    }
+    match fs::read_to_string(directory.join(OVERLAY_FORMAT_FILE)) {
+        Ok(value) => Ok(value.trim() != OVERLAY_FORMAT_VALUE.trim()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -263,6 +292,7 @@ fn write_incremental_snapshot(
         }
     };
     let base_graph_path = previous_arcana.base_graph_path();
+    let previous_overlay = previous_arcana.overlay_changes();
     let mut base_store = match previous_arcana.open_incremental_store() {
         Ok(store) => store,
         Err(error) => {
@@ -284,7 +314,7 @@ fn write_incremental_snapshot(
             }
             Err(error) => return Err(error.into()),
         };
-    let changes = match plan_compact_delta_edge_changes_from_store(
+    let delta_changes = match plan_compact_delta_edge_changes_from_store(
         &mut base_store,
         &delta.repository,
         &plan.changed_paths,
@@ -330,7 +360,11 @@ fn write_incremental_snapshot(
     drop(base_store);
     drop(previous_arcana);
 
+    let changes = previous_overlay.compose(&delta_changes);
     write_graph_update(output, &base_graph_path, &changes, changed_file_count)?;
+    if output.join("overlay.arcana").try_exists()? {
+        fs::write(output.join(OVERLAY_FORMAT_FILE), OVERLAY_FORMAT_VALUE)?;
+    }
     publish_incremental_graph_with_identity(
         output,
         repository_id,

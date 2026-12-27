@@ -213,3 +213,57 @@ fn overlay_detects_payload_corruption_and_refuses_overwrite() {
         Err(OverlayError::PayloadChecksumMismatch { .. })
     ));
 }
+
+#[test]
+fn overlay_changes_compose_preserves_disjoint_edits_and_cancels_reverts() {
+    let e_a1 = Edge {
+        source: NodeId(0),
+        target: NodeId(1),
+        kind: EdgeKind(1),
+    };
+    let e_a2 = Edge {
+        source: NodeId(0),
+        target: NodeId(2),
+        kind: EdgeKind(1),
+    };
+    let e_b1 = Edge {
+        source: NodeId(1),
+        target: NodeId(2),
+        kind: EdgeKind(1),
+    };
+    let e_b2 = Edge {
+        source: NodeId(1),
+        target: NodeId(0),
+        kind: EdgeKind(1),
+    };
+
+    let first = OverlayChanges {
+        added: vec![e_a2],
+        removed: vec![e_a1],
+    };
+    let second_delta = OverlayChanges {
+        added: vec![e_b2],
+        removed: vec![e_b1],
+    };
+    let composed = first.compose(&second_delta);
+    assert_eq!(composed.added, vec![e_a2, e_b2]);
+    assert_eq!(composed.removed, vec![e_a1, e_b1]);
+
+    // Reverting alpha cancels e_a2/e_a1 while preserving beta.
+    let revert_alpha = OverlayChanges {
+        added: vec![e_a1],
+        removed: vec![e_a2],
+    };
+    let after_alpha_revert = composed.compose(&revert_alpha);
+    assert_eq!(after_alpha_revert.added, vec![e_b2]);
+    assert_eq!(after_alpha_revert.removed, vec![e_b1]);
+
+    // Reverting beta returns to an empty overlay.
+    let revert_beta = OverlayChanges {
+        added: vec![e_b1],
+        removed: vec![e_b2],
+    };
+    let after_full_revert = after_alpha_revert.compose(&revert_beta);
+    assert!(after_full_revert.added.is_empty());
+    assert!(after_full_revert.removed.is_empty());
+}

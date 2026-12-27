@@ -94,8 +94,8 @@ func second(n *int) any {
 	}
 	const caller = "function:example.com/typed:"
 	assertCallsiteTarget(t, result.Observations, caller+"outer", "type:example.com/typed:alias", "conversion")
-	assertCallsiteTarget(t, result.Observations, caller+"first", "type-expression:alias@main.go:5:7", "conversion")
-	assertCallsiteTarget(t, result.Observations, caller+"second", "type-expression:alias@main.go:10:7", "conversion")
+	assertCallsiteTarget(t, result.Observations, caller+"first", "type:example.com/typed:alias@main.go#5.7", "conversion")
+	assertCallsiteTarget(t, result.Observations, caller+"second", "type:example.com/typed:alias@main.go#10.7", "conversion")
 }
 
 func TestTypedDirectCallsEmitInterfaceDispatchEvidenceForSSAFollowup(t *testing.T) {

@@ -144,12 +144,12 @@ func typeIdentityFromType(modules []module, value types.Type, files *token.FileS
 		value = types.Unalias(pointer.Elem())
 	}
 	if named, ok := value.(*types.Named); ok {
-		// Only package declarations have named type nodes. A local type is
-		// confined to this file, even when a closure converts to it.
+		// A local type is confined to this file. Use its declaration position
+		// so conversions in nested closures share the same target.
 		obj := named.Obj()
 		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
 			pos := files.PositionFor(obj.Pos(), false)
-			return "type-expression:" + obj.Name() + "@" + owner + ":" + itoa(pos.Line) + ":" + itoa(pos.Column)
+			return localTypeIdentity(canonicalNamespace(modules, obj.Pkg().Path()), owner, obj.Name(), pos)
 		}
 		return typeIdentity(modules, named)
 	}

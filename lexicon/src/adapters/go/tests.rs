@@ -116,10 +116,8 @@ fn local_type_conversion_materializes_a_distinct_target() {
     .unwrap();
     let package = root.path.join("pkg/types");
     fs::create_dir_all(&package).unwrap();
-    fs::write(
-        package.join("types.go"),
-        "package types\ntype Item struct{}\nfunc (i Item) Convert() any {\n type alias Item\n return alias(i)\n}\n",
-    ).unwrap();
+    let source = "package types\ntype Item struct{}\nfunc (i Item) Convert() any {\n type alias Item\n return alias(i)\n}\n";
+    fs::write(package.join("types.go"), source).unwrap();
 
     let analysis = GoAdapter::with_frontend(real_helper())
         .analyze(&AdapterRequest {
@@ -133,16 +131,40 @@ fn local_type_conversion_materializes_a_distinct_target() {
         .iter()
         .find_map(|record| match record {
             FactRecord::Node(node)
-                if node.kind == "type" && node.name == "alias@pkg/types/types.go:4:7" =>
+                if node.kind == "type"
+                    && node.name == "alias"
+                    && node.owner.as_deref() == Some("pkg/types/types.go") =>
             {
                 Some(&node.id)
             }
             _ => None,
         })
-        .expect("local type expression");
+        .expect("file-owned local type");
     assert!(analysis.records.iter().any(|record| matches!(record,
         FactRecord::Edge(edge) if edge.relation == "converts-to" && &edge.target == target
     )));
+}
+
+#[test]
+fn moving_local_type_in_a_closure_matches_a_full_rebuild() {
+    let root = TempDirectory::new("move-local-type");
+    let repo = root.path.join("repo");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("go.mod"), "module example.com/app\n\ngo 1.22\n").unwrap();
+    let source = "package app\nfunc Run(n int) any {\n type alias int\n return func() any { return alias(n) }()\n}\n";
+    let file = repo.join("main.go");
+    fs::write(&file, source).unwrap();
+    let mut host = AdapterHost::new(root.path.join("adapters"));
+    host.register("go", Arc::new(GoAdapter::with_frontend(real_helper())));
+    let languages = ["go".to_owned()];
+    let (lex, _) =
+        crate::Lexicon::initialize_with_host_and_languages(&repo, host, &languages).unwrap();
+    fs::write(file, source.replace("type alias", "\n type alias")).unwrap();
+    let scan = lex.scan().unwrap();
+    assert_eq!(
+        scan.snapshot_id,
+        lex.rebuild(&languages).unwrap().snapshot_id
+    );
 }
 
 #[test]

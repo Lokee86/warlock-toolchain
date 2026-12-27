@@ -50,7 +50,7 @@ func (scanner *structuralScanner) addDeclaration(
 			sourceSpan(scanner.set, value.Pos(), value.End()),
 			scanner.functionMetadata(pkgIdentity, value))
 		if value.Body != nil {
-			scanner.collectClosures(owner, importPath, identity, value.Body)
+			scanner.collectBodyDeclarations(owner, importPath, identity, value.Body)
 		}
 	}
 }
@@ -215,11 +215,18 @@ func (scanner *structuralScanner) addInterfaceMethods(
 	}
 }
 
-func (scanner *structuralScanner) collectClosures(
+func (scanner *structuralScanner) collectBodyDeclarations(
 	owner, importPath, parent string,
 	body *ast.BlockStmt,
 ) {
 	ast.Inspect(body, func(node ast.Node) bool {
+		if spec, ok := node.(*ast.TypeSpec); ok {
+			position := scanner.set.PositionFor(spec.Name.Pos(), false)
+			identity := localTypeIdentity(importPath, owner, spec.Name.Name, position)
+			scanner.add("type", identity, spec.Name.Name, owner,
+				sourceSpan(scanner.set, spec.Pos(), spec.End()), containerMetadata(parent))
+			return true
+		}
 		literal, ok := node.(*ast.FuncLit)
 		if !ok {
 			return true
@@ -238,7 +245,7 @@ func (scanner *structuralScanner) collectClosures(
 			sourceSpan(scanner.set, literal.Pos(), literal.End()),
 			containerMetadata(parent),
 		)
-		scanner.collectClosures(owner, importPath, identity, literal.Body)
+		scanner.collectBodyDeclarations(owner, importPath, identity, literal.Body)
 		return false
 	})
 }

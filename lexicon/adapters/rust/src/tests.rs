@@ -672,3 +672,62 @@ fn known_callback_invocations_emit_possible_calls_to_closures() {
                 .starts_with("demo::demo::stored::closure@")
     }));
 }
+
+#[test]
+fn path_dependency_targets_only_the_importable_library() {
+    let dir = std::env::temp_dir().join(format!(
+        "lexicon-rust-multi-target-{}-{}",
+        std::process::id(),
+        "dep"
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |relative: &str, contents: &str| {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"widget\", \"consumer\"]\nresolver = \"2\"\n",
+    );
+    write(
+        "widget/Cargo.toml",
+        "[package]\nname = \"sample-widget\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[test]]\nname = \"custom_tests\"\npath = \"checks/suite.rs\"\nrequired-features = [\"extras\"]\n\n[features]\nextras = []\n",
+    );
+    write("widget/src/lib.rs", "pub mod math;");
+    write("widget/src/math.rs", "pub fn plus(x: i32) -> i32 { x + 1 }");
+    write(
+        "widget/checks/suite.rs",
+        "#[test] fn integration_check() { assert_eq!(sample_widget::math::plus(3), 4); }",
+    );
+    write(
+        "consumer/Cargo.toml",
+        "[package]\nname = \"widget-consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nsample-widget = { path = \"../widget\" }\n",
+    );
+    write(
+        "consumer/src/lib.rs",
+        "pub fn use_it() -> i32 { sample_widget::math::plus(0) }",
+    );
+    let dir = dir.canonicalize().unwrap();
+    let records: Vec<Value> = orchestrator::generate(&dir, None, None)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    let consumer = node_id(&records, "widget-consumer::widget_consumer");
+    let library = node_id(&records, "sample-widget::sample_widget");
+    let custom_tests = node_id(&records, "sample-widget::custom_tests");
+    assert!(records.iter().any(|record| {
+        record["record"] == "edge"
+            && record["relation"] == "depends-on"
+            && record["source"] == consumer
+            && record["target"] == library
+            && record["attributes"]["category"] == "runtime"
+    }));
+    assert!(!records.iter().any(|record| {
+        record["record"] == "edge"
+            && record["relation"] == "depends-on"
+            && record["target"] == custom_tests
+    }));
+}

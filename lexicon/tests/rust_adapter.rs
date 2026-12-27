@@ -2398,3 +2398,49 @@ fn rust_known_callback_invocations_emit_possible_calls_to_closures() {
                 && target_qn(&edge.target).starts_with("demo::demo::stored::closure@")
     )));
 }
+
+#[test]
+fn rust_path_dependency_targets_only_the_importable_library() {
+    let repo = TempRepository::new("rust-multi-target-dependency");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"widget\", \"consumer\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "widget/Cargo.toml",
+        "[package]\nname = \"sample-widget\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[test]]\nname = \"custom_tests\"\npath = \"checks/suite.rs\"\nrequired-features = [\"extras\"]\n\n[features]\nextras = []\n",
+    );
+    repo.write("widget/src/lib.rs", "pub mod math;");
+    repo.write("widget/src/math.rs", "pub fn plus(x: i32) -> i32 { x + 1 }");
+    repo.write(
+        "widget/checks/suite.rs",
+        "#[test] fn integration_check() { assert_eq!(sample_widget::math::plus(3), 4); }",
+    );
+    repo.write(
+        "consumer/Cargo.toml",
+        "[package]\nname = \"widget-consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nsample-widget = { path = \"../widget\" }\n",
+    );
+    repo.write(
+        "consumer/src/lib.rs",
+        "pub fn use_it() -> i32 { sample_widget::math::plus(0) }",
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let consumer = node(&analysis.records, "widget-consumer::widget_consumer");
+    let library = node(&analysis.records, "sample-widget::sample_widget");
+    let custom_tests = node(&analysis.records, "sample-widget::custom_tests");
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "depends-on"
+                && edge.source == consumer.id
+                && edge.target == library.id
+                && edge.attributes.as_ref().and_then(|value| value.get("category"))
+                    == Some(&serde_json::json!("runtime"))
+    )));
+    assert!(!analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "depends-on" && edge.target == custom_tests.id
+    )));
+}

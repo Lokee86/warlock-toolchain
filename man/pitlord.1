@@ -9,15 +9,14 @@ pitlord \- architecture diagnostics, policies, and complexity analysis
 evaluates architectural health, AST cyclomatic complexity, and
 .B semantic\-facts\-v1
 safety rules against an Arcana snapshot and the repository working tree.
-Findings use the
-.B warlock.diagnostic.v1
-envelope with
-.BR \-\-json
-or
-.BR "\-\-format sarif" .
+Use
+.B \-\-json
+for machine-readable reports or
+.B \-\-format sarif
+for SARIF output from scan, check, or diff.
 .SH COMMANDS
 .TP
-.BI scan " [\-\-repo path] [\-\-analyzers group,...] [\-\-json] [\-\-format text|json|sarif] [\-\-snapshot dir] [\-\-verify\-current] [\-\-ratchet file] [\-\-ratchet\-seed] [\-\-ratchet\-tighten]"
+.BI scan " [\-\-repo path] [\-\-analyzers group,...] [\-\-json | \-\-format text|json|sarif] [\-\-snapshot dir] [\-\-verify\-current] [\-\-ratchet file] [\-\-ratchet\-seed] [\-\-ratchet\-tighten]"
 Exploratory scan with built-in analyzers (no policy file required). Analyzer
 groups:
 .B architecture
@@ -38,37 +37,41 @@ for Rust workspaces).
 Print detected architectural communities, coupling knots, and hub
 boundaries.
 .TP
-.BI check " [\-\-repo path] [\-\-policy file] [\-\-baseline file] [\-\-ratchet] [\-\-json] [\-\-format text|json|sarif]"
-Enforce declarative policy rules and return a pass/fail gate outcome.
+.BI check " (\-\-policy file | \-\-homunculus\-manifest file) [\-\-repo path] [\-\-baseline file] [\-\-ratchet] [\-\-no\-tighten] [\-\-json | \-\-format text|json|sarif]"
+Enforce policy rules. Use
+.B \-\-no\-tighten
+to prevent automatic policy tightening.
+.B \-\-ratchet
+can update the baseline after a clean check.
 .TP
-.BI analyze " [\-\-repo path] [\-\-policy file] [\-\-json]"
+.BI analyze " \-\-policy file [\-\-repo path] [\-\-json]"
 Analyze area ownership, cross-area dependencies, and cycles.
 .TP
-.BI validate " [\-\-policy file] [\-\-baseline file] [\-\-json]"
+.BI validate " (\-\-policy file | \-\-baseline file | \-\-homunculus\-manifest file | \-\-homunculus\-mutation file) [\-\-json]"
 Validate a policy, baseline, or manifest against versioned schemas.
 .TP
 .BI schema " [\-\-kind policy|baseline]"
 Emit the versioned JSON Schema for policies or baselines.
 .TP
-.BI baseline " [options]"
+.BI baseline " (\-\-policy file | \-\-homunculus\-manifest file) [\-\-repo path] [\-\-output file]"
 Capture existing violations into a reviewed baseline file; combine with
 .B "check \-\-ratchet"
 so legacy debt can only shrink.
 .TP
-.BI diff " \-\-base rev \-\-candidate rev [\-\-json]"
+.BI diff " \-\-before\-snapshot dir \-\-policy file [\-\-after\-snapshot dir] [\-\-json]"
 Compare diagnostics between two snapshots to isolate newly introduced
 regressions.
 .TP
-.BI docs " [\-\-repo path] [\-\-base rev] [\-\-json]"
+.BI docs " \-\-changed\-from rev [\-\-repo path] [\-\-json]"
 Check code-to-doc drift using Archivist codemaps and git diff.
 .TP
 .BI calibrate " \-\-reference file [\-\-json]"
 Evaluate analyzer accuracy against calibration references.
 .TP
-.BI "verify\-mutation" " \-\-manifest file [\-\-json]"
+.BI "verify\-mutation" " \-\-manifest file \-\-baseline\-snapshot dir [\-\-json]"
 Evaluate analyzer accuracy against mutation manifests.
 .TP
-.BI generate " \-\-manifest file"
+.BI generate " \-\-homunculus\-manifest file"
 Generate a candidate policy from a fixture manifest.
 .SH OPTIONS
 .TP
@@ -102,11 +105,6 @@ Output format.
 .TP
 .B \-\-json
 Emit machine-readable JSON on stdout.
-.TP
-.B \-\-json\-diagnostics
-Emit errors in the
-.B warlock.diagnostic.v1
-JSON envelope on stderr.
 .SH ENVIRONMENT
 .TP
 .B WARLOCK_DIAGNOSTIC_FORMAT
@@ -131,7 +129,11 @@ Default graph input (legacy fallback:
 .I .warlock/pitlord/policy.{json,toml}
 .TQ
 .I pitlord.{json,toml}
-Auto-detected policy file locations.
+Policy locations searched by
+.BR "warlock review" .
+For
+.B pitlord check
+pass the policy or manifest explicitly.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -163,10 +165,10 @@ Policy gate in CI:
 .B pitlord check \-\-repo . \-\-policy tools/pitlord/policy.json \-\-format sarif
 .TP
 Ratchet legacy debt:
-.B pitlord check \-\-baseline pitlord-baseline.json \-\-ratchet
+.B pitlord check \-\-policy tools/pitlord/policy.json \-\-baseline pitlord-baseline.json \-\-ratchet
 .TP
 Doc drift since a release:
-.B pitlord docs \-\-repo . \-\-base v0.7.0
+.B pitlord docs \-\-repo . \-\-changed\-from v0.7.0
 .SH SEE ALSO
 .BR warlock (1),
 .BR lexicon (1),

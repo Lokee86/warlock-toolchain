@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/inst
 irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
 ```
 
-Flags: `--version <VER>` / `-Version` (default `latest`, resolved via the GitHub API), `--bin-dir`, `--adapters-dir`, `--man-dir`, repeatable `--component`, `--skip-skills`, `--skip-man`, `--repo <OWNER/REPO>` (default `Lokee86/warlock-toolchain`), `--base-url <URL>` (local mirrors/testing), `--dry-run`, and `--help`. The installers then print the `warlock-mcp doctor` and `warlock-mcp init` next steps.
+Flags: `--version <VER>` / `-Version` (default `latest`, resolved via the GitHub API), `--bin-dir`, `--adapters-dir`, repeatable `--component`, `--skip-skills`, `--repo <OWNER/REPO>` (default `Lokee86/warlock-toolchain`), `--base-url <URL>` (local mirrors/testing), `--dry-run`, and `--help`. The installers then print the `warlock-mcp doctor` and `warlock-mcp init` next steps.
 
 ## Package managers
 
@@ -63,11 +63,27 @@ Lexicon adapters default to the `adapters` child of the binary directory. For a 
 
 The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. Installing both Lexicon and Arcana also installs their skill unless you pass `--skip-skills`.
 
-On macOS and Linux the installer also publishes the authored section-1 man pages (`warlock`, `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, `warlock-ui`) for each installed component, so `man warlock`, `man lexicon`, etc. work after installation. Pages land in `<prefix>/share/man/man1` when the binary directory is named `bin` (e.g. `~/.local/share/man/man1` for the default `~/.local/bin`), and `~/.local/share/man/man1` otherwise. Override the destination with `--man-dir <DIR>` or disable the pages with `--skip-man`. Man pages are not installed on Windows unless `--man-dir` is given explicitly.
-
 The installer takes a lock beside each destination before staging commands, skills and any new adapters. Overlapping installs fail immediately. After an interrupted install, confirm no installer is still running before removing a leftover `.<name>.warlock-install.lock` directory. It publishes adapters last. If a replacement fails, it restores earlier files and removes newly installed ones. If restoration itself fails, check the reported recovery paths before retrying. Keep a separate backup for power loss or process termination.
 
 For native-only analysis, `cargo build --release --locked -p lexicon-cli -p arcana -p pitlord-cli` produces executables in `target/release/`. Select a trusted runtime tree at initialization before analyzing languages with external helpers.
+
+### Manual pages
+
+The source build stages one page per built command in `build/share/man/man1`. Both Python installers prefer those pages even if the checkout changes afterward. Cargo-only builds and older checkout builds use the pages in `man/`.
+
+On macOS and Linux, installs into `<prefix>/bin` or `<prefix>/sbin` use `<prefix>/share/man/man1`. Other binary directories use `<bin-dir>/man/man1`, which [man-db searches before a sibling `share/man`](https://man7.org/linux/man-pages/man5/manpath.5.html) for unmapped paths. If `<bin-dir>/man` is a file or link, the installer preserves it and uses `<bin-dir>/share/man/man1`. The installer prints the destination and a command to read the installed copy directly.
+
+To check a default install, run these commands in the same shell.
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+man -w warlock
+man warlock
+```
+
+If `man -w` points to an older page in a linked directory, use the printed `man -M` command to read the new copy. To prioritize the default installation, add the parent of `man1` with `export MANPATH="$HOME/.local/share/man:${MANPATH:-}"`. For an uninstalled build, use `man -M "$PWD/build/share/man" arcana`. Preview the optional desktop manual directly with `man ./man/warlock-ui.1`.
+
+The Python installers and `install.sh` accept `--man-dir <DIR>` for the directory containing the `.1` files and `--skip-man` to omit them. Windows requires an explicit `--man-dir`.
 
 ### Upgrade an existing installation
 

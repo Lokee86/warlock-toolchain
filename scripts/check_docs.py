@@ -209,10 +209,11 @@ def validate_required_documents() -> list[str]:
         text = path.read_text(encoding="utf-8")
         if not text.startswith(".TH "):
             failures.append(f"{relative}: man page must start with a .TH header")
+        headings = set(text.splitlines())
         failures.extend(
             f"{relative}: missing required section {section}"
             for section in REQUIRED_MAN_SECTIONS
-            if section not in text
+            if section not in headings
         )
     return failures
 

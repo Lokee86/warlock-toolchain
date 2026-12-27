@@ -17,26 +17,29 @@ pass
 to query the pinned snapshot without touching the working tree.
 .SH COMMANDS
 .TP
-.BI init " [\-\-repo path] [\-\-languages list] [\-\-json]"
+.BI init " [\-\-repo path] [\-\-languages list] [\-\-adapters path]"
 Detect languages, initialize
 .IR .warlock/lexicon/ ,
 analyze, and publish the first snapshot.
 .TP
-.BI scan " [\-\-repo path] [\-\-languages list] [\-\-json]"
+.BI scan " [\-\-repo path]"
 Incrementally refresh changed files and publish a new snapshot, notifying
 registered consumers.
 .TP
-.BI rebuild " [\-\-repo path] [\-\-languages list] [\-\-json]"
+.BI rebuild " [\-\-repo path] [\-\-languages list]"
 Force complete analysis for all or selected enabled languages.
 .TP
-.BI languages " [\-\-repo path] [\-\-set list] [\-\-json]"
-Inspect or update enabled languages.
+.BI languages " [list] [\-\-repo path]"
+List enabled languages.
 .TP
-.BI status " [\-\-repo path] [\-\-json]"
+.BI "languages set" " \-\-languages list [\-\-repo path]"
+Change the enabled languages.
+.TP
+.BI status " [\-\-repo path]"
 Report repository path, active snapshot ID, enabled/detected languages, and
 consumers.
 .TP
-.BI doctor " [\-\-repo path] [\-\-json]"
+.BI doctor " [\-\-repo path]"
 Validate state integrity, adapter binaries/runtimes, and consumer
 configuration.
 .TP
@@ -44,37 +47,39 @@ configuration.
 Stateless artifact inspection: report what the language adapter extracts for
 the given files without publishing anything.
 .TP
-.BI find " query [\-\-repo path] [\-\-kind kind] [\-\-language lang] [\-\-in path] [\-\-limit n] [\-\-no\-refresh] [\-\-json]"
+.BI find " query [\-\-repo path] [\-\-snapshot id] [\-\-kind kind] [\-\-lang lang] [\-\-path path] [\-\-all] [\-\-limit n] [\-\-no\-refresh] [\-\-json]"
 Search declarations by name or qualified name.
 .TP
 .BI show " target [\-\-repo path] [\-\-snapshot id] [\-\-no\-refresh] [\-\-json]"
 Inspect a single declaration's kind, owner, span, and attributes.
 .TP
-.BI refs " target [\-\-repo path] [\-\-relation rel] [\-\-no\-refresh] [\-\-json]"
+.BI refs " target [\-\-repo path] [\-\-snapshot id] [\-\-limit n] [\-\-no\-refresh] [\-\-json]"
 List incoming and outgoing semantic references, including unresolved
 evidence.
 .TP
-.BI calls " target [\-\-repo path] [\-\-direction in|out|both] [\-\-no\-refresh] [\-\-json]"
+.BI calls " target [\-\-repo path] [\-\-snapshot id] [\-\-limit n] [\-\-no\-refresh] [\-\-json]"
 List direct callers, callees, and unresolved call sites.
 .TP
-.BI grep " pattern [\-\-repo path] [\-\-in path] [\-\-fixed] [\-\-ignore\-case] [\-\-limit n] [\-\-json]"
+.BI grep " pattern [\-\-repo path] [\-\-snapshot id] [\-\-in path] [\-\-fixed] [\-\-ignore\-case] [\-\-limit n] [\-\-json]"
 Regex or literal search over the snapshot manifest, grouped by owning
 symbol.
 .TP
-.BI export " [\-\-repo path] [\-\-snapshot id] [\-\-output path]"
+.BI export " \-\-output path [\-\-repo path] [\-\-snapshot id] [\-\-languages list]"
 Export normalized
 .B facts\-v1
 JSONL artifacts for external consumers.
 .TP
-.BI gc " [\-\-repo path] [\-\-apply] [\-\-keep n] [\-\-json]"
-Preview or prune unreferenced objects while preserving pinned/retained
-snapshots.
+.BI gc " [\-\-repo path] [\-\-retain n] [\-\-dry\-run]"
+Delete unreferenced objects, retaining 20 snapshots by default.
+Use
+.B \-\-dry\-run
+to preview deletions without changing the store.
 .TP
 .BI consumer " list|add|remove|run"
 Manage registered post-publication consumers (e.g. Arcana).
 .TP
-.BI demon " [\-\-repo path] [\-\-debounce ms]"
-Run the background filesystem watcher daemon to keep snapshots warm.
+.BI demon " [\-\-repo path] [\-\-debounce duration]"
+Watch for file changes and refresh snapshots. The default debounce is 150ms.
 .TP
 .B version
 Print the
@@ -93,13 +98,10 @@ Query
 .B CURRENT
 without refreshing changed files.
 .TP
-.B \-\-json\-diagnostics
-Emit errors in the
-.B warlock.diagnostic.v1
-JSON envelope on stderr.
-.TP
 .BI \-\-adapters " path"
 Adapter root for
+.B init
+and
 .BR inspect .
 .SH ENVIRONMENT
 .TP
@@ -112,8 +114,10 @@ and
 exist.
 .TP
 .B LEXICON_ADAPTERS
-Adapter root override used when the adapters directory cannot be resolved
-beside the executable or in the bundle.
+Adapter root for initialization and inspection, checked before automatic discovery.
+An explicit
+.B \-\-adapters
+takes precedence.
 .TP
 .B LEXICON_MAX_WORKERS
 Bound adapter worker parallelism.
@@ -162,8 +166,8 @@ First-time index:
 Find a declaration:
 .B lexicon find render_frame \-\-kind function
 .TP
-Callers of a symbol:
-.B lexicon calls parse_config \-\-direction in
+Callers and callees of a symbol:
+.B lexicon calls parse_config \-\-limit 20
 .TP
 Inspect adapter output for one file:
 .B lexicon inspect \-\-language rust src/main.rs

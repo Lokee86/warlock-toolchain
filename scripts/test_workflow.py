@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shlex
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
+import check_docs
 import install as bundle_installer
 import workflow
 
@@ -100,6 +105,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 (installed / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").is_file()
             )
             self.assertTrue((skills / "lexicon-arcana" / "SKILL.md").is_file())
+            self.assertFalse((installed / "share/man").exists())
             self.assertFalse((installed / "grimoire.exe").exists())
 
             workflow.install(build, root / "full", skill_roots=[])
@@ -437,7 +443,12 @@ class WorkflowSmokeTests(unittest.TestCase):
             repo = root / "repo"
             scripts_dir = repo / "scripts"
             scripts_dir.mkdir(parents=True)
+            (repo / "bin").mkdir()
             (repo / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (repo / "man").mkdir()
+            (repo / "man/arcana.1").write_bytes(b"manual")
+            (repo / "build/share/man/man1").mkdir(parents=True)
+            (repo / "build/share/man/man1/arcana.1").write_bytes(b"unrelated build")
             release = repo / "target" / "release"
             release.mkdir(parents=True)
             for name in ("lexicon", "arcana", "pitlord"):
@@ -456,7 +467,9 @@ class WorkflowSmokeTests(unittest.TestCase):
                 [],
                 [skills_dir],
                 adapters_dir=adapters_dir,
+                man_dir=root / "manuals",
             )
+            self.assertEqual((root / "manuals/arcana.1").read_bytes(), b"manual")
             self.assertTrue((bin_dir / bundle_installer.executable_name("lexicon")).is_file())
             self.assertTrue((bin_dir / bundle_installer.executable_name("arcana")).is_file())
             self.assertTrue((bin_dir / bundle_installer.executable_name("pitlord")).is_file())
@@ -464,6 +477,133 @@ class WorkflowSmokeTests(unittest.TestCase):
             self.assertFalse((bin_dir / "adapters").exists())
             self.assertTrue((skills_dir / "lexicon-arcana" / "SKILL.md").is_file())
             self.assertEqual(bundle_installer.default_bin_dir().name, "bin")
+
+    def test_manual_requires_exact_section_headings(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch.object(check_docs, "ROOT", Path(raw)), \
+                mock.patch.object(check_docs, "REQUIRED_DOCUMENTS", ()), \
+                mock.patch.object(check_docs, "REQUIRED_MAN_PAGES", ("test.1",)):
+            page = Path(raw) / "test.1"
+            page.write_text(".TH TEST 1\n.SH NAMES\n.SH SYNOPSIS\n.SH DESCRIPTION\n.SH SEE ALSO\n", encoding="utf-8")
+            self.assertEqual(check_docs.validate_required_documents(), ["test.1: missing required section .SH NAME"])
+
+    def test_component_build_and_workflow_install_include_manual(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as raw,
+            mock.patch("platform.system", return_value="Linux"),
+            mock.patch.object(workflow, "ROOT", Path(raw)),
+            mock.patch.object(workflow, "LEGAL_FILES", ()),
+            mock.patch.object(workflow, "cargo_command", return_value="cargo"),
+            mock.patch.object(workflow, "run"),
+            mock.patch.object(workflow, "verify_versions"),
+        ):
+            root = Path(raw)
+            (root / "target/release").mkdir(parents=True)
+            (root / "target/release/pitlord").write_bytes(b"bin")
+            (root / "man").mkdir()
+            (root / "man/pitlord.1").write_bytes(b"manual")
+            build = workflow.build("dev", root / "custom-build", components=["pitlord"])
+            self.assertEqual((build / "share/man/man1/pitlord.1").read_bytes(), b"manual")
+            args = ["install", "--source", str(build), "--component", "pitlord", "--bin-dir", str(root / "bin")]
+            self.assertEqual(workflow.main(args), 0)
+            self.assertEqual((root / "share/man/man1/pitlord.1").read_bytes(), b"manual")
+            custom = root / "manuals"
+            self.assertEqual(workflow.main([*args, "--man-dir", str(custom), "--skip-man"]), 0)
+            self.assertFalse(custom.exists())
+            self.assertEqual(workflow.main([*args, "--man-dir", str(custom)]), 0)
+            self.assertEqual((custom / "pitlord.1").read_bytes(), b"manual")
+
+    def test_existing_build_falls_back_to_checkout_manual(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch("platform.system", return_value="Linux"):
+            root = Path(raw)
+            (root / "Cargo.toml").touch()
+            (root / "build/bin").mkdir(parents=True)
+            (root / "build/bin/arcana").write_bytes(b"bin")
+            (root / "man").mkdir()
+            (root / "man/arcana.1").write_bytes(b"manual")
+            bundle_installer.install(root / "build", root / "tools", ["arcana"])
+            self.assertEqual((root / "tools/man/man1/arcana.1").read_bytes(), b"manual")
+
+    def test_custom_bin_preserves_existing_man_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch("platform.system", return_value="Linux"):
+            root = Path(raw)
+            (root / "bin").mkdir()
+            (root / "bin/arcana").write_bytes(b"arcana")
+            (root / "share/man/man1").mkdir(parents=True)
+            (root / "share/man/man1/arcana.1").write_bytes(b"manual")
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "man").write_bytes(b"existing command")
+            (tools / "man").chmod(0o755)
+            bundle_installer.install(root, tools, ["arcana"])
+            self.assertEqual((tools / "man").read_bytes(), b"existing command")
+            self.assertEqual((tools / "arcana").read_bytes(), b"arcana")
+            self.assertEqual((tools / "share/man/man1/arcana.1").read_bytes(), b"manual")
+
+    def test_checkout_prefers_manual_staged_with_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "Cargo.toml").touch()
+            (root / "build/bin").mkdir(parents=True)
+            (root / "build/bin" / bundle_installer.executable_name("arcana")).touch()
+            (root / "build/share/man/man1").mkdir(parents=True)
+            (root / "build/share/man/man1/arcana.1").write_bytes(b"built")
+            (root / "man").mkdir()
+            (root / "man/arcana.1").write_bytes(b"edited later")
+            bundle_installer.install(root / "scripts", root / "out", ["arcana"], man_dir=root / "manuals")
+            self.assertEqual((root / "manuals/arcana.1").read_bytes(), b"built")
+
+    def test_conventional_binary_directories_share_manual_prefix(self) -> None:
+        prefix = Path("/usr/local")
+        for name in ("bin", "sbin"):
+            self.assertEqual(bundle_installer.default_man_dir(prefix / name), prefix / "share/man/man1")
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("man"), "requires Linux man")
+    def test_man_finds_and_renders_installed_manual_from_path(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "Cargo.toml").touch()
+            (root / "build/bin").mkdir(parents=True)
+            (root / "build/bin/arcana").touch()
+            (root / "man").mkdir()
+            shutil.copyfile(workflow.ROOT / "man/arcana.1", root / "man/arcana.1")
+            competing = root / "custom/share/man/man1/arcana.1"
+            competing.parent.mkdir(parents=True)
+            competing.write_bytes(b"old manual")
+            for directory in ("standard/bin", "custom/tools"):
+                bin_dir = root / directory
+                workflow.install(root, bin_dir, ["arcana"])
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", MANPAGER="cat", LC_ALL="C")
+                env.pop("MANPATH", None)
+                page = subprocess.check_output(["man", "-w", "arcana"], env=env, text=True)
+                self.assertEqual(Path(page.strip()), bundle_installer.default_man_dir(bin_dir) / "arcana.1")
+                self.assertIn(b"repository graph engine", subprocess.check_output(["man", "arcana"], env=env))
+            self.assertEqual(competing.read_bytes(), b"old manual")
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("man"), "requires Linux man")
+    def test_direct_lookup_preserves_linked_manual(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "bin").mkdir()
+            (root / "bin/arcana").touch()
+            (root / "share/man/man1").mkdir(parents=True)
+            shutil.copyfile(workflow.ROOT / "man/arcana.1", root / "share/man/man1/arcana.1")
+            old = root / "older/man1/arcana.1"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"old manual")
+            tools = root / "custom/tools"
+            tools.mkdir(parents=True)
+            (tools / "man").symlink_to(old.parent.parent, target_is_directory=True)
+            with mock.patch("builtins.print") as output:
+                bundle_installer.install(root, tools, ["arcana"])
+            lines = [call.args[0] for call in output.call_args_list]
+            self.assertTrue(any("man may prefer older pages" in line for line in lines))
+            prefix = "read directly with "
+            command = shlex.split(next(line.removeprefix(prefix) for line in lines if line.startswith(prefix)))
+            self.assertEqual(command, ["man", "-M", str(tools / "share/man"), "arcana"])
+            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", LC_ALL="C", MANPAGER="cat")
+            self.assertIn(b"repository graph engine", subprocess.check_output(command, env=env))
+            self.assertTrue((tools / "man").is_symlink())
+            self.assertEqual(old.read_bytes(), b"old manual")
 
     def test_installer_publishes_component_man_pages_into_man_dir(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -8,7 +8,9 @@ import filecmp
 import tempfile
 import os
 import platform
+import shlex
 import shutil
+from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -33,9 +35,13 @@ def default_skill_roots() -> tuple[Path, ...]:
 
 
 def default_man_dir(bin_dir: Path) -> Path:
-    if bin_dir.name == "bin":
+    if bin_dir.name in ("bin", "sbin"):
         return bin_dir.parent / "share" / "man" / "man1"
-    return Path.home() / ".local" / "share" / "man" / "man1"
+    manual_root = bin_dir / "man"
+    if redirected(manual_root) or (manual_root.exists() and not manual_root.is_dir()):
+        return bin_dir / "share" / "man" / "man1"
+    # man-db tries this before a sibling share/man from another installation.
+    return manual_root / "man1"
 
 
 def resolve_layout(source: Path) -> tuple[Path, Path, Path, Path, bool]:
@@ -43,12 +49,15 @@ def resolve_layout(source: Path) -> tuple[Path, Path, Path, Path, bool]:
     source = source.resolve()
     if source.name == "scripts" and (source.parent / "Cargo.toml").is_file():
         source = source.parent
-    workspace = (source / "Cargo.toml").is_file() and not (source / "bin").is_dir()
+    workspace = (source / "Cargo.toml").is_file()
     payload = source / "build" if workspace else source
     binaries = payload / "bin"
+    man_dir = payload / "share" / "man" / "man1"
     if workspace and not binaries.is_dir():
         binaries = source / "target" / "release"
-    man_dir = source / "man" if workspace else payload / "share" / "man" / "man1"
+        man_dir = source / "man"
+    elif not man_dir.is_dir() and payload.name == "build" and (payload.parent / "Cargo.toml").is_file():
+        man_dir = payload.parent / "man"
     return (
         binaries,
         payload / "adapters",
@@ -79,8 +88,8 @@ def overlap(first: Path, second: Path) -> bool:
     return first.is_relative_to(second) or second.is_relative_to(first)
 
 
-def resolve_components(components: list[str], source_bin: Path | None = None) -> list[str]:
-    selected = list(dict.fromkeys(components))
+def resolve_components(components: Sequence[str] | None, source_bin: Path | None = None) -> list[str]:
+    selected = list(dict.fromkeys(components or ()))
     if not selected:
         defaults = ["lexicon", "arcana"]
         if source_bin is not None:
@@ -241,7 +250,7 @@ def plan_man_files(
 def install(
     source: Path,
     bin_dir: Path,
-    components: list[str],
+    components: Sequence[str] | None = None,
     skill_roots: list[Path] | tuple[Path, ...] | None = None,
     adapters_dir: Path | None = None,
     man_dir: Path | None = None,
@@ -254,7 +263,8 @@ def install(
     if {"lexicon", "arcana"}.issubset(selected):
         roots = default_skill_roots() if skill_roots is None else skill_roots
         files.extend((skill, root / "lexicon-arcana" / "SKILL.md") for root in roots)
-    files.extend(plan_man_files(man_source, bin_dir, selected, man_dir, skip_man))
+    manuals = plan_man_files(man_source, bin_dir, selected, man_dir, skip_man)
+    files.extend(manuals)
     hint = " (run python scripts/workflow.py build first)" if is_workspace else ""
     for src, dst in files:
         if not src.is_file():
@@ -314,9 +324,34 @@ def install(
         print(f"run lexicon init --adapters \"{destination}\" in each repository to select these adapters")
         print("LEXICON_ADAPTERS also applies at init. Existing scans use the saved adapter path.")
         print("Before upgrading, back up config.json. A failed init can still change the saved path.")
+    report_install(selected, bin_dir, manuals)
+
+
+def report_install(selected: list[str], bin_dir: Path, manuals: list[tuple[Path, Path]]) -> None:
     print(f"installed {', '.join(selected)} to {bin_dir}")
+    if manuals:
+        page = manuals[0][1]
+        print(f"manuals installed to {page.parent}")
+        if page.parent.parent == bin_dir / "share/man":
+            print(f"note: man may prefer older pages if {bin_dir / 'man'} links to another directory")
+        command = ["man", "-M", str(page.parent.parent), page.stem] if page.parent.name == "man1" else ["man", str(page)]
+        print(f"read directly with {shlex.join(command)}")
     if not is_on_path(bin_dir):
         print(f"note: add {bin_dir} to your PATH to run commands directly")
+
+
+def add_man_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--man-dir",
+        type=Path,
+        default=None,
+        help="directory receiving Unix man pages (default: share/man/man1 beside bin or sbin, man/man1 inside other directories)",
+    )
+    parser.add_argument(
+        "--skip-man",
+        action="store_true",
+        help="install binaries without installing Unix man pages",
+    )
 
 
 def main() -> int:
@@ -358,17 +393,7 @@ def main() -> int:
         action="store_true",
         help="install binaries without installing the Lexicon + Arcana agent skill",
     )
-    parser.add_argument(
-        "--man-dir",
-        type=Path,
-        default=None,
-        help="directory receiving Unix man pages (default: <prefix>/share/man/man1 next to bin, or ~/.local/share/man/man1)",
-    )
-    parser.add_argument(
-        "--skip-man",
-        action="store_true",
-        help="install binaries without installing Unix man pages",
-    )
+    add_man_options(parser)
     args = parser.parse_args()
     try:
         bin_dir = args.bin_dir if args.bin_dir is not None else default_bin_dir()
@@ -376,7 +401,7 @@ def main() -> int:
         install(
             args.source,
             bin_dir,
-            args.components or [],
+            args.components,
             skill_roots,
             adapters_dir=args.adapters_dir,
             man_dir=args.man_dir,

@@ -299,6 +299,69 @@ fn rebuild_snapshot(
     rebuild_loaded_snapshot(output, current_snapshot, reason)
 }
 
+fn write_incremental_snapshot(
+    lexicon_root: &Path,
+    output: &Path,
+    current: &LexiconSnapshotMetadata,
+    plan: IncrementalPlan,
+) -> Result<SnapshotWrite, SyncError> {
+    let previous_arcana = match RepositoryUpdateBase::open(&plan.previous_manifest) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            let reason = classify_repository_error(error, false)?;
+            return rebuild_snapshot(lexicon_root, output, current, reason);
+        }
+    };
+    let base_graph_path = previous_arcana.base_graph_path();
+    let previous_overlay = previous_arcana.overlay_changes();
+    let (mut base_store, delta, delta_changes) =
+        match plan_incremental_delta(lexicon_root, current, &plan, &previous_arcana)? {
+            IncrementalDelta::Ready {
+                base_store,
+                delta,
+                changes,
+            } => (base_store, delta, changes),
+            IncrementalDelta::Rebuild(reason) => {
+                return rebuild_snapshot(lexicon_root, output, current, reason);
+            }
+        };
+
+    let rewrite = rewrite_repository_store(
+        output.join(REPOSITORY_STORE_FILE),
+        &mut base_store,
+        &plan.changed_paths,
+        &delta.repository,
+    )
+    .map_err(CliCommandError::from)?;
+    let store_checksum = repository_artifact_file_checksum(output.join(REPOSITORY_STORE_FILE))?;
+    let repository_id = rewrite.repository_identity(store_checksum);
+    let current_id = delta.metadata.id().to_owned();
+    let compatibility_warnings = delta.compatibility_warnings;
+    let changed_file_count = plan.changed_paths.len();
+    drop(base_store);
+    drop(previous_arcana);
+
+    let changes = previous_overlay.compose(&delta_changes);
+    write_graph_update(output, &base_graph_path, &changes, changed_file_count)?;
+    if output.join("overlay.arcana").try_exists()? {
+        fs::write(output.join(OVERLAY_FORMAT_FILE), OVERLAY_FORMAT_VALUE)?;
+    }
+    publish_incremental_graph_with_identity(
+        output,
+        repository_id,
+        store_checksum,
+        "lexicon",
+        &current_id,
+        rewrite.write,
+    )?;
+
+    Ok(SnapshotWrite {
+        mode: "overlay",
+        reason: None,
+        compatibility_warnings,
+    })
+}
+
 enum IncrementalDelta {
     Ready {
         base_store: RepositoryStoreFile,
@@ -360,69 +423,6 @@ fn plan_incremental_delta(
         base_store,
         delta,
         changes,
-    })
-}
-
-fn write_incremental_snapshot(
-    lexicon_root: &Path,
-    output: &Path,
-    current: &LexiconSnapshotMetadata,
-    plan: IncrementalPlan,
-) -> Result<SnapshotWrite, SyncError> {
-    let previous_arcana = match RepositoryUpdateBase::open(&plan.previous_manifest) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            let reason = classify_repository_error(error, false)?;
-            return rebuild_snapshot(lexicon_root, output, current, reason);
-        }
-    };
-    let base_graph_path = previous_arcana.base_graph_path();
-    let previous_overlay = previous_arcana.overlay_changes();
-    let (mut base_store, delta, delta_changes) =
-        match plan_incremental_delta(lexicon_root, current, &plan, &previous_arcana)? {
-            IncrementalDelta::Ready {
-                base_store,
-                delta,
-                changes,
-            } => (base_store, delta, changes),
-            IncrementalDelta::Rebuild(reason) => {
-                return rebuild_snapshot(lexicon_root, output, current, reason);
-            }
-        };
-
-    let rewrite = rewrite_repository_store(
-        output.join(REPOSITORY_STORE_FILE),
-        &mut base_store,
-        &plan.changed_paths,
-        &delta.repository,
-    )
-    .map_err(CliCommandError::from)?;
-    let store_checksum = repository_artifact_file_checksum(output.join(REPOSITORY_STORE_FILE))?;
-    let repository_id = rewrite.repository_identity(store_checksum);
-    let current_id = delta.metadata.id().to_owned();
-    let compatibility_warnings = delta.compatibility_warnings;
-    let changed_file_count = plan.changed_paths.len();
-    drop(base_store);
-    drop(previous_arcana);
-
-    let changes = previous_overlay.compose(&delta_changes);
-    write_graph_update(output, &base_graph_path, &changes, changed_file_count)?;
-    if output.join("overlay.arcana").try_exists()? {
-        fs::write(output.join(OVERLAY_FORMAT_FILE), OVERLAY_FORMAT_VALUE)?;
-    }
-    publish_incremental_graph_with_identity(
-        output,
-        repository_id,
-        store_checksum,
-        "lexicon",
-        &current_id,
-        rewrite.write,
-    )?;
-
-    Ok(SnapshotWrite {
-        mode: "overlay",
-        reason: None,
-        compatibility_warnings,
     })
 }
 

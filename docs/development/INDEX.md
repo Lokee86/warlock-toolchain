@@ -37,6 +37,7 @@ Development documentation defines current Warlock Toolchain verification/release
 ## Research and historical evidence
 
 - [Agent benchmark findings](agent-benchmark-findings.md) — Grimoire historical comparisons and current L+A experiments.
+- [Homunculus and Cerberus benchmark findings](homunculus-cerberus-benchmarks.md) — generation, write-and-verify and native versus MCP calls across 347 Codex sessions.
 - [Retrieval quality](retrieval-quality.md) — historical retrieval-pipeline methodology and result interpretation where still relevant to preserved experiments.
 - [Ranking calibration corpus](ranking-calibration-corpus.md) — judged-case design retained as research evidence.
 - [Recent changes — July 2026](recent-changes-2026-07.md) — historical Grimoire development record.

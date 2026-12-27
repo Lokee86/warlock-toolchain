@@ -22,6 +22,9 @@ fn permanent_ignored_directories_match_go() {
         ".git",
         ".astro",
         ".devenv",
+        ".direnv",
+        ".gocache",
+        ".gopath",
         "node_modules",
         "target",
     ] {

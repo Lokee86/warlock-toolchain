@@ -65,6 +65,10 @@ pub(super) fn implementation_fingerprint(version: &str) -> String {
                 include_bytes!("../../../adapters/typescript/src/emission.ts"),
             ),
             (
+                "adapter/src/ignore.ts",
+                include_bytes!("../../../adapters/typescript/src/ignore.ts"),
+            ),
+            (
                 "adapter/src/model.ts",
                 include_bytes!("../../../adapters/typescript/src/model.ts"),
             ),

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { readPathMappings } from "./discovery";
+import { readPathMappings, type PathMapping } from "./discovery";
 import { resolveModule } from "./resolution";
 import type { FactStore, JsonRecord } from "./model";
 
@@ -65,11 +65,10 @@ function addPackageJson(facts: FactStore, root: string, repositoryId: string): v
   }
 }
 
-export function addDependencyFacts(facts: FactStore, root: string): void {
+export function addDependencyFacts(facts: FactStore, root: string, pathMappings: PathMapping[] = readPathMappings(root)): void {
   const repositoryId = [...facts.nodes.values()].find((record) => record.kind === "repository")?.id as string | undefined;
   if (!repositoryId) return;
   addPackageJson(facts, root, repositoryId);
-  const pathMappings = readPathMappings(root);
   for (const info of facts.imports) {
     if (!info.source) continue;
     const moduleId = resolveModule(facts, info.moduleKey, info.source, pathMappings);

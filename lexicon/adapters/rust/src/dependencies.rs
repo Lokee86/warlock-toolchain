@@ -1,7 +1,7 @@
 use crate::model::Context;
-use cargo_metadata::{DependencyKind, Metadata};
+use cargo_metadata::{DependencyKind, Metadata, Target};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) fn dependency_attributes(
@@ -34,25 +34,44 @@ fn category(kind: DependencyKind) -> &'static str {
     }
 }
 
+fn is_importable_library(target: &Target) -> bool {
+    let library_kind =
+        |kind: &String| matches!(kind.as_str(), "lib" | "rlib" | "dylib" | "proc-macro");
+    target.kind.iter().any(library_kind) && target.crate_types.iter().any(library_kind)
+}
+
 pub(crate) fn add_dependencies(context: &mut Context, metadata: &[Metadata]) {
-    let mut package_targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut package_targets: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for crate_context in &context.crates {
-        if let Some((package, _)) = crate_context.qn.split_once("::") {
+        if let Some((package, target)) = crate_context.qn.split_once("::") {
             package_targets
                 .entry(package.to_string())
                 .or_default()
-                .push(crate_context.node_id.clone());
+                .push((crate_context.node_id.clone(), target.to_string()));
         }
     }
     for values in package_targets.values_mut() {
         values.sort();
         values.dedup();
     }
+    let mut importable_targets: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for package in crate::discovery::metadata_packages(metadata) {
+        importable_targets.insert(
+            package.name.clone(),
+            package
+                .targets
+                .iter()
+                .filter(|target| is_importable_library(target))
+                .map(|target| target.name.clone())
+                .collect(),
+        );
+    }
 
     for package in crate::discovery::metadata_packages(metadata) {
         let Some(source_id) = package_targets
             .get(&package.name)
             .and_then(|values| values.first())
+            .map(|(node_id, _)| node_id)
         else {
             continue;
         };
@@ -91,10 +110,19 @@ pub(crate) fn add_dependencies(context: &mut Context, metadata: &[Metadata]) {
             if let Some(target) = &dependency.target {
                 attributes.insert("target".into(), Value::String(target.to_string()));
             }
-            let targets = if is_local {
+            let targets: Vec<String> = if is_local {
+                let importable = importable_targets.get(&dependency.name);
                 package_targets
                     .get(&dependency.name)
-                    .cloned()
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter(|(_, target)| {
+                                importable.is_some_and(|names| names.contains(target))
+                            })
+                            .map(|(node_id, _)| node_id.clone())
+                            .collect()
+                    })
                     .unwrap_or_default()
             } else {
                 Vec::new()

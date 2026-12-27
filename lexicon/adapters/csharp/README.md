@@ -26,6 +26,8 @@ Use `--project-loading msbuild` to require a project graph and fail when none ca
 
 When projects target several frameworks, the adapter selects the newest literal target framework declared by the repository. Set `LEXICON_CSHARP_TARGET_FRAMEWORK` to force another target. `LEXICON_DOTNET` may point at the SDK executable when `dotnet` is not on `PATH`; `DOTNET_ROOT` is also honored.
 
+Packaged adapters ship the Roslyn `BuildHost-*` runtime directories that `dotnet publish` emits alongside `lexicon-csharp`; `MSBuildWorkspace` requires them in msbuild mode. `LEXICON_CSHARP_EXE` points [the adapter tests](tests/test_adapter.py) at a packaged executable for an installed-bundle MSBuild smoke check.
+
 Source symbol identities include their containing assembly. This prevents unrelated projects that declare the same qualified type name from collapsing into one node.
 
 ## Run

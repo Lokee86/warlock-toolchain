@@ -31,3 +31,25 @@ def test_copy_installers_uses_public_release_names(tmp_path: Path) -> None:
         assert (output / "install.sh").read_text(encoding="utf-8") == "shell installer\n"
         assert not (output / "install.ps1").exists()
         assert (output / "install.sh").stat().st_mode & stat.S_IXUSR
+
+
+def test_copy_publish_output_includes_runtime_subdirectories(tmp_path: Path) -> None:
+    publish = tmp_path / "publish"
+    build_host = publish / "BuildHost-netcore"
+    build_host.mkdir(parents=True)
+    (build_host / "Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll").write_bytes(b"host")
+    (build_host / "BuildHost.deps.json").write_text("{}\n", encoding="utf-8")
+    (publish / "lexicon-csharp").write_bytes(b"exe")
+    (publish / "lexicon-csharp.pdb").write_bytes(b"symbols")
+    (publish / "ignored.pdb").write_bytes(b"symbols")
+
+    output = tmp_path / "out"
+    package_release.copy_publish_output(publish, output)
+
+    assert (output / "lexicon-csharp").read_bytes() == b"exe"
+    host = output / "BuildHost-netcore"
+    assert host.is_dir()
+    assert (host / "Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll").read_bytes() == b"host"
+    assert (host / "BuildHost.deps.json").read_text(encoding="utf-8") == "{}\n"
+    assert not (output / "lexicon-csharp.pdb").exists()
+    assert not (output / "ignored.pdb").exists()

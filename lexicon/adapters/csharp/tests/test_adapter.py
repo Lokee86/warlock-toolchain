@@ -70,20 +70,31 @@ def run_adapter(
     output: Path,
     *scope: str,
 ) -> list[dict[str, object]]:
-    command = [
-        dotnet(),
-        "run",
-        "--no-build",
-        "--no-restore",
-        "--project",
-        str(PROJECT),
-        "--",
-        "--repo",
-        str(repository),
-        "--output",
-        str(output),
-        *scope,
-    ]
+    packaged = os.environ.get("LEXICON_CSHARP_EXE")
+    if packaged:
+        command = [
+            packaged,
+            "--repo",
+            str(repository),
+            "--output",
+            str(output),
+            *scope,
+        ]
+    else:
+        command = [
+            dotnet(),
+            "run",
+            "--no-build",
+            "--no-restore",
+            "--project",
+            str(PROJECT),
+            "--",
+            "--repo",
+            str(repository),
+            "--output",
+            str(output),
+            *scope,
+        ]
     completed = subprocess.run(
         command,
         cwd=ADAPTER,
@@ -231,7 +242,30 @@ def assert_semantic_facts(records: list[dict[str, object]]) -> None:
     assert_chained_async_outcome(nodes, records)
 
 
+def smoke_packaged_msbuild() -> int:
+    if not os.environ.get("LEXICON_CSHARP_EXE"):
+        raise RuntimeError("LEXICON_CSHARP_EXE must point at a packaged lexicon-csharp executable")
+    prepare_project_fixture()
+    with tempfile.TemporaryDirectory(prefix="lexicon-csharp-packaged-") as temporary:
+        output = Path(temporary) / "msbuild.jsonl"
+        result = run_adapter(
+            PROJECT_FIXTURE,
+            output,
+            "--project-loading",
+            "msbuild",
+        )
+        assert_valid(result)
+        attributes = repository_node(result)["attributes"]
+        assert attributes["analysis_mode"] == "msbuild", attributes
+        assert attributes["project_count"] >= 3, attributes
+        assert_project_reference_resolution(result)
+    print("C# packaged adapter MSBuild smoke passed")
+    return 0
+
+
 def main() -> int:
+    if os.environ.get("LEXICON_CSHARP_EXE"):
+        return smoke_packaged_msbuild()
     prepare_adapter()
     prepare_project_fixture()
     with tempfile.TemporaryDirectory(prefix="lexicon-csharp-test-") as temporary:

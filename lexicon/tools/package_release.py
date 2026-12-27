@@ -165,10 +165,18 @@ def build_csharp(repo: Path, output: Path) -> None:
         executable = publish / executable_name("lexicon-csharp")
         if not executable.is_file():
             raise FileNotFoundError(f"dotnet publish did not produce {executable.name}")
-        output.mkdir(parents=True, exist_ok=True)
-        for path in sorted(publish.iterdir()):
-            if path.is_file() and path.suffix.lower() != ".pdb":
-                copy_file(path, output / path.name)
+        copy_publish_output(publish, output)
+
+
+def copy_publish_output(publish: Path, output: Path) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    for path in sorted(publish.iterdir()):
+        if path.is_file() and path.suffix.lower() != ".pdb":
+            copy_file(path, output / path.name)
+        elif path.is_dir():
+            shutil.copytree(
+                path, output / path.name, ignore=shutil.ignore_patterns("*.pdb")
+            )
 
 
 def build_distribution(repo: Path, output: Path, version: str | None = None) -> None:

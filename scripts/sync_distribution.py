@@ -28,7 +28,7 @@ BUNDLE_RE = re.compile(
     + "|".join(REQUIRED_TARGETS)
     + r")\.zip$"
 )
-PIN_RE = re.compile(r'^WARLOCK_VERSION = "[^"]*"', re.MULTILINE)
+PIN_RE = re.compile(r'^WARLOCK_VERSION = "([^"\n]+)"$', re.MULTILINE)
 DESCRIPTION = (
     "Repository intelligence toolchain: Lexicon, Arcana, Pitlord, Scribe, "
     "and the Warlock MCP server"
@@ -82,11 +82,21 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
     return digests
 
 
+def bundle_tools(version: str) -> tuple[str, ...]:
+    """The standalone warlock front door first shipped after the 0.7.1 bundles."""
+    core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
+    if not core:
+        raise ValueError(f"invalid release version {version!r}")
+    if version_parts(core[1]) <= (0, 7, 1):
+        return tuple(name for name in TOOLS if name != "warlock")
+    return TOOLS
+
+
 def render_homebrew(version: str, digests: dict[str, str], repo: str) -> str:
     url = {t: bundle_url(repo, version, t) for t in REQUIRED_TARGETS[:3]}
     links = "\n".join(
         f'    (bin/"{tool}").write_env_script libexec/"bin/{tool}", {{}}'
-        for tool in TOOLS
+        for tool in bundle_tools(version)
     )
     return f'''class WarlockToolchain < Formula
   desc "{DESCRIPTION}"
@@ -139,7 +149,7 @@ def render_scoop(version: str, digests: dict[str, str], repo: str) -> str:
                 "hash": digests["windows-x86_64"],
             }
         },
-        "bin": [f"bin/{tool}.exe" for tool in TOOLS],
+        "bin": [f"bin/{tool}.exe" for tool in bundle_tools(version)],
         "checkver": {"github": homepage},
         "autoupdate": {
             "architecture": {
@@ -159,7 +169,7 @@ def render_winget(version: str, digests: dict[str, str], repo: str) -> str:
     nested = "\n".join(
         f"      - RelativeFilePath: bin/{tool}.exe\n"
         f"        PortableCommandAlias: {tool}"
-        for tool in TOOLS
+        for tool in bundle_tools(version)
     )
     return f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: Lokee86.WarlockToolchain
@@ -214,44 +224,86 @@ def write_manifests(out_dir: Path, entries: dict[str, str], check: bool) -> list
     return results
 
 
+def version_parts(version: str) -> tuple[int, ...]:
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError(f"expected a stable three-part version, got {version!r}")
+    return tuple(map(int, version.split(".")))
+
+
+def next_plugin_version(old: str, new: str, plugin: str) -> str:
+    """Bump once per release, even when a sync is retried."""
+    major, minor, patch = version_parts(plugin)
+    if version_parts(new) < version_parts(old):
+        raise ValueError(f"refusing to roll Hermes back from {old} to {new}")
+    return plugin if new == old else f"{major}.{minor}.{patch + 1}"
+
+
+def read_hermes_pin(path: Path) -> tuple[str, str]:
+    text = path.read_text(encoding="utf-8")
+    pins = PIN_RE.findall(text)
+    if len(pins) != 1:
+        raise ValueError(f"{path} needs exactly one WARLOCK_VERSION pin")
+    return pins[0], text
+
+
 def hermes_plan(
     root: Path, version: str, plugin_version: str | None
 ) -> dict[str, str]:
     """relpath -> updated content for every Hermes pin file."""
     launch = root / "integrations/hermes/launch.py"
-    match = PIN_RE.search(launch.read_text(encoding="utf-8"))
-    old = match.group(0).split('"')[1] if match else None
     plugin = root / "integrations/hermes/plugin.json"
-    old_plugin = json.loads(plugin.read_text(encoding="utf-8")).get("version")
+    manifest = json.loads(plugin.read_text(encoding="utf-8"))
+    old_plugin = manifest.get("version")
+    if not isinstance(old_plugin, str):
+        raise ValueError("Hermes plugin.json must have a version")
     plan: dict[str, str] = {}
+    old, launcher = read_hermes_pin(launch)
+    _, tests = read_hermes_pin(root / "tests/test_hermes_warlock.py")
     pin = f'WARLOCK_VERSION = "{version}"'
-    for name in ("integrations/hermes/launch.py", "tests/test_hermes_warlock.py"):
-        text = (root / name).read_text(encoding="utf-8")
-        plan[name] = PIN_RE.sub(pin, text, count=1)
+    plan["integrations/hermes/launch.py"] = PIN_RE.sub(pin, launcher)
+    plan["tests/test_hermes_warlock.py"] = PIN_RE.sub(pin, tests)
+    if plugin_version == "auto":
+        plugin_version = next_plugin_version(old, version, old_plugin)
     readme = (root / "integrations/hermes/README.md").read_text(encoding="utf-8")
-    if old:
-        readme = readme.replace(f"v{old}", f"v{version}")
-        readme = readme.replace(f"warlock-mcp {old}", f"warlock-mcp {version}")
-    if plugin_version and old_plugin:
+    readme = readme.replace(f"v{old}", f"v{version}")
+    readme = readme.replace(f"warlock-mcp {old}", f"warlock-mcp {version}")
+    if plugin_version:
+        version_parts(plugin_version)
         readme = readme.replace(f"plugin {old_plugin}", f"plugin {plugin_version}")
-        plan["integrations/hermes/plugin.json"] = re.sub(
-            r'"version": "[^"]*"',
-            f'"version": "{plugin_version}"',
-            plugin.read_text(encoding="utf-8"),
-            count=1,
-        )
+        manifest["version"] = plugin_version
+        plan["integrations/hermes/plugin.json"] = json.dumps(
+            manifest, indent=2, ensure_ascii=False
+        ) + "\n"
     plan["integrations/hermes/README.md"] = readme
     return plan
 
 
 def sync_hermes(root: Path, version: str, plugin_version: str | None) -> list[Path]:
-    """Write the pinned Warlock release (and optionally plugin) versions."""
+    """Write the pinned Warlock release (and optionally plugin) versions.
+
+    Every pin file advances or none do: when a write fails midway, files
+    already updated are restored so a retry replans from a consistent
+    tree instead of seeing the launcher pin ahead of plugin.json and
+    losing an automatic plugin bump.
+    """
+    originals: dict[Path, bytes] = {}
     changed = []
-    for name, content in hermes_plan(root, version, plugin_version).items():
-        path = root / name
-        if path.read_text(encoding="utf-8") != content:
-            path.write_text(content, encoding="utf-8", newline="\n")
-            changed.append(path)
+    try:
+        for name, content in hermes_plan(root, version, plugin_version).items():
+            path = root / name
+            if path.read_text(encoding="utf-8") != content:
+                originals[path] = path.read_bytes()
+                path.write_text(content, encoding="utf-8", newline="\n")
+                changed.append(path)
+    except Exception:
+        for path, original in reversed(list(originals.items())):
+            try:
+                path.write_bytes(original)
+            except OSError:
+                print(
+                    f"sync_distribution: could not restore {path}", file=sys.stderr
+                )
+        raise
     return changed
 
 
@@ -279,7 +331,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--check", action="store_true", help="verify without writing")
     parser.add_argument("--sync-hermes", action="store_true", help="re-pin Hermes plugin")
-    parser.add_argument("--hermes-plugin-version", default=None)
+    parser.add_argument("--hermes-plugin-version", help="exact plugin version or auto for a patch bump on a new release")
     return parser.parse_args(argv)
 
 
@@ -289,9 +341,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         digests = parse_checksums(args.checksums, version)
         entries = manifests(version, digests, args.repo)
-        for line in write_manifests(args.out_dir, entries, args.check):
-            print(line)
         if args.sync_hermes:
+            entries["hermes/release.json"] = json.dumps(
+                {"version": version, "sha256": dict(sorted(digests.items()))}, indent=2
+            ) + "\n"
             if args.check:
                 drift = check_hermes(REPO_ROOT, version, args.hermes_plugin_version)
                 for name in drift:
@@ -303,6 +356,8 @@ def main(argv: list[str] | None = None) -> int:
                     REPO_ROOT, version, args.hermes_plugin_version
                 ):
                     print(f"updated {path}")
+        for line in write_manifests(args.out_dir, entries, args.check):
+            print(line)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f"sync_distribution: {error}", file=sys.stderr)
         return 1

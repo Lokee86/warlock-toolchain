@@ -8,13 +8,19 @@ Package the Warlock operations and workflow skills for stock Hermes and pin the 
 
 ## Overview
 
-The [portable plugin](../../integrations/hermes/plugin.json) registers six skills and a stdio MCP connection. Its dependency-free launcher passes the active profile's checkout, data directory, and optional preset and embedding settings to the official Warlock v0.5.5 server. It checks the bundle marker and the executable version before starting the server. The [package manual](../../integrations/hermes/README.md) covers installation and workflow examples.
+The [portable plugin](../../integrations/hermes/plugin.json) registers six skills and a stdio MCP connection. Its dependency-free launcher passes the active profile's checkout, data directory, and optional preset and embedding settings to the official server pinned in [launch.py](../../integrations/hermes/launch.py). It checks the bundle marker and the executable version before starting the server. The [package manual](../../integrations/hermes/README.md) covers installation and workflow examples.
 
 The 67 operations cover Lexicon indexing, watch control, semantic lookup, facts and consumers, Arcana graph queries, ingestion and embeddings, Pitlord architecture diagnostics, policy review and exports, and nine Archivist documentation tools. The released server owns schemas, snapshot checks, operation execution, and form approval. `warlock_help` serves the manual, an exact tool schema, or any of the six skill guides.
 
 ## Catalogue submission
 
-Publish the reviewed Warlock commit and generate an entry from its full SHA. The generator reads the plugin version and Warlock pin from that commit. Keep the user-facing disclosure in sync with the enabled operations.
+After the release sync PR merges, the [Hermes workflow](../../.github/workflows/hermes-plugin.yml) tests the merged source on all four platforms and attaches `warlock.yaml` as the `hermes-catalog-entry` artifact. The catalogue job runs only on Warlock's `main` branch. Run the workflow manually on `main` to retry it.
+
+For automated submission, configure `HERMES_CATALOG_TOKEN` as an Actions secret for the maintainer identity. It needs permission to push a new branch in the existing `Lokee86/hermes-agent` fork and to open a PR in `NousResearch/hermes-agent`. Warlock's built-in repository token cannot do this. Only the submission step receives the credential. Without it, download the artifact and submit the file manually.
+
+The [submission script](../../scripts/submit_hermes_catalog.py) skips versions already listed or superseded and checks for an existing PR from `catalog/warlock-<plugin-version>`, including closed PRs. It never force-pushes. Inspect a conflicting branch or closed PR before retrying. A catalogue update reaches users after upstream review and merge. Keep the installed bundle matched to the currently installed launcher until then.
+
+For a manual submission, publish the reviewed Warlock commit and generate an entry from its full SHA. The generator reads the plugin version and Warlock pin from that commit. Keep the user-facing disclosure in sync with the enabled operations.
 
 ```sh
 python scripts/hermes_catalog_entry.py <full-published-warlock-commit-sha> > warlock.yaml
@@ -24,7 +30,7 @@ Put that file at `plugin-catalog/warlock.yaml` in a PR to `NousResearch/hermes-a
 
 ## Verification
 
-Use the Hermes 1.0.0 interpreter with its MCP extra. Set `WARLOCK_TEST_BUNDLE` to the verified extracted v0.5.5 archive for the test host. Set `WARLOCK_TEST_HERMES=1` to include package discovery and form approval in a disposable Hermes profile.
+Use the Hermes 1.0.0 interpreter with its MCP extra. Set `WARLOCK_TEST_BUNDLE` to the verified extracted archive from [the release pin](../../packaging/hermes/release.json) for the test host. Set `WARLOCK_TEST_HERMES=1` to include package discovery and form approval in a disposable Hermes profile.
 
 ```sh
 hermes plugins validate integrations/hermes --install-deps
@@ -49,4 +55,4 @@ The smoke suite checks pin rejection, all 67 tools and six skills, approved and 
 
 ## Notes
 
-Catalogue updates require a new PR with the reviewed source SHA. Update the launcher pin and CI archive hashes together when adopting a new Warlock release.
+Catalogue updates require a new PR with the reviewed source SHA. The [post-release sync](release-workflow.md#post-release-distribution-sync) updates the launcher, plugin version, tests and CI archive hashes together.

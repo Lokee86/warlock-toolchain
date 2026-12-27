@@ -134,7 +134,7 @@ func isInterfaceType(value types.Type) bool {
 	return ok
 }
 
-func typeIdentityFromType(modules []module, value types.Type) string {
+func typeIdentityFromType(modules []module, value types.Type, files *token.FileSet, owner string) string {
 	value = types.Unalias(value)
 	for {
 		pointer, ok := value.(*types.Pointer)
@@ -144,6 +144,13 @@ func typeIdentityFromType(modules []module, value types.Type) string {
 		value = types.Unalias(pointer.Elem())
 	}
 	if named, ok := value.(*types.Named); ok {
+		// Only package declarations have named type nodes. A local type is
+		// confined to this file, even when a closure converts to it.
+		obj := named.Obj()
+		if obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			pos := files.PositionFor(obj.Pos(), false)
+			return "type-expression:" + obj.Name() + "@" + owner + ":" + itoa(pos.Line) + ":" + itoa(pos.Column)
+		}
 		return typeIdentity(modules, named)
 	}
 	name := types.TypeString(value, func(pkg *types.Package) string { return pkg.Path() })

@@ -105,6 +105,47 @@ fn native_go_adapter_owns_full_and_incremental_scan_path() {
 }
 
 #[test]
+fn local_type_conversion_materializes_a_distinct_target() {
+    use crate::FactRecord;
+
+    let root = TempDirectory::new("local-type-conversion");
+    fs::write(
+        root.path.join("go.mod"),
+        "module example.com/app\n\ngo 1.22\n",
+    )
+    .unwrap();
+    let package = root.path.join("pkg/types");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("types.go"),
+        "package types\ntype Item struct{}\nfunc (i Item) Convert() any {\n type alias Item\n return alias(i)\n}\n",
+    ).unwrap();
+
+    let analysis = GoAdapter::with_frontend(real_helper())
+        .analyze(&AdapterRequest {
+            language: "go".into(),
+            repository: root.path.clone(),
+            ..AdapterRequest::default()
+        })
+        .unwrap();
+    let target = analysis
+        .records
+        .iter()
+        .find_map(|record| match record {
+            FactRecord::Node(node)
+                if node.kind == "type" && node.name == "alias@pkg/types/types.go:4:7" =>
+            {
+                Some(&node.id)
+            }
+            _ => None,
+        })
+        .expect("local type expression");
+    assert!(analysis.records.iter().any(|record| matches!(record,
+        FactRecord::Edge(edge) if edge.relation == "converts-to" && &edge.target == target
+    )));
+}
+
+#[test]
 fn minimal_helper_response_produces_valid_native_analysis() {
     let root = TempDirectory::new("analysis");
     fs::write(

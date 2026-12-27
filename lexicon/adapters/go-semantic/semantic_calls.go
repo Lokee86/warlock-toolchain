@@ -84,7 +84,7 @@ func (index *semanticIndex) resolveDirectCall(
 	if typed, exists := pkg.TypesInfo.Types[call.Fun]; exists && typed.IsType() {
 		return []callsiteObservation{resolvedCall(
 			caller,
-			typeIdentityFromType(index.request.Modules, typed.Type),
+			typeIdentityFromType(index.request.Modules, typed.Type, pkg.Fset, owner),
 			"conversion",
 			owner,
 			location,
@@ -99,7 +99,7 @@ func (index *semanticIndex) resolveDirectCall(
 	case *types.TypeName:
 		return []callsiteObservation{resolvedCall(
 			caller,
-			typeIdentityFromType(index.request.Modules, object.Type()),
+			typeIdentityFromType(index.request.Modules, object.Type(), pkg.Fset, owner),
 			"conversion",
 			owner,
 			location,

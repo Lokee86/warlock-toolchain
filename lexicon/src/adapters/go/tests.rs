@@ -263,7 +263,7 @@ fn shadowed_local_type_keeps_package_lookup_in_repeated_test_suffix_path() {
 #[test]
 fn moving_local_type_in_a_closure_matches_a_full_rebuild() {
     let root = TempDirectory::new("move-local-type");
-    let source = "package app\nfunc Run(n int) any {\n type alias int\n return func() any { return alias(n) }()\n}\n";
+    let source = "package app\nfunc Run(n int) any {\n return func() any { type alias int\n return alias(n) }()\n}\n";
     let lex = index_go_fixture(&root, "main.go", source);
     let file = root.path.join("repo/main.go");
     let languages = ["go".to_owned()];

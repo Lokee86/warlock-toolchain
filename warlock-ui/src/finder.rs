@@ -311,11 +311,16 @@ pub fn narrow(app: &App) -> bool {
 pub fn bar(app: &App) -> Element<'_, Message> {
     let state = &app.finder;
     let label = if state.filters.active() && !state.show_filters {
-        format!("Filters · {}", state.filters.count(&app.snapshot.graph))
+        format!("Filters · {} active", state.filters.active_count())
     } else {
         "Filters".to_string()
     };
-    let input = text_input("Find function or file…    Ctrl+F", &state.query)
+    let shortcut = if cfg!(target_os = "macos") {
+        "Find function or file…    Cmd+F"
+    } else {
+        "Find function or file…    Ctrl+F"
+    };
+    let input = text_input(shortcut, &state.query)
         .id(INPUT)
         .on_input(|q| msg(Action::Query(q)))
         .on_submit(msg(Action::Pick(state.cursor)))
@@ -460,7 +465,12 @@ fn results(app: &App) -> Element<'_, Message> {
         0 => "No matches in the loaded graph".to_owned(),
         1 => "1 result".to_owned(),
         2..=PAGE => format!("{total} results"),
-        _ => format!("{}–{end} of {total}", start + 1),
+        _ => format!(
+            "{}–{} of {} results",
+            crate::labels::number(start + 1),
+            crate::labels::number(end),
+            crate::labels::number(total)
+        ),
     };
     let mut header = row![text(title).size(13).style(theme::gold).width(Length::Fill)]
         .spacing(6)

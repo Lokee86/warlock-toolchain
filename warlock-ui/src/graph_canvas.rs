@@ -524,14 +524,6 @@ impl GraphCanvas<'_> {
             self.labels(f, &ranked, &mut occupied);
         }
         self.draw_pin(f, b);
-        if let Some(i) = self.hovered.filter(|&i| {
-            ranked.iter().any(|(idx, _)| *idx == i)
-                && self.selected != Some(i)
-                && self.finder.located() != Some(i)
-        }) && let Some(p) = self.project(&self.graph.nodes[i], b)
-        {
-            self.tooltip(f, &self.graph.nodes[i], p.screen, b);
-        }
     }
 
     fn mark_findings(&self, f: &mut Frame, ranked: &[(usize, ProjectedPoint)]) {
@@ -757,36 +749,6 @@ impl GraphCanvas<'_> {
                     shown += 1;
                 }
             }
-        }
-    }
-
-    fn tooltip(&self, f: &mut Frame, node: &GraphNode, p: Point, b: Rectangle) {
-        let c = self.skin.colors();
-        let w = b.width.min(285.);
-        let at = Point::new((p.x + 14.).min(b.width - w), (p.y - 83.).max(0.));
-        let panel = Path::rounded_rectangle(at, Size::new(w, 71.), Radius::from(6.));
-        f.fill(&panel, c.rail);
-        f.stroke(&panel, Stroke::default().with_color(c.gold).with_width(1.));
-        let location = match node.line {
-            Some(n) => format!("{}:{n}", node.path),
-            None => node.path.clone(),
-        };
-        for (j, (label, color)) in [
-            (short(&node.name, 33), c.gold),
-            (format!("{}  ·  {}", node.kind, node.language), c.text),
-            (short(&location, 39), c.muted),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            f.fill_text(Text {
-                content: label,
-                color,
-                position: at + Vector::new(10., 8. + 18. * j as f32),
-                size: 12.0.into(),
-                font: self.skin.map_font(),
-                ..Default::default()
-            });
         }
     }
 }

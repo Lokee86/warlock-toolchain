@@ -32,6 +32,11 @@ pub fn portrait(skin: Skin) -> image::Handle {
 pub static SKY: LazyLock<image::Handle> =
     LazyLock::new(|| image::Handle::from_bytes(include_bytes!("../assets/veil.jpg").as_slice()));
 
+pub fn finding_key<'a>() -> Element<'a, Message> {
+    let gem = svg::Handle::from_memory(br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M5 0L10 5L5 10L0 5Z"/></svg>"#.as_slice());
+    svg(gem).width(10).height(10).style(gold).into()
+}
+
 pub fn rule<'a>() -> Element<'a, Message> {
     let bar = || {
         horizontal_rule(14).style(|t| rule::Style {

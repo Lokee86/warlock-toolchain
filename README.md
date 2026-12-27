@@ -5,19 +5,23 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE.md)
 [![Rust](https://img.shields.io/badge/rust-workspace-orange?style=flat-square)](Cargo.toml)
 
-**See how your code fits together and what a change could affect.**
+**ripgrep tells you where a name appears. Warlock shows you what it refers to and what might break if you change it.**
 
-Warlock is a Rust toolchain for local code search, call graphs and architecture checks. Explore a 3D dependency map, trace a call from the terminal, or give a coding agent the same graph over MCP. Analysis runs offline without a language model.
+Warlock is a collection of local code analysis tools written in Rust. They're separate programs built in this repository and [installed together](#tools).
+
+**Lexicon** finds definitions and callers. **Arcana** traces dependencies. **Pitlord** checks your architecture. **Archivist** (`scribe`) checks your docs. Explore the graph in the optional desktop app or connect a coding agent through the bundled `warlock-mcp` server. Analysis runs offline without a language model.
 
 **[Watch the 28-second demo (MP4)](docs/assets/warlock-map.mp4)** · [Quick start](#60-second-quick-start) · [Run the GUI](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) · [Connect an agent](#built-for-coding-agents)
 
-[![Warlock’s Architecture view maps Reliquary’s 124,189 indexed nodes into 38 regions, with arrows for dependencies and diamonds for Pitlord findings.](docs/assets/warlock-architecture.jpg)](docs/assets/warlock-architecture.jpg)
+[![Warlock’s Architecture view shows 38 code regions in a graph of 124,189 nodes, with arrows for dependencies and diamonds for Pitlord findings.](docs/assets/warlock-architecture.jpg)](docs/assets/warlock-architecture.jpg)
 
-Drag to orbit the map. [A quarter turn](docs/assets/warlock-side.jpg) separates overlapping regions. Follow the arrows to trace dependencies and look for diamonds marking Pitlord findings. [See the same map in Moonlit Tide and Parchment](docs/assets/INDEX.md#switch-themes).
+Drag to orbit the map. [A quarter turn](docs/assets/warlock-side.jpg) separates overlapping regions. Follow the arrows to trace dependencies and look for diamonds marking Pitlord findings. [What do the numbers mean?](docs/reference/gui-counts.md) · [Desktop controls and shortcuts](docs/reference/desktop-controls.md) · [See the same map in Moonlit Tide and Parchment](docs/assets/INDEX.md#switch-themes).
 
 ## What would a change to `create_path` affect?
 
-In [Reliquary](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), two methods share that name. [Search for `rel_writer.rs`](docs/assets/warlock-search.jpg), choose **Next** and pick [`create_path` at line 86](https://github.com/Lokee86/Reliquary/blob/33994fc21bf707cf3c8bb90663a1c8273f0d82ad/crates/reliquary-owner-session/src/session/rel_writer.rs#L86). Choose **Model change** and try each checkbox on its own.
+In [this Reliquary snapshot](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), `rg -w create_path` matches **186 lines in 69 files**. After indexing, `lexicon find create_path` identifies **two methods**, `PhyWriter::create_path` and `RelWriter::create_path`. What if we change only the second one?
+
+In the map, [search for `rel_writer.rs`](docs/assets/warlock-search.jpg), choose **Next** and pick [`create_path` at line 86](https://github.com/Lokee86/Reliquary/blob/33994fc21bf707cf3c8bb90663a1c8273f0d82ad/crates/reliquary-owner-session/src/session/rel_writer.rs#L86). Choose **Model change** and try each checkbox on its own.
 
 | Change the number of parameters | Change the number of return values |
 | :--- | :--- |
@@ -61,7 +65,7 @@ arcana status --repo /path/to/repo
 
 ### 3. Open the map or use the CLI
 
-The [optional desktop app](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately. With the CLI tools on your `PATH`, run this from the Warlock source checkout to open the repository you just indexed.
+The [optional desktop app](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately. For the full set of checks, build the tools and app from the same revision. With the CLI tools on your `PATH`, run this from the Warlock source checkout to open the repository you just indexed.
 
 ```bash
 cargo run --release --locked -p warlock-ui -- --repo /path/to/repo
@@ -103,14 +107,17 @@ scribe sync --repo /path/to/repo --dry-run
 
 ## Tools
 
-| Tool | What it does |
-| --- | --- |
-| **[`warlock`](docs/reference/warlock-manual.md)** | Initialize, sync, search and review a repository. Run `warlock ui` to launch the optional [desktop app](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) when installed. |
-| **[`lexicon`](docs/reference/lexicon.md)** | Index 14 languages and connect code across HTTP endpoints, messages and configuration. Find symbols, definitions, references and calls. |
-| **[`arcana`](docs/reference/arcana.md)** | Build a packed graph from Lexicon facts. Trace paths, find transitive dependents and inspect unresolved references. |
-| **[`pitlord`](#what-pitlord-catches)** | Flag dependency cycles, bottlenecks, large blast radii and [complex functions](docs/development/architecture-verification.md#cyclomatic-complexity). Compare findings with a baseline in CI. |
-| **[`scribe`](docs/reference/warlock-manual.md#archivist-scribe-documentation-governance-and-bm25-search)** | Search documentation, validate Markdown, reconcile indexes and update links when files move. |
-| **[`warlock-mcp`](docs/reference/warlock-mcp.md)** | Give coding agents access to 67 tools and six workflow guides through a local stdio server with approval controls. |
+The [Warlock v0.7.0 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) installs these five programs by default. You can also [install individual tools](docs/reference/installation.md#component-selection).
+
+| Warlock tool | Command | What it does |
+| --- | --- | --- |
+| [Lexicon](docs/reference/lexicon.md) | `lexicon` | Index 14 languages. Find definitions, references and calls, including connections across HTTP endpoints, messages and configuration. |
+| [Arcana](docs/reference/arcana.md) | `arcana` | Build a graph from Lexicon’s index. Trace call paths, find transitive dependents and inspect unresolved references. |
+| [Pitlord](#what-pitlord-catches) | `pitlord` | Flag dependency cycles, bottlenecks, large blast radii and [complex functions](docs/development/architecture-verification.md#cyclomatic-complexity). Compare findings with a baseline in CI. |
+| [Archivist](docs/reference/warlock-manual.md#archivist-scribe-documentation-governance-and-bm25-search) | `scribe` | Search documentation, validate Markdown, reconcile indexes and update links when files move. |
+| [Warlock MCP](docs/reference/warlock-mcp.md) | `warlock-mcp` | Give coding agents access to 67 tools and six workflow guides through a local server with approval controls. |
+
+The [source build](docs/reference/installation.md#recommended-installation) on `main` also includes the [`warlock` command](docs/reference/warlock-manual.md#warlock-unified-cli-warlock). It calls the same programs for you. For example, `warlock find create_path` runs `lexicon find create_path`. If you also build and install [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui), `warlock ui` opens the desktop app.
 
 ## Benchmarks
 

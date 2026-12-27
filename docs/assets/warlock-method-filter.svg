@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 352" width="920" height="352" role="img" aria-labelledby="title desc">
+  <title id="title">Which affected symbols are methods?</title>
+  <desc id="desc">The filter matches 5,142 methods in the loaded graph. The change model finds 352 affected symbols across all kinds, 107 direct and 245 downstream. Thirteen symbols meet both conditions, three direct methods and ten downstream methods.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#241b39"/><stop offset="1" stop-color="#100f1d"/>
+    </linearGradient>
+  </defs>
+  <rect width="920" height="352" rx="16" fill="url(#sky)"/>
+  <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle">
+    <rect x="24" y="23" width="420" height="128" rx="12" fill="#181426" stroke="#79629a" stroke-width="2"/>
+    <rect x="476" y="23" width="420" height="128" rx="12" fill="#181426" stroke="#79629a" stroke-width="2"/>
+    <g font-size="17" font-weight="bold" letter-spacing="2" fill="#d6b6ff">
+      <text x="234" y="58">FILTERS</text>
+      <text x="686" y="58">CHANGE EFFECTS</text>
+    </g>
+    <g font-size="27" font-weight="bold" fill="#fff7eb">
+      <text x="234" y="95">5,142 methods</text>
+      <text x="686" y="95">352 affected symbols</text>
+    </g>
+    <g font-size="21" fill="#e5daef">
+      <text x="234" y="127">Across the loaded graph</text>
+      <text x="686" y="127">107 direct + 245 downstream</text>
+    </g>
+    <path fill="none" stroke="#c69bff" stroke-width="2.5" d="M234 151V166Q234 180 248 180H672Q686 180 686 166V151"/>
+    <path d="M460 167L463 177L474 180L463 183L460 193L457 183L446 180L457 177Z" fill="#ffda85"/>
+    <rect x="185" y="208" width="550" height="119" rx="12" fill="#2b2132" stroke="#e5b76e" stroke-width="2"/>
+    <path fill="#ffda85" d="M458 190H462V202H468L460 211L452 202H458Z"/>
+    <text x="460" y="250" font-size="29" font-weight="bold" fill="#ffda85">13 affected methods</text>
+    <g font-size="22" font-weight="bold">
+      <text x="325" y="291" fill="#ff94ac">3 direct</text>
+      <text x="555" y="291" fill="#81e7c2">10 downstream</text>
+    </g>
+    <path d="M409 282H433M421 270V294" stroke="#eee6f5" stroke-width="2"/>
+  </g>
+</svg>

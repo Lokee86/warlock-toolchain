@@ -4,14 +4,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::lexicon::{
-    CompactLexiconSnapshot, LexiconSnapshotMetadata, load_compact, load_compact_delta,
+    CompactLexiconDelta, CompactLexiconSnapshot, LexiconSnapshotMetadata, load_compact,
+    load_compact_delta,
 };
 use crate::repository::{
     IncrementalError, RepositoryCompileError, RepositoryQuerySnapshot, RepositorySnapshotError,
     RepositoryUpdateBase, plan_compact_delta_edge_changes_from_store,
     repository_artifact_file_checksum,
 };
-use crate::repository_store::rewrite_repository_store;
+use crate::repository_store::{RepositoryStoreFile, rewrite_repository_store};
+use crate::snapshot::OverlayChanges;
 
 use crate::cli_commands::CliCommandError;
 use crate::cli_compile::{REPOSITORY_STORE_FILE, publish_incremental_graph_with_identity};
@@ -19,6 +21,10 @@ use crate::cli_compile_compact::write_compiled_compact_owned;
 use crate::cli_update::write_graph_update;
 
 use super::cli_sync::{SyncError, snapshot_directory};
+
+const OVERLAY_FORMAT_FILE: &str = "overlay.format";
+const OVERLAY_FORMAT_VALUE: &str = "composed-v1
+";
 
 pub(super) struct SnapshotWrite {
     pub(super) mode: &'static str,
@@ -40,6 +46,7 @@ pub(super) enum RebuildReason {
     ChangedNodeSet,
     DanglingEdgeEndpoint,
     PreviousCompatibilityWarnings,
+    UnverifiedOverlayGeneration,
 }
 
 impl RebuildReason {
@@ -63,6 +70,7 @@ impl RebuildReason {
             Self::ChangedNodeSet => "changed-node-set".to_owned(),
             Self::DanglingEdgeEndpoint => "dangling-edge-endpoint".to_owned(),
             Self::PreviousCompatibilityWarnings => "previous-compatibility-warnings".to_owned(),
+            Self::UnverifiedOverlayGeneration => "unverified-overlay-generation".to_owned(),
         }
     }
 }
@@ -92,6 +100,55 @@ pub(super) fn read_compatibility_warnings(output: &Path) -> Result<Vec<String>, 
     }
 }
 
+enum PreviousGeneration {
+    Rebuild(RebuildReason),
+    Ready {
+        manifest: PathBuf,
+        lexicon: LexiconSnapshotMetadata,
+    },
+}
+
+fn previous_generation(
+    state: &Path,
+    lexicon_root: &Path,
+    previous_id: &str,
+) -> Result<PreviousGeneration, SyncError> {
+    let directory = match snapshot_directory(state, previous_id) {
+        // A rejected prior generation is optional. Never reuse its contents.
+        Err(SyncError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput => {
+            return Ok(PreviousGeneration::Rebuild(
+                RebuildReason::NoUsablePreviousGeneration,
+            ));
+        }
+        result => result?,
+    };
+    let manifest = directory.join("repository.manifest");
+    if !manifest.try_exists()? {
+        return Ok(PreviousGeneration::Rebuild(
+            RebuildReason::NoUsablePreviousGeneration,
+        ));
+    }
+    if has_unverified_overlay(&directory)? {
+        return Ok(PreviousGeneration::Rebuild(
+            RebuildReason::UnverifiedOverlayGeneration,
+        ));
+    }
+    // Deltas inspect only changed objects. Re-evaluate earlier omissions even
+    // when the file owning a skipped edge did not change.
+    if !read_compatibility_warnings(&directory)?.is_empty() {
+        return Ok(PreviousGeneration::Rebuild(
+            RebuildReason::PreviousCompatibilityWarnings,
+        ));
+    }
+    match LexiconSnapshotMetadata::load(lexicon_root, previous_id) {
+        Ok(lexicon) => Ok(PreviousGeneration::Ready { manifest, lexicon }),
+        Err(error) if has_unexpected_io(&error) => Err(error.into()),
+        Err(_) => Ok(PreviousGeneration::Rebuild(
+            RebuildReason::PreviousLexiconMetadataUnavailable,
+        )),
+    }
+}
+
 pub(super) fn plan_snapshot(
     lexicon_root: &Path,
     state: &Path,
@@ -110,35 +167,11 @@ pub(super) fn plan_snapshot(
         return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
     }
 
-    let previous_directory = match snapshot_directory(state, previous_id) {
-        // A rejected prior generation is optional. Never reuse its contents.
-        Err(SyncError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput => {
-            return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
-        }
-        result => result?,
-    };
-    let previous_manifest = previous_directory.join("repository.manifest");
-    if !previous_manifest.try_exists()? {
-        return Ok(SyncPlan::Rebuild(RebuildReason::NoUsablePreviousGeneration));
-    }
-
-    // Deltas inspect only changed objects. Re-evaluate earlier omissions even
-    // when the file owning a skipped edge did not change.
-    if !read_compatibility_warnings(&previous_directory)?.is_empty() {
-        return Ok(SyncPlan::Rebuild(
-            RebuildReason::PreviousCompatibilityWarnings,
-        ));
-    }
-
-    let previous_lexicon = match LexiconSnapshotMetadata::load(lexicon_root, previous_id) {
-        Ok(metadata) => metadata,
-        Err(error) if has_unexpected_io(&error) => return Err(error.into()),
-        Err(_) => {
-            return Ok(SyncPlan::Rebuild(
-                RebuildReason::PreviousLexiconMetadataUnavailable,
-            ));
-        }
-    };
+    let (previous_manifest, previous_lexicon) =
+        match previous_generation(state, lexicon_root, previous_id)? {
+            PreviousGeneration::Rebuild(reason) => return Ok(SyncPlan::Rebuild(reason)),
+            PreviousGeneration::Ready { manifest, lexicon } => (manifest, lexicon),
+        };
 
     if current.shared_objects_changed(&previous_lexicon) {
         return Ok(SyncPlan::Rebuild(RebuildReason::SharedObjectsChanged));
@@ -216,9 +249,26 @@ fn plan_existing_output(output: &Path, current_id: &str) -> Result<SyncPlan, Syn
         return Ok(SyncPlan::Rebuild(RebuildReason::CurrentGenerationInvalid));
     }
 
+    if has_unverified_overlay(output)? {
+        return Ok(SyncPlan::Rebuild(
+            RebuildReason::UnverifiedOverlayGeneration,
+        ));
+    }
+
     match RepositoryQuerySnapshot::open(output.join("repository.manifest")) {
         Ok(_) => Ok(SyncPlan::Existing),
         Err(error) => Ok(SyncPlan::Rebuild(classify_repository_error(error, true)?)),
+    }
+}
+
+fn has_unverified_overlay(directory: &Path) -> Result<bool, SyncError> {
+    if !directory.join("overlay.arcana").try_exists()? {
+        return Ok(false);
+    }
+    match fs::read_to_string(directory.join(OVERLAY_FORMAT_FILE)) {
+        Ok(value) => Ok(value.trim() != OVERLAY_FORMAT_VALUE.trim()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -263,57 +313,14 @@ fn write_incremental_snapshot(
         }
     };
     let base_graph_path = previous_arcana.base_graph_path();
-    let mut base_store = match previous_arcana.open_incremental_store() {
-        Ok(store) => store,
-        Err(error) => {
-            let reason = classify_repository_error(error, false)?;
-            return rebuild_snapshot(lexicon_root, output, current, reason);
-        }
-    };
-
-    let delta =
-        match load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store) {
-            Ok(delta) => delta,
-            Err(crate::lexicon::LexiconSnapshotError::Malformed("unknown relationship node")) => {
-                return rebuild_snapshot(
-                    lexicon_root,
-                    output,
-                    current,
-                    RebuildReason::DanglingEdgeEndpoint,
-                );
+    let previous_overlay = previous_arcana.overlay_changes();
+    let (mut base_store, delta, delta_changes) =
+        match plan_incremental_delta(lexicon_root, current, &plan, &previous_arcana)? {
+            Ok(ready) => ready,
+            Err(reason) => {
+                return rebuild_snapshot(lexicon_root, output, current, reason);
             }
-            Err(error) => return Err(error.into()),
         };
-    let changes = match plan_compact_delta_edge_changes_from_store(
-        &mut base_store,
-        &delta.repository,
-        &plan.changed_paths,
-    ) {
-        Ok(changes) => changes,
-        Err(IncrementalError::NodeSetChanged { .. }) => {
-            return rebuild_snapshot(lexicon_root, output, current, RebuildReason::ChangedNodeSet);
-        }
-        Err(IncrementalError::Compile(
-            RepositoryCompileError::MissingEdgeEndpoint { .. }
-            | RepositoryCompileError::MissingUnresolvedSource { .. },
-        )) => {
-            return rebuild_snapshot(
-                lexicon_root,
-                output,
-                current,
-                RebuildReason::DanglingEdgeEndpoint,
-            );
-        }
-        Err(IncrementalError::Store(error)) if !has_unexpected_io(&error) => {
-            return rebuild_snapshot(
-                lexicon_root,
-                output,
-                current,
-                RebuildReason::PreviousGenerationInvalid,
-            );
-        }
-        Err(error) => return Err(error.into()),
-    };
 
     let rewrite = rewrite_repository_store(
         output.join(REPOSITORY_STORE_FILE),
@@ -330,7 +337,11 @@ fn write_incremental_snapshot(
     drop(base_store);
     drop(previous_arcana);
 
+    let changes = previous_overlay.compose(&delta_changes);
     write_graph_update(output, &base_graph_path, &changes, changed_file_count)?;
+    if output.join("overlay.arcana").try_exists()? {
+        fs::write(output.join(OVERLAY_FORMAT_FILE), OVERLAY_FORMAT_VALUE)?;
+    }
     publish_incremental_graph_with_identity(
         output,
         repository_id,
@@ -345,6 +356,51 @@ fn write_incremental_snapshot(
         reason: None,
         compatibility_warnings,
     })
+}
+
+type ReadyDelta = (RepositoryStoreFile, CompactLexiconDelta, OverlayChanges);
+
+fn plan_incremental_delta(
+    lexicon_root: &Path,
+    current: &LexiconSnapshotMetadata,
+    plan: &IncrementalPlan,
+    previous_arcana: &RepositoryUpdateBase,
+) -> Result<Result<ReadyDelta, RebuildReason>, SyncError> {
+    let mut base_store = match previous_arcana.open_incremental_store() {
+        Ok(store) => store,
+        Err(error) => {
+            return Ok(Err(classify_repository_error(error, false)?));
+        }
+    };
+    let delta =
+        match load_compact_delta(lexicon_root, current, &plan.changed_paths, &mut base_store) {
+            Ok(delta) => delta,
+            Err(crate::lexicon::LexiconSnapshotError::Malformed("unknown relationship node")) => {
+                return Ok(Err(RebuildReason::DanglingEdgeEndpoint));
+            }
+            Err(error) => return Err(error.into()),
+        };
+    let changes = match plan_compact_delta_edge_changes_from_store(
+        &mut base_store,
+        &delta.repository,
+        &plan.changed_paths,
+    ) {
+        Ok(changes) => changes,
+        Err(IncrementalError::NodeSetChanged { .. }) => {
+            return Ok(Err(RebuildReason::ChangedNodeSet));
+        }
+        Err(IncrementalError::Compile(
+            RepositoryCompileError::MissingEdgeEndpoint { .. }
+            | RepositoryCompileError::MissingUnresolvedSource { .. },
+        )) => {
+            return Ok(Err(RebuildReason::DanglingEdgeEndpoint));
+        }
+        Err(IncrementalError::Store(error)) if !has_unexpected_io(&error) => {
+            return Ok(Err(RebuildReason::PreviousGenerationInvalid));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Ok((base_store, delta, changes)))
 }
 
 fn rebuild_loaded_snapshot(

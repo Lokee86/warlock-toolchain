@@ -32,6 +32,20 @@ impl OperationIndex {
             Direction::Reverse => &self.reverse[node.0 as usize],
         }
     }
+
+    pub fn edges(&self) -> Vec<Edge> {
+        let mut edges = Vec::new();
+        for (source, neighbors) in self.forward.iter().enumerate() {
+            for neighbor in neighbors {
+                edges.push(Edge {
+                    source: NodeId(source as u32),
+                    target: neighbor.node,
+                    kind: neighbor.kind,
+                });
+            }
+        }
+        edges
+    }
 }
 
 pub(super) struct ValidatedChanges {

@@ -38,7 +38,7 @@ The compact value layer is implemented under `src/repository_store/`: repeated s
 A published repository snapshot contains:
 
 - `graph.arcana` — immutable packed adjacency base;
-- optional `overlay.arcana` — cumulative edge additions and tombstones relative to the packed base;
+- optional `overlay.arcana` — cumulative edge additions and tombstones relative to the packed base (accompanied by `overlay.format` with `composed-v1` on managed sync generations; legacy overlay generations without that marker automatically trigger a clean `unverified-overlay-generation` rebuild on the next `arcana sync`);
 - `graph.manifest` — graph counts, checksums, and component paths;
 - `repository.arcana` — canonical repository metadata, occurrence facts, unresolved evidence, ownership, and persisted indexes;
 - `repository.manifest` — manifest v2 binding the graph manifest and repository store, adapter identity/version, repository identity, counts, store format version, and artifact checksums.

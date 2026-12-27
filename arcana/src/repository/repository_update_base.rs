@@ -89,6 +89,10 @@ impl RepositoryUpdateBase {
     pub fn base_graph_path(&self) -> PathBuf {
         self.root.join(&self.graph.manifest().base_file)
     }
+
+    pub fn overlay_changes(&self) -> crate::snapshot::OverlayChanges {
+        self.graph.overlay_changes()
+    }
 }
 
 fn validate_fact_binding(

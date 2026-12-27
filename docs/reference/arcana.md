@@ -62,7 +62,7 @@ lexicon scan --repo /path/to/repository
 
 When registered, Arcana can be synchronized automatically after successful Lexicon publication. Explicit `arcana sync [--repo <DIRECTORY>] [--register] [--fail-on-warnings]` remains valid, and `arcana status [--repo <DIRECTORY>] [--state <DIRECTORY>] [--json]` inspects the active snapshot, generation, Lexicon snapshot ID, and compatibility warning count.
 
-When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph and file-backed store with the query reader. Valid generations return `mode=existing` without loading all repository facts or rereading Lexicon objects. A manifest count mismatch triggers a rebuild from Lexicon. Keep the source snapshot available for repairs.
+When the Lexicon snapshot is unchanged, `arcana sync` checks the published graph and file-backed store with the query reader. Valid generations return `mode=existing` without loading all repository facts or rereading Lexicon objects. A manifest count mismatch triggers a rebuild from Lexicon. Keep the source snapshot available for repairs. Overlay generations compose each incremental edge delta onto the previous generation's overlay relative to the original packed base, so successive disjoint edits and reverts match a clean rebuild; an overlay generation without the `overlay.format` (`composed-v1`) marker is treated as unverified legacy state and automatically rebuilt with `reason=unverified-overlay-generation`.
 
 By default, `arcana sync` skips edges with missing endpoints and unresolved references with missing sources. It reports the relation and available location on stderr and in `compatibility.warnings`. Warlock returns the same messages in `warnings` and records them during watches. In CI, `--fail-on-warnings` leaves `CURRENT` and registration unchanged when warnings occur. The generation directory remains available for inspection. The flag applies only to that invocation.
 
@@ -78,6 +78,7 @@ For a new checkout with no override, Arcana creates this directory tree. In the 
     <lexicon-digest>/
       graph.arcana
       overlay.arcana              # optional
+      overlay.format              # optional; marks composed overlays
       graph.manifest
       repository.arcana
       repository.manifest

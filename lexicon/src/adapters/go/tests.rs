@@ -105,6 +105,177 @@ fn native_go_adapter_owns_full_and_incremental_scan_path() {
 }
 
 #[test]
+fn local_type_conversion_materializes_a_distinct_target() {
+    use crate::FactRecord;
+
+    let root = TempDirectory::new("local-type-conversion");
+    fs::write(
+        root.path.join("go.mod"),
+        "module example.com/app\n\ngo 1.22\n",
+    )
+    .unwrap();
+    let package = root.path.join("pkg/types");
+    fs::create_dir_all(&package).unwrap();
+    let source = "package types\ntype Item struct{}\nfunc (i Item) Convert() any {\n type alias Item\n return alias(i)\n}\n";
+    fs::write(package.join("types.go"), source).unwrap();
+
+    let analysis = GoAdapter::with_frontend(real_helper())
+        .analyze(&AdapterRequest {
+            language: "go".into(),
+            repository: root.path.clone(),
+            ..AdapterRequest::default()
+        })
+        .unwrap();
+    let target = analysis
+        .records
+        .iter()
+        .find_map(|record| match record {
+            FactRecord::Node(node)
+                if node.kind == "type"
+                    && node.name == "alias"
+                    && node.owner.as_deref() == Some("pkg/types/types.go") =>
+            {
+                Some(&node.id)
+            }
+            _ => None,
+        })
+        .expect("file-owned local type");
+    assert!(analysis.records.iter().any(|record| matches!(record,
+        FactRecord::Edge(edge) if edge.relation == "converts-to" && &edge.target == target
+    )));
+}
+
+fn index_go_fixture(root: &TempDirectory, path: &str, source: &str) -> crate::Lexicon {
+    let repo = root.path.join("repo");
+    let file = repo.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(repo.join("go.mod"), "module example.com/app\n\ngo 1.22\n").unwrap();
+    fs::write(file, source).unwrap();
+    let mut host = AdapterHost::new(root.path.join("adapters"));
+    host.register("go", Arc::new(GoAdapter::with_frontend(real_helper())));
+    crate::Lexicon::initialize_with_host_and_languages(&repo, host, &["go".into()])
+        .unwrap()
+        .0
+}
+
+#[test]
+fn local_type_members_keep_their_own_container_and_callers() {
+    let root = TempDirectory::new("local-members");
+    let lex = index_go_fixture(
+        &root,
+        "main.go",
+        r#"package app
+func F(v any) int {
+ type Data struct { Value int }
+ type Getter interface { Get() int }
+ x := v.(Data)
+ return x.Value + v.(Getter).Get()
+}
+func G(v any) int {
+ type Getter interface { Get() int }
+ return v.(Getter).Get()
+}
+"#,
+    );
+    let lookup = crate::SnapshotLookup::load(lex.store(), "CURRENT").unwrap();
+    for (member, parent, caller, relation) in [
+        ("Value@3:21", "Data@3:7", "F", "reads"),
+        ("Get@4:26", "Getter@4:7", "F", "calls"),
+        ("Get@9:26", "Getter@9:7", "G", "calls"),
+    ] {
+        let refs = lookup.refs(&format!("main.go::{member}"), 10).unwrap();
+        for (edge, source) in [("defines", parent), (relation, caller)] {
+            let expected = lookup.resolve(&format!("main.go::{source}")).unwrap();
+            assert!(
+                refs.iter()
+                    .any(|r| matches!(r, crate::LookupReference::Edge(e)
+                if e.edge.relation == edge && e.edge.source == expected.node.id))
+            );
+        }
+    }
+}
+
+#[test]
+fn local_type_fields_keep_reads_and_writes_in_external_tests() {
+    let root = TempDirectory::new("local-fields");
+    let path = "client_test/client_test.go";
+    let lex = index_go_fixture(
+        &root,
+        path,
+        r#"package client_test
+import "time"
+type Key[T any] struct{ V T }
+func F() {
+ type Data struct {
+  *Key[int]
+  time.Time
+  Value int
+ }
+ var v Data
+ v.Key = nil
+ v.Time = time.Time{}
+ v.Value = 1
+ _, _, _ = v.Key, v.Time, v.Value
+}
+"#,
+    );
+    let lookup = crate::SnapshotLookup::load(lex.store(), "CURRENT").unwrap();
+    let parent = lookup
+        .resolve(&format!("{path}::Data@5:7"))
+        .unwrap()
+        .node
+        .id;
+    for field in ["Key@6:4", "Time@7:8", "Value@8:3"] {
+        let refs = lookup.refs(&format!("{path}::{field}"), 10).unwrap();
+        for relation in ["defines", "reads", "writes"] {
+            assert!(
+                refs.iter().any(|r| matches!(r, crate::LookupReference::Edge(e)
+                    if e.edge.relation == relation && (relation != "defines" || e.edge.source == parent))),
+                "{field} missing {relation}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shadowed_local_type_keeps_package_lookup_in_repeated_test_suffix_path() {
+    let root = TempDirectory::new("shadowed-type");
+    let lex = index_go_fixture(
+        &root,
+        "client_test_test/main.go",
+        "package client\ntype Item string\nfunc F(n int) any {\n type Item int\n return Item(n)\n}\n",
+    );
+    let lookup = crate::SnapshotLookup::load(lex.store(), "CURRENT").unwrap();
+    let package = lookup
+        .resolve("client_test_test/main.go::Item")
+        .unwrap()
+        .node;
+    let selector = "client_test_test/main.go::Item@4:7";
+    let local = lookup.resolve(selector).unwrap().node;
+    assert_eq!(package.span.unwrap().start_line, 2);
+    assert_eq!(local.name, "Item");
+    assert_ne!(package.id, local.id);
+    assert!(lookup.refs(selector, 10).unwrap().iter().any(|r| matches!(r,
+        crate::LookupReference::Edge(e) if e.edge.relation == "converts-to" && e.edge.target == local.id
+    )));
+}
+
+#[test]
+fn moving_local_type_in_a_closure_matches_a_full_rebuild() {
+    let root = TempDirectory::new("move-local-type");
+    let source = "package app\nfunc Run(n int) any {\n return func() any { type alias int\n return alias(n) }()\n}\n";
+    let lex = index_go_fixture(&root, "main.go", source);
+    let file = root.path.join("repo/main.go");
+    let languages = ["go".to_owned()];
+    fs::write(file, source.replace("type alias", "\n type alias")).unwrap();
+    let scan = lex.scan().unwrap();
+    assert_eq!(
+        scan.snapshot_id,
+        lex.rebuild(&languages).unwrap().snapshot_id
+    );
+}
+
+#[test]
 fn minimal_helper_response_produces_valid_native_analysis() {
     let root = TempDirectory::new("analysis");
     fs::write(

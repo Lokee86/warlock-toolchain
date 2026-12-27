@@ -134,7 +134,11 @@ func isInterfaceType(value types.Type) bool {
 	return ok
 }
 
-func typeIdentityFromType(modules []module, value types.Type) string {
+func isLocalType(obj *types.TypeName) bool {
+	return obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope()
+}
+
+func typeIdentityFromType(req request, value types.Type, files *token.FileSet, owner string) string {
 	value = types.Unalias(value)
 	for {
 		pointer, ok := value.(*types.Pointer)
@@ -144,7 +148,14 @@ func typeIdentityFromType(modules []module, value types.Type) string {
 		value = types.Unalias(pointer.Elem())
 	}
 	if named, ok := value.(*types.Named); ok {
-		return typeIdentity(modules, named)
+		// A local type is confined to this file. Use its declaration position
+		// so conversions in nested closures share the same target.
+		obj := named.Obj()
+		if isLocalType(obj) {
+			pos := files.PositionFor(obj.Pos(), false)
+			return "type:" + moduleImportPath(req, owner) + ":" + localTypeName(owner, obj.Name(), pos)
+		}
+		return typeIdentity(req.Modules, named)
 	}
 	name := types.TypeString(value, func(pkg *types.Package) string { return pkg.Path() })
 	return "type-expression:" + name

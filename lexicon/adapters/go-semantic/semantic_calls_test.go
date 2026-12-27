@@ -72,6 +72,52 @@ func TestTypedDirectCallsEmitCompilerEvidence(t *testing.T) {
 		"function:go:builtins:len", "builtin")
 }
 
+func TestConversionTargetsRespectLocalTypeScope(t *testing.T) {
+	root := t.TempDir()
+	writeSemanticFile(t, root, "go.mod", "module example.com/typed\n\ngo 1.22\n")
+	writeSemanticFile(t, root, "main.go", `package typed
+type alias int
+func outer(n int) alias { return alias(n) }
+func first(n int) any {
+	type alias int
+	type same = alias
+	return same(n)
+}
+func second(n *int) any {
+	type alias int
+	return (*alias)(n)
+}
+`)
+	result, err := scanStructural(semanticRequest(root, "go.mod", "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const caller = "function:example.com/typed:"
+	assertCallsiteTarget(t, result.Observations, caller+"outer", "type:example.com/typed:alias", "conversion")
+	assertCallsiteTarget(t, result.Observations, caller+"first", "type:example.com/typed:alias@main.go#5.7", "conversion")
+	assertCallsiteTarget(t, result.Observations, caller+"second", "type:example.com/typed:alias@main.go#10.7", "conversion")
+}
+
+func TestConversionTargetsInsideClosureBodies(t *testing.T) {
+	root := t.TempDir()
+	writeSemanticFile(t, root, "go.mod", "module example.com/typed\n\ngo 1.22\n")
+	writeSemanticFile(t, root, "main.go", `package typed
+func outer(n int) any {
+	return func() any {
+		type alias int
+		return alias(n)
+	}()
+}
+`)
+	result, err := scanStructural(semanticRequest(root, "go.mod", "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCallsiteTarget(t, result.Observations,
+		"closure:example.com/typed:main.go:3:9",
+		"type:example.com/typed:alias@main.go#4.8", "conversion")
+}
+
 func TestTypedDirectCallsEmitInterfaceDispatchEvidenceForSSAFollowup(t *testing.T) {
 	root := t.TempDir()
 	writeSemanticFile(t, root, "go.mod", "module example.com/typed\n\ngo 1.22\n")

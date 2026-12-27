@@ -13,7 +13,7 @@ The [Warlock tools](../../README.md#tools) are separate programs developed in th
 | What you install | Commands you get |
 | --- | --- |
 | [Warlock v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
-| [Full build from `main`](#recommended-installation) | The same five commands plus [`warlock`](warlock-manual.md#warlock-unified-cli-warlock), which runs the other tools for you |
+| [Full source build](#recommended-installation) | The same five commands plus [`cerberus`](cerberus.md) and [`warlock`](warlock-manual.md#warlock-unified-cli-warlock), which runs the other tools for you |
 | [Optional desktop app](warlock-manual.md#optional-native-gui-warlock-ui) | Build `warlock-ui` separately from the same revision as the command-line tools |
 
 For example, you can run `lexicon find create_path` directly in an indexed repository. With the unified command installed, `warlock find create_path` runs the same search.
@@ -134,6 +134,7 @@ lexicon version
 arcana --version
 pitlord version
 scribe --version
+cerberus --version
 warlock-mcp --version
 ```
 

@@ -44,7 +44,7 @@ fn doctor_json_reports_six_binaries() {
     assert_eq!(report["schema"], "warlock.doctor.v1");
     assert!(report["expected_version"].is_string());
     let binaries = report["binaries"].as_array().expect("binaries array");
-    assert_eq!(binaries.len(), 6);
+    assert_eq!(binaries.len(), 7);
     let names: Vec<&str> = binaries
         .iter()
         .map(|entry| entry["name"].as_str().unwrap_or_default())
@@ -55,12 +55,13 @@ fn doctor_json_reports_six_binaries() {
             "warlock",
             "lexicon",
             "arcana",
+            "cerberus",
             "pitlord",
             "scribe",
             "warlock-mcp"
         ]
     );
-    let self_entry = &binaries[5];
+    let self_entry = &binaries[6];
     assert_eq!(self_entry["found"], true);
     assert_eq!(self_entry["matches_expected"], true);
     assert!(report["repo"].is_null(), "repo must be null without --repo");

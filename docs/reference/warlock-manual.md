@@ -16,9 +16,10 @@ You can use the tools directly, connect a coding agent through Warlock MCP or ex
 | --- | --- | --- | --- |
 | **`lexicon`** | Language adapters (14 languages + `interstack`), normalized `facts-v1` / `semantic-facts-v1`, immutable snapshots, direct semantic lookup | `.warlock/lexicon/` | CLI (`init`, `scan`, `find`, `show`, `refs`, `calls`, `grep`, …) |
 | **`arcana`** | Verified Lexicon ingestion, packed binary graph storage (`graph.arcana`, `repository.arcana`), multi-hop traversal, impact, paths, vectors | `.warlock/arcana/` | CLI (`sync`, `status`, `query`, `protocol`) & `arcana.query.v1` JSONL |
+| **[`cerberus`](cerberus.md)** | Apply text edits and run caller-selected checks | No persistent state | `apply --repo .` reads JSON from stdin |
 | **`pitlord`** | Architecture diagnostics, cyclomatic complexity, `semantic-facts-v1` safety checks, declarative CI policies, baselines, universal ratcheting | `.warlock/pitlord/` | CLI (`scan`, `inspect`, `check`, `diff`, `baseline`, `analyze`, …) |
 | **`scribe`** | Archivist Markdown governance, frontmatter & link validation, atomic moves, hash-guarded undo, codemaps, Okapi BM25 doc search | `.warlock/archivist/` | CLI (`check`, `sync`, `mv`, `search`, `get`, `codemap`, `undo`, …) |
-| **`warlock-mcp`** | Approval-gated stdio JSON-RPC MCP server exposing 67 linked tools and 6 workflow skill guides across all four engines | Operator data dir + `.warlock/` | MCP stdio (`warlock-mcp --repo … --data-dir …`) |
+| **`warlock-mcp`** | Approval-gated stdio JSON-RPC MCP server exposing 68 linked tools and 6 workflow skill guides across five engines | Operator data dir + `.warlock/` | MCP stdio (`warlock-mcp --repo … --data-dir …`) |
 | **`warlock-ui`** *(optional)* | Native `iced` GUI for exploring the Arcana graph, blast radius, Pitlord findings, Archivist diagnostics, and doctor parity | Sync updates Lexicon and Arcana state | GUI ([`warlock-ui [--repo …] [--bundle …]`](desktop-controls.md)) |
 | **`warlock`** | Unified front-door CLI composing Lexicon + Arcana + Pitlord + Archivist into single commands and forwarding per-tool pass-throughs | None (drives each tool's own state) | CLI (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`) |
 
@@ -43,7 +44,7 @@ Homebrew, Scoop and winget manifests ship in `warlock-packaging-<version>.zip`. 
 python scripts/workflow.py build --version 0.7.0-dev
 ```
 
-The build puts six commands in `build/bin/` and the language adapters in `build/adapters/`. See [source installation](installation.md#recommended-installation), [desktop setup](#optional-native-gui-warlock-ui) or the [Hermes plugin guide](../development/hermes-plugin.md) for the next steps.
+The build puts seven commands in `build/bin/` and the language adapters in `build/adapters/`. See [source installation](installation.md#recommended-installation), [desktop setup](#optional-native-gui-warlock-ui) or the [Hermes plugin guide](../development/hermes-plugin.md) for the next steps.
 
 **Language runtime requirements:**
 - **Native Rust adapters (zero external runtime):** Rust, Python, Blood, C/C++, Java, Kotlin, Ruby, GDScript, LotusScript, Generic, and `interstack`.
@@ -346,10 +347,14 @@ Call `warlock_status` first to confirm the checkout, adapters and published snap
 
 ### Summary of MCP tool families
 
-`warlock-mcp` ships **67 tools** across five families:
+`warlock-mcp` ships **68 tools** across six families:
 
 #### Core & Session (2 tools)
 `warlock_status`, `warlock_help`
+
+#### Cerberus — Editing and verification (1 tool)
+
+`warlock_cerberus_apply` applies a batch of edits and runs the checks supplied by the caller. Read [Cerberus](cerberus.md) before enabling editing. The standalone command is `cerberus apply --repo .`, also available through `warlock cerberus apply --repo .`.
 
 #### Lexicon — Indexing, Lookup & Lifecycle (20 tools)
 - *Setup & indexing:* `warlock_lexicon_doctor`, `warlock_lexicon_init`, `warlock_lexicon_scan`, `warlock_lexicon_rebuild`, `warlock_lexicon_languages`, `warlock_lexicon_set_languages`
@@ -548,4 +553,4 @@ scribe check --repo .
 
 ## Notes
 
-All CLI commands, flags, exit codes, and the 67-tool MCP catalog in this manual reflect the current workspace implementation. Update this manual alongside any CLI flag, protocol operation, or MCP tool change.
+All CLI commands, flags, exit codes, and the 68-tool MCP catalog in this manual reflect the current workspace implementation. Update this manual alongside any CLI flag, protocol operation, or MCP tool change.

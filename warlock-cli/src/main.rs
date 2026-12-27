@@ -39,6 +39,7 @@ Core commands:
 Tool pass-throughs:
   lexicon    Forward all arguments directly to `lexicon`
   arcana     Forward all arguments directly to `arcana`
+  cerberus   Forward all arguments directly to `cerberus`
   pitlord    Forward all arguments directly to `pitlord`
   scribe     Forward all arguments directly to `scribe`
   mcp        Forward all arguments directly to `warlock-mcp`
@@ -109,6 +110,7 @@ fn dispatch_shortcut_or_passthrough(
         "query" => run_shortcut(resolver, "arcana", "query", tail),
         "lexicon" => run_passthrough(resolver, "lexicon", tail),
         "arcana" => run_passthrough(resolver, "arcana", tail),
+        "cerberus" => run_passthrough(resolver, "cerberus", tail),
         "pitlord" => run_passthrough(resolver, "pitlord", tail),
         "scribe" => run_passthrough(resolver, "scribe", tail),
         "mcp" => run_passthrough(resolver, "warlock-mcp", tail),

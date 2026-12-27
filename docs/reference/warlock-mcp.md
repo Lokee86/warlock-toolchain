@@ -8,7 +8,7 @@ A coding agent can use Warlock to find definitions, trace callers, check archite
 
 ## Overview
 
-`warlock-mcp` is a local process. Your client starts it and exchanges tool requests and results over standard input and output. It exposes the same 67 operations as native Mercury. Call `warlock_help` for the manual, six workflow guides or an exact tool schema. [Operator manual](../../warlock-operations/MANUAL.md) · [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+`warlock-mcp` is a local process. Your client starts it and exchanges tool requests and results over standard input and output. It shares a catalog of 68 operations with native Warlock hosts. Call `warlock_help` for the manual, six workflow guides or an exact tool schema. [Operator manual](../../warlock-operations/MANUAL.md) · [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 ## What you authorize
 
@@ -20,10 +20,11 @@ A coding agent can use Warlock to find definitions, trace callers, check archite
 | Find definitions, callers and downstream dependencies | Without a Warlock prompt once indexed | The agent gets names, locations and relationships from a saved snapshot. Unscanned edits can be missing. |
 | Initialize, scan, rebuild or sync | After approval | Warlock can run language helpers, write indexes under `.warlock/` and add an ignore rule to `.gitignore`. Scans can run approved programs registered to receive new snapshots. |
 | Save, edit or clean up | After approval | Exports and saved reports go to the data directory. Other operations can write policy or baseline files, move or edit Markdown, rewrite links, clear a review queue or prune old snapshots. |
+| Apply source edits and run caller-selected commands with [Cerberus](cerberus.md) | Only when the host starts the server with `--cerberus-inherit-sandbox` and approves the request | Commands can run arbitrary code with the server’s access. Failed checks leave edits in place. |
 | Run Clippy, manage registered programs or start a watcher | After approval | Clippy can fetch dependencies and execute build scripts. A watcher can keep rescanning and running approved programs until stopped or disconnected. |
 | Build or search an optional embedding index | After approval with an endpoint configured | Vector indexing sends text derived from the code graph to the configured service. Semantic search sends the query. Ordinary caller and dependency lookups need no embedding service. |
 
-Warlock has no general shell, source editor or Git push tool. Its approval checks apply only to requests through this server. A [CLI skill](installation.md#agent-integration) gives instructions to an agent that can already run commands. Its shell, file and Git tools follow the permissions you set in the client.
+Enable Cerberus only if the host already confines the server and its children to the caller’s permissions. The flag creates no sandbox. Its approval checks apply only to requests through this server. A [CLI skill](installation.md#agent-integration) gives instructions to an agent that can already run commands. Its shell, file and Git tools follow the permissions you set in the client.
 
 ## Try it on one checkout
 

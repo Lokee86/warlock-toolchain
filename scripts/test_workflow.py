@@ -55,7 +55,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             (build / "skills" / "lexicon-arcana" / "SKILL.md").write_text(
                 "---\nname: lexicon-arcana\n---\n", encoding="utf-8"
             )
-            for name in ("lexicon.exe", "arcana.exe", "pitlord.exe", "warlock-mcp.exe", "scribe.exe", "warlock.exe"):
+            for name in ("lexicon.exe", "arcana.exe", "pitlord.exe", "cerberus.exe", "warlock-mcp.exe", "scribe.exe", "warlock.exe"):
                 (build / "bin" / name).write_bytes(name.encode())
 
             release_root = workflow.package_artifacts(
@@ -75,6 +75,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 self.assertIn("bin/lexicon.exe", names)
                 self.assertIn("bin/arcana.exe", names)
                 self.assertIn("bin/pitlord.exe", names)
+                self.assertIn("bin/cerberus.exe", names)
                 self.assertIn("bin/warlock-mcp.exe", names)
                 self.assertIn("bin/scribe.exe", names)
                 self.assertIn("bin/warlock.exe", names)
@@ -207,7 +208,7 @@ class WorkflowSmokeTests(unittest.TestCase):
         adapters.assert_called_once()
         protocol.assert_called_once()
         sync.assert_called_once_with(protocol.call_args.args[0])
-        versions.assert_called_once_with(mock.ANY, "benchmark-test", ["lexicon", "arcana", "pitlord", "warlock-mcp", "scribe", "warlock"])
+        versions.assert_called_once_with(mock.ANY, "benchmark-test", ["lexicon", "arcana", "pitlord", "cerberus", "warlock-mcp", "scribe", "warlock"])
         commands = [call.args[0] for call in run.call_args_list]
         joined = [" ".join(str(part) for part in command) for command in commands]
         self.assertTrue(any("lexicon-cli" in command and "cargo" in command for command in joined))

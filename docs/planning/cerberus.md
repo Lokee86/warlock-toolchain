@@ -8,7 +8,7 @@ Let an agent submit a change and the check it would otherwise run next. Cerberus
 
 ## Overview
 
-**Planned for Warlock.** This page specifies the first version. Operation names, field spellings and the edit format are proposals. No Cerberus command or catalog entry ships with this plan.
+This page preserves the first-version design and acceptance criteria. See the [Cerberus reference](../reference/cerberus.md) for the implemented operation, command and host permissions.
 
 The caller writes the code and chooses what evidence is sufficient. Cerberus validates every edit before writing, keeps applied edits when verification fails and operates within the caller’s existing permissions. It never selects tests, generates source or requires test-first development.
 

@@ -80,6 +80,10 @@ Pitlord does not own fact extraction or graph storage; when a snapshot is presen
 
 Archivist never mutates analysis state; codemap verification consumes the Arcana graph read-only.
 
+## Cerberus
+
+[Cerberus](../reference/cerberus.md) validates and applies text edits and executes the commands its caller selects. It owns no analysis, recipes or durable state. The host owns sandboxing, approval and revocation. Failed verification retains applied edits.
+
 ## Warlock Operations and `warlock-mcp`
 
 `warlock-operations/` defines the host-neutral typed tool catalog, approval reviews, workspace checkout grants, and native operations that delegate to the owning component crates. `warlock-mcp/` is the thin stdio MCP server exposing that catalog plus `warlock-mcp doctor`/`init` onboarding. Neither owns analysis, policy, mutation, or storage semantics.
@@ -122,7 +126,7 @@ Discovery and migration rules for both layouts are defined in [State layout and 
 
 ## Build and release boundary
 
-The [combined bundle](../reference/installation.md) ships `lexicon` and its adapters, `arcana`, `pitlord`, Archivist (`scribe`), `warlock-mcp`, `warlock`, and the Lexicon + Arcana agent skill — six executables that run independently. `warlock-ui` is an optional separately built component. Warlock MCP exposes checkout-scoped operations over stdio.
+The [combined bundle](../reference/installation.md) ships `lexicon` and its adapters, `arcana`, `pitlord`, Archivist (`scribe`), `cerberus`, `warlock-mcp`, `warlock`, and the Lexicon + Arcana agent skill — seven executables that run independently. `warlock-ui` is an optional separately built component. Warlock MCP exposes checkout-scoped operations over stdio.
 
 ## Consumer boundary
 
@@ -151,6 +155,7 @@ Warlock's linked operations bind a checkout grant and delegate analysis, graph p
 | Arcana query protocol | `arcana/src/protocol/` | protocol module tests |
 | Pitlord executable and policy engine | `pitlord/pitlord-cli/src/`, `pitlord/pitlord-core/src/`, `pitlord/pitlord-scan/src/`, `pitlord/pitlord-policy/src/` | `pitlord/pitlord-cli/tests/` |
 | Archivist documentation engine (`scribe`) | `archivist/archivist-cli/src/`, `archivist/archivist-codemap/src/` | `archivist/archivist-cli/tests/`, `archivist/archivist-codemap/tests/` |
+| Cerberus | `cerberus/src/` | `cerberus/tests/`, `warlock-operations/tests/cerberus.rs` |
 | Warlock operations library and MCP server | `warlock-operations/src/`, `warlock-mcp/src/` | `warlock-operations/tests/`, `warlock-mcp/tests/` |
 | Unified `warlock` CLI | `warlock-cli/src/` | `warlock-cli/tests/` |
 | Optional native GUI | `warlock-ui/src/` | `warlock-ui/tests/` |

@@ -20,6 +20,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Error {
     pub code: String,
     pub message: String,
+    outcome: Option<Box<Value>>,
 }
 
 impl Error {
@@ -27,11 +28,37 @@ impl Error {
         Self {
             code: code.into(),
             message: message.to_string(),
+            outcome: None,
         }
     }
 
     pub fn value(&self) -> Value {
-        json!({"error": {"code": self.code, "message": self.message}})
+        let mut value = self
+            .outcome
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        value["error"] = json!({"code": self.code, "message": self.message});
+        value
+    }
+
+    fn before_edit(mut self) -> Self {
+        self.outcome.get_or_insert_with(|| {
+            Box::new(json!({
+                "write": "none", "files": 0, "verification": "not_run", "checks_run": 0,
+            }))
+        });
+        self
+    }
+}
+
+impl From<cerberus::Failure> for Error {
+    fn from(failure: cerberus::Failure) -> Self {
+        Self {
+            code: failure.code.into(),
+            message: failure.message,
+            outcome: Some(Box::new(failure.result)),
+        }
     }
 }
 
@@ -70,6 +97,14 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
     }
     let mut summary = json!({"output_truncated": true});
     for key in [
+        "write",
+        "verification",
+        "files",
+        "phase",
+        "checks_run",
+        "checks_total",
+        "check",
+        "cleanup_uncertain",
         "proof_cleanup_complete",
         "proof_cleanup_error_count",
         "receipt_error",
@@ -80,6 +115,9 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
         "exit_code",
         "artifact",
         "error",
+        "outcomes",
+        "diagnostic",
+        "truncated",
         "sync_error",
         "state",
         "offset",
@@ -112,7 +150,11 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
             }
         }
     }
-    let hint = "Narrow the query, use pagination, or set save_report for a Pitlord report.";
+    let hint = if value.get("write").is_some() {
+        "Inspect the reported paths before retrying an interrupted edit."
+    } else {
+        "Narrow the query, use pagination, or set save_report for a Pitlord report."
+    };
     if summary.to_string().len() + hint.len() + 12 <= limit {
         summary["hint"] = json!(hint);
     }

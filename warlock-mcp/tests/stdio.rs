@@ -154,6 +154,49 @@ fn operation(result: Value, error: Option<&str>) -> Value {
 }
 
 #[test]
+fn cerberus_needs_host_support_and_approval_and_retains_failed_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let data = temp.path().join("data");
+    let bundle = temp.path().join("bundle");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir_all(bundle.join("adapters")).unwrap();
+    let name = "warlock_cerberus_apply";
+    let args = json!({
+        "edits":[{"path":"src/test.rs","create":"// failing regression\n"}],
+        "checks":[{"argv":[env!("CARGO_BIN_EXE_warlock-mcp"),"--unknown-test-flag"]},
+                  {"argv":["unreachable"]}]
+    });
+    let mut disabled = Wire::start(&repo, &data, &bundle, true);
+    let id = disabled.begin_tool(name, args.clone());
+    operation(disabled.result(id), Some("sandbox_required"));
+    drop(disabled);
+    let mut wire = Wire::configured(&repo, &data, &bundle, true, &["--cerberus-inherit-sandbox"]);
+    let id = wire.begin_tool(name, args.clone());
+    let prompt = wire.confirmation();
+    let message = prompt["params"]["message"].as_str().unwrap();
+    assert!(message.contains("src/test.rs") && message.contains("--unknown-test-flag"));
+    wire.answer(&prompt, false);
+    let denied = operation(wire.result(id), Some("approval_required"));
+    assert_eq!(denied["write"], "none");
+    assert!(!repo.join("src").exists());
+    let id = wire.begin_tool(name, args);
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    let failed = operation(wire.result(id), None);
+    assert_eq!(failed["verification"], "failed");
+    assert_eq!(failed["write"], "applied");
+    assert_eq!(failed["exit_code"], 2);
+    assert_eq!(failed["checks_run"], 1);
+    assert_eq!(failed["checks_total"], 2);
+    assert_eq!(
+        fs::read(repo.join("src/test.rs")).unwrap(),
+        b"// failing regression\n"
+    );
+    assert!(!repo.join(".warlock").exists());
+}
+
+#[test]
 fn catalog_and_approvals_use_the_native_operation_contract() {
     let temp = tempfile::tempdir().unwrap();
     let checkout = temp.path().join("checkout");
@@ -172,7 +215,7 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
         let mut wire = Wire::start(&checkout, &data, &bundle, false);
         let page = wire.request("tools/list", json!({}));
         let tools = page["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 67);
+        assert_eq!(tools.len(), catalog().len());
         for definition in catalog() {
             let exposed = tools
                 .iter()

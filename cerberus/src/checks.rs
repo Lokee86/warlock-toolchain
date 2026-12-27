@@ -9,8 +9,8 @@ use process_wrap::std::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde_json::{Value, json};
 
 use crate::{
-    Failure, Result,
     checkout::{Checkout, Pass},
+    outcome::{Failure, Result},
     request::Check,
 };
 

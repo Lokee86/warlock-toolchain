@@ -8,7 +8,7 @@ Define the build, test, packaging, installation, verification, and GitHub releas
 
 ## Overview
 
-The shared workflow builds the five [Warlock v0.7.0 tools](../../README.md#tools) plus the unified `warlock` command: Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`), Warlock MCP and the unified `warlock` CLI. All six executables report the requested bundle version. The [desktop app](../reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately.
+The shared workflow builds the five [Warlock v0.7.0 tools](../../README.md#tools) plus `cerberus` and the unified `warlock` command: Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`), Cerberus, Warlock MCP and the unified `warlock` CLI. All seven executables report the requested bundle version. The [desktop app](../reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately.
 
 Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legacy Go Lexicon engine/adapters are not active release inputs.
 
@@ -49,7 +49,7 @@ python scripts/workflow.py build --version dev --component arcana
 python scripts/workflow.py build --version dev --component lexicon --component arcana
 ```
 
-Select `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp` or `warlock`. Omit selectors to build the full bundle.
+Select `lexicon`, `arcana`, `pitlord`, `cerberus`, `scribe`, `warlock-mcp` or `warlock`. Omit selectors to build the full bundle.
 
 ## Tests
 
@@ -89,6 +89,7 @@ build/
     lexicon(.exe)
     arcana(.exe)
     pitlord(.exe)
+    cerberus(.exe)
     warlock-mcp(.exe)
     scribe(.exe)
     warlock(.exe)
@@ -163,7 +164,7 @@ Archives use sorted entries and fixed timestamps for deterministic packaging. Lo
 
 ## GitHub release workflow
 
-`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.7.0`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all six executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
+`.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.7.0`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for all seven executables), runs the same root release workflow, and uploads `lexicon-arcana-bundle-*` artifacts.
 
 Each release job runs the MCP stdio contract fixture, installs the combined ZIP in a temporary directory, checks all six executable versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
 

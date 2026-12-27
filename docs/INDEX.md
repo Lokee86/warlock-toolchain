@@ -39,6 +39,7 @@ Current ownership is:
 | Arcana | Verified Lexicon ingestion, repository/call graph storage and graph queries |
 | Pitlord | Architecture checks, complexity, semantic findings, regression comparisons |
 | Archivist (`scribe`) | Markdown governance and graph-backed code maps |
+| [Cerberus](reference/cerberus.md) | Apply edits and run caller-selected verification |
 | Warlock Operations / `warlock-mcp` | Host-facing tool catalog, approvals, stdio MCP server |
 | `warlock` CLI | Unified front-door command composition and pass-throughs |
 | `warlock-ui` | Optional native GUI presentation of component results |

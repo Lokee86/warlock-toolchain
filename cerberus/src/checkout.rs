@@ -6,7 +6,7 @@ use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, Metadata, OpenOptions};
 use sha2::{Digest, Sha256};
 
-use crate::{Failure, Result};
+use crate::outcome::{Failure, Result};
 
 type Id = (u64, u64);
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;

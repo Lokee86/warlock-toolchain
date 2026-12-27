@@ -11,6 +11,7 @@ const TOOLS: &[&str] = &[
     "warlock",
     "lexicon",
     "arcana",
+    "cerberus",
     "pitlord",
     "scribe",
     "warlock-mcp",

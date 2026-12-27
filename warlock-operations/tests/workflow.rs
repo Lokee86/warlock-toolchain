@@ -18,7 +18,8 @@ fn full_catalog_validates_and_exposes_six_skill_topics() {
         .iter()
         .map(|op| op.name.as_str())
         .collect::<BTreeSet<_>>();
-    assert_eq!(names.len(), 67);
+    assert_eq!(names.len(), 68);
+    assert!(names.contains("warlock_cerberus_apply"));
     assert!(!names.contains("warlock_pitlord_docs"));
     assert_eq!(skills().len(), 6);
     let manual = include_str!("../../docs/reference/warlock-manual.md");

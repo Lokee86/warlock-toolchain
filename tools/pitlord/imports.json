@@ -8,6 +8,7 @@
   "lexicon-rust-adapter": [],
   "tree-sitter-blood": [],
   "arcana": [],
+  "cerberus": [],
   "pitlord-core": [
     "tree-sitter-blood"
   ],
@@ -45,6 +46,7 @@
   "warlock-operations": [
     "arcana",
     "archivist-cli",
+    "cerberus",
     "lexicon",
     "lexicon-cli",
     "pitlord-cli",

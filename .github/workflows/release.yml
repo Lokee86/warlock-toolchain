@@ -158,6 +158,9 @@ jobs:
           unzip -q "$BUNDLE" -d "$unpacked"
           "$unpacked/bin/lexicon" version
           "$unpacked/bin/arcana" --version
+          if [[ -z "$ARTIFACT_TAG" || -f "$unpacked/bin/cerberus" ]]; then
+            [[ "$("$unpacked/bin/cerberus" --version)" == "cerberus $(cat "$unpacked/VERSION")" ]]
+          fi
           "$unpacked/bin/pitlord" version
           if [[ -z "$ARTIFACT_TAG" || -f "$unpacked/bin/scribe" ]]; then
             actual="$("$unpacked/bin/scribe" --version)"

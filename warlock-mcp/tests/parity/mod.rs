@@ -31,6 +31,15 @@ impl Session<'_> {
     fn exercise(mut self) -> Vec<(String, Value)> {
         self.call("status", json!({}));
         self.call("help", json!({"topic":"lexicon"}));
+        let edit = self.call(
+            "cerberus_apply",
+            json!({
+                "edits":[{"path":"note.txt","create":"verified\n"}],
+                "checks":[{"argv":[env!("CARGO_BIN_EXE_warlock-mcp"),"--version"]}]
+            }),
+        );
+        assert_eq!(edit["verification"], "passed");
+        assert_eq!(fs::read(self.repo.join("note.txt")).unwrap(), b"verified\n");
         let before = self.index();
         self.graph(&before);
         self.policy();
@@ -404,6 +413,7 @@ fn all_tools_match_across_native_and_stdio() {
         bundle: Some(bundle.clone()),
         consumer_presets: Some(presets.clone()),
         embedding_endpoint: Some(endpoint.url.clone()),
+        cerberus_inherit_sandbox: true,
     };
     let setup = || {
         fs::create_dir(&repo).unwrap();
@@ -437,6 +447,7 @@ fn all_tools_match_across_native_and_stdio() {
         &[
             "--consumer-presets",
             presets.to_str().unwrap(),
+            "--cerberus-inherit-sandbox",
             "--embedding-endpoint",
             &endpoint.url,
         ],

@@ -34,7 +34,7 @@ An agent can trace callers, read source and suggest tests. Try this after [conne
 
 **On connection**, Warlock MCP lets the agent read text files in one checkout, even before indexing. Index exclusions don’t block direct reads. Your client may send results to its model provider. Choose a trusted checkout without secrets.
 
-**With approval**, Warlock can index code, save reports, edit Markdown, run Clippy or send data to an optional embedding service. Indexing writes `.warlock/` and may update `.gitignore`. The agent’s separate shell, editor and Git permissions still apply.
+**With approval**, Warlock can index code, save reports, edit Markdown, run Clippy or send data to an optional embedding service. Indexing writes `.warlock/` and may update `.gitignore`. A source build also offers [Cerberus](docs/reference/cerberus.md). Hosts can explicitly enable approved source edits and arbitrary check commands inside the caller’s sandbox. The agent’s separate shell, editor and Git permissions still apply.
 
 [Access and approvals](docs/reference/warlock-mcp.md#what-you-authorize) · [MCP setup](docs/reference/warlock-mcp.md#try-it-on-one-checkout) · [CLI skill](skills/lexicon-arcana/SKILL.md) · [Hermes plugin](integrations/hermes/README.md)
 
@@ -148,7 +148,7 @@ The [v0.7.1 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0
 | [Archivist](archivist/docs/README.md) | `scribe` | Search docs, check Markdown and repair links after moves. |
 | [Warlock MCP](docs/reference/warlock-mcp.md) | `warlock-mcp` | Connect a coding agent to one checkout through the Model Context Protocol. |
 
-The [source build](docs/reference/installation.md#recommended-installation) adds the unified [`warlock` command](docs/reference/warlock-manual.md#warlock-unified-cli-warlock). Build [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) separately for the desktop map.
+The [source build](docs/reference/installation.md#recommended-installation) adds [`cerberus`](docs/reference/cerberus.md) for editing and verification and the unified [`warlock` command](docs/reference/warlock-manual.md#warlock-unified-cli-warlock). Build [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) separately for the desktop map.
 
 ## Benchmarks
 
@@ -206,7 +206,7 @@ your working tree (Git or non-Git)
    ├─► pitlord inspect / scan / check       (architecture, CC, semantic safety, CI ratchets)
    ├─► scribe check / search / sync / mv    (docs, links, codemaps & BM25 in .warlock/archivist/)
    ├─► warlock-ui                           (optional 3D map, change estimates and findings)
-   └─► warlock-mcp                          (67 tools, 6 workflow guides, per-operation approvals)
+   └─► warlock-mcp                          (68 tools, 6 workflow guides, per-operation approvals)
 ```
 
 Use `.lexiconignore` and `.docignore` to narrow what gets indexed. [Generated state](docs/reference/state-and-migration.md) defaults to `.warlock/`.

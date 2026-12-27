@@ -1,0 +1,65 @@
+# Cerberus
+
+Parent index: [Reference](INDEX.md)
+
+## Purpose
+
+Apply a batch of text edits and run the check you would otherwise run next. Each request returns one JSON result. The caller supplies all code and chooses verification. No repository index, generator, language detector or test discovery is involved.
+
+## Overview
+
+From a source build, use `cerberus apply --repo .` or `warlock cerberus apply --repo .`. Both read a single UTF-8 JSON request from stdin. For example, inside a scratch checkout with an existing `src/range.rs`, save the following request outside the checkout and pass it with `cerberus apply --repo . < request.json`.
+
+```json
+{
+  "edits": [{"path": "src/range.rs", "old": "n <= end", "new": "n < end"}],
+  "checks": [{"argv": ["cargo", "test", "--lib", "range::tests::excludes_end"]}]
+}
+```
+
+Every replacement matches the original file exactly once. Include enough context to make it unique. An empty `new` removes text. Use `create` for a missing file. Missing parents are created when applying the edit. Pass checkout-relative paths. Cerberus rejects unsafe paths, overlaps and ambiguous matches before writing.
+
+For a quick check of the bytes written, use this alternative request.
+
+```json
+{"edits":[{"path":"note.txt","create":"ready\n"}],"verify_write":true}
+```
+
+Choose exactly one verification mode. `verify_write` works for any file extension and runs no commands. Otherwise `checks` runs in order, stopping at the first failure. Each `argv` contains a program and separate arguments. Optional `cwd` selects a working directory relative to the checkout. Checks see all the edits, receive closed stdin and have five minutes each by default. The CLI accepts up to 128 edits, 32 checks and 8 MiB of request data.
+
+## Access and approvals
+
+The CLI runs with your existing permissions. Review input before using it. Commands can execute arbitrary code, read environment variables, modify other files and access the network within those permissions. Child output may contain sensitive data.
+
+Native hosts use `warlock_cerberus_apply` through the [Operations library](../../warlock-operations/MANUAL.md). [Warlock MCP](warlock-mcp.md#what-you-authorize) uses the same request. Both disable edits by default. **Only enable Cerberus when the host already enforces the caller's restrictions on the process and its descendants.** A native host sets `Configuration::cerberus_inherit_sandbox`. An MCP host adds `--cerberus-inherit-sandbox` to the server launch arguments. This option attests to confinement. It creates no sandbox and cannot transfer permissions from a remote client.
+
+The host must approve the specific edits, commands and working directories. A declined or stale review leaves the batch unapplied. Use a live checkout grant for revocation. A successful synchronous call needs no follow-up poll.
+
+## Reading a result
+
+| CLI exit | Verification | Meaning |
+| --- | --- | --- |
+| 0 | `written` | Cerberus confirmed the requested bytes. |
+| 0 | `passed` | Every requested command exited zero. The runner may have selected zero tests. |
+| 1 | `failed` | A command exited nonzero or the bytes did not match. Read the bounded diagnostic. |
+| 2 | `not_run` or `error` | An operational problem prevented completion. Inspect the error and the write outcome. |
+
+Check `write` before retrying. `none` means no file was applied. `applied` means Cerberus wrote the batch, even if checks then failed. `partial` reports affected paths in `outcomes`. A disk failure can interrupt a multi-file batch. Cerberus does not reset files or reverse command side effects. After an interruption without a receipt, inspect the affected paths before submitting changes again.
+
+For test-first work, submit the test and its command. Confirm the expected failure, then submit only the implementation and run the command again. A launch error or missing tool gives no evidence about the behavior under test.
+
+## Code map
+
+| Responsibility | Source | Coverage |
+| --- | --- | --- |
+| Request, review and application | [Library](../../cerberus/src/lib.rs), [paths](../../cerberus/src/checkout.rs), [input](../../cerberus/src/request.rs) | [Edit fixtures](../../cerberus/tests/apply.rs) |
+| Execution and CLI | [Checks](../../cerberus/src/checks.rs), [stdin and exits](../../cerberus/src/main.rs) | [Command fixtures](../../cerberus/tests/commands.rs) |
+| Host grant and approval | [Workspace](../../warlock-operations/src/workspace.rs), [stdio](../../warlock-mcp/src/main.rs) | [Native tests](../../warlock-operations/tests/cerberus.rs), [transport parity](../../warlock-mcp/tests/parity/mod.rs) |
+
+## Related docs
+
+[Installation](installation.md) · [MCP setup](warlock-mcp.md) · [Benchmark findings](../development/homunculus-cerberus-benchmarks.md)
+
+## Notes
+
+Source builds include Cerberus. The published v0.7.0 and v0.7.1 bundles predate it.

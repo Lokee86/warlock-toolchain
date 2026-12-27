@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Failure, MAX_REQUEST_BYTES, Result};
+use crate::outcome::{Failure, Result};
+
+pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]

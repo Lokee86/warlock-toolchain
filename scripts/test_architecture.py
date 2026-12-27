@@ -77,7 +77,7 @@ class Imports(unittest.TestCase):
     def test_tool_boundaries(self):
         allowed = json.loads((gate.POLICIES / "imports.json").read_text())
         self.assertEqual(allowed["tree-sitter-blood"], [])
-        for leaf in ("arcana", "lexicon-rust-adapter"):
+        for leaf in ("arcana", "cerberus", "lexicon-rust-adapter"):
             self.assertEqual(allowed[leaf], [])
         self.assertEqual(allowed["lexicon"], ["tree-sitter-blood"])
         self.assertEqual(allowed["pitlord-core"], ["tree-sitter-blood"])

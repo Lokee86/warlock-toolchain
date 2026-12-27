@@ -5,6 +5,7 @@ members = [
     "lexicon/tree-sitter-blood",
     "lexicon-cli",
     "arcana",
+    "cerberus",
     "warlock-operations",
     "warlock-cli",
     "warlock-mcp",

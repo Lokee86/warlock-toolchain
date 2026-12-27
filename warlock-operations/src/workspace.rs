@@ -19,6 +19,10 @@ pub struct Configuration {
     pub bundle: Option<PathBuf>,
     pub consumer_presets: Option<PathBuf>,
     pub embedding_endpoint: Option<String>,
+    /// Set only by a host that runs this process and its children inside the
+    /// caller's filesystem, process, environment and network restrictions.
+    #[serde(skip)]
+    pub cerberus_inherit_sandbox: bool,
 }
 
 pub struct Workspace {
@@ -40,6 +44,7 @@ pub struct PreparedCall {
     arguments: Fields,
     approval: Option<Value>,
     save: Option<pitlord::PolicySave>,
+    edit: Option<cerberus::Prepared>,
     consumer_review: Option<Value>,
     workspace: Arc<Workspace>,
 }
@@ -59,6 +64,12 @@ impl PreparedCall {
         approved: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Value> {
+        let edit = self.edit.is_some();
+        self.dispatch(approved, cancelled)
+            .map_err(|e| if edit { e.before_edit() } else { e })
+    }
+
+    fn dispatch(self, approved: bool, cancelled: impl Fn() -> bool) -> Result<Value> {
         if self.approval.is_some() && !approved {
             return Err(Error::new(
                 "approval_required",
@@ -76,19 +87,24 @@ impl PreparedCall {
             }
         };
         check_cancel()?;
-        let workspace = &self.workspace;
+        let workspace = Arc::clone(&self.workspace);
         workspace.check_grant()?;
         if self.operation.handler == Handler::Watch
             && self.operation.name == "warlock_lexicon_watch_stop"
         {
-            return lexicon::watch(workspace, &self.operation.name, &self.arguments);
+            return lexicon::watch(&workspace, &self.operation.name, &self.arguments);
         }
         let _guard = workspace
             .lock
             .lock()
             .map_err(|_| Error::new("local_error", "Warlock worker failed."))?;
-        workspace.check()?;
         check_cancel()?;
+        self.invoke(cancelled)
+    }
+
+    fn validate_consumers(&self) -> Result<()> {
+        let workspace = &self.workspace;
+        workspace.check()?;
         let name = &self.operation.name;
         let args = &self.arguments;
         if lexicon::review(workspace, name, args)? != self.consumer_review {
@@ -97,7 +113,21 @@ impl PreparedCall {
                 "The consumer definitions changed. Review and approve the updated operation.",
             ));
         }
+        Ok(())
+    }
+
+    fn invoke(self, cancelled: impl Fn() -> bool) -> Result<Value> {
+        let workspace = &self.workspace;
+        if let Some(edit) = self.edit {
+            return edit
+                .execute(|| workspace.check_grant().is_ok(), cancelled)
+                .map_err(Into::into);
+        }
+        self.validate_consumers()?;
+        let name = &self.operation.name;
+        let args = &self.arguments;
         match self.operation.handler {
+            Handler::Cerberus => unreachable!("missing prepared edits"),
             Handler::Status => workspace.status(),
             Handler::Help => help(&Value::Object(args.clone())),
             Handler::Lexicon => lexicon::run(workspace, name, args, &cancelled),
@@ -203,16 +233,49 @@ impl Workspace {
 
     pub fn prepare(self: &Arc<Self>, name: &str, arguments: &Value) -> Result<PreparedCall> {
         let operation = operation(name)?;
-        let fields = operation.validate(arguments)?;
-        // Joining a watcher needs the original grant, even if its state layout changed.
-        if operation.handler == Handler::Watch && name == "warlock_lexicon_watch_stop" {
-            self.check_grant()?;
-        } else {
-            self.check()?;
+        if operation.handler == Handler::Cerberus {
+            return self
+                .prepare_edit(operation, arguments)
+                .map_err(Error::before_edit);
         }
-        let save = (operation.handler == Handler::Save)
-            .then(|| pitlord::prepare_save(self, &fields))
-            .transpose()?;
+        self.prepare_operation(operation, arguments)
+    }
+
+    fn prepare_edit(
+        self: &Arc<Self>,
+        operation: &'static crate::Operation,
+        arguments: &Value,
+    ) -> Result<PreparedCall> {
+        operation.validate(arguments)?;
+        self.check_grant()?;
+        if !self.configuration.cerberus_inherit_sandbox {
+            return Err(Error::new(
+                "sandbox_required",
+                "The host must enforce the caller's sandbox for Cerberus and its child processes.",
+            ));
+        }
+        let edit = cerberus::prepare(&self.root, arguments)?;
+        let mut effects = vec![operation.effect.as_deref().expect("Cerberus edit effect")];
+        effects.push(if edit.runs_commands() {
+            "execute the listed commands, which may run repository code and have side effects"
+        } else {
+            "verify saved bytes without running commands"
+        });
+        let approval =
+            json!({"checkout": self.root, "effects": effects, "arguments": edit.review()});
+        Ok(PreparedCall {
+            operation,
+            arguments: Fields::new(),
+            approval: Some(approval),
+            save: None,
+            edit: Some(edit),
+            consumer_review: None,
+            workspace: Arc::clone(self),
+        })
+    }
+
+    fn effects(&self, operation: &crate::Operation, fields: &Fields) -> Result<Vec<String>> {
+        let name = operation.name.as_str();
         let mut effects = operation.effect.iter().cloned().collect::<Vec<_>>();
         if matches!(
             name,
@@ -226,7 +289,7 @@ impl Workspace {
         if fields.enabled("save_report") {
             effects.push("write a report artifact to the profile".into());
         }
-        if name == "warlock_pitlord_scan" && pitlord::uses_clippy(&fields) {
+        if name == "warlock_pitlord_scan" && pitlord::uses_clippy(fields) {
             effects.push("run Cargo Clippy in this checkout".into());
         }
         if name == "warlock_archivist_review" && fields.word("action") == Some("clear") {
@@ -245,6 +308,26 @@ impl Workspace {
         ) {
             effects.push(format!("send the request to {}", self.endpoint()?));
         }
+        Ok(effects)
+    }
+
+    fn prepare_operation(
+        self: &Arc<Self>,
+        operation: &'static crate::Operation,
+        arguments: &Value,
+    ) -> Result<PreparedCall> {
+        let name = operation.name.as_str();
+        let fields = operation.validate(arguments)?;
+        // Joining a watcher needs the original grant, even if its state layout changed.
+        if operation.handler == Handler::Watch && name == "warlock_lexicon_watch_stop" {
+            self.check_grant()?;
+        } else {
+            self.check()?;
+        }
+        let save = (operation.handler == Handler::Save)
+            .then(|| pitlord::prepare_save(self, &fields))
+            .transpose()?;
+        let effects = self.effects(operation, &fields)?;
         let consumer_review = lexicon::review(self, name, &fields)?;
         let approval = (!effects.is_empty()).then(|| {
             let mut arguments = fields.clone();
@@ -272,6 +355,7 @@ impl Workspace {
             arguments: fields,
             approval,
             save,
+            edit: None,
             consumer_review,
             workspace: Arc::clone(self),
         })

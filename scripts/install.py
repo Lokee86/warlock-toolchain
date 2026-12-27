@@ -95,13 +95,13 @@ def resolve_components(components: Sequence[str] | None, source_bin: Path | None
         if source_bin is not None:
             defaults.extend(
                 name
-                for name in ("pitlord", "warlock-mcp", "scribe", "warlock")
+                for name in ("pitlord", "cerberus", "warlock-mcp", "scribe", "warlock")
                 if (source_bin / executable_name(name)).is_file()
             )
         return defaults
-    allowed = {"lexicon", "arcana", "pitlord", "warlock-mcp", "scribe", "warlock"}
+    allowed = {"lexicon", "arcana", "pitlord", "cerberus", "warlock-mcp", "scribe", "warlock"}
     if any(component not in allowed for component in selected):
-        raise ValueError("components must contain only lexicon, arcana, pitlord, warlock-mcp, scribe, or warlock")
+        raise ValueError("components must contain only lexicon, arcana, pitlord, cerberus, warlock-mcp, scribe, or warlock")
     return selected
 
 
@@ -377,7 +377,7 @@ def main() -> int:
     parser.add_argument(
         "--component",
         action="append",
-        choices=("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe", "warlock"),
+        choices=("lexicon", "arcana", "pitlord", "cerberus", "warlock-mcp", "scribe", "warlock"),
         dest="components",
         help="component to install; repeatable; defaults to bundled/built components",
     )

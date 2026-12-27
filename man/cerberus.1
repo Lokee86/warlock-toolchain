@@ -1,0 +1,32 @@
+.TH CERBERUS 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
+.SH NAME
+cerberus \- apply a batch of text edits and run caller-selected checks
+.SH SYNOPSIS
+.B cerberus apply \-\-repo
+.I checkout
+.br
+.B cerberus \-\-version
+.SH DESCRIPTION
+Read one UTF-8 JSON object from standard input. Write one JSON result.
+The edits array contains checkout-relative paths. Supply create for a new file
+or old and new to replace a unique literal match in an existing file.
+All matches refer to the original contents.
+.PP
+Supply either a nonempty checks array or verify_write set to true.
+Each check contains argv (program and arguments) and an optional relative cwd.
+Commands run in order and stop at the first failure. A write check compares
+saved bytes without starting a process. Failed checks leave edits in place.
+.SH EXAMPLE
+.nf
+printf '%s\\n' '{"edits":[{"path":"note.txt","create":"hello"}],"verify_write":true}' |
+  cerberus apply \-\-repo .
+.fi
+.SH SECURITY
+Check commands can run arbitrary repository code with the permissions of this
+process. Review all inputs. Cerberus does not create a new sandbox.
+.SH EXIT STATUS
+0 for passed checks or a confirmed write, 1 for failed verification,
+2 for invalid input or operational errors. Inspect the write outcome before retrying.
+.SH SEE ALSO
+.BR warlock (1),
+.BR warlock-mcp (1)

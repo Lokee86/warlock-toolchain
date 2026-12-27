@@ -1,9 +1,10 @@
 # Warlock 0.7.0 Operator Manual
 
-Warlock combines four deterministic repository tools behind one approval-gated MCP interface (`warlock-mcp` / `warlock-operations`):
+Warlock combines five repository tools behind one approval-gated MCP interface (`warlock-mcp` / `warlock-operations`):
 
 - **Lexicon** parses source files and publishes immutable semantic snapshots (declarations, spans, calls, imports, type relationships, and unresolved evidence).
 - **Arcana** compiles a verified Lexicon snapshot into a packed forward/reverse repository graph for fast traversal, impact analysis, call chains, diffs, and architecture summaries.
+- **Cerberus** applies agent-written changes and runs the requested verification in one call.
 - **Pitlord** evaluates architecture policies, detects structural/semantic issues (dependency cycles, boundary bypasses, hubs, swallowed errors, cyclomatic complexity with legacy ratchets), and compares snapshots.
 - **Archivist (`scribe`)** governs Markdown documentation: marker-preserving `INDEX.md` reconciliation, frontmatter/section validation, link/fragment repair, link-aware moves, hash-guarded undo, in-process Arcana codemap verification, and pure-Rust Okapi BM25 documentation search.
 
@@ -20,13 +21,15 @@ Open a repository root or authorized linked worktree. Opening a workspace binds 
 
 ## Tool catalog, skills, and approval model
 
-Warlock exposes **67 typed tools** and **6 workflow skills**:
+Warlock exposes **68 typed tools** and **6 workflow skills**:
 
 - Call `warlock_help` with `{"topic": "tools"}` for the full tool list.
 - Call `warlock_help` with an exact tool name for its description, strict JSON input schema, and declared side effects.
 - Call `warlock_help` with a skill name (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, or `archivist`) for focused workflow instructions.
 
 Read-only tools run immediately. Effectful tools — indexing/scanning (`warlock_lexicon_init`, `warlock_lexicon_scan`, `warlock_arcana_sync`), saving policy/baseline files (`warlock_pitlord_save`), running Clippy (`warlock_pitlord_scan` with Clippy enabled), and modifying documentation (`warlock_archivist_sync`, `warlock_archivist_mv`, `warlock_archivist_undo`, `warlock_archivist_review` with `action: "clear"`) — present an explicit approval review and leave the checkout untouched if declined.
+
+`warlock_cerberus_apply` is disabled by default. Hosts may set `Configuration::cerberus_inherit_sandbox` or start the server with `--cerberus-inherit-sandbox` only when they enforce the caller’s restrictions on the server and every child. The option creates no sandbox. Review every target, command and working directory. Commands can execute arbitrary code. Supply `edits` and either `checks` or `verify_write: true`. A failed check retains the edits. Read `write` and `verification` before retrying.
 
 MCP and native hosts using `bounded_result` expose a list under the `result` field. For example, read Archivist search hits from `result`. Direct Rust calls through `PreparedCall::execute` still return the original operation value.
 

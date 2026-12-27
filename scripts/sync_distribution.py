@@ -21,7 +21,7 @@ REQUIRED_TARGETS = (
     "linux-x86_64",
     "windows-x86_64",
 )
-TOOLS = ("lexicon", "arcana", "pitlord", "scribe", "warlock-mcp", "warlock")
+TOOLS = ("lexicon", "arcana", "pitlord", "cerberus", "scribe", "warlock-mcp", "warlock")
 DIGEST_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 BUNDLE_RE = re.compile(
     r"^lexicon-arcana-bundle-(?P<version>[^\s]+)-(?P<target>"
@@ -83,12 +83,12 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
 
 
 def bundle_tools(version: str) -> tuple[str, ...]:
-    """The standalone warlock front door first shipped after the 0.7.1 bundles."""
+    """Published 0.7.0 and 0.7.1 bundles predate the unified CLI and Cerberus."""
     core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
     if not core:
         raise ValueError(f"invalid release version {version!r}")
     if version_parts(core[1]) <= (0, 7, 1):
-        return tuple(name for name in TOOLS if name != "warlock")
+        return tuple(name for name in TOOLS if name not in ("warlock", "cerberus"))
     return TOOLS
 
 

@@ -209,6 +209,8 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
         self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
         self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
+        self.assertNotIn("cerberus", sd.bundle_tools("0.7.1"))
+        self.assertIn("cerberus", sd.bundle_tools("0.7.2"))
         self.assertIn("warlock", sd.bundle_tools("0.7.2"))
 
     def test_prerelease_suffix_does_not_change_tool_selection(self):

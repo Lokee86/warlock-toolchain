@@ -30,7 +30,7 @@ const VERSION: &str = match option_env!("WARLOCK_MCP_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 const USAGE: &str = "Usage: warlock-mcp --repo <path> --data-dir <path> [--bundle <path>] \\
-       [--consumer-presets <path>] [--embedding-endpoint <url>]\n       warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]\n       warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] \\
+       [--consumer-presets <path>] [--embedding-endpoint <url>] [--cerberus-inherit-sandbox]\n       warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]\n       warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] \\
        [--bundle <path>] [--command <path>] [--server-name <name>] \\
        [--write <path>] [--force] [--json]";
 static WORKERS: Semaphore = Semaphore::const_new(4);
@@ -100,8 +100,8 @@ impl Server {
             true
         };
         if !approved {
-            return Err(json!({"error": {"code":"approval_required",
-                "message":"Warlock requires an accepted form confirmation before executing this operation."}}));
+            // Let the same native approval gate report any unapplied edit.
+            return prepared.execute(false).map_err(|error| error.value());
         }
         let permit = WORKERS.acquire().await.map_err(worker_error)?;
         let cancellation = context.ct.clone();
@@ -183,6 +183,10 @@ impl Options {
                 .map_err(|_| "Invalid option name.".to_owned())?;
             if !seen.insert(flag.clone()) {
                 return Err(format!("Duplicate option {flag}"));
+            }
+            if flag == "--cerberus-inherit-sandbox" {
+                options.configuration.cerberus_inherit_sandbox = true;
+                continue;
             }
             let value = args
                 .next()

@@ -84,7 +84,10 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
 
 def bundle_tools(version: str) -> tuple[str, ...]:
     """The standalone warlock front door first shipped after the 0.7.1 bundles."""
-    if version_parts(version.partition("-")[0]) <= (0, 7, 1):
+    core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
+    if not core:
+        raise ValueError(f"invalid release version {version!r}")
+    if version_parts(core[1]) <= (0, 7, 1):
         return tuple(name for name in TOOLS if name != "warlock")
     return TOOLS
 
@@ -193,9 +196,6 @@ ManifestVersion: 1.6.0
 def manifests(version: str, digests: dict[str, str], repo: str) -> dict[str, str]:
     """Relative manifest path -> rendered content."""
     return {
-        "hermes/release.json": json.dumps(
-            {"version": version, "sha256": dict(sorted(digests.items()))}, indent=2
-        ) + "\n",
         "homebrew/warlock-toolchain.rb": render_homebrew(version, digests, repo),
         "scoop/warlock-toolchain.json": render_scoop(version, digests, repo),
         "winget/Lokee86.WarlockToolchain.yaml": render_winget(
@@ -323,9 +323,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         digests = parse_checksums(args.checksums, version)
         entries = manifests(version, digests, args.repo)
-        for line in write_manifests(args.out_dir, entries, args.check):
-            print(line)
         if args.sync_hermes:
+            entries["hermes/release.json"] = json.dumps(
+                {"version": version, "sha256": dict(sorted(digests.items()))}, indent=2
+            ) + "\n"
             if args.check:
                 drift = check_hermes(REPO_ROOT, version, args.hermes_plugin_version)
                 for name in drift:
@@ -337,6 +338,8 @@ def main(argv: list[str] | None = None) -> int:
                     REPO_ROOT, version, args.hermes_plugin_version
                 ):
                     print(f"updated {path}")
+        for line in write_manifests(args.out_dir, entries, args.check):
+            print(line)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f"sync_distribution: {error}", file=sys.stderr)
         return 1

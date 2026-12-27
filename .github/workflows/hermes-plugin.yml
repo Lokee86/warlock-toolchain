@@ -58,25 +58,36 @@ jobs:
         with:
           version: "0.13.9"
       - name: Verify and unpack the official Warlock bundle
-        shell: bash
+        shell: python
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ matrix.target }}
         run: |
-          read -r version expected < <(python - "$TARGET" <<'PY'
-          import json, pathlib, sys
-          pin = json.loads(pathlib.Path("packaging/hermes/release.json").read_text())
-          print(pin["version"], pin["sha256"][sys.argv[1]])
-          PY
-          )
-          archive="lexicon-arcana-bundle-$version-$TARGET.zip"
-          gh release download "v$version" --repo Lokee86/warlock-toolchain --pattern "$archive" --dir build
-          python -c 'import hashlib, pathlib, sys; digest=hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); sys.exit(digest != sys.argv[2])' "build/$archive" "$expected"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            python -m zipfile -e "build/$archive" build/hermes-warlock
-          else
-            unzip -q "build/$archive" -d build/hermes-warlock
-          fi
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import zipfile
+
+          target = os.environ["TARGET"]
+          pin = json.loads(Path("packaging/hermes/release.json").read_text(encoding="utf-8"))
+          version = pin["version"]
+          expected = pin["sha256"][target]
+          archive = Path("build") / f"lexicon-arcana-bundle-{version}-{target}.zip"
+          subprocess.run([
+              "gh", "release", "download", f"v{version}", "--repo", "Lokee86/warlock-toolchain",
+              "--pattern", archive.name, "--dir", "build",
+          ], check=True)
+          with archive.open("rb") as source:
+              actual = hashlib.file_digest(source, "sha256").hexdigest()
+          if actual != expected:
+              raise SystemExit(f"SHA-256 mismatch for {archive.name}: expected {expected}, got {actual}")
+          if os.name == "nt":
+              with zipfile.ZipFile(archive) as bundle:
+                  bundle.extractall("build/hermes-warlock")
+          else:
+              subprocess.run(["unzip", "-q", str(archive), "-d", "build/hermes-warlock"], check=True)
       - name: Prepare pinned Hermes
         shell: bash
         run: |

@@ -157,8 +157,12 @@ class ManifestTests(unittest.TestCase):
             encoding="utf-8"
         )
         version = scoop["version"]
+        ci = json.loads((packaging / "hermes/release.json").read_text(encoding="utf-8"))
         for name in ("integrations/hermes/launch.py", "tests/test_hermes_warlock.py"):
-            self.assertEqual(sd.read_hermes_pin(REPO_ROOT / name)[0], version, name)
+            self.assertEqual(sd.read_hermes_pin(REPO_ROOT / name)[0], ci["version"], name)
+        self.assertEqual(set(ci["sha256"]), set(sd.REQUIRED_TARGETS))
+        for value in ci["sha256"].values():
+            self.assertRegex(value, sd.DIGEST_RE)
         brew_version = re.search(r'^  version "(.+)"$', brew, re.M)
         self.assertIsNotNone(brew_version, "Homebrew formula missing version")
         self.assertEqual(brew_version.group(1), version)
@@ -189,6 +193,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(winget_pair.group(1).lower(), scoop_windows.lower())
         digests["windows-x86_64"] = scoop_windows
         self.assertEqual(sorted(digests), sorted(sd.REQUIRED_TARGETS))
+        if ci["version"] == version:
+            self.assertEqual(ci["sha256"], digests)
         for target, sha in digests.items():
             self.assertTrue(
                 sd.DIGEST_RE.match(sha), f"{target} digest is not 64-hex: {sha!r}"
@@ -205,6 +211,12 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
         self.assertIn("warlock", sd.bundle_tools("0.7.2"))
 
+    def test_prerelease_suffix_does_not_change_tool_selection(self):
+        for version in ("0.7.2.rc1", "0.7.2-rc.1"):
+            entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+            self.assertIn(f"bundle-{version}-", entries["homebrew/warlock-toolchain.rb"])
+            self.assertEqual(sd.bundle_tools(version), sd.TOOLS)
+
 
 class CheckModeTests(unittest.TestCase):
     def test_check_passes_then_detects_drift(self):
@@ -216,10 +228,11 @@ class CheckModeTests(unittest.TestCase):
             self.assertEqual(sd.main(base), 0)
             self.assertEqual(sd.main(base + ["--check"]), 0)
             ci = out / "hermes/release.json"
-            self.assertEqual(json.loads(ci.read_text()), {"version": VERSION, "sha256": DIGESTS})
+            self.assertFalse(ci.exists())
+            ci.parent.mkdir()
             ci.write_text("{}", encoding="utf-8")
-            self.assertEqual(sd.main(base + ["--check"]), 1)
             self.assertEqual(sd.main(base), 0)
+            self.assertEqual(ci.read_text(), "{}")
             scoop = out / "scoop" / "warlock-toolchain.json"
             scoop.write_text(scoop.read_text() + "\n# drift\n", encoding="utf-8")
             self.assertEqual(sd.main(base + ["--check"]), 1)
@@ -289,6 +302,11 @@ class HermesSyncTests(unittest.TestCase):
                 self.assertEqual(sd.main(base + ["--sync-hermes"]), 0)
                 self.assertIn(f'"{VERSION}"', launch.read_text(encoding="utf-8"))
                 self.assertEqual(sd.main(base + ["--check", "--sync-hermes"]), 0)
+                ci = out / "hermes/release.json"
+                self.assertEqual(json.loads(ci.read_text()), {"version": VERSION, "sha256": DIGESTS})
+                ci.write_text("{}", encoding="utf-8")
+                self.assertEqual(sd.main(base + ["--check", "--sync-hermes"]), 1)
+                self.assertEqual(ci.read_text(), "{}")
             finally:
                 sd.REPO_ROOT = old_root
             after = {

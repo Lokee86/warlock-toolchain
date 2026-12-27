@@ -1,5 +1,6 @@
 # Planning
 
+- [Cerberus](cerberus.md) — apply agent-supplied edits and run the requested verification in one call.
 - [Lexicon as a library and Arcana as one analysis tool](lexicon-arcana-refactor.md) — target ownership and a single publication for facts and graph.
   - [Refactor audit](lexicon-arcana-audit.md) — source inventory, overlapping language logic, reproduced bugs and regression evidence.
   - [Cutover and acceptance](arcana-migration.md) — client changes, fresh initialization and release gates.

@@ -4,11 +4,13 @@ Parent index: [Planning](INDEX.md)
 
 ## Purpose
 
-Track the planned Lexicon and Arcana refactor, acceptance work and remaining product decisions.
+Track the planned Lexicon and Arcana refactor, Cerberus, acceptance work and remaining product decisions.
 
 ## Overview
 
 The [target architecture](lexicon-arcana-refactor.md) keeps Lexicon as a reusable language library. A multi-crate Arcana owns repository analysis and graph queries. One successful scan prepares both. See the [source audit](lexicon-arcana-audit.md) and [cutover gates](arcana-migration.md).
+
+[Cerberus](cerberus.md) can proceed independently of that refactor. The agent supplies edits and chooses verification. One call applies the edits and reports the outcome.
 
 ## Current status
 

@@ -30,7 +30,7 @@ warlock-cli / UI / Rust clients --------^  |
                                            +--> arcana-index --> lexicon
                                                                     ^
 Pitlord language rules ---------------------------------------------+
-Future Cerberus and Homunculus discovery ---------------------------+
+Future Homunculus discovery ----------------------------------------+
 ```
 
 Arrows show calls. The Arcana binary and Operations call the library directly. Warlock CLI and UI can continue to launch the packaged Arcana binary once per operation. No product shells out to the old Lexicon CLI to finish analysis. Existing frontend helpers remain valid subprocess boundaries. Preserve a small public library surface even where several packages implement it.
@@ -67,7 +67,7 @@ Keep `languages`, `adapters`, `facts`, `identity` and inspection together. Reuse
 
 Pitlord can reuse routing and grammar selection without inheriting index state. Pitlord keeps scoring, policy, baselines and diagnostics. Archivist keeps document obligations and coverage decisions. UI keeps rendering, syntax highlighting and filtering. Pass selected language through the graph/catalog path. If absent, label the result as inferred or unknown.
 
-A future Cerberus can ask Lexicon for package and test evidence, select a command under its own trust policy, write changes and run verification. A future Homunculus can consult that same evidence for layout and dialect, then use its own recipes and emitters. Neither tool needs an Arcana scan to recognize a project. Use Arcana only for repository relationships. This refactor adds no runner, generator, recipes, translation layer or agent orchestration.
+[Cerberus](cerberus.md) takes edits and verification instructions from its caller. An agent can consult Lexicon or Arcana when choosing checks. Cerberus itself needs neither. A future Homunculus can consult Lexicon for layout and dialect, then use its own recipes and emitters. This refactor adds no runner, generator, recipes, translation layer or agent orchestration.
 
 ## One publication per repository
 

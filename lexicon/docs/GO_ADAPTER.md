@@ -87,7 +87,7 @@ The adapter models multi-module Go repositories, including:
 - `go.mod` dependencies and repository-local package dependencies;
 - deterministic full and incremental analysis.
 
-A conversion to a package-level named type points to its declaration. A type defined inside a function or method has block scope. Its `converts-to` edge points to a declaration owned by the source file. The identity includes the local name, repository-relative file and declaration position. Moving or deleting the declaration replaces the old target on the next scan. Repeated conversions share a target, and a local declaration can shadow a package type without redirecting conversions to it. Go aliases declared with `=` still resolve to their underlying target.
+A conversion to a package-level named type points to its declaration. A type defined inside a function or method has block scope. Its `converts-to` edge points to a declaration owned by the source file. The identity includes the local name, repository-relative file and declaration position. Moving or deleting the declaration replaces the old target on the next scan. Repeated conversions share a target, and a local declaration can shadow a package type without redirecting conversions to it. For example, `lexicon show main.go::Item` selects the package type, while `lexicon show main.go::Item@4:7` selects a local type declared at line 4, column 7. Go aliases declared with `=` still resolve to their underlying target.
 
 Reflection, unsafe runtime mutation, unscanned external implementations, and other unsupported dynamic forms remain outside the adapter's authority and are unresolved or external rather than guessed.
 

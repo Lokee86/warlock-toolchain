@@ -78,7 +78,7 @@ fn add_declaration(
     };
     let location = source_span(owner, span);
     let id = index.semantic_node_id_for_kind(semantic_key, fact_kind(*kind))?;
-    let (path, qualified_name) = node_location(*kind, name, owner, metadata)?;
+    let (path, qualified_name) = node_location(*kind, name, owner, span, metadata)?;
 
     index.push_node(
         records,
@@ -178,6 +178,7 @@ fn node_location(
     kind: DeclarationKind,
     name: &str,
     owner: &str,
+    span: &Span,
     metadata: &std::collections::BTreeMap<String, String>,
 ) -> Result<(String, String), AdapterError> {
     match kind {
@@ -197,6 +198,10 @@ fn node_location(
         DeclarationKind::Namespace => {
             let path = required(metadata, "path")?.to_owned();
             Ok((path.clone(), path))
+        }
+        DeclarationKind::Type if !required(metadata, "container")?.starts_with("package:") => {
+            let selector = format!("{owner}::{name}@{}:{}", span.start_line, span.start_column);
+            Ok((owner.to_owned(), selector))
         }
         _ => Ok((owner.to_owned(), format!("{owner}::{name}"))),
     }

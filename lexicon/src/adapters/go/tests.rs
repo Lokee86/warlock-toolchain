@@ -146,6 +146,34 @@ fn local_type_conversion_materializes_a_distinct_target() {
 }
 
 #[test]
+fn shadowed_local_type_keeps_package_lookup_in_repeated_test_suffix_path() {
+    let root = TempDirectory::new("shadowed-type");
+    let repo = root.path.join("repo");
+    fs::create_dir_all(repo.join("client_test_test")).unwrap();
+    fs::write(repo.join("go.mod"), "module example.com/app\n\ngo 1.22\n").unwrap();
+    fs::write(repo.join("client_test_test/main.go"),
+        "package client\ntype Item string\nfunc F(n int) any {\n type Item int\n return Item(n)\n}\n",
+    ).unwrap();
+    let mut host = AdapterHost::new(root.path.join("adapters"));
+    host.register("go", Arc::new(GoAdapter::with_frontend(real_helper())));
+    let (lex, _) =
+        crate::Lexicon::initialize_with_host_and_languages(&repo, host, &["go".into()]).unwrap();
+    let lookup = crate::SnapshotLookup::load(lex.store(), "CURRENT").unwrap();
+    let package = lookup
+        .resolve("client_test_test/main.go::Item")
+        .unwrap()
+        .node;
+    let selector = "client_test_test/main.go::Item@4:7";
+    let local = lookup.resolve(selector).unwrap().node;
+    assert_eq!(package.span.unwrap().start_line, 2);
+    assert_eq!(local.name, "Item");
+    assert_ne!(package.id, local.id);
+    assert!(lookup.refs(selector, 10).unwrap().iter().any(|r| matches!(r,
+        crate::LookupReference::Edge(e) if e.edge.relation == "converts-to" && e.edge.target == local.id
+    )));
+}
+
+#[test]
 fn moving_local_type_in_a_closure_matches_a_full_rebuild() {
     let root = TempDirectory::new("move-local-type");
     let repo = root.path.join("repo");

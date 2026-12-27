@@ -195,6 +195,11 @@ func (visitor *dataflowVisitor) addObject(identifier *ast.Ident, write bool, for
 	}
 	kind := "variable"
 	switch value := object.(type) {
+	case *types.TypeName:
+		if isLocalType(value) {
+			// A conversion refers to its declaration, not a variable read.
+			return
+		}
 	case *types.Const:
 		kind = "constant"
 	case *types.Var:

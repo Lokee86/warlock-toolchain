@@ -218,6 +218,9 @@ fn ignored_directory(name: &str) -> bool {
         name,
         ".git"
             | ".devenv"
+            | ".direnv"
+            | ".gocache"
+            | ".gopath"
             | ".lexicon"
             | ".arcana"
             | ".grimoire"

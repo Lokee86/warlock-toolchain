@@ -1,15 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as ts from "typescript";
+import { EXCLUDED_DIRECTORIES, loadIgnorePolicy, type IgnorePolicy } from "./ignore";
 import { createSvelteCompilerHost } from "./svelte";
 
-export const EXCLUDED_DIRECTORIES = new Set([
-  ".git", ".worktrees", ".workingtrees", ".ddocs", ".lexicon", ".arcana", ".grimoire",
-  ".pitlord", ".cantrip", ".homunculus", ".incubus", ".ritual", ".warlock", ".astro", "node_modules",
-  "build", "dist", "coverage", "target", "vendor", "tmp", "log",
-  ".cache", ".turbo", ".next", ".nuxt", ".parcel-cache", ".pytest_cache",
-  ".venv", "venv", "__pycache__", "out",
-]);
+export { EXCLUDED_DIRECTORIES };
 
 export function normalizeRelative(root: string, absolutePath: string): string {
   return path.relative(root, absolutePath).split(path.sep).join("/") || ".";
@@ -32,6 +27,24 @@ export type TypeScriptProgram = {
   checker: ts.TypeChecker;
   program: ts.Program;
 };
+
+
+export function wrapStackOverflowError(
+  error: unknown,
+  files: string[],
+  phase: string,
+  currentFile?: string,
+): never {
+  if (error instanceof RangeError) {
+    const location = currentFile ? ` on ${currentFile}` : "";
+    throw new Error(
+      `TypeScript adapter stack overflow during ${phase}${location} `
+      + `(${files.length} files in program): ${error.message}. `
+      + "Exclude generated, vendored, or cache directories in .lexiconignore.",
+    );
+  }
+  throw error;
+}
 
 export function createTypeScriptProgram(root: string, files: string[]): TypeScriptProgram {
   const configPath = ["tsconfig.json", "jsconfig.json"]
@@ -67,13 +80,17 @@ export function createTypeScriptProgram(root: string, files: string[]): TypeScri
   }
   const rootNames = files.map((relativePath) => path.join(root, relativePath.split("/").join(path.sep)));
   const host = createSvelteCompilerHost(root, options);
-  const program = ts.createProgram({ rootNames, options, host });
-  return { checker: program.getTypeChecker(), program };
+  try {
+    const program = ts.createProgram({ rootNames, options, host });
+    return { checker: program.getTypeChecker(), program };
+  } catch (error) {
+    wrapStackOverflowError(error, files, "program creation");
+  }
 }
 
-export function readPathMappings(root: string): PathMapping[] {
+export function readPathMappings(root: string, policy: IgnorePolicy = loadIgnorePolicy(root)): PathMapping[] {
   const mappings: PathMapping[] = [];
-  for (const configPath of projectConfigPaths(root)) {
+  for (const configPath of projectConfigPaths(root, policy)) {
     const parsed = ts.parseConfigFileTextToJson(configPath, fs.readFileSync(configPath, "utf8"));
     const compilerOptions = parsed.config?.compilerOptions;
     const paths = compilerOptions?.paths;
@@ -99,7 +116,7 @@ export function readPathMappings(root: string): PathMapping[] {
     || left.baseUrl.localeCompare(right.baseUrl));
 }
 
-function projectConfigPaths(root: string): string[] {
+function projectConfigPaths(root: string, policy: IgnorePolicy): string[] {
   const configs: string[] = [];
   const walk = (directory: string): void => {
     const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name));
@@ -107,27 +124,32 @@ function projectConfigPaths(root: string): string[] {
     if (names.has("tsconfig.json")) configs.push(path.join(directory, "tsconfig.json"));
     else if (names.has("jsconfig.json")) configs.push(path.join(directory, "jsconfig.json"));
     for (const entry of entries) {
-      if (!entry.isDirectory() || EXCLUDED_DIRECTORIES.has(entry.name)) continue;
-      walk(path.join(directory, entry.name));
+      if (!entry.isDirectory()) continue;
+      const absolute = path.join(directory, entry.name);
+      const relative = normalizeRelative(root, absolute);
+      if (policy.isIgnoredDirectChild(relative, entry.name, true)) continue;
+      walk(absolute);
     }
   };
   walk(root);
   return configs;
 }
 
-export function scanRepository(root: string): RepositoryFiles {
+export function scanRepository(root: string, policy: IgnorePolicy = loadIgnorePolicy(root)): RepositoryFiles {
   const directories = ["."];
   const files: string[] = [];
   const walk = (directory: string): void => {
     const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of entries) {
+      const absolute = path.join(directory, entry.name);
+      const relative = normalizeRelative(root, absolute);
       if (entry.isDirectory()) {
-        if (EXCLUDED_DIRECTORIES.has(entry.name)) continue;
-        const absolute = path.join(directory, entry.name);
-        directories.push(normalizeRelative(root, absolute));
+        if (policy.isIgnoredDirectChild(relative, entry.name, true)) continue;
+        directories.push(relative);
         walk(absolute);
       } else if (entry.isFile() && /\.(?:[cm]?[jt]sx?|svelte)$/i.test(entry.name)) {
-        files.push(normalizeRelative(root, path.join(directory, entry.name)));
+        if (policy.isIgnoredDirectChild(relative, entry.name, false)) continue;
+        files.push(relative);
       }
     }
   };

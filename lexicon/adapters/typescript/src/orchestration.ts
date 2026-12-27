@@ -1,8 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createFileContext, extractDeclarations } from "./ast";
-import { createTypeScriptProgram, readPathMappings, scanRepository } from "./discovery";
+import {
+  createTypeScriptProgram,
+  readPathMappings,
+  scanRepository,
+  wrapStackOverflowError,
+} from "./discovery";
 import { emitFacts, writeJsonl } from "./emission";
+import { loadIgnorePolicy } from "./ignore";
 import { resolveCalls } from "./call-resolution";
 import { resolveImports, resolveRelationships } from "./resolution";
 import { emitDataflow } from "./dataflow";
@@ -17,7 +23,8 @@ export function buildFacts(repositoryPath: string, changedFiles?: string[], remo
   const repository = path.basename(root);
   const facts = new FactStore(repository, root);
   const repositoryId = facts.addNode("repository", repository, ".", repository, repository);
-  const { directories, files } = scanRepository(root);
+  const policy = loadIgnorePolicy(root);
+  const { directories, files } = scanRepository(root, policy);
   const directoryIds = new Map<string, string>();
   for (const directory of directories) {
     const name = directory === "." ? repository : path.posix.basename(directory);
@@ -35,15 +42,26 @@ export function buildFacts(repositoryPath: string, changedFiles?: string[], remo
     if (!sourceFile) throw new Error(`TypeScript program did not load ${file}`);
     return createFileContext(root, file, directoryIds, facts, sourceFile);
   });
-  for (const context of contexts) extractDeclarations(context, facts);
-  emitSemanticFacts(contexts, facts);
-  emitOutcomeFacts(contexts, facts, checker);
-  resolveImports(facts, readPathMappings(root));
-  addDependencyFacts(facts, root);
-  resolveCalls(facts, checker);
-  resolveRelationships(facts, checker);
-  emitDataflow(facts, checker);
-  resolveRelationships(facts);
+  for (const context of contexts) {
+    try {
+      extractDeclarations(context, facts);
+    } catch (error) {
+      wrapStackOverflowError(error, files, "declaration extraction", context.relativePath);
+    }
+  }
+  try {
+    emitSemanticFacts(contexts, facts);
+    emitOutcomeFacts(contexts, facts, checker);
+    const pathMappings = readPathMappings(root, policy);
+    resolveImports(facts, pathMappings);
+    addDependencyFacts(facts, root, pathMappings);
+    resolveCalls(facts, checker);
+    resolveRelationships(facts, checker);
+    emitDataflow(facts, checker);
+    resolveRelationships(facts);
+  } catch (error) {
+    wrapStackOverflowError(error, files, "semantic analysis");
+  }
   return emitFacts(facts, changedFiles, removedFiles);
 }
 

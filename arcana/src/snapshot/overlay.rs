@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -14,6 +15,29 @@ use super::overlay_validation::{OperationIndex, merge_neighbors, validate_change
 pub struct OverlayChanges {
     pub added: Vec<Edge>,
     pub removed: Vec<Edge>,
+}
+
+impl OverlayChanges {
+    /// Compose a delta relative to the effective graph (`base - self.removed + self.added`)
+    /// into a single overlay relative to `base`.
+    pub fn compose(&self, delta: &Self) -> Self {
+        let mut added: BTreeSet<Edge> = self.added.iter().copied().collect();
+        let mut removed: BTreeSet<Edge> = self.removed.iter().copied().collect();
+        for edge in &delta.removed {
+            if !added.remove(edge) {
+                removed.insert(*edge);
+            }
+        }
+        for edge in &delta.added {
+            if !removed.remove(edge) {
+                added.insert(*edge);
+            }
+        }
+        Self {
+            added: added.into_iter().collect(),
+            removed: removed.into_iter().collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,6 +142,13 @@ impl GraphOverlay {
 
     pub const fn visible_dataset_checksum(&self) -> u64 {
         self.visible_dataset_checksum
+    }
+
+    pub fn changes(&self) -> OverlayChanges {
+        OverlayChanges {
+            added: self.additions.edges(),
+            removed: self.removals.edges(),
+        }
     }
 
     pub const fn overlay_checksum(&self) -> u64 {

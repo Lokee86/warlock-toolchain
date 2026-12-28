@@ -1,146 +1,17 @@
+use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::{fs, io};
 
-use sha2::{Digest, Sha256};
+use arcana_index::validate_sha256_id;
 
-use crate::managed::{ArcanaError, config};
-use crate::publication::{self, Pin};
+use crate::managed::{api::error::ArcanaError, config::verify_repository};
+use crate::publication::{pin_snapshot, state::Pin};
 
+use super::definition::ConsumerDefinition;
+use super::intents::pending_path;
+use super::process::invoke;
 use super::registry::{list_consumer_paths, load_consumer_definition, validate_consumer_name};
-use super::{ConsumerDefinition, ConsumerSuccessState, process::invoke};
-
-fn pending_path(state: &Path, name: &str, generation: &str) -> std::path::PathBuf {
-    state.join("consumer-pending").join(format!(
-        "{}{}.json",
-        super::registry::pending_prefix(name),
-        generation.trim_start_matches("sha256:")
-    ))
-}
-
-/// Hold the registry stable until the head commits. No consumer executes here.
-pub(crate) fn prepare_intents(pin: &Pin, transaction: &str) -> Result<fs::File, ArcanaError> {
-    let state = pin.root();
-    let guard = super::registry::registry_lock(state)?;
-    let paths = list_consumer_paths(state)?;
-    if !paths.is_empty() {
-        let directory = state.join("consumer-pending");
-        config::reject_symlink_path(&directory)?;
-        fs::create_dir_all(&directory)?;
-        crate::publication::sync_directory(state)?;
-    }
-    for path in paths {
-        prepare_intent(pin, transaction, &path)?;
-    }
-    Ok(guard)
-}
-
-fn prepare_intent(pin: &Pin, transaction: &str, path: &Path) -> Result<(), ArcanaError> {
-    let state = pin.root();
-    let name = path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| ArcanaError::new("Arcana consumer has non-UTF-8 filename"))?;
-    let name = validate_consumer_name(name)?;
-    let raw = super::registry::read_definition(path)?;
-    let delivery = intent_delivery(pin, &name, &raw)?;
-    let pending = pending_path(state, &name, &pin.generation);
-    super::atomic::validate_target(&pending)?;
-    if pending.try_exists()? {
-        return Err(ArcanaError::new(
-            "consumer intent already exists for new generation",
-        ));
-    }
-    let mut value =
-        serde_json::to_value(&delivery).map_err(|error| ArcanaError::new(error.to_string()))?;
-    value["transaction"] = serde_json::json!(transaction);
-    let mut bytes =
-        serde_json::to_vec(&value).map_err(|error| ArcanaError::new(error.to_string()))?;
-    bytes.push(b'\n');
-    super::atomic::write_atomic(&pending, &bytes)?;
-    Ok(())
-}
-
-fn intent_delivery(pin: &Pin, name: &str, raw: &[u8]) -> Result<ConsumerSuccessState, ArcanaError> {
-    match ConsumerDefinition::parse(raw) {
-        Ok(definition) => ConsumerSuccessState::for_delivery(pin, name, &definition),
-        Err(_) => {
-            let key =
-                serde_json::to_vec(&("arcana:invalid-consumer:v1", &name, &raw, &pin.generation))
-                    .map_err(|error| ArcanaError::new(error.to_string()))?;
-            Ok(ConsumerSuccessState {
-                version: super::CONSUMER_STATE_VERSION,
-                snapshot_id: pin.snapshot_id.clone(),
-                generation: pin.generation.clone(),
-                delivery_id: format!("sha256:{:x}", Sha256::digest(key)),
-            })
-        }
-    }
-}
-
-/// Remove only receipts created by an abandoned publication transaction.
-pub(crate) fn discard_uncommitted_intents(
-    state: &Path,
-    generation: &str,
-    snapshot: &str,
-    transaction: &str,
-) -> io::Result<()> {
-    let _guard = super::registry::registry_lock(state).map_err(io::Error::other)?;
-    let directory = state.join("consumer-pending");
-    config::reject_symlink_path(&directory)?;
-    let entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let suffix = format!("-{}.json", generation.trim_start_matches("sha256:"));
-    let mut owned = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if !matches_generation(&path, &suffix) {
-            continue;
-        }
-        validate_intent(&path, generation, snapshot, transaction)?;
-        owned.push(path);
-    }
-    for path in owned {
-        fs::remove_file(path)?;
-    }
-    crate::publication::sync_directory(&directory)?;
-    Ok(())
-}
-
-fn matches_generation(path: &Path, suffix: &str) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_suffix(suffix))
-        .is_some_and(|prefix| {
-            prefix.len() == 64
-                && prefix
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        })
-}
-
-fn validate_intent(
-    path: &Path,
-    generation: &str,
-    snapshot: &str,
-    transaction: &str,
-) -> io::Result<()> {
-    let (receipt, value) = super::pins::parse_receipt(path)?;
-    if receipt.version != super::CONSUMER_STATE_VERSION
-        || receipt.generation != generation
-        || receipt.snapshot_id != snapshot
-        || crate::managed::validate_sha256_id(&receipt.delivery_id).is_err()
-        || value["transaction"] != transaction
-    {
-        return Err(io::Error::other(
-            "unowned consumer intent for abandoned generation",
-        ));
-    }
-    Ok(())
-}
+use super::state::{ConsumerSuccessState, parse_receipt};
 
 pub fn run_consumers(
     repository: &Path,
@@ -148,7 +19,7 @@ pub fn run_consumers(
     snapshot_id: &str,
     output: Option<&mut dyn Write>,
 ) -> Result<(), ArcanaError> {
-    let pin = publication::pin_snapshot(state_root, snapshot_id)?;
+    let pin = pin_snapshot(state_root, snapshot_id)?;
     run_registered(
         repository,
         &pin,
@@ -210,7 +81,7 @@ pub fn run_consumer(
     snapshot_id: &str,
     output: Option<&mut dyn Write>,
 ) -> Result<(), ArcanaError> {
-    let pin = publication::pin_snapshot(state_root, snapshot_id)?;
+    let pin = pin_snapshot(state_root, snapshot_id)?;
     run_consumer_pinned(repository, &pin, name, output)
 }
 
@@ -221,6 +92,16 @@ pub fn run_consumer_pinned(
     name: &str,
     output: Option<&mut dyn Write>,
 ) -> Result<(), ArcanaError> {
+    run_consumer_pinned_with_cancel(repository, pin, name, output, &|| false)
+}
+
+pub(crate) fn run_consumer_pinned_with_cancel(
+    repository: &Path,
+    pin: &Pin,
+    name: &str,
+    output: Option<&mut dyn Write>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), ArcanaError> {
     let name = validate_consumer_name(name)?;
     let definition = load_consumer_definition(&pin.root().join("consumers").join(&name))?;
     deliver(
@@ -230,7 +111,7 @@ pub fn run_consumer_pinned(
         &definition,
         output,
         DeliveryMode::Registered,
-        &|| false,
+        cancelled,
     )
 }
 
@@ -243,7 +124,7 @@ pub fn run_definition(
     definition: &ConsumerDefinition,
     output: Option<&mut dyn Write>,
 ) -> Result<(), ArcanaError> {
-    let pin = publication::pin_snapshot(state_root, snapshot_id)?;
+    let pin = pin_snapshot(state_root, snapshot_id)?;
     run_definition_pinned(repository, &pin, name, definition, output)
 }
 
@@ -330,10 +211,13 @@ fn deliver(
     mode: DeliveryMode,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), ArcanaError> {
+    if cancelled() {
+        return Err(ArcanaError::new("consumer delivery cancelled"));
+    }
     let name = validate_consumer_name(name)?;
     definition.validate()?;
     let state = pin.root();
-    config::verify_repository(repository, state)?;
+    verify_repository(repository, state)?;
     let success = state.join("consumer-state").join(&name);
     // A newer successful generation must not overwrite an earlier failed
     // delivery. Explicit replay clears only its own pending receipt.
@@ -396,7 +280,7 @@ fn publication_transaction(
     state: &Path,
     delivery: &ConsumerSuccessState,
 ) -> Result<String, ArcanaError> {
-    crate::managed::validate_sha256_id(&delivery.generation)
+    validate_sha256_id(&delivery.generation)
         .map_err(|error| ArcanaError::new(error.to_string()))?;
     let marker = state
         .join("generations")
@@ -418,7 +302,7 @@ fn ensure_pending(
             delivery.save(path)
         };
     }
-    let (saved, value) = super::pins::parse_receipt(path)
+    let (saved, value) = parse_receipt(path)
         .map_err(|error| ArcanaError::new(format!("invalid pending consumer delivery: {error}")))?;
     if transaction.is_some_and(|expected| value["transaction"] != expected) {
         return Err(ArcanaError::new(
@@ -435,6 +319,7 @@ fn ensure_pending(
 
 #[cfg(test)]
 mod tests {
+    use super::super::intents::discard_uncommitted_intents;
     use super::*;
 
     fn definition() -> ConsumerDefinition {

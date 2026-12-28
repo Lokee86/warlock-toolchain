@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use arcana_index::config::reject_symlink_path;
 use serde::{Deserialize, Serialize};
 
-use super::{digest, generation_dir, invalid, manifest, pointer, read_limited, sync_directory};
+use super::manifest::{Manifest, load};
+use super::state::{
+    clear_payload, digest, generation_dir, index, invalid, pointer, read_limited, sync_directory,
+};
+use crate::managed::consumer::intents::discard_uncommitted_intents;
 
 pub(super) const PREFIX: &str = ".txn-";
 pub(super) const TOKEN_LEN: usize = 20;
@@ -62,7 +66,7 @@ impl Journal {
     }
 
     fn verify_candidate(&self, root: &Path, path: &Path, generation: &str) -> io::Result<()> {
-        let record = manifest::Manifest::read_for_rebuild(path, generation)?;
+        let record = Manifest::read_for_rebuild(path, generation)?;
         let history = root.join("history").join(digest(generation)?);
         reject_symlink_path(&history)?;
         if record.transaction != self.transaction
@@ -169,8 +173,8 @@ fn validate_base(root: &Path, current: &Option<String>, base: &Option<String>) -
     if let Some(g) = current {
         // An interrupted explicit rebuild may be repairing a broken graph.
         // Authenticate the unchanged base, without requiring a healthy graph.
-        let record = manifest::Manifest::read_for_rebuild(&generation_dir(root, g)?, g)?;
-        super::index(root, &record.snapshot_id)?;
+        let record = Manifest::read_for_rebuild(&generation_dir(root, g)?, g)?;
+        index(root, &record.snapshot_id)?;
     }
     Ok(())
 }
@@ -181,8 +185,8 @@ fn recover_committed(
     stage: &Path,
     generation: &str,
 ) -> io::Result<String> {
-    let (head, input) = manifest::load(root, generation)?;
-    let record = manifest::Manifest::read(&generation_dir(root, generation)?, generation)?;
+    let (head, input) = load(root, generation)?;
+    let record = Manifest::read(&generation_dir(root, generation)?, generation)?;
     if head.snapshot_id != pending.snapshot_id
         || record.transaction != pending.transaction
         || stage.try_exists()?
@@ -220,12 +224,7 @@ fn uncommitted_path(root: &Path, pending: &Journal, stage: &Path) -> io::Result<
 fn discard_uncommitted(root: &Path, pending: &Journal, stage: &Path) -> io::Result<()> {
     let abandoned = uncommitted_path(root, pending, stage)?;
     if let Some(generation) = &pending.candidate {
-        crate::managed::consumer::discard_uncommitted_intents(
-            root,
-            generation,
-            &pending.snapshot_id,
-            &pending.transaction,
-        )?;
+        discard_uncommitted_intents(root, generation, &pending.snapshot_id, &pending.transaction)?;
     }
     let Some(path) = abandoned else {
         return retire(root);
@@ -236,7 +235,7 @@ fn discard_uncommitted(root: &Path, pending: &Journal, stage: &Path) -> io::Resu
         fs::rename(path, stage)?;
     }
     sync_directory(&root.join("generations"))?;
-    super::gc::clear_payload(stage)?;
+    clear_payload(stage)?;
     #[cfg(test)]
     super::recovery_tests::checkpoint("rollback")?;
     retire(root)?;

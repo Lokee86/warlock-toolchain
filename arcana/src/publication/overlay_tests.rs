@@ -1,6 +1,7 @@
 use super::fixtures::*;
-use super::{SnapshotMetadata, pin, publish};
+use super::{pin, publish};
 use crate::repository::RepositorySnapshot;
+use arcana_index::reader::SnapshotMetadata;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;

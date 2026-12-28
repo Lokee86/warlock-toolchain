@@ -5,11 +5,13 @@ use std::path::Path;
 use arcana_index::config::reject_symlink_path;
 use arcana_index::reader::SnapshotMetadata;
 
-use super::{
-    Head, Pin, Publication, generation_dir, index, invalid, journal, manifest, pointer,
-    reader_lease, sync_directory,
+use super::journal::{Journal, PREFIX, TOKEN_LEN, pending, recover, replace};
+use super::manifest::{Manifest, load};
+use super::state::{
+    Head, Pin, Publication, generation_dir, index, invalid, pointer, reader_lease, sync_directory,
 };
-use crate::projection;
+use crate::managed::consumer::intents::prepare_intents;
+use crate::projection::build;
 
 fn strict(warnings: &[String], fail_on_warnings: bool) -> io::Result<()> {
     if fail_on_warnings && !warnings.is_empty() {
@@ -32,7 +34,7 @@ pub(crate) fn publish(
     fail_on_warnings: bool,
     before_commit: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<Publication> {
-    if journal::pending(root)? {
+    if pending(root)? {
         return Err(invalid(
             "recover interrupted publication before starting another",
         ));
@@ -40,7 +42,7 @@ pub(crate) fn publish(
     let input = index(root, snapshot_id)?;
     let prior = pointer(root)?;
     let base = match prior.as_deref() {
-        Some(g) if !force => Some(manifest::load(root, g)?),
+        Some(g) if !force => Some(load(root, g)?),
         _ => None,
     };
     if let Some((head, _)) = &base
@@ -79,7 +81,7 @@ fn prepare_lease(root: &Path) -> io::Result<File> {
 
 fn recover_on_failure(root: &Path, result: io::Result<Publication>) -> io::Result<Publication> {
     if let Err(err) = &result
-        && let Err(cleanup) = journal::recover(root)
+        && let Err(cleanup) = recover(root)
     {
         return Err(io::Error::other(format!(
             "{err}; Arcana recovery needed: {cleanup}"
@@ -129,12 +131,11 @@ fn stage_and_install(
     let (stage, mut journal) = prepare_stage(root, input, prior, &generations)?;
     let graph = stage.path().join("graph");
     fs::create_dir(&graph)?;
-    let projection =
-        projection::build(input, &graph, base.map(|(head, previous)| (head, previous)))?;
+    let projection = build(input, &graph, base.map(|(head, previous)| (head, previous)))?;
     strict(&projection.warnings, fail_on_warnings)?;
     #[cfg(test)]
     super::recovery_tests::checkpoint("manifest")?;
-    let generation = manifest::Manifest::create(
+    let generation = Manifest::create(
         stage.path(),
         journal.transaction.clone(),
         input,
@@ -156,15 +157,14 @@ fn stage_and_install(
     };
     // Intents are durable before CURRENT and bound to this transaction and G.
     // The registry lock prevents registration changes until the commit point.
-    let _registry = crate::managed::consumer::prepare_intents(&pin, &journal.transaction)
-        .map_err(io::Error::other)?;
+    let _registry = prepare_intents(root, &pin, &journal.transaction).map_err(io::Error::other)?;
     #[cfg(test)]
     super::recovery_tests::checkpoint("intents")?;
     before_commit()?;
     if pointer(root)? != journal.base {
         return Err(invalid("Arcana head changed before commit"));
     }
-    journal::replace(&root.join("CURRENT"), format!("{generation}\n").as_bytes())?;
+    replace(&root.join("CURRENT"), format!("{generation}\n").as_bytes())?;
     // No errors after CURRENT changes may masquerade as a failed transaction.
     let cleanup_pending = journal.finish(root, &generation).is_err();
     Ok(Publication {
@@ -180,10 +180,10 @@ fn prepare_stage(
     input: &SnapshotMetadata,
     prior: Option<String>,
     generations: &Path,
-) -> io::Result<(tempfile::TempDir, journal::Journal)> {
+) -> io::Result<(tempfile::TempDir, Journal)> {
     let mut stage = tempfile::Builder::new()
-        .prefix(journal::PREFIX)
-        .rand_bytes(journal::TOKEN_LEN)
+        .prefix(PREFIX)
+        .rand_bytes(TOKEN_LEN)
         .tempdir_in(generations)?;
     let token = stage
         .path()
@@ -198,7 +198,7 @@ fn prepare_stage(
     File::options().write(true).open(marker)?.sync_all()?;
     sync_directory(stage.path())?;
     sync_directory(generations)?;
-    let journal = journal::Journal {
+    let journal = Journal {
         transaction: token,
         base: prior,
         snapshot_id: input.id().to_owned(),
@@ -216,7 +216,7 @@ fn install_stage(
     root: &Path,
     generations: &Path,
     stage: tempfile::TempDir,
-    journal: &mut journal::Journal,
+    journal: &mut Journal,
     generation: &str,
 ) -> io::Result<std::path::PathBuf> {
     let target = generation_dir(root, generation)?;

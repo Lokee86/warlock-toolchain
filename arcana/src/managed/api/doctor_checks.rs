@@ -1,9 +1,54 @@
 use std::path::Path;
 
-use crate::managed::{SnapshotManifest, Store, list_consumer_paths, load_consumer_definition};
+use arcana_index::SnapshotManifest;
 
-use super::DoctorReport;
+use crate::managed::{
+    consumer::registry::{list_consumer_paths, load_consumer_definition},
+    store::Store,
+};
+
 use super::doctor_runtime::check_command;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorCheck {
+    pub label: String,
+    pub error: Option<String>,
+}
+
+impl DoctorCheck {
+    pub fn passed(&self) -> bool {
+        self.error.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DoctorReport {
+    pub checks: Vec<DoctorCheck>,
+}
+
+impl DoctorReport {
+    pub fn is_healthy(&self) -> bool {
+        self.checks.iter().all(DoctorCheck::passed)
+    }
+
+    pub fn failures(&self) -> impl Iterator<Item = &DoctorCheck> {
+        self.checks.iter().filter(|check| !check.passed())
+    }
+
+    pub(super) fn pass(&mut self, label: impl Into<String>) {
+        self.checks.push(DoctorCheck {
+            label: label.into(),
+            error: None,
+        });
+    }
+
+    pub(super) fn fail(&mut self, label: impl Into<String>, error: impl ToString) {
+        self.checks.push(DoctorCheck {
+            label: label.into(),
+            error: Some(error.to_string().replace('\n', "; ")),
+        });
+    }
+}
 
 pub(super) fn verify_source_state(path: &Path, manifest: &SnapshotManifest) -> Result<(), String> {
     crate::managed::config::reject_symlink_path(path).map_err(|error| error.to_string())?;

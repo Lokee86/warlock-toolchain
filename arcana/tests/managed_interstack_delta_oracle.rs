@@ -389,10 +389,7 @@ fn gc_prunes_orphaned_interstack_proofs_and_retains_current() {
     fs::write(&unrelated, "{}").unwrap();
 
     // Keep only current snapshot (retain = 1) and run GC.
-    let plan = lex
-        .store()
-        .plan_gc(arcana_index::GcOptions { keep_snapshots: 1 })
-        .unwrap();
+    let plan = lex.store().plan_gc(1).unwrap();
     assert_eq!(
         plan.delete_interstack_proofs,
         std::slice::from_ref(&first_id)

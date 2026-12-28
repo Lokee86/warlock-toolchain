@@ -4,7 +4,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use crate::managed::ScanReport;
+use crate::managed::report::ScanReport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchOptions {

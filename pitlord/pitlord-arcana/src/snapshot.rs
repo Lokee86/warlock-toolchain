@@ -1,7 +1,6 @@
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
-use arcana::index::reader::SnapshotMetadata;
 use arcana::managed::config::selected_state_root;
 use arcana::publication::{Pin, pin_graph_path, pin_repository};
 use pitlord_core::PitlordError;
@@ -68,7 +67,8 @@ fn resolve_current(
             "stale snapshot: the selected Arcana generation changed. Refresh the graph.",
         ));
     }
-    let sources = SnapshotMetadata::indexed_sources(pin.root(), &pin.snapshot_id)
+    let sources = pin
+        .source_digests()
         .map_err(|e| PitlordError::snapshot(format!("verify Arcana index manifest: {e}")))?;
     let root = repo
         .canonicalize()
@@ -134,8 +134,8 @@ fn require_directory(path: &Path) -> Result<(), PitlordError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arcana::{AdapterHost, Arcana, adapters::python::PythonAdapter};
-    use std::{fs, sync::Arc};
+    use arcana::{AdapterHost, Arcana};
+    use std::fs;
 
     #[test]
     fn uninitialized_and_legacy_heads_are_not_managed_graphs() {
@@ -169,8 +169,7 @@ mod tests {
         fs::create_dir_all(adapters.join("python")).unwrap();
         let source = repo.join("mod.py");
         fs::write(&source, "def ready():\n    return True\n").unwrap();
-        let mut host = AdapterHost::new(&adapters);
-        host.register("python", Arc::new(PythonAdapter));
+        let host = AdapterHost::new(&adapters);
         let (arcana, _) =
             Arcana::initialize_at(&repo, &state, host, Some(&["python".into()])).unwrap();
         let selected = resolve_current(&repo, &state, None).unwrap();

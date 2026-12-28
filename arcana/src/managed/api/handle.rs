@@ -1,10 +1,19 @@
 use std::path::{Path, PathBuf};
 
+use arcana_index::AdapterHost;
+
 use crate::managed::{
-    AdapterHost, GcOptions, GcResult, ScanEngine, ScanReport, Store, config, scan::Completion,
+    config::{
+        Config, clean_path, load_at, normalize_enabled_languages, reject_symlink_path, save_at,
+        validated_state_root, verify_repository, writable_state_root,
+    },
+    gc::GcResult,
+    report::ScanReport,
+    scan::{Completion, ScanEngine},
+    store::Store,
 };
 
-use super::ArcanaError;
+use super::error::ArcanaError;
 
 pub struct Arcana {
     pub(super) repository: PathBuf,
@@ -42,8 +51,8 @@ impl Arcana {
     ) -> Result<Self, ArcanaError> {
         let repository = absolute(repository)?;
         let state_root = selected_state(&repository, state)?;
-        config::verify_repository(&repository, &state_root)?;
-        let config = crate::managed::config::load_at(&state_root).map_err(ArcanaError::new)?;
+        verify_repository(&repository, &state_root)?;
+        let config = load_at(&state_root).map_err(ArcanaError::new)?;
         let host = host.unwrap_or_else(|| AdapterHost::new(&config.adapter_root));
         let adapter_root = host.root().to_path_buf();
         let engine = ScanEngine::configured(&repository, Store::new(&state_root), host, config);
@@ -230,12 +239,12 @@ impl Arcana {
 
     pub fn garbage_collect(
         &self,
-        options: GcOptions,
+        keep_snapshots: usize,
         dry_run: bool,
     ) -> Result<GcResult, ArcanaError> {
         self.engine
             .store()
-            .garbage_collect(options, dry_run)
+            .garbage_collect(keep_snapshots, dry_run)
             .map_err(Into::into)
     }
 
@@ -247,10 +256,10 @@ impl Arcana {
 // The caller holds the writer lock through recovery and the first publication.
 fn verify_existing_config(repository: &Path, state: &Path) -> Result<bool, ArcanaError> {
     let path = state.join("config.json");
-    config::reject_symlink_path(&path)?;
+    reject_symlink_path(&path)?;
     let exists = path.try_exists()?;
     if exists {
-        config::verify_repository(repository, state)?;
+        verify_repository(repository, state)?;
     }
     Ok(exists)
 }
@@ -262,7 +271,7 @@ fn check_initial_state(
     let had_config = verify_existing_config(repository, state)?;
     if !had_config {
         let pending = state.join("PENDING");
-        config::reject_symlink_path(&pending)?;
+        reject_symlink_path(&pending)?;
         if pending.try_exists()? || state.join("CURRENT").try_exists()? {
             return Err(ArcanaError::new(
                 "Arcana publication exists without a repository configuration",
@@ -284,13 +293,13 @@ fn initial_config(
     adapter_root: &Path,
     enabled_languages: Option<&[String]>,
     had_config: bool,
-) -> Result<config::Config, ArcanaError> {
+) -> Result<Config, ArcanaError> {
     if had_config {
         // A crash can leave configuration installed before the first pair.
         // Retry only if all explicitly requested inputs still agree.
-        let saved = config::load_at(state).map_err(ArcanaError::new)?;
+        let saved = load_at(state).map_err(ArcanaError::new)?;
         let requested = enabled_languages
-            .map(config::normalize_enabled_languages)
+            .map(normalize_enabled_languages)
             .transpose()
             .map_err(ArcanaError::new)?;
         if Path::new(&saved.adapter_root) != absolute(adapter_root)?
@@ -302,8 +311,7 @@ fn initial_config(
         }
         Ok(saved)
     } else {
-        config::save_at(repository, state, adapter_root, enabled_languages)
-            .map_err(ArcanaError::new)
+        save_at(repository, state, adapter_root, enabled_languages).map_err(ArcanaError::new)
     }
 }
 
@@ -324,16 +332,16 @@ fn selected_state(repository: &Path, selected: Option<&Path>) -> Result<PathBuf,
         return Err(ArcanaError::new("select an existing repository directory"));
     }
     match selected {
-        None => config::writable_state_root(repository).map_err(ArcanaError::new),
-        Some(state) => config::validated_state_root(repository, state).map_err(ArcanaError::new),
+        None => writable_state_root(repository).map_err(ArcanaError::new),
+        Some(state) => validated_state_root(repository, state).map_err(ArcanaError::new),
     }
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, ArcanaError> {
     if path.is_absolute() {
-        return Ok(crate::managed::config::clean_path(path));
+        return Ok(clean_path(path));
     }
     std::env::current_dir()
-        .map(|current| crate::managed::config::clean_path(&current.join(path)))
+        .map(|current| clean_path(&current.join(path)))
         .map_err(Into::into)
 }

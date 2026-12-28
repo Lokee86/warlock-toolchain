@@ -174,6 +174,52 @@ fn inspect_analyzes_loose_rust_artifacts_as_json() {
     );
 }
 
+#[test]
+fn repository_command_stop_is_per_invocation() {
+    let root = TestDir::new("cli-cancel");
+    let repository = root.path().join("repo");
+    let adapters = root.path().join("adapters");
+    let state = root.path().join("state");
+    fs::create_dir(&repository).unwrap();
+    fs::create_dir_all(adapters.join("python")).unwrap();
+    fs::write(repository.join("first.py"), "value = 1\n").unwrap();
+    let args = [
+        "init",
+        "--repo",
+        repository.to_str().unwrap(),
+        "--state",
+        state.to_str().unwrap(),
+        "--adapters",
+        adapters.to_str().unwrap(),
+        "--languages",
+        "python",
+    ];
+    let stop = crate::managed::WatchStop::default();
+    stop.stop();
+    let mut output = Vec::new();
+    let mut errors = Vec::new();
+    let cancelled = super::run_with_stop(
+        args.into_iter().map(str::to_owned).collect(),
+        &mut output,
+        &mut errors,
+        &stop,
+    );
+    assert_ne!(cancelled, 0);
+    assert!(String::from_utf8(errors).unwrap().contains("cancelled"));
+    assert!(!state.join("v2/CURRENT").exists());
+
+    let (code, _, stderr) = invoke(args);
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, stderr) = invoke([
+        "scan",
+        "--repo",
+        repository.to_str().unwrap(),
+        "--state",
+        state.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+}
+
 fn invoke<const N: usize>(arguments: [&str; N]) -> (i32, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();

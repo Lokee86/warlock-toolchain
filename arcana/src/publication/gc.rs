@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 
 use arcana_index::config::reject_symlink_path;
 
-use super::{
-    check_history, digest, generation_dir, invalid, journal, manifest::Manifest, no_current,
-    pointer, read_limited, sync_directory,
+use super::journal::pending;
+use super::manifest::{BUILDER, Manifest};
+use super::state::{
+    check_history, digest, generation_dir, index, invalid, no_current, payload_entries, pointer,
+    read_limited, remove_payload, sync_directory, validate_tree,
 };
 
 const RETIRED_PREFIX: &str = ".retired-";
@@ -24,7 +26,7 @@ pub(crate) fn generation_snapshot(root: &Path, generation: &str) -> io::Result<S
     {
         return Err(invalid("protected history does not match its publication"));
     }
-    super::index(root, &record.snapshot_id)?;
+    index(root, &record.snapshot_id)?;
     Ok(record.snapshot_id)
 }
 
@@ -33,7 +35,7 @@ pub(crate) fn graph_deletions(
     retained_snapshots: &BTreeSet<String>,
     protected_generations: &BTreeSet<String>,
 ) -> io::Result<Vec<String>> {
-    if journal::pending(root)? {
+    if pending(root)? {
         return Err(invalid(
             "recover interrupted publication before reclamation",
         ));
@@ -95,7 +97,7 @@ fn should_delete(
 ) -> io::Result<bool> {
     let (record, committed) = generation_record(root, generation)?;
     if committed
-        && record.builder == super::manifest::BUILDER
+        && record.builder == BUILDER
         && retained_snapshots.contains(&record.snapshot_id)
         && represented.insert(record.snapshot_id)
     {
@@ -118,16 +120,6 @@ fn generation_record(root: &Path, generation: &str) -> io::Result<(Manifest, boo
         return Err(invalid("history does not match generation"));
     }
     Ok((record, committed))
-}
-
-fn validate_tree(path: &Path) -> io::Result<()> {
-    reject_symlink_path(path)?;
-    if path.is_dir() {
-        for entry in fs::read_dir(path)? {
-            validate_tree(&entry?.path())?;
-        }
-    }
-    Ok(())
 }
 
 fn validate_deletion(root: &Path, generation: &str) -> io::Result<()> {
@@ -195,36 +187,6 @@ fn dispose_retired(path: &Path, record: &Manifest) -> io::Result<()> {
     // An interruption between these calls leaves only an empty, inert directory.
     fs::remove_file(manifest)?;
     fs::remove_dir(path)
-}
-
-pub(super) fn clear_payload(path: &Path) -> io::Result<()> {
-    let children = payload_entries(path, &path.join("transaction"), &path.join("manifest.json"))?;
-    remove_payload(path, children)
-}
-
-fn payload_entries(path: &Path, marker: &Path, manifest: &Path) -> io::Result<Vec<fs::DirEntry>> {
-    let mut children = Vec::new();
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let child = entry.path();
-        if child.as_path() != marker && child.as_path() != manifest {
-            children.push(entry);
-        }
-    }
-    Ok(children)
-}
-
-fn remove_payload(path: &Path, children: Vec<fs::DirEntry>) -> io::Result<()> {
-    validate_tree(path)?;
-    // Preserve both ownership records while generation contents are removed.
-    for entry in children {
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
-        } else {
-            fs::remove_file(entry.path())?;
-        }
-    }
-    sync_directory(path)
 }
 
 pub(crate) fn prune_graphs(

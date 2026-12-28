@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
 
-use super::{CONSUMER_STATE_VERSION, ConsumerSuccessState};
-use crate::managed::{StorageError, config, validate_sha256_id};
+use arcana_index::{StorageError, validate_sha256_id};
+
+use super::state::{CONSUMER_STATE_VERSION, ConsumerSuccessState, parse_receipt};
+use crate::publication::gc::generation_snapshot;
+use arcana_index::config::reject_symlink_path;
 
 #[derive(Default)]
 pub(in crate::managed) struct Protected {
@@ -18,7 +20,7 @@ pub(in crate::managed) fn protected(root: &Path) -> Result<Protected, StorageErr
     let mut result = Protected::default();
     for dir in ["consumer-state", "consumer-pending"] {
         let directory = root.join(dir);
-        config::reject_symlink_path(&directory)?;
+        reject_symlink_path(&directory)?;
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -49,17 +51,9 @@ fn read_receipt(root: &Path, path: &Path) -> Result<ConsumerSuccessState, Storag
         ]
         .iter()
         .any(|id| validate_sha256_id(id).is_err())
-        || crate::publication::generation_snapshot(root, &receipt.generation)?
-            != receipt.snapshot_id
+        || generation_snapshot(root, &receipt.generation)? != receipt.snapshot_id
     {
         return Err(invalid());
     }
     Ok(receipt)
-}
-
-pub(super) fn parse_receipt(path: &Path) -> io::Result<(ConsumerSuccessState, serde_json::Value)> {
-    let bytes = super::atomic::read_bounded(path, 4096)?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-    let receipt = serde_json::from_value(value.clone()).map_err(io::Error::other)?;
-    Ok((receipt, value))
 }

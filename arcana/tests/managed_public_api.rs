@@ -4,7 +4,7 @@ mod support;
 use std::sync::Arc;
 
 use arcana::managed::{Arcana, load_config};
-use arcana_index::{AdapterHost, GcOptions};
+use arcana_index::AdapterHost;
 
 use support::TestDirectory;
 use support::scan_adapter::{FixtureAdapter, write};
@@ -41,9 +41,7 @@ fn initialize_open_and_scan_use_public_library_handle() {
     opened.export("CURRENT", &export, &[]).unwrap();
     assert!(export.join("python.jsonl").exists());
 
-    let gc = opened
-        .garbage_collect(GcOptions { keep_snapshots: 1 }, true)
-        .unwrap();
+    let gc = opened.garbage_collect(1, true).unwrap();
     assert!(gc.dry_run);
 }
 

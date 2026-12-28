@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::managed::{Arcana, GcOptions, Store};
+use crate::managed::{Arcana, ScanOutcome, Store};
 
 use super::args::{Parser, parse_usize};
 use super::format::{
@@ -35,12 +35,7 @@ pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     let (_, state) = resolve_repository(repository.as_deref(), state_option)?;
     let store = Store::new(state);
     let result = store
-        .garbage_collect(
-            GcOptions {
-                keep_snapshots: retain,
-            },
-            dry_run,
-        )
+        .garbage_collect(retain, dry_run)
         .map_err(|error| error.to_string())?;
     let mode = if result.dry_run {
         "would delete"
@@ -67,9 +62,13 @@ pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     Ok(())
 }
 
-pub fn languages(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn languages(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
     if arguments.first().is_some_and(|value| value == "set") {
-        return languages_set(&arguments[1..], stdout);
+        return languages_set(&arguments[1..], stdout, cancelled);
     }
     let arguments = if arguments.first().is_some_and(|value| value == "list") {
         &arguments[1..]
@@ -86,15 +85,25 @@ pub fn languages(arguments: &[String], stdout: &mut dyn Write) -> Result<(), Str
     .map_err(|error| error.to_string())
 }
 
-fn languages_set(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+fn languages_set(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let (repository, state_option, language_text) = languages_set_options(arguments)?;
     let (root, state) = resolve_repository(repository.as_deref(), state_option)?;
     let selection = parse_language_selection(&language_text)?;
+    if cancelled() {
+        return Err("Arcana language update cancelled".into());
+    }
     crate::managed::config::update_enabled_languages_at(&root, &state, &selection)?;
     let arcana = Arcana::open_at(&root, &state, None).map_err(|error| error.to_string())?;
-    let report = arcana
-        .scan_with_consumer_output(stdout)
-        .map_err(|error| error.to_string())?;
+    let ScanOutcome::Completed(report) = arcana
+        .refresh_with_cancel(None, None, Some(stdout), cancelled)
+        .map_err(|error| error.to_string())?
+    else {
+        return Err("Arcana scan cancelled after saving language settings".into());
+    };
     writeln!(
         stdout,
         "enabled languages: {}",

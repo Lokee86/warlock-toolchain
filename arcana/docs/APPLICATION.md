@@ -111,6 +111,8 @@ arcana rebuild --repo . --json
 
 `init` accepts `--adapters DIRECTORY` for an explicit helper root. `init` and `rebuild` accept `--languages`. `scan` consumes the configured selection. `watch` also accepts a reconciliation interval with `--reconcile`. Stop the watcher before running an independent refresh. `--fail-on-warnings` applies to all four write paths.
 
+An invalid `.lexiconignore` at startup prevents watch from starting. If a later edit leaves the file unreadable, watch reports the error and keeps the last publication. Repair the file to resume scanning without restarting the watcher.
+
 A successful publication reports identifiers, mode, warnings and any fallback. `existing` rechecks the immutable pair. `overlay` applies a supported delta against the effective prior graph. `rebuild` projects the prepared facts from scratch. User-defined consumers run after publication. Their failure can be reported separately from the committed result.
 
 Arcana includes the selected external language helpers in its freshness check. In Rust, `Arcana::status()` uses the adapters registered on that handle. A standalone status request uses the saved adapter root and the current environment. Replacing a helper can trigger analysis even when the source files have not changed. Cancelling a scan stops its external frontend processes and leaves the last committed generation available.

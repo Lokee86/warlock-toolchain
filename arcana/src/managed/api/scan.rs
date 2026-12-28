@@ -1,9 +1,14 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use crate::managed::{ScanOutcome, ScanReport, consumer::run_pinned, scan::Completion};
+use crate::managed::{
+    consumer::runner::run_pinned,
+    report::{ScanOutcome, ScanReport},
+    scan::Completion,
+};
+use crate::publication::state::Pin;
 
-use super::{Arcana, ArcanaError};
+use super::{error::ArcanaError, handle::Arcana};
 
 impl Arcana {
     pub fn scan(&self) -> Result<ScanReport, ArcanaError> {
@@ -65,7 +70,7 @@ impl Arcana {
         }
     }
 
-    pub(in crate::managed) fn refresh_with_cancel(
+    pub(crate) fn refresh_with_cancel(
         &self,
         paths: Option<&[PathBuf]>,
         rebuild: Option<&[String]>,
@@ -88,7 +93,7 @@ impl Arcana {
         paths: Option<&[PathBuf]>,
         rebuild: Option<&[String]>,
         cancelled: &dyn Fn() -> bool,
-        deliver: &mut dyn FnMut(&crate::publication::Pin) -> Vec<String>,
+        deliver: &mut dyn FnMut(&Pin) -> Vec<String>,
     ) -> Result<ScanOutcome, ArcanaError> {
         self.deliver_after_commit(paths, rebuild, cancelled, |pin| Ok(deliver(pin)))
     }
@@ -98,7 +103,7 @@ impl Arcana {
         paths: Option<&[PathBuf]>,
         rebuild: Option<&[String]>,
         cancelled: &dyn Fn() -> bool,
-        deliver: impl FnOnce(&crate::publication::Pin) -> Result<Vec<String>, ArcanaError>,
+        deliver: impl FnOnce(&Pin) -> Result<Vec<String>, ArcanaError>,
     ) -> Result<ScanOutcome, ArcanaError> {
         if paths.is_some() && rebuild.is_some() {
             return Err(ArcanaError::new("select either a path scan or a rebuild"));

@@ -12,6 +12,6 @@ pub use model::{
     save_config, save_config_with_languages, update_enabled_languages, update_enabled_languages_at,
     verify_repository,
 };
+pub(crate) use path::reject_symlink_path;
 pub(crate) use path::{clean_path, validated_state_root};
 pub use path::{config_path, state_root};
-pub(crate) use path::{reject_symlink_path, verify_no_symlink_components};

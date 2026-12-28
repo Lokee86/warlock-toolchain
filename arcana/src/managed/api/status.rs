@@ -1,9 +1,14 @@
 use std::path::{Path, PathBuf};
 
-use crate::managed::{AdapterHost, ArcanaError, IndexBuilder, config, state_root};
-use crate::publication::{self, Pin};
+use arcana_index::{AdapterHost, IndexBuilder};
 
-use super::Arcana;
+use crate::managed::{
+    config::{clean_path, load_at, state_root, verify_repository},
+    consumer::registry::list_consumer_paths,
+};
+use crate::publication::{pin, state::Pin};
+
+use super::{error::ArcanaError, handle::Arcana};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusReport {
@@ -32,14 +37,14 @@ fn status_with_host(
     host: Option<&AdapterHost>,
 ) -> Result<StatusReport, ArcanaError> {
     let root = absolute(state)?;
-    config::verify_repository(repository, &root)?;
-    match publication::pin(&root, None) {
+    verify_repository(repository, &root)?;
+    match pin(&root, None) {
         Ok(pin) => pinned_status(repository, &root, &pin, host),
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 && !root.join("CURRENT").try_exists()? =>
         {
-            let config = config::load_at(&root).map_err(ArcanaError::new)?;
+            let config = load_at(&root).map_err(ArcanaError::new)?;
             Ok(StatusReport {
                 repository_root: absolute(repository)?,
                 current_snapshot_id: None,
@@ -76,8 +81,8 @@ fn pinned_status(
             "generation belongs to a different state directory",
         ));
     }
-    config::verify_repository(&repository, &root)?;
-    let config = config::load_at(&root).map_err(ArcanaError::new)?;
+    verify_repository(&repository, &root)?;
+    let config = load_at(&root).map_err(ArcanaError::new)?;
     let store = arcana_index::Store::new(&root).selected(&pin.snapshot_id)?;
     let (_, manifest) = store.current()?;
     let mut detected_languages = manifest
@@ -127,7 +132,7 @@ impl Arcana {
 }
 
 fn registered_consumer_names(state_root: &Path) -> Result<Vec<String>, ArcanaError> {
-    Ok(crate::managed::list_consumer_paths(state_root)?
+    Ok(list_consumer_paths(state_root)?
         .into_iter()
         .filter_map(|path| {
             path.file_stem()
@@ -139,9 +144,9 @@ fn registered_consumer_names(state_root: &Path) -> Result<Vec<String>, ArcanaErr
 
 fn absolute(path: &Path) -> Result<PathBuf, ArcanaError> {
     if path.is_absolute() {
-        return Ok(crate::managed::config::clean_path(path));
+        return Ok(clean_path(path));
     }
     std::env::current_dir()
-        .map(|current| crate::managed::config::clean_path(&current.join(path)))
+        .map(|current| clean_path(&current.join(path)))
         .map_err(Into::into)
 }

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::managed::ArcanaError;
+use crate::managed::api::error::ArcanaError;
 
 pub const CONSUMER_VERSION: u64 = 1;
 

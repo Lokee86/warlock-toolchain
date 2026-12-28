@@ -4,8 +4,7 @@ mod support;
 use std::{fs, sync::Arc};
 
 use arcana::managed::{
-    Arcana, ConsumerDefinition, ConsumerSuccessState, GcOptions, ScanOutcome,
-    add_consumer_definition,
+    Arcana, ConsumerDefinition, ConsumerSuccessState, ScanOutcome, add_consumer_definition,
     consumer::{
         RegisteredDelivery, run_consumer_pinned, run_registered_definition_pinned_with_cancel,
     },
@@ -92,10 +91,7 @@ fn committed_intent_survives_callback_exit_noop_and_gc_until_exact_replay() {
     arcana
         .scan_with_delivery(None, None, &|| false, &mut |_| vec![])
         .unwrap();
-    let plan = arcana
-        .store()
-        .plan_gc(GcOptions { keep_snapshots: 1 })
-        .unwrap();
+    let plan = arcana.store().plan_gc(1).unwrap();
     assert!(!plan.delete_generations.contains(&generation));
     arcana.store().execute_gc(plan, false).unwrap();
     let pin = arcana::publication::pin_repository(&repo, state, Some(&generation)).unwrap();

@@ -1,3 +1,5 @@
+use crate::managed::lock::StoreLock;
+
 use atomicwrites::{AllowOverwrite, AtomicFile};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -5,7 +7,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use super::state_fs::prepare_state_directory;
-use crate::managed::languages::{language_enabled, supported_languages};
+use arcana_index::lexicon::languages::{language_enabled, supported_languages};
 
 use super::path::writable_state_root;
 
@@ -53,9 +55,7 @@ pub fn normalize_enabled_languages(enabled_languages: &[String]) -> Result<Vec<S
 
 pub fn save_config(repository: &Path, adapter_root: &Path) -> Result<Config, String> {
     let state = writable_state_root(repository)?;
-    let _guard = crate::managed::Store::new(&state)
-        .lock()
-        .map_err(|error| error.to_string())?;
+    let _guard = StoreLock::acquire(&state).map_err(|error| error.to_string())?;
     save_at(repository, &state, adapter_root, None)
 }
 
@@ -65,9 +65,7 @@ pub fn save_config_with_languages(
     enabled_languages: &[String],
 ) -> Result<Config, String> {
     let state = writable_state_root(repository)?;
-    let _guard = crate::managed::Store::new(&state)
-        .lock()
-        .map_err(|error| error.to_string())?;
+    let _guard = StoreLock::acquire(&state).map_err(|error| error.to_string())?;
     save_at(repository, &state, adapter_root, Some(enabled_languages))
 }
 
@@ -88,9 +86,7 @@ pub fn update_enabled_languages_at(
     enabled_languages: &[String],
 ) -> Result<Config, String> {
     super::validated_state_root(repository, state)?;
-    let _guard = crate::managed::Store::new(state)
-        .lock()
-        .map_err(|error| error.to_string())?;
+    let _guard = StoreLock::acquire(state).map_err(|error| error.to_string())?;
     verify_repository(repository, state).map_err(|error| error.to_string())?;
     let mut value = load_at(state)?;
     value.enabled_languages = normalize_enabled_languages(enabled_languages)?;

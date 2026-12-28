@@ -3,7 +3,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
 
-use super::StorageError;
+use arcana_index::{
+    StorageError,
+    config::{reject_symlink_path, verify_no_symlink_components},
+};
 
 pub struct StoreLock {
     file: File,
@@ -12,9 +15,9 @@ pub struct StoreLock {
 impl StoreLock {
     pub(crate) fn acquire(root: &Path) -> Result<Self, StorageError> {
         // Refuse a redirected publication pointer before staging any transaction.
-        crate::managed::config::reject_symlink_path(&root.join("CURRENT"))?;
+        reject_symlink_path(&root.join("CURRENT"))?;
         let snapshots = root.join("snapshots");
-        crate::managed::config::reject_symlink_path(&snapshots)?;
+        reject_symlink_path(&snapshots)?;
         if snapshots.try_exists()? && !snapshots.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -22,8 +25,7 @@ impl StoreLock {
             )
             .into());
         }
-        let lock_path =
-            crate::managed::config::verify_no_symlink_components(root, Path::new("LOCK"))?;
+        let lock_path = verify_no_symlink_components(root, Path::new("LOCK"))?;
         fs::create_dir_all(root)?;
         let file = OpenOptions::new()
             .read(true)

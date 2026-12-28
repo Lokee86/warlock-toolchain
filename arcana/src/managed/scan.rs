@@ -1,27 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use crate::publication::{self, Pin};
+use arcana_index::{AdapterHost, IndexBuilder, ScanExecutionError};
 
-use super::{AdapterHost, Change, Config, IndexBuilder, ScanExecutionError, Store, config};
+use crate::publication::{current, current_index_id_for_rebuild, publish, recover, state::Pin};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScanReport {
-    pub changed: Vec<Change>,
-    pub languages: Vec<String>,
-    pub snapshot_id: String,
-    pub generation: String,
-    pub mode: String,
-    pub warnings: Vec<String>,
-    pub fallback: Option<String>,
-    pub cleanup_pending: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScanOutcome {
-    Completed(ScanReport),
-    Cancelled { recovered: Option<String> },
-}
+use super::{
+    config::{Config, load_at},
+    report::ScanReport,
+    store::Store,
+};
 
 /// The writer hands its pin to the caller before releasing the repository lock.
 pub(super) enum Completion {
@@ -58,7 +46,7 @@ impl ScanEngine {
     }
 
     fn verify_config(&self) -> io::Result<()> {
-        let observed = config::load_at(self.store.root()).map_err(io::Error::other)?;
+        let observed = load_at(self.store.root()).map_err(io::Error::other)?;
         if observed != self.config {
             return Err(io::Error::other(
                 "Arcana configuration changed, reopen before scanning",
@@ -86,7 +74,7 @@ impl ScanEngine {
         }
         let _writer = self.store.lock()?;
         self.verify_config()?;
-        let recovered = publication::recover(self.store.root())?;
+        let recovered = recover(self.store.root())?;
         self.run_locked(paths, rebuild, cancelled, recovered)
     }
 
@@ -99,9 +87,9 @@ impl ScanEngine {
     ) -> Result<Completion, ScanExecutionError> {
         let root = self.store.root();
         let previous = if rebuild.is_some() {
-            publication::current_index_id_for_rebuild(root)?
+            current_index_id_for_rebuild(root)?
         } else {
-            publication::current(root)?.map(|head| head.snapshot_id)
+            current(root)?.map(|head| head.snapshot_id)
         };
         let base = match previous {
             Some(id) => self.store.selected(&id)?,
@@ -116,7 +104,7 @@ impl ScanEngine {
         let Some(prepared) = builder.prepare(paths, rebuild, cancelled)? else {
             return Ok(Completion::Cancelled(recovered));
         };
-        let publication = publication::publish(
+        let publication = publish(
             root,
             &prepared.snapshot_id,
             rebuild.is_some(),

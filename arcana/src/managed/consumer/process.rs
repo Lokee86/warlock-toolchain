@@ -4,9 +4,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::managed::ArcanaError;
+use crate::managed::api::error::ArcanaError;
 
-use super::{ConsumerDefinition, ConsumerSuccessState};
+use super::{definition::ConsumerDefinition, state::ConsumerSuccessState};
 
 pub const DEFAULT_CONSUMER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 

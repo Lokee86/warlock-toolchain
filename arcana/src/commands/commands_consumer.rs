@@ -2,15 +2,19 @@ use std::io::Write;
 use std::time::Duration;
 
 use crate::managed::{
-    CONSUMER_VERSION, ConsumerDefinition, add_consumer_definition, consumer::run_consumer_pinned,
-    list_consumer_paths, remove_consumer_definition,
+    CONSUMER_VERSION, ConsumerDefinition, add_consumer_definition,
+    consumer::run_consumer_pinned_with_cancel, list_consumer_paths, remove_consumer_definition,
 };
 
 use super::args::{Parser, parse_duration};
 use super::format::consumer_file_name;
 use super::repository::resolve_repository;
 
-pub fn consumer(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn consumer(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let Some(command) = arguments.first() else {
         return Err("consumer requires list, add, remove, or run".into());
     };
@@ -18,7 +22,7 @@ pub fn consumer(arguments: &[String], stdout: &mut dyn Write) -> Result<(), Stri
         "list" => list(&arguments[1..], stdout),
         "add" => add(&arguments[1..], stdout),
         "remove" => remove(&arguments[1..], stdout),
-        "run" => run(&arguments[1..], stdout),
+        "run" => run(&arguments[1..], stdout, cancelled),
         _ => Err(format!("unknown consumer command {command:?}")),
     }
 }
@@ -156,7 +160,11 @@ fn remove(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-fn run(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+fn run(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let RunOptions {
         repository,
         state: state_option,
@@ -167,7 +175,7 @@ fn run(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     let pin =
         crate::publication::pin_repository(&root, &state, generation).map_err(|e| e.to_string())?;
     let file_name = consumer_file_name(&name)?;
-    run_consumer_pinned(&root, &pin, &file_name, Some(stdout))
+    run_consumer_pinned_with_cancel(&root, &pin, &file_name, Some(stdout), cancelled)
         .map_err(|error| error.to_string())?;
     writeln!(
         stdout,

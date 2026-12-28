@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::managed::ArcanaError;
+use crate::managed::api::error::ArcanaError;
 
-use super::ConsumerDefinition;
 use super::atomic::write_atomic;
+use super::definition::ConsumerDefinition;
 
 const MAX_DEFINITION_BYTES: u64 = 1_048_576;
 

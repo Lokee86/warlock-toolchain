@@ -3,7 +3,7 @@ use std::path::Path;
 
 use atomicwrites::{AllowOverwrite, AtomicFile};
 
-use crate::managed::ArcanaError;
+use crate::managed::api::error::ArcanaError;
 
 pub(super) fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     crate::managed::config::reject_symlink_path(path)?;

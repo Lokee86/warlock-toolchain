@@ -1,13 +1,14 @@
 use std::fmt;
 
+use arcana_index::{RepositoryError, ScanExecutionError, StorageError};
+
+use crate::managed::report::ScanReport;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArcanaError(String, Option<Box<crate::managed::ScanReport>>);
+pub struct ArcanaError(String, Option<Box<ScanReport>>);
 
 impl ArcanaError {
-    pub(super) fn after_publication(
-        report: &crate::managed::ScanReport,
-        error: impl fmt::Display,
-    ) -> Self {
+    pub(super) fn after_publication(report: &ScanReport, error: impl fmt::Display) -> Self {
         Self(
             format!(
                 "Arcana committed {} ({}) before failure: {error}",
@@ -17,7 +18,7 @@ impl ArcanaError {
         )
     }
 
-    pub fn publication(&self) -> Option<&crate::managed::ScanReport> {
+    pub fn publication(&self) -> Option<&ScanReport> {
         self.1.as_deref()
     }
 
@@ -34,20 +35,20 @@ impl fmt::Display for ArcanaError {
 
 impl std::error::Error for ArcanaError {}
 
-impl From<crate::managed::ScanExecutionError> for ArcanaError {
-    fn from(value: crate::managed::ScanExecutionError) -> Self {
+impl From<ScanExecutionError> for ArcanaError {
+    fn from(value: ScanExecutionError) -> Self {
         Self::new(value.to_string())
     }
 }
 
-impl From<crate::managed::RepositoryError> for ArcanaError {
-    fn from(value: crate::managed::RepositoryError) -> Self {
+impl From<RepositoryError> for ArcanaError {
+    fn from(value: RepositoryError) -> Self {
         Self::new(value.to_string())
     }
 }
 
-impl From<crate::managed::StorageError> for ArcanaError {
-    fn from(value: crate::managed::StorageError) -> Self {
+impl From<StorageError> for ArcanaError {
+    fn from(value: StorageError) -> Self {
         Self::new(value.to_string())
     }
 }

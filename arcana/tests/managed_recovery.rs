@@ -3,7 +3,7 @@ mod support;
 
 use std::fs;
 
-use arcana::managed::{Arcana, GcOptions, ScanReport};
+use arcana::managed::{Arcana, ScanReport};
 use arcana_index::AdapterHost;
 use support::{TestDirectory, scan_adapter::write};
 
@@ -31,7 +31,7 @@ fn abandoned_candidate_recovery_discards_only_the_owned_stage() {
         "candidate": null
     });
     fs::write(state.join("PENDING"), journal.to_string()).unwrap();
-    assert!(handle.garbage_collect(GcOptions::default(), false).is_err());
+    assert!(handle.garbage_collect(0, false).is_err());
     let recovered = handle.scan().unwrap();
     assert_eq!(recovered.generation, initial.generation);
     assert_eq!(recovered.snapshot_id, initial.snapshot_id);
@@ -106,12 +106,12 @@ fn recovery_preserves_both_paths_when_staging_and_candidate_exist() {
 fn live_reader_keeps_old_generation_and_stale_gc_plans_are_rejected() {
     let (_tmp, handle, initial) = fixture("gc-leases");
     let old = handle.store().pin("CURRENT").unwrap();
-    let stale = handle.store().plan_gc(GcOptions::default()).unwrap();
+    let stale = handle.store().plan_gc(0).unwrap();
     write(handle.repository(), "main.py", "value = 2\n");
     let next = handle.scan().unwrap();
     assert_ne!(next.generation, initial.generation);
     assert!(handle.store().execute_gc(stale, false).is_err());
-    let plan = handle.store().plan_gc(GcOptions::default()).unwrap();
+    let plan = handle.store().plan_gc(0).unwrap();
     assert!(plan.delete_snapshots.contains(&initial.snapshot_id));
     assert!(handle.store().execute_gc(plan.clone(), false).is_err());
     assert_eq!(old.current().unwrap().0, initial.snapshot_id);
@@ -166,12 +166,12 @@ fn gc_refuses_redirected_vectors_before_deleting_history() {
     let history = state.join("history").join(name);
     let vectors = state.join("vectors").join(name);
     fs::create_dir_all(&vectors).unwrap();
-    let preview = handle.store().plan_gc(GcOptions::default()).unwrap();
+    let preview = handle.store().plan_gc(0).unwrap();
     let outside = tmp.path.join("outside");
     write(&outside, "protected", "unchanged");
     let link = vectors.join("redirect");
     support::redirect_directory(&link, &outside);
-    let new_plan = handle.store().plan_gc(GcOptions::default());
+    let new_plan = handle.store().plan_gc(0);
     let apply = handle.store().execute_gc(preview, false);
     support::remove_directory_redirect(&link);
     assert!(new_plan.is_err());
@@ -212,7 +212,7 @@ fn gc_resumes_interrupted_retirement_without_claiming_other_directories() {
     assert!(Arcana::open_at(&other, state, None).is_err());
     assert!(retired.join("transaction").exists());
 
-    let plan = handle.store().plan_gc(GcOptions::default()).unwrap();
+    let plan = handle.store().plan_gc(0).unwrap();
     assert!(plan.delete_snapshots.contains(&first.snapshot_id));
     assert!(retired.exists());
     handle.store().execute_gc(plan, false).unwrap();
@@ -233,7 +233,7 @@ fn malformed_unknown_and_mismatched_consumer_receipts_block_deletion() {
     let (_tmp, handle, first) = fixture("consumer-pins");
     write(handle.repository(), "main.py", "value = 2\n");
     let second = handle.scan().unwrap();
-    let stale = handle.store().plan_gc(GcOptions::default()).unwrap();
+    let stale = handle.store().plan_gc(0).unwrap();
     let state = handle.state_root();
     let unknown = format!("sha256:{}", "0".repeat(64));
     for directory in ["consumer-state", "consumer-pending"] {
@@ -241,7 +241,7 @@ fn malformed_unknown_and_mismatched_consumer_receipts_block_deletion() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         for contents in ["{", "{}", r#"{"snapshot_id":"not-an-id"}"#] {
             fs::write(&path, contents).unwrap();
-            assert!(handle.store().plan_gc(GcOptions::default()).is_err());
+            assert!(handle.store().plan_gc(0).is_err());
         }
         let receipt = |generation: &str| arcana::managed::ConsumerSuccessState {
             version: arcana::managed::CONSUMER_STATE_VERSION,
@@ -251,7 +251,7 @@ fn malformed_unknown_and_mismatched_consumer_receipts_block_deletion() {
         };
         for generation in [&unknown, &second.generation] {
             fs::write(&path, serde_json::to_vec(&receipt(generation)).unwrap()).unwrap();
-            assert!(handle.store().plan_gc(GcOptions::default()).is_err());
+            assert!(handle.store().plan_gc(0).is_err());
         }
         fs::write(
             &path,
@@ -259,7 +259,7 @@ fn malformed_unknown_and_mismatched_consumer_receipts_block_deletion() {
         )
         .unwrap();
         assert!(handle.store().execute_gc(stale.clone(), false).is_err());
-        let plan = handle.store().plan_gc(GcOptions::default()).unwrap();
+        let plan = handle.store().plan_gc(0).unwrap();
         assert!(plan.preserved_snapshots.contains(&first.snapshot_id));
         assert!(!plan.delete_generations.contains(&first.generation));
         fs::remove_file(path).unwrap();

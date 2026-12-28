@@ -1,50 +1,16 @@
 use std::path::{Path, PathBuf};
 
-use crate::managed::{Store, state_root};
+use arcana_index::lexicon::adapters;
 
-use super::ArcanaError;
-use super::doctor_checks::{inspect_consumers, manifest_languages, verify_snapshot};
+use crate::managed::{
+    config::{clean_path, load_at, state_root, verify_repository},
+    store::Store,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DoctorCheck {
-    pub label: String,
-    pub error: Option<String>,
-}
-
-impl DoctorCheck {
-    pub fn passed(&self) -> bool {
-        self.error.is_none()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct DoctorReport {
-    pub checks: Vec<DoctorCheck>,
-}
-
-impl DoctorReport {
-    pub fn is_healthy(&self) -> bool {
-        self.checks.iter().all(DoctorCheck::passed)
-    }
-
-    pub fn failures(&self) -> impl Iterator<Item = &DoctorCheck> {
-        self.checks.iter().filter(|check| !check.passed())
-    }
-
-    pub(super) fn pass(&mut self, label: impl Into<String>) {
-        self.checks.push(DoctorCheck {
-            label: label.into(),
-            error: None,
-        });
-    }
-
-    pub(super) fn fail(&mut self, label: impl Into<String>, error: impl ToString) {
-        self.checks.push(DoctorCheck {
-            label: label.into(),
-            error: Some(error.to_string().replace('\n', "; ")),
-        });
-    }
-}
+use super::doctor_checks::{
+    DoctorReport, inspect_consumers, manifest_languages, verify_snapshot, verify_source_state,
+};
+use super::error::ArcanaError;
 
 pub fn doctor(repository: impl AsRef<Path>) -> Result<DoctorReport, ArcanaError> {
     let repository = absolute(repository.as_ref())?;
@@ -55,9 +21,9 @@ pub fn doctor_at(repository: &Path, state: &Path) -> Result<DoctorReport, Arcana
     let repository = absolute(repository)?;
     let state_dir = absolute(state)?;
     let mut report = DoctorReport::default();
-    let config = match crate::managed::config::verify_repository(&repository, &state_dir)
+    let config = match verify_repository(&repository, &state_dir)
         .map_err(|error| error.to_string())
-        .and_then(|()| crate::managed::config::load_at(&state_dir))
+        .and_then(|()| load_at(&state_dir))
     {
         Ok(config) => {
             report.pass("configuration loading");
@@ -74,8 +40,7 @@ pub fn doctor_at(repository: &Path, state: &Path) -> Result<DoctorReport, Arcana
     let (manifest, snapshot_error) = verify_snapshot(&store);
 
     if source_state_path.is_file() {
-        match crate::managed::api::doctor_checks::verify_source_state(&source_state_path, &manifest)
-        {
+        match verify_source_state(&source_state_path, &manifest) {
             Ok(()) => report.pass("source state index"),
             Err(error) => report.fail("source state index", error),
         }
@@ -150,21 +115,21 @@ fn inspect_languages(
             );
         } else if let Some(root) = adapter_root {
             if language == "go" {
-                match crate::managed::adapters::go::verify_runtime_helper(root) {
+                match adapters::go::verify_runtime_helper(root) {
                     Ok(()) => report.pass("runtime helper: go"),
                     Err(error) => report.fail("runtime helper: go", error),
                 }
                 continue;
             }
             if language == "csharp" {
-                match crate::managed::adapters::csharp::verify_runtime_helper(root) {
+                match adapters::csharp::verify_runtime_helper(root) {
                     Ok(()) => report.pass("runtime helper: csharp"),
                     Err(error) => report.fail("runtime helper: csharp", error),
                 }
                 continue;
             }
             if language == "typescript" {
-                match crate::managed::adapters::typescript::verify_runtime_helper(root) {
+                match adapters::typescript::verify_runtime_helper(root) {
                     Ok(()) => report.pass("runtime helper: typescript"),
                     Err(error) => report.fail("runtime helper: typescript", error),
                 }
@@ -176,9 +141,9 @@ fn inspect_languages(
 
 fn absolute(path: &Path) -> Result<PathBuf, ArcanaError> {
     if path.is_absolute() {
-        return Ok(crate::managed::config::clean_path(path));
+        return Ok(clean_path(path));
     }
     std::env::current_dir()
-        .map(|current| crate::managed::config::clean_path(&current.join(path)))
+        .map(|current| clean_path(&current.join(path)))
         .map_err(Into::into)
 }

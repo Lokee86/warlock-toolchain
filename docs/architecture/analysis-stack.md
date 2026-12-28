@@ -29,6 +29,10 @@ Lexicon owns language-specific parsing, symbol and relationship evidence, and no
 
 Arcana owns incremental planning, source and configuration checks, storage, graph compilation, recovery, and publication. A generation selects a semantic snapshot and its matching graph. Readers pin generations while using them. Historical generations remain readable until reclaimed.
 
+Pitlord gets indexed paths and content IDs from `Pin::source_digests()`. The pin binds these checks to the generation Pitlord is reading. A managed graph query can reuse its pin’s validated graph for one session. Each new pin validates the graph again.
+
+For cleanup, `Store::plan_gc(keep_snapshots)` combines the requested retention count with the snapshots and generations protected by consumers. Arcana rechecks the plan before deleting data. Active readers block reclamation.
+
 The graph includes packed forward/reverse adjacency and repository metadata. Overlays can represent eligible edge changes. Compaction creates a new immutable base.
 
 ## Normal operational path

@@ -5,6 +5,7 @@ pub mod config;
 pub mod consumer;
 mod gc;
 mod lock;
+mod report;
 mod scan;
 mod store;
 pub mod watch;
@@ -23,7 +24,8 @@ pub use consumer::{
 };
 pub use gc::{GcPlan, GcResult};
 pub use lock::StoreLock;
-pub use scan::{ScanEngine, ScanOutcome, ScanReport};
+pub use report::{ScanOutcome, ScanReport};
+pub use scan::ScanEngine;
 pub use store::{PinnedIndex, Store};
 pub use watch::{WatchNotice, WatchOptions, WatchSource, WatchStop};
 
@@ -32,7 +34,7 @@ pub use arcana_index::lexicon::{
     adapters, inspect, languages, validate_sha256_id,
 };
 pub use arcana_index::{
-    ANALYSIS_CONFIG_ID, CONFIG_VERSION, Change, ExecutionBudget, FileEntry, GcOptions,
-    IndexBuilder, LanguageEntry, LookupError, RepositoryError, ScanExecutionError, SnapshotLookup,
+    ANALYSIS_CONFIG_ID, CONFIG_VERSION, Change, ExecutionBudget, FileEntry, IndexBuilder,
+    LanguageEntry, LookupError, RepositoryError, ScanExecutionError, SnapshotLookup,
     SnapshotManifest, StorageError, lookup,
 };

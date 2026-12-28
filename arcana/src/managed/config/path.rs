@@ -1,6 +1,6 @@
-pub(crate) use arcana_index::config::{
-    clean_path, reject_symlink_path, verify_no_symlink_components,
-};
+#[cfg(test)]
+use arcana_index::config::verify_no_symlink_components;
+pub(crate) use arcana_index::config::{clean_path, reject_symlink_path};
 #[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};

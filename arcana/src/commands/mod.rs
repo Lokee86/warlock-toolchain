@@ -16,9 +16,50 @@ pub(crate) mod repository;
 
 use std::io::Write;
 
+use crate::managed::watch::WatchStop;
+
 use diagnostics::{ExitClass, classify_error, emit_error, json_diagnostics_enabled};
 
 pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    run_with_stop(arguments, stdout, stderr, &WatchStop::default())
+}
+
+/// Executable entry point. Install a process signal handler only for commands
+/// that observe cancellation while running a managed operation.
+pub fn run_with_signals(
+    arguments: Vec<String>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let stop = WatchStop::default();
+    let command = arguments.first().map(String::as_str);
+    let subcommand = arguments.get(1).map(String::as_str);
+    if matches!(
+        (command, subcommand),
+        (Some("init" | "scan" | "rebuild" | "watch"), _)
+            | (Some("consumer"), Some("run"))
+            | (Some("languages"), Some("set"))
+    ) {
+        let signal = stop.clone();
+        if let Err(error) = ctrlc::set_handler(move || signal.stop()) {
+            return emit_error(
+                stderr,
+                command,
+                ExitClass::OperationalError,
+                &format!("install signal handler: {error}"),
+                json_diagnostics_enabled(&arguments),
+            );
+        }
+    }
+    run_with_stop(arguments, stdout, stderr, &stop)
+}
+
+fn run_with_stop(
+    arguments: Vec<String>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    stop: &WatchStop,
+) -> i32 {
     let json_diag = json_diagnostics_enabled(&arguments);
     let Some(command) = arguments.first() else {
         if json_diag {
@@ -32,7 +73,7 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         usage(stdout);
         return 0;
     }
-    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag) else {
+    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag, stop) else {
         let message = format!("unknown command {command:?}");
         if json_diag {
             let name = (!command.starts_with('-')).then_some(command.as_str());
@@ -57,8 +98,10 @@ fn dispatch_command(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     json_diag: bool,
+    stop: &WatchStop,
 ) -> Option<Result<(), String>> {
-    if let Some(result) = dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag) {
+    if let Some(result) = dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag, stop)
+    {
         return Some(result);
     }
     dispatch_query_and_info(command, tail, stdout)
@@ -70,14 +113,18 @@ fn dispatch_scan_and_storage(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     json_diag: bool,
+    stop: &WatchStop,
 ) -> Option<Result<(), String>> {
+    let cancelled = || stop.is_stopped();
     let result = match command {
-        "init" | "scan" | "rebuild" => commands_scan::publish(command, tail, stdout, stderr),
-        "watch" => commands_scan::watch(tail, stdout, stderr, json_diag),
+        "init" | "scan" | "rebuild" => {
+            commands_scan::publish(command, tail, stdout, stderr, &cancelled)
+        }
+        "watch" => commands_scan::watch(tail, stdout, stderr, json_diag, stop),
         "export" => commands_storage::export(tail, stdout),
         "gc" => commands_storage::gc(tail, stdout),
-        "languages" => commands_storage::languages(tail, stdout),
-        "consumer" => commands_consumer::consumer(tail, stdout),
+        "languages" => commands_storage::languages(tail, stdout, &cancelled),
+        "consumer" => commands_consumer::consumer(tail, stdout, &cancelled),
         _ => return None,
     };
     Some(result)

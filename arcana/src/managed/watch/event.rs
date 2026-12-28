@@ -3,7 +3,7 @@ use std::path::Path;
 use notify::event::ModifyKind;
 use notify::{Event, EventKind};
 
-use crate::managed::IgnorePolicy;
+use arcana_index::lexicon::{IgnorePolicy, languages};
 
 pub(super) fn is_ignore_file(repository: &Path, path: &Path) -> bool {
     path.strip_prefix(repository)
@@ -19,7 +19,7 @@ pub(super) fn relevant(event: &Event, path: &Path) -> bool {
     if destructive(&event.kind) {
         return true;
     }
-    if !crate::managed::languages::for_path(path.to_string_lossy().as_ref()).is_empty() {
+    if !languages::for_path(path.to_string_lossy().as_ref()).is_empty() {
         return true;
     }
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir())
@@ -42,7 +42,7 @@ mod tests {
     use notify::{Event, EventKind};
 
     use super::*;
-    use crate::managed::IGNORE_FILE_NAME;
+    use arcana_index::lexicon::IGNORE_FILE_NAME;
 
     #[test]
     fn ignore_filter_uses_loaded_policy_until_reload() {

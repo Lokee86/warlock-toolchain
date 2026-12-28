@@ -1,10 +1,10 @@
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
-use arcana_index::{Store as Index, lookup::IndexSource};
+use arcana_index::{SnapshotManifest, StorageError, Store as Index, lookup::IndexSource};
 
-use super::{SnapshotManifest, StorageError, StoreLock};
-use crate::publication::{self, Pin};
+use super::lock::StoreLock;
+use crate::publication::{pin, pin_snapshot, state::Pin};
 
 /// Resolves managed read operations. The index alone cannot select a live head.
 #[derive(Debug, Clone)]
@@ -48,9 +48,9 @@ impl Store {
 
     pub fn pin(&self, snapshot: &str) -> Result<PinnedIndex, StorageError> {
         let pin = if snapshot.trim().is_empty() || snapshot.eq_ignore_ascii_case("CURRENT") {
-            publication::pin(self.root(), None)
+            pin(self.root(), None)
         } else {
-            publication::pin_snapshot(self.root(), snapshot)
+            pin_snapshot(self.root(), snapshot)
         };
         match pin {
             Ok(pin) => Ok(PinnedIndex {

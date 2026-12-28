@@ -11,8 +11,8 @@ use arcana_index::reader::SnapshotMetadata;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Head, digest, generation_dir, invalid, read_limited, sync_directory};
-use crate::repository::{RepositoryQuerySnapshot, RepositorySnapshotManifest};
+use super::state::{Head, digest, generation_dir, index, invalid, read_limited, sync_directory};
+use arcana_graph::repository::{RepositoryQuerySnapshot, RepositorySnapshotManifest};
 
 const VERSION: u32 = 2;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -128,7 +128,7 @@ pub(super) fn load_pinned(
 ) -> io::Result<(Head, SnapshotMetadata, RepositoryQuerySnapshot)> {
     let dir = generation_dir(root, generation)?;
     let record = Manifest::read(&dir, generation)?;
-    let input = super::index(root, &record.snapshot_id)?;
+    let input = index(root, &record.snapshot_id)?;
     language_bytes(&dir, &record)?;
     let graph = dir.join("graph");
     let query = validate_graph(&graph, &record)?;
@@ -204,8 +204,8 @@ fn validate_graph_manifests(dir: &Path, record: &Manifest) -> io::Result<()> {
     let path = dir.join("repository.manifest");
     let repository = RepositorySnapshotManifest::decode(&fs::read_to_string(&path)?)
         .map_err(io::Error::other)?;
-    let graph =
-        crate::snapshot::read_manifest(dir.join("graph.manifest")).map_err(io::Error::other)?;
+    let graph = arcana_graph::snapshot::read_manifest(dir.join("graph.manifest"))
+        .map_err(io::Error::other)?;
     if repository.adapter_name != "arcana-index"
         || repository.adapter_version != record.snapshot_id
         || repository.graph_manifest_file != Path::new("graph.manifest")

@@ -74,7 +74,8 @@ fn main() -> ExitCode {
             return run_benchmark_command(arguments, json_diag);
         }
         Ok(cli::Command::Repository(args)) => {
-            let code = arcana::commands::run(args, &mut std::io::stdout(), &mut stderr);
+            let code =
+                arcana::commands::run_with_signals(args, &mut std::io::stdout(), &mut stderr);
             progress.finish();
             return ExitCode::from(u8::try_from(code).unwrap_or(1));
         }

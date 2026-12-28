@@ -6,10 +6,15 @@ use std::time::{Duration, Instant};
 use notify::event::{AccessKind, AccessMode};
 use notify::{EventKind, RecursiveMode, Watcher};
 
-use crate::managed::{Arcana, ArcanaError, IgnorePolicy, ScanOutcome, ScanReport};
+use arcana_index::lexicon::IgnorePolicy;
+
+use crate::managed::{
+    api::{error::ArcanaError, handle::Arcana},
+    report::{ScanOutcome, ScanReport},
+};
 
 use super::event::{ignored, is_ignore_file, relevant};
-use super::{WatchNotice, WatchOptions, WatchSource, WatchStop};
+use super::model::{WatchNotice, WatchOptions, WatchSource, WatchStop};
 
 impl Arcana {
     pub fn watch(
@@ -48,17 +53,7 @@ impl Arcana {
             .map_err(watch_error)?;
 
         let mut policy = IgnorePolicy::load(self.repository())?;
-        if stop.is_stopped() {
-            return Ok(());
-        }
-        let startup = scan(None);
-        if stop.is_stopped() {
-            return Ok(());
-        }
-        notice(WatchNotice::Scan {
-            source: WatchSource::Startup,
-            report: startup?,
-        });
+        scan_on_startup(stop, &mut scan, &mut notice)?;
 
         let mut pending = BTreeSet::<PathBuf>::new();
         let mut debounce_at = None::<Instant>;
@@ -68,7 +63,7 @@ impl Arcana {
             let timeout = wait_duration(debounce_at, reconcile_at);
             match receiver.recv_timeout(timeout) {
                 Ok(Ok(event)) => {
-                    if self.collect_paths(&mut policy, &event, &mut pending)? {
+                    if self.collect_paths(&policy, &event, &mut pending) {
                         debounce_at = Some(Instant::now() + options.debounce);
                     }
                 }
@@ -76,8 +71,7 @@ impl Arcana {
                     notice(WatchNotice::WatcherError {
                         error: error.to_string(),
                     });
-                    scan_and_notify(&mut scan, None, WatchSource::Reconcile, &mut notice);
-                    reconcile_at = Instant::now() + options.reconcile;
+                    reconcile_at = Instant::now();
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -86,12 +80,10 @@ impl Arcana {
             let now = Instant::now();
             if debounce_at.is_some_and(|deadline| now >= deadline) {
                 debounce_at = None;
-                // Only an enqueued path starts the debounce timer.
-                let paths = std::mem::take(&mut pending).into_iter().collect::<Vec<_>>();
-                scan_and_notify(&mut scan, Some(&paths), WatchSource::Watch, &mut notice);
+                self.scan_and_notify(&mut policy, &mut scan, Some(&mut pending), &mut notice);
             }
-            if now >= reconcile_at {
-                scan_and_notify(&mut scan, None, WatchSource::Reconcile, &mut notice);
+            if now >= reconcile_at && !stop.is_stopped() {
+                self.scan_and_notify(&mut policy, &mut scan, None, &mut notice);
                 reconcile_at = now + options.reconcile;
             }
         }
@@ -100,10 +92,10 @@ impl Arcana {
 
     fn collect_paths(
         &self,
-        policy: &mut IgnorePolicy,
+        policy: &IgnorePolicy,
         event: &notify::Event,
         pending: &mut BTreeSet<PathBuf>,
-    ) -> Result<bool, ArcanaError> {
+    ) -> bool {
         // Reading the ignore policy can itself emit an open event on Linux.
         if matches!(
             event.kind,
@@ -111,37 +103,83 @@ impl Arcana {
                 AccessKind::Open(_) | AccessKind::Read | AccessKind::Close(AccessMode::Read)
             )
         ) {
-            return Ok(false);
+            return false;
         }
         let mut changed = false;
         for path in &event.paths {
-            if is_ignore_file(self.repository(), path) {
-                // Include this file and sibling events so the scan rediscovers scope.
-                *policy = IgnorePolicy::load(self.repository())?;
-            } else if ignored(policy, path) || !relevant(event, path) {
+            if !is_ignore_file(self.repository(), path)
+                && (ignored(policy, path) || !relevant(event, path))
+            {
                 continue;
             }
             pending.insert(path.clone());
             // A second event for an already pending path also resets the debounce.
             changed = true;
         }
-        Ok(changed)
+        changed
+    }
+
+    fn scan_and_notify(
+        &self,
+        policy: &mut IgnorePolicy,
+        scan: &mut impl FnMut(Option<&[PathBuf]>) -> Result<ScanReport, ArcanaError>,
+        pending: Option<&mut BTreeSet<PathBuf>>,
+        notice: &mut impl FnMut(WatchNotice),
+    ) {
+        let source = if pending.is_some() {
+            WatchSource::Watch
+        } else {
+            WatchSource::Reconcile
+        };
+        // Read the policy after debounce. Keep pending edits on a failed reload
+        // so an editor's partial write cannot stop watch or lose same-stamp edits.
+        if pending
+            .as_ref()
+            .is_none_or(|paths| paths.iter().any(|p| is_ignore_file(self.repository(), p)))
+        {
+            match IgnorePolicy::load(self.repository()) {
+                Ok(next) => *policy = next,
+                Err(error) => {
+                    return notice(WatchNotice::ScanError {
+                        source,
+                        error: error.to_string(),
+                    });
+                }
+            }
+        }
+        let paths = pending.map(|paths| std::mem::take(paths).into_iter().collect::<Vec<_>>());
+        match scan(paths.as_deref()) {
+            Ok(report) => notice(WatchNotice::Scan { source, report }),
+            Err(error) => notice(WatchNotice::ScanError {
+                source,
+                error: error.to_string(),
+            }),
+        }
     }
 }
 
-fn scan_and_notify(
+fn scan_on_startup(
+    stop: &WatchStop,
     scan: &mut impl FnMut(Option<&[PathBuf]>) -> Result<ScanReport, ArcanaError>,
-    paths: Option<&[PathBuf]>,
-    source: WatchSource,
     notice: &mut impl FnMut(WatchNotice),
-) {
-    match scan(paths) {
-        Ok(report) => notice(WatchNotice::Scan { source, report }),
-        Err(error) => notice(WatchNotice::ScanError {
-            source,
-            error: error.to_string(),
-        }),
+) -> Result<(), ArcanaError> {
+    if stop.is_stopped() {
+        return Ok(());
     }
+    // Stopping before commit is quiet. A committed pair still belongs
+    // to the caller, including any post-publication delivery failure.
+    let report = match scan(None) {
+        Err(error) if stop.is_stopped() && error.publication().is_none() => return Ok(()),
+        result => result?,
+    };
+    if stop.is_stopped() && report.mode == "existing" {
+        return Ok(());
+    }
+    notice(WatchNotice::Scan {
+        source: WatchSource::Startup,
+        report,
+    });
+    Ok(())
 }
 
 fn normalized(options: WatchOptions) -> WatchOptions {

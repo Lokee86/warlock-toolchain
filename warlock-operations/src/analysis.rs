@@ -10,8 +10,8 @@ use ::arcana::managed::consumer::{
     list_consumer_paths, remove_consumer_definition, run_registered_definition_pinned_with_cancel,
 };
 use ::arcana::managed::{
-    AdapterHost, Arcana, GcOptions, ScanOutcome, ScanReport, Store, WatchNotice, WatchOptions,
-    WatchSource, WatchStop,
+    AdapterHost, Arcana, ScanOutcome, ScanReport, Store, WatchNotice, WatchOptions, WatchSource,
+    WatchStop,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -227,11 +227,7 @@ fn export(workspace: &Workspace, args: &Fields) -> Result<Value> {
 fn gc(workspace: &Workspace, apply: bool, args: &Fields) -> Result<Value> {
     let retain = args.number("retain", 20) as usize;
     let store = store(workspace);
-    let plan = store
-        .plan_gc(GcOptions {
-            keep_snapshots: retain,
-        })
-        .map_err(failure)?;
+    let plan = store.plan_gc(retain).map_err(failure)?;
     let target = workspace.arcana_root();
     let review = digest(format!("{:?}:{target:?}:{retain}:{plan:?}", workspace.root).as_bytes());
     let summary = format!(
@@ -728,7 +724,7 @@ fn start_watcher(
                         WatchNotice::Scan {
                             source: WatchSource::Startup,
                             ..
-                        } => {
+                        } if !thread_stop.is_stopped() => {
                             thread_status.lock().unwrap().ready = true;
                         }
                         WatchNotice::ScanError { error, .. }

@@ -545,10 +545,7 @@ fn failed_delivery_keeps_its_generation_until_a_stable_id_replay_succeeds() {
             .count(),
         1
     );
-    let plan = handle
-        .store()
-        .plan_gc(arcana::managed::GcOptions::default())
-        .unwrap();
+    let plan = handle.store().plan_gc(0).unwrap();
     assert!(!plan.delete_generations.contains(&failed.generation));
     handle.store().execute_gc(plan, false).unwrap();
     let pin = arcana::publication::pin_repository(&repo, &state, Some(&failed.generation)).unwrap();
@@ -591,10 +588,7 @@ fn busy_consumer_keeps_the_new_generation_available_for_retry() {
     let current = handle.scan().unwrap();
     assert_ne!(busy.generation, current.generation);
 
-    let plan = handle
-        .store()
-        .plan_gc(arcana::managed::GcOptions::default())
-        .unwrap();
+    let plan = handle.store().plan_gc(0).unwrap();
     assert!(!plan.delete_generations.contains(&busy.generation));
     handle.store().execute_gc(plan, false).unwrap();
     run_consumer(&repo, &state, name, &busy.snapshot_id, None).unwrap();

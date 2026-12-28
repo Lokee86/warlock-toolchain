@@ -180,11 +180,11 @@ fn emits_gemfile_gemspec_and_require_relative_dependencies() {
     let records = analyze(&[
         (
             "Gemfile",
-            "source \"https://rubygems.org\"\ngem \"rails\", \"~> 7.0\"\ngroup :development do\n gem \"rubocop\", \">= 1\"\nend\n",
+            "source \"https://rubygems.org\"\ngem \"rails\", \"~> 7.0\"\ngem 'sidekiq', '~> 7'\n# gem \"commented\", \"~> 1\"\ngroup :development do\n gem \"rubocop\", \">= 1\"\nend\ngroup :test do\n gem 'minitest', \"~> 5\"\nend\n",
         ),
         (
             "demo.gemspec",
-            "spec.add_dependency \"json\", \">= 2\"\nspec.add_development_dependency \"rspec\", \"~> 3\"\n",
+            "spec.add_dependency \"json\", \">= 2\"\nspec.add_runtime_dependency \"oj\", \">= 3\"\nspec.add_development_dependency \"rspec\", \"~> 3\"\nspec.add_development_dependency 'simplecov'\n",
         ),
         ("lib/main.rb", "require_relative \"support\"\n"),
         ("lib/support.rb", "VALUE = 1\n"),
@@ -207,6 +207,35 @@ fn emits_gemfile_gemspec_and_require_relative_dependencies() {
             .as_ref()
             .is_some_and(|a| a["category"] == "development" && a["dev"] == true)
     }));
+    assert!(deps.iter().any(|e| {
+        e.target == lexicon::node_id("ruby", "module", "dependency:ruby:sidekiq")
+            && e.attributes
+                .as_ref()
+                .is_some_and(|a| a["category"] == "runtime" && a["constraint"] == "~> 7")
+    }));
+    assert!(deps.iter().any(|e| {
+        e.target == lexicon::node_id("ruby", "module", "dependency:ruby:minitest")
+            && e.attributes
+                .as_ref()
+                .is_some_and(|a| a["category"] == "test" && a["dev"] == true)
+    }));
+    assert!(deps.iter().any(|e| {
+        e.target == lexicon::node_id("ruby", "module", "dependency:ruby:oj")
+            && e.attributes
+                .as_ref()
+                .is_some_and(|a| a["category"] == "runtime")
+    }));
+    assert!(deps.iter().any(|e| {
+        e.target == lexicon::node_id("ruby", "module", "dependency:ruby:simplecov")
+            && e.attributes
+                .as_ref()
+                .is_some_and(|a| a["category"] == "development" && a["dev"] == true)
+    }));
+    assert!(
+        deps.iter().all(|e| {
+            e.target != lexicon::node_id("ruby", "module", "dependency:ruby:commented")
+        })
+    );
     assert!(deps.iter().any(|e| {
         e.attributes
             .as_ref()

@@ -115,7 +115,7 @@ A normal scan:
 
 A consumer failure does not invalidate the already-published Lexicon snapshot.
 
-The [C# adapter](../../lexicon/adapters/csharp/README.md#project-loading) excludes Warlock state and installed bundles during discovery. The [Rust adapter](../../lexicon/adapters/rust/README.md#error-handlers) keeps handler identity stable across line shifts and checks that guarded cleanup resolves to a standard filesystem removal before recording recovery.
+The [C# adapter](../../lexicon/adapters/csharp/README.md#project-loading) excludes Warlock state and installed bundles during discovery. The packaged C# adapter ships the Roslyn `BuildHost-*` runtime directories that `dotnet publish` emits; MSBuild mode requires them next to the executable, and CI smoke-tests a restored SDK project against the packaged adapter asserting `analysis_mode=msbuild`. The [Rust adapter](../../lexicon/adapters/rust/README.md#error-handlers) keeps handler identity stable across line shifts and checks that guarded cleanup resolves to a standard filesystem removal before recording recovery.
 
 ## Arcana handoff
 

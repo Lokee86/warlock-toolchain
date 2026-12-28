@@ -91,6 +91,8 @@ The root release workflow produces `lexicon` from `lexicon-cli/Cargo.toml` backe
 
 Packaged external adapter assets remain only for `adapters/go-semantic/`, `adapters/typescript/`, and `adapters/csharp/`. Native Go analysis belongs to the Rust `GoAdapter`, and its private `lexicon-go-semantic[.exe]` helper plus `VERSION` are packaged under `adapters/go-semantic/`, version-verified, archived, and installed with Lexicon. There is no legacy facts-v1 runtime fallback. The helper itself is prebuilt, but typed Go semantics use `go/packages`, so an installed `go` executable remains a runtime prerequisite. Exact status is maintained in [Rust migration](RUST_MIGRATION.md).
 
+The C# adapter packages the full `dotnet publish` layout, including the Roslyn `BuildHost-*` runtime directories that `MSBuildWorkspace` loads in `--project-loading msbuild` mode; dropping them leaves msbuild loading broken on installed bundles while file mode still appears healthy. Pull-request CI smoke-tests the packaged executable against a restored SDK project and asserts `analysis_mode=msbuild`.
+
 ## Verification
 
 The combined build tests snapshot synchronization in a temporary repository. Its Lexicon and Arcana subprocesses omit `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR` to keep the fixture out of existing stores. Clear those overrides in the test shell before performing the manual checks too.

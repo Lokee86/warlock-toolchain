@@ -233,22 +233,60 @@ fn collect(
         // On cancellation the caller may already have dropped the receiver.
         .spawn(move || send.send(capture(pipe)))
         .map_err(|e| Failure::io("check output", e));
+    let mut draining = false;
     let finished = reader
         .and_then(|_| wait(child, start, guard, timeout))
         .and_then(|status| {
-            let output = receive
-                .recv_timeout(CLEANUP)
-                .map_err(|_| Failure::new("cleanup_error", "Check output remained open.".into()))?
-                .map_err(|e| Failure::io("check output", e))?;
+            draining = true;
+            let output = drain_output(&receive, guard, timeout, start)?;
+            draining = false;
             guard()?;
             Ok((status, output))
         });
     finished.map_err(|mut e| {
-        if !stop(child) || e.code == "cleanup_error" {
+        if !stop(child) || draining {
             e.result["cleanup_uncertain"] = json!(true);
         }
         e
     })
+}
+
+fn drain_output(
+    receive: &mpsc::Receiver<io::Result<Output>>,
+    guard: &dyn Fn() -> Result<()>,
+    timeout: Duration,
+    start: Instant,
+) -> Result<Output> {
+    let draining = Instant::now();
+    loop {
+        guard()?;
+        let time_left = timeout.saturating_sub(start.elapsed());
+        if time_left.is_zero() {
+            return Err(Failure::new("timeout", "Check timed out.".into()));
+        }
+        let cleanup_left = CLEANUP.saturating_sub(draining.elapsed());
+        if cleanup_left.is_zero() {
+            return Err(Failure::new(
+                "cleanup_error",
+                "Check output remained open.".into(),
+            ));
+        }
+        match receive.recv_timeout(POLL.min(time_left).min(cleanup_left)) {
+            Ok(output) => {
+                if start.elapsed() >= timeout {
+                    return Err(Failure::new("timeout", "Check timed out.".into()));
+                }
+                return output.map_err(|e| Failure::io("check output", e));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Failure::new(
+                    "cleanup_error",
+                    "Check output capture disconnected.".into(),
+                ));
+            }
+        }
+    }
 }
 
 fn wait(
@@ -336,4 +374,33 @@ fn invalid_utf8_does_not_defeat_the_capture_limit() {
     let bytes = vec![0xff; 5000];
     let output = capture(bytes.as_slice()).unwrap();
     assert!(output.truncated && output.text.len() <= 4096);
+}
+
+#[test]
+fn open_check_output_is_still_subject_to_the_check_deadline() {
+    let (_keep_open, receive) = mpsc::sync_channel(1);
+    let timeout = Duration::from_millis(20);
+    let expired = Instant::now() - timeout;
+    let error = drain_output(&receive, &|| Ok(()), timeout, expired)
+        .err()
+        .expect("an expired check cannot wait for output");
+    assert_eq!(error.code, "timeout");
+}
+
+#[test]
+fn output_drain_polls_authorization_while_the_pipe_is_open() {
+    let (_keep_open, receive) = mpsc::sync_channel(1);
+    let polls = std::cell::Cell::new(0);
+    let guard = || {
+        polls.set(polls.get() + 1);
+        if polls.get() == 1 {
+            Ok(())
+        } else {
+            Err(Failure::new("access_denied", "Grant revoked.".into()))
+        }
+    };
+    let error = drain_output(&receive, &guard, Duration::from_secs(4), Instant::now())
+        .err()
+        .expect("an open pipe must not hide revocation");
+    assert_eq!(error.code, "access_denied");
 }

@@ -164,6 +164,61 @@ fn refused_and_stale_reviews_cannot_apply_the_first_file() {
 }
 
 #[test]
+fn revoked_grant_between_inspection_and_write_keeps_the_original_file() {
+    let root = tempdir().unwrap();
+    let old = root.path().join("old");
+    let first = root.path().join("src/new.rs");
+    fs::write(&old, "a").unwrap();
+    let args = json!({"edits":[create(),{"path":"old","old":"a","new":"b"}],"verify_write":true});
+    let subsequent_grant_checks = std::cell::Cell::new(0);
+    let error = prepare(root.path(), &args)
+        .unwrap()
+        .execute(
+            || {
+                if !first.exists() {
+                    return true;
+                }
+                subsequent_grant_checks.set(subsequent_grant_checks.get() + 1);
+                subsequent_grant_checks.get() == 1
+            },
+            || false,
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "access_denied");
+    assert_eq!(error.result["write"], "partial");
+    assert_eq!(error.result["files"], 1);
+    assert_eq!(error.result["verification"], "not_run");
+    assert_eq!(
+        error.result["outcomes"],
+        json!([{"path":"src/new.rs","status":"written"},{"path":"old","status":"untouched"}])
+    );
+    assert_eq!(fs::read_to_string(old).unwrap(), "a");
+}
+
+#[test]
+fn cancellation_between_parent_creates_never_leaves_an_empty_target() {
+    for cancel_at in ["outer", "outer/inner"] {
+        let root = tempdir().unwrap();
+        let args =
+            json!({"edits":[{"path":"outer/inner/new","create":"content"}],"verify_write":true});
+        let error = prepare(root.path(), &args)
+            .unwrap()
+            .execute(|| true, || root.path().join(cancel_at).is_dir())
+            .unwrap_err();
+        assert_eq!(error.code, "cancelled");
+        assert_eq!(error.result["write"], "none");
+        assert_eq!(error.result["files"], 0);
+        assert_eq!(error.result["verification"], "not_run");
+        assert!(root.path().join("outer").is_dir());
+        assert_eq!(
+            root.path().join("outer/inner").is_dir(),
+            cancel_at == "outer/inner"
+        );
+        assert!(!root.path().join("outer/inner/new").exists());
+    }
+}
+
+#[test]
 fn changed_parent_during_apply_reports_partial_and_skips_verification() {
     let root = tempdir().unwrap();
     let second = root.path().join("docs");

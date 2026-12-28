@@ -114,7 +114,7 @@ impl Prepared {
         Ok(())
     }
 
-    fn check_directories(&mut self, pass: Pass) -> Result<()> {
+    fn check_directories(&mut self, pass: Pass<'_>) -> Result<()> {
         for check in self.request.checks() {
             let prefix = format!("{}/", check.cwd);
             let planned = self
@@ -181,9 +181,17 @@ impl Prepared {
         self.validate(&guard)
             .map_err(|e| self.write_failure(e, 0, false, "validate"))?;
         for (idx, target) in self.targets.iter().enumerate() {
-            let file = guard()
-                .and_then(|_| target.open(&mut self.checkout))
+            let mut file = guard()
+                .and_then(|_| target.open(&mut self.checkout, &guard))
                 .map_err(|e| self.write_failure(e, idx, false, "apply"))?;
+            let created = target.original.is_none();
+            checkout::prepare_write(&target.path, &mut file)
+                .map_err(|e| self.write_failure(e, idx, created, "apply"))?;
+            // An existing target has not changed during inspection. For a new
+            // target, create_new already crossed the authorized write boundary.
+            if !created {
+                guard().map_err(|e| self.write_failure(e, idx, false, "apply"))?;
+            }
             checkout::write(&target.path, file, &target.text)
                 .map_err(|e| self.write_failure(e, idx, true, "apply"))?;
         }
@@ -274,12 +282,16 @@ impl Target {
         Ok(current.map(|(handle, _, _)| handle))
     }
 
-    fn open(&self, checkout: &mut Checkout) -> Result<cap_std::fs::File> {
+    fn open(
+        &self,
+        checkout: &mut Checkout,
+        guard: &dyn Fn() -> Result<()>,
+    ) -> Result<cap_std::fs::File> {
         match &self.original {
             Some(_) => self
                 .current(checkout)?
                 .ok_or_else(|| Failure::stale(&self.path)),
-            None => checkout.create(&self.path),
+            None => checkout.create(&self.path, guard),
         }
     }
 }

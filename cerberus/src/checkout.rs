@@ -34,11 +34,11 @@ impl PinnedCwd {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Pass {
+#[derive(Clone, Copy)]
+pub(crate) enum Pass<'a> {
     Prepare,
     Validate,
-    Apply,
+    Apply(&'a dyn Fn() -> Result<()>),
 }
 
 #[derive(PartialEq)]
@@ -104,7 +104,7 @@ impl Checkout {
 
     // Walk one component at a time relative to open directory handles. Never reopen
     // an approved file by a concatenated, attacker-replaceable ambient path.
-    fn directory(&mut self, relative: &str, pass: Pass) -> Result<Option<Dir>> {
+    fn directory(&mut self, relative: &str, pass: Pass<'_>) -> Result<Option<Dir>> {
         let mut parent = self.root_handle()?;
         if relative == "." {
             return Ok(Some(parent));
@@ -118,9 +118,10 @@ impl Checkout {
             let current = lookup(&parent, component).map_err(|e| Failure::io(&prefix, e))?;
             if current.is_none() {
                 self.pin(&prefix, None, pass)?;
-                if pass != Pass::Apply {
+                let Pass::Apply(guard) = pass else {
                     return Ok(None);
-                }
+                };
+                guard()?;
                 parent
                     .create_dir(component)
                     .map_err(|e| Failure::io(&prefix, e))?;
@@ -141,12 +142,14 @@ impl Checkout {
         Ok(Some(parent))
     }
 
-    fn pin(&mut self, prefix: &str, current: Option<Id>, pass: Pass) -> Result<()> {
+    fn pin(&mut self, prefix: &str, current: Option<Id>, pass: Pass<'_>) -> Result<()> {
         if let Some(previous) = self.parents.get(prefix) {
             if *previous != current {
                 return Err(Failure::stale(prefix));
             }
-        } else if pass == Pass::Prepare || current.is_none() && pass == Pass::Apply {
+        } else if matches!(pass, Pass::Prepare)
+            || current.is_none() && matches!(pass, Pass::Apply(_))
+        {
             self.parents.insert(prefix.to_owned(), current);
         } else {
             return Err(Failure::stale(prefix));
@@ -154,7 +157,7 @@ impl Checkout {
         Ok(())
     }
 
-    pub fn cwd(&mut self, cwd: &str, pass: Pass, planned: bool) -> Result<PathBuf> {
+    pub fn cwd(&mut self, cwd: &str, pass: Pass<'_>, planned: bool) -> Result<PathBuf> {
         if self.directory(cwd, pass)?.is_none() && !planned {
             return Err(Failure::conflict(cwd, "Missing check directory"));
         }
@@ -216,7 +219,11 @@ impl Checkout {
         }
     }
 
-    pub fn inspect(&mut self, path: &str, pass: Pass) -> Result<Option<(File, Original, String)>> {
+    pub fn inspect(
+        &mut self,
+        path: &str,
+        pass: Pass<'_>,
+    ) -> Result<Option<(File, Original, String)>> {
         let (relative, name) = split(path);
         let Some(dir) = self.directory(relative, pass)? else {
             return Ok(None);
@@ -241,13 +248,14 @@ impl Checkout {
         Ok(Some((file, original, text)))
     }
 
-    pub fn create(&mut self, path: &str) -> Result<File> {
+    pub fn create(&mut self, path: &str, guard: &dyn Fn() -> Result<()>) -> Result<File> {
         let (relative, name) = split(path);
         let dir = self
-            .directory(relative, Pass::Apply)?
+            .directory(relative, Pass::Apply(guard))?
             .ok_or_else(|| Failure::stale(path))?;
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true).follow(FollowSymlinks::No);
+        guard()?;
         dir.open_with(name, &opts).map_err(|e| Failure::io(path, e))
     }
 
@@ -340,10 +348,13 @@ fn read_text(path: &str, file: &mut File) -> Result<String> {
     Ok(data)
 }
 
+pub(crate) fn prepare_write(path: &str, file: &mut File) -> Result<()> {
+    checked_info(path, file)?;
+    file.rewind().map_err(|e| Failure::io(path, e))
+}
+
 pub(crate) fn write(path: &str, mut file: File, text: &str) -> Result<()> {
-    checked_info(path, &file)?;
-    file.rewind()
-        .and_then(|_| file.write_all(text.as_bytes()))
+    file.write_all(text.as_bytes())
         .and_then(|_| file.set_len(text.len() as u64))
         .and_then(|_| file.flush())
         .map_err(|e| Failure::io(path, e))

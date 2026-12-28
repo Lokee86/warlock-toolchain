@@ -121,7 +121,7 @@ consumer
 | Archivist | `archivist/` | `archivist/archivist-codemap/tests/` |
 | Warlock operations and MCP | `warlock-operations/src/`, `warlock-mcp/src/` | respective `tests/` directories |
 | CLI and GUI | `warlock-cli/src/`, `warlock-ui/src/` | respective `tests/` directories |
-| Release composition | `scripts/workflow.py`, `.github/workflows/release.yml` | `scripts/test_workflow.py` |
+| Release composition | `scripts/workflow.py`, [release workflow](../../.github/workflows/release.yml) | `scripts/test_workflow.py` |
 
 ## Tests
 

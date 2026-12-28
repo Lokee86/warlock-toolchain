@@ -234,7 +234,7 @@ Before publishing, inspect `release-manifest.json` and verify `SHA256SUMS.txt`. 
 | GitHub release and post-release distribution sync | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish`, `sync-distribution` jobs) | release tag; `chore/sync-distribution-<tag>` PR |
 | Provenance attestations and optional macOS/Windows signing | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish` attest step, `build` signing hooks) | `gh attestation verify` on published bundles |
 | Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
-| Lexicon packaging | `lexicon/tools/package_release.py` | Lexicon packaging tests |
+| Bundle and adapter packaging | `scripts/workflow.py` | `scripts/test_workflow.py` |
 | Arcana artifact/protocol | `arcana/Cargo.toml`, `arcana/build.rs`, `arcana/src/` | Cargo tests and protocol capability check |
 
 ## Related docs

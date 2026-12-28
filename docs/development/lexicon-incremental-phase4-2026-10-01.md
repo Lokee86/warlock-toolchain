@@ -58,21 +58,21 @@ The development Rust CLI ran two disposable Git-backed Python fixtures using `--
 
 The production gate passes separately at each size and jointly rejects growth in unrelated dependency-partition load count. Both edits are comment-only: semantic adjacency is unchanged, so all eight loaded maintenance partitions are correctly *reused*, with zero partition rewrites. Separate full-index parity tests exercise changed relationships, shared-node ownership and unresolved import candidates, where rewritten partitions are required.
 
-Artifacts: `lexicon/evaluation/performance/incremental-phase4-git60-2026-10-01.json` and `incremental-phase4-git1000-2026-10-01.json`. The parent directory's `incremental_phase4_gate.py` verifies the raw counts and has a six-test unit suite. Full Hermes latency/RSS and warm/cold comparison remain Phase 5.
+Artifacts: [lexicon/evaluation/performance/incremental-phase4-git60-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase4-git60-2026-10-01.json) and `incremental-phase4-git1000-2026-10-01.json`. The parent directory's `incremental_phase4_gate.py` verifies the raw counts and has a six-test unit suite. Full Hermes latency/RSS and warm/cold comparison remain Phase 5.
 
 ## Code map
 
 | Responsibility | Implementation |
 | --- | --- |
-| Narrow planner and stable public methods | `lexicon/src/storage/dependency.rs` |
-| One index-resolution seam | `lexicon/src/storage/dependency_index_resolve.rs` |
-| Isolated legacy one-time migration | `lexicon/src/storage/dependency_index_legacy.rs` |
-| Common deterministic index builder | `lexicon/src/storage/dependency_index_build.rs` |
-| First migrated incremental generation | `lexicon/src/storage/dependency_index_delta.rs` |
-| Scoped topology-safety decode counter | `lexicon/src/storage/topology.rs` |
-| Shared merge read counter | `lexicon/src/storage/materialize_merge.rs` |
-| Production CLI gate and unit tests | `lexicon/evaluation/performance/incremental_phase4_gate.py`, `lexicon/evaluation/performance/test_incremental_phase4_gate.py` |
-| Legacy migration parity | `lexicon/tests/dependency_legacy_cutover.rs` |
+| Narrow planner and stable public methods | [lexicon/src/storage/dependency.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency.rs) |
+| One index-resolution seam | [lexicon/src/storage/dependency_index_resolve.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_resolve.rs) |
+| Isolated legacy one-time migration | [lexicon/src/storage/dependency_index_legacy.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_legacy.rs) |
+| Common deterministic index builder | [lexicon/src/storage/dependency_index_build.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_build.rs) |
+| First migrated incremental generation | [lexicon/src/storage/dependency_index_delta.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_delta.rs) |
+| Scoped topology-safety decode counter | [lexicon/src/storage/topology.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/topology.rs) |
+| Shared merge read counter | [lexicon/src/storage/materialize_merge.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/materialize_merge.rs) |
+| Production CLI gate and unit tests | [lexicon/evaluation/performance/incremental_phase4_gate.py](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental_phase4_gate.py), [lexicon/evaluation/performance/test_incremental_phase4_gate.py](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/test_incremental_phase4_gate.py) |
+| Legacy migration parity | [lexicon/tests/dependency_legacy_cutover.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/tests/dependency_legacy_cutover.rs) |
 
 ## Related docs
 

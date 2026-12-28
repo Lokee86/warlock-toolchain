@@ -429,7 +429,7 @@ While a load or sync runs, the GUI animates a braille spinner in the header stat
 
 ## Interactive progress indicators
 
-Every CLI in the toolchain — `warlock`, `arcana`, `pitlord`, `scribe`, and the interactive `warlock-mcp doctor`/`init` utilities — renders an animated spinner with a live elapsed timer on **stderr** while work is running, so long scans and syncs never appear hung. `warlock` multi-step commands (`init`, `sync`, `status`, `review`) additionally print one `✓`/`✗` step-result line per completed step on stderr.
+The bundled `arcana`, `pitlord`, `scribe`, and interactive `warlock-mcp doctor`/`init` utilities render an animated spinner with a live elapsed timer on **stderr** while work is running. The optional `warlock` CLI also prints one `✓`/`✗` step-result line per completed step for multi-step commands such as `init`, `sync`, `status`, and `review`.
 
 Progress indicators appear only on an interactive terminal and never contaminate machine-readable output: they are suppressed automatically for `--json`/`--json-diagnostics`, non-TTY stderr (pipes, redirects, CI capture), and the `warlock-mcp` stdio server mode. `warlock` runs captured child tools with `WARLOCK_NO_PROGRESS=1` so only one spinner renders at a time, while pass-through commands (for example `warlock find` or `warlock doctor`) let the child binary render its own native spinner. Set `WARLOCK_NO_PROGRESS=1` (any non-empty value other than `0`) to opt out explicitly; `TERM=dumb` falls back to ASCII frames.
 

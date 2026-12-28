@@ -22,7 +22,7 @@ Use this page only when the owning document is unclear. Once routed, use that do
 | Archivist (`scribe`) Markdown governance, link/frontmatter checks, codemaps, search | [Archivist documentation](../../archivist/docs/README.md), [Warlock manual](../reference/warlock-manual.md) | `archivist/` | `archivist/archivist-cli/tests/` |
 | Warlock Operations linked host tools and the `warlock-mcp` stdio MCP server | [Warlock operator manual](../../warlock-operations/MANUAL.md), [Warlock MCP reference](../reference/warlock-mcp.md) | `warlock-operations/`, `warlock-mcp/` | `warlock-operations/tests/`, `warlock-mcp/tests/` |
 | Shared diagnostics and exit classes | [Diagnostics and exit classes](../reference/diagnostics.md) | `arcana/src/cli_diagnostics.rs`, `pitlord/pitlord-cli/src/diagnostics.rs` | component CLI tests |
-| Repository state layout, `.warlock` discovery, and store migration | [State layout and migration](../reference/state-and-migration.md) | `lexicon/src/config/`, `arcana/src/cli.rs`, `pitlord/pitlord-arcana/src/snapshot.rs`, `warlock-operations/src/workspace.rs` | component state/migration tests |
+| Repository state layout, `.warlock` discovery, and store migration | [State layout and migration](../reference/state-and-migration.md) | `arcana/src/managed/config/`, `arcana/src/cli.rs`, `pitlord/pitlord-arcana/src/snapshot.rs`, `warlock-operations/src/workspace.rs` | component state/migration tests |
 | Packaging, one-command installers, Hermes plugin, and release workflows | [Release workflow](../development/release-workflow.md), [Installation](../reference/installation.md), [Hermes plugin](../development/hermes-plugin.md) | `scripts/`, `packaging/`, `integrations/hermes/`, [.github/workflows](../../.github/workflows), `install.sh`, `install.ps1` | `scripts/test_workflow.py`, `scripts/test_distribution.py`, `tests/test_hermes_warlock.py` |
 | Documentation and architecture governance | [Documentation policy](../documentation-policy.md), [Documentation procedure](../documentation-procedure.md), [Architecture verification](../development/architecture-verification.md) | `.standards/`, [tools/pitlord](../../tools/pitlord), `docs-standard*.json`, `scripts/check_docs.py`, `scripts/check_architecture.py` | `python .standards/docs_policy/check.py`, `scripts/test_architecture.py` |
 | Benchmark and evaluation evidence | [Testing and benchmarks](../development/testing-and-benchmarks.md), [Agent benchmark findings](../development/agent-benchmark-findings.md) | `evaluation/` | `scripts/test_benchmark_scale.py`, `scripts/test_advisories.py` |
@@ -35,8 +35,8 @@ Use this page only when the owning document is unclear. Once routed, use that do
 
 ## Boundaries
 
-- Lexicon owns language adapters, normalized semantic facts, immutable analysis objects, snapshots, and publication lifecycle.
-- Arcana owns verified Lexicon ingestion, repository/call graph storage, traversal, impact, paths, overlays, compaction, and `arcana.query.v1`.
+- Lexicon owns language adapters and normalized semantic facts.
+- Arcana owns repository analysis, immutable objects, publication, graph storage, traversal, impact, paths, compaction, and `arcana.query.v1`.
 - Pitlord owns architecture checks, complexity, semantic findings, and regression comparisons.
 - Archivist (`scribe`) owns Markdown governance and graph-backed code maps.
 - Warlock Operations and `warlock-mcp` expose the component tools to MCP hosts; orchestration stays outside individual analyzers.

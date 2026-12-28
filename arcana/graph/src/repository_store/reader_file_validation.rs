@@ -51,8 +51,20 @@ pub(super) fn open_validated(
         // Run the normal checks to identify the damaged section or padding.
         file.seek(SeekFrom::Start(u64::from(HEADER_LEN)))?;
     }
+    let checksum = validate_sections(&mut file, &header, &header_bytes, &mut buffer)?;
+    file.seek(SeekFrom::Start(0))?;
+    *LAST_VERIFIED.lock().unwrap_or_else(|e| e.into_inner()) = Some((header_bytes, checksum));
+    Ok((file, header, checksum))
+}
+
+fn validate_sections(
+    file: &mut File,
+    header: &RepositoryHeader,
+    header_bytes: &[u8; HEADER_LEN as usize],
+    buffer: &mut [u8],
+) -> Result<u64, RepositoryStoreReadError> {
     let mut artifact = StableHasher::new();
-    artifact.update(&header_bytes);
+    artifact.update(header_bytes);
     let mut payload = Sha256::new();
     let mut cursor = u64::from(HEADER_LEN);
 
@@ -62,10 +74,10 @@ pub(super) fn open_validated(
             .offset
             .checked_sub(cursor)
             .ok_or(RepositoryStoreReadError::NonZeroPadding)?;
-        read_padding(&mut file, padding, &mut buffer, &mut artifact, &mut payload)?;
+        read_padding(file, padding, buffer, &mut artifact, &mut payload)?;
 
         let mut section = Sha256::new();
-        read_region(&mut file, descriptor.byte_len, &mut buffer, |bytes| {
+        read_region(file, descriptor.byte_len, buffer, |bytes| {
             artifact.update(bytes);
             payload.update(bytes);
             section.update(bytes);
@@ -84,22 +96,13 @@ pub(super) fn open_validated(
         .file_len
         .checked_sub(cursor)
         .ok_or(RepositoryStoreReadError::NonZeroPadding)?;
-    read_padding(
-        &mut file,
-        trailing,
-        &mut buffer,
-        &mut artifact,
-        &mut payload,
-    )?;
+    read_padding(file, trailing, buffer, &mut artifact, &mut payload)?;
     let digest: [u8; 32] = payload.finalize().into();
     if digest != header.payload_checksum {
         return Err(RepositoryStoreReadError::PayloadChecksum);
     }
 
-    file.seek(SeekFrom::Start(0))?;
-    let checksum = artifact.finish();
-    *LAST_VERIFIED.lock().unwrap_or_else(|e| e.into_inner()) = Some((header_bytes, checksum));
-    Ok((file, header, checksum))
+    Ok(artifact.finish())
 }
 
 fn read_padding(

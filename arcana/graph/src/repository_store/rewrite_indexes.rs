@@ -94,7 +94,6 @@ fn stage_string_index(
         _ => unreachable!("string index section"),
     };
     let mut writer = BufWriter::new(File::create(output)?);
-    let mut delta_index = 0_usize;
     // Sequential staging already produced these remapped keys in node ID order.
     // Avoid a random 88-byte store read per node for each of the two indexes.
     let mut lookup = |id: NodeId| match &nodes.index_keys {
@@ -106,36 +105,14 @@ fn stage_string_index(
             )),
         None => strings.remap_base(key(&base.node_record(id.0)?)),
     };
-    let mut base_next = next_base_string_index(changed, &mut reader, &mut lookup)?;
-    let mut written = 0_u64;
-
-    while base_next.is_some() || delta_index < delta_entries.len() {
-        let delta_next = delta_entries.get(delta_index).copied();
-        match (base_next, delta_next) {
-            (Some(base_entry), Some(delta_entry)) if base_entry <= delta_entry => {
-                write_node_id(&mut writer, base_entry.1)?;
-                base_next = next_base_string_index(changed, &mut reader, &mut lookup)?;
-            }
-            (_, Some(delta_entry)) => {
-                write_node_id(&mut writer, delta_entry.1)?;
-                delta_index += 1;
-            }
-            (Some(base_entry), None) => {
-                write_node_id(&mut writer, base_entry.1)?;
-                base_next = next_base_string_index(changed, &mut reader, &mut lookup)?;
-            }
-            (None, None) => break,
-        }
-        written += 1;
-    }
-    writer.flush()?;
-
-    if written != nodes.count {
-        return Err(RepositoryStoreWriteError::MissingRewriteMapping(
-            "string-index-count",
-        ));
-    }
-    Ok(())
+    merge_index(
+        &mut writer,
+        &delta_entries,
+        nodes.count,
+        "string-index-count",
+        || next_base_string_index(changed, &mut reader, &mut lookup),
+        |writer, (_, node_id)| write_node_id(writer, node_id),
+    )
 }
 
 fn next_base_string_index<const N: usize>(
@@ -173,34 +150,50 @@ fn stage_kind_index(
         SectionKind::KindIndex,
     )?;
     let mut writer = BufWriter::new(File::create(output)?);
+    merge_index(
+        &mut writer,
+        &delta_entries,
+        nodes.count,
+        "kind-index-count",
+        || next_base_kind_index(changed, &mut reader),
+        write_kind,
+    )
+}
+
+fn merge_index<K: Copy + Ord, W: Write>(
+    writer: &mut W,
+    delta_entries: &[(K, NodeId)],
+    expected_count: u64,
+    count_error: &'static str,
+    mut next_base: impl FnMut() -> Result<Option<(K, NodeId)>, RepositoryStoreWriteError>,
+    mut write: impl FnMut(&mut W, (K, NodeId)) -> Result<(), RepositoryStoreWriteError>,
+) -> Result<(), RepositoryStoreWriteError> {
     let mut delta_index = 0_usize;
-    let mut base_next = next_base_kind_index(changed, &mut reader)?;
+    let mut base_next = next_base()?;
     let mut written = 0_u64;
 
-    while base_next.is_some() || delta_index < delta_entries.len() {
+    loop {
         let delta_next = delta_entries.get(delta_index).copied();
         match (base_next, delta_next) {
-            (Some(base_entry), Some(delta_entry)) if base_entry <= delta_entry => {
-                write_kind(&mut writer, base_entry)?;
-                base_next = next_base_kind_index(changed, &mut reader)?;
+            (Some(base_entry), delta_entry)
+                if delta_entry.is_none_or(|delta_entry| base_entry <= delta_entry) =>
+            {
+                write(writer, base_entry)?;
+                base_next = next_base()?;
             }
             (_, Some(delta_entry)) => {
-                write_kind(&mut writer, delta_entry)?;
+                write(writer, delta_entry)?;
                 delta_index += 1;
             }
-            (Some(base_entry), None) => {
-                write_kind(&mut writer, base_entry)?;
-                base_next = next_base_kind_index(changed, &mut reader)?;
-            }
-            (None, None) => break,
+            _ => break,
         }
         written += 1;
     }
     writer.flush()?;
 
-    if written != nodes.count {
+    if written != expected_count {
         return Err(RepositoryStoreWriteError::MissingRewriteMapping(
-            "kind-index-count",
+            count_error,
         ));
     }
     Ok(())

@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -16,8 +17,8 @@ use super::rewrite_record_remap::{
 };
 use super::rewrite_strings::RewriteStrings;
 use super::{
-    CompactNodeRecord, CompactRepositoryDelta, RepositoryStoreFile, RepositoryStoreWriteError,
-    StringId,
+    CompactEdgeRecord, CompactNodeRecord, CompactRepositoryDelta, CompactUnresolvedRecord,
+    RepositoryStoreFile, RepositoryStoreWriteError, StringId,
 };
 
 pub(super) struct StagedRecords {
@@ -66,15 +67,13 @@ pub(super) fn stage_nodes(
     while let Some((index, bytes)) = reader.next()? {
         let base_record = CompactNodeRecord::decode(&bytes)?;
         let record = if changed.nodes.contains(&index) {
-            let delta_index = delta
-                .nodes()
-                .binary_search_by_key(&base_record.key, |record| record.key)
-                .map_err(|_| RepositoryStoreWriteError::ReplacementNodeSetMismatch)?;
-            let node_id = u32::try_from(index)
-                .map(NodeId)
-                .map_err(|_| RepositoryStoreWriteError::TooManyNodes)?;
-            delta_node_ids[delta_index] = node_id;
-            remap_delta_node(delta.nodes()[delta_index], strings)?
+            remap_replacement_node(
+                base_record.key,
+                index,
+                delta.nodes(),
+                &mut delta_node_ids,
+                strings,
+            )?
         } else {
             remap_base_node(base_record, strings)?
         };
@@ -87,11 +86,7 @@ pub(super) fn stage_nodes(
                 ..base_record
             };
         if record.kind_code == repository_kind {
-            if repository_key.is_some() {
-                repository_ambiguous = true;
-            } else {
-                repository_key = Some(record.key);
-            }
+            repository_ambiguous |= repository_key.replace(record.key).is_some();
         }
         hasher.update(&record.key.0.to_le_bytes());
         writer.write_all(&record.encode())?;
@@ -114,6 +109,23 @@ pub(super) fn stage_nodes(
     })
 }
 
+fn remap_replacement_node(
+    key: NodeKey,
+    base_index: u64,
+    delta_nodes: &[CompactNodeRecord],
+    delta_node_ids: &mut [NodeId],
+    strings: &mut RewriteStrings,
+) -> Result<CompactNodeRecord, RepositoryStoreWriteError> {
+    let delta_index = delta_nodes
+        .binary_search_by_key(&key, |record| record.key)
+        .map_err(|_| RepositoryStoreWriteError::ReplacementNodeSetMismatch)?;
+    let node_id = u32::try_from(base_index)
+        .map(NodeId)
+        .map_err(|_| RepositoryStoreWriteError::TooManyNodes)?;
+    delta_node_ids[delta_index] = node_id;
+    remap_delta_node(delta_nodes[delta_index], strings)
+}
+
 pub(super) fn stage_edges(
     base: &RepositoryStoreFile,
     delta: &CompactRepositoryDelta,
@@ -122,65 +134,26 @@ pub(super) fn stage_edges(
     work: &RewriteWorkspace,
 ) -> Result<RecordStage, RepositoryStoreWriteError> {
     let path = work.path("edges.bin");
-    let mut writer = BufWriter::new(File::create(&path)?);
+    let writer = BufWriter::new(File::create(&path)?);
     let base_count = base.header.section(SectionKind::Edges).record_count;
-    let mut base_map = FixedMap::create(work, "base-edge-map.bin", base_count, 8)?;
-    let mut delta_map = vec![0_u64; delta.edges().len()];
+    let base_map = FixedMap::create(work, "base-edge-map.bin", base_count, 8)?;
+    let delta_map = vec![0_u64; delta.edges().len()];
     let mut reader =
         FixedSectionReader::<{ EDGE_RECORD_LEN as usize }>::open(base, SectionKind::Edges)?;
-    let mut delta_index = 0_usize;
-    let mut base_next = next_base_edge(&mut reader, &changed.edges, strings)?;
-    let mut delta_next = next_delta_edge(delta, delta_index, strings)?;
-    let mut final_index = 0_u64;
-
-    while base_next.is_some() || delta_next.is_some() {
-        match (&base_next, &delta_next) {
-            (Some((base_index, base_record)), Some(delta_record)) => {
-                match compare_edges(base_record, delta_record) {
-                    std::cmp::Ordering::Less => {
-                        writer.write_all(&base_record.encode())?;
-                        base_map.set_u64(*base_index, final_index + 1)?;
-                        base_next = next_base_edge(&mut reader, &changed.edges, strings)?;
-                    }
-                    std::cmp::Ordering::Greater => {
-                        writer.write_all(&delta_record.encode())?;
-                        delta_map[delta_index] = final_index + 1;
-                        delta_index += 1;
-                        delta_next = next_delta_edge(delta, delta_index, strings)?;
-                    }
-                    std::cmp::Ordering::Equal => {
-                        writer.write_all(&base_record.encode())?;
-                        base_map.set_u64(*base_index, final_index + 1)?;
-                        delta_map[delta_index] = final_index + 1;
-                        base_next = next_base_edge(&mut reader, &changed.edges, strings)?;
-                        delta_index += 1;
-                        delta_next = next_delta_edge(delta, delta_index, strings)?;
-                    }
-                }
-            }
-            (Some((base_index, base_record)), None) => {
-                writer.write_all(&base_record.encode())?;
-                base_map.set_u64(*base_index, final_index + 1)?;
-                base_next = next_base_edge(&mut reader, &changed.edges, strings)?;
-            }
-            (None, Some(delta_record)) => {
-                writer.write_all(&delta_record.encode())?;
-                delta_map[delta_index] = final_index + 1;
-                delta_index += 1;
-                delta_next = next_delta_edge(delta, delta_index, strings)?;
-            }
-            (None, None) => break,
-        }
-        final_index += 1;
-    }
-    writer.flush()?;
-
-    Ok(RecordStage {
-        path,
-        count: final_index,
-        base_map,
-        delta_map,
-    })
+    stage_ordered_records(
+        writer,
+        RecordStage {
+            path,
+            count: 0,
+            base_map,
+            delta_map,
+        },
+        strings,
+        |strings| next_base_edge(&mut reader, &changed.edges, strings),
+        |index, strings| next_delta_edge(delta, index, strings),
+        compare_edges,
+        CompactEdgeRecord::encode,
+    )
 }
 
 pub(super) fn stage_unresolved(
@@ -191,67 +164,82 @@ pub(super) fn stage_unresolved(
     work: &RewriteWorkspace,
 ) -> Result<RecordStage, RepositoryStoreWriteError> {
     let path = work.path("unresolved.bin");
-    let mut writer = BufWriter::new(File::create(&path)?);
+    let writer = BufWriter::new(File::create(&path)?);
     let base_count = base.header.section(SectionKind::Unresolved).record_count;
-    let mut base_map = FixedMap::create(work, "base-unresolved-map.bin", base_count, 8)?;
-    let mut delta_map = vec![0_u64; delta.unresolved().len()];
+    let base_map = FixedMap::create(work, "base-unresolved-map.bin", base_count, 8)?;
+    let delta_map = vec![0_u64; delta.unresolved().len()];
     let mut reader = FixedSectionReader::<{ UNRESOLVED_RECORD_LEN as usize }>::open(
         base,
         SectionKind::Unresolved,
     )?;
-    let mut delta_index = 0_usize;
-    let mut base_next = next_base_unresolved(&mut reader, &changed.unresolved, strings)?;
-    let mut delta_next = next_delta_unresolved(delta, delta_index, strings)?;
-    let mut final_index = 0_u64;
+    stage_ordered_records(
+        writer,
+        RecordStage {
+            path,
+            count: 0,
+            base_map,
+            delta_map,
+        },
+        strings,
+        |strings| next_base_unresolved(&mut reader, &changed.unresolved, strings),
+        |index, strings| next_delta_unresolved(delta, index, strings),
+        compare_unresolved,
+        CompactUnresolvedRecord::encode,
+    )
+}
 
-    while base_next.is_some() || delta_next.is_some() {
-        match (&base_next, &delta_next) {
-            (Some((base_index, base_record)), Some(delta_record)) => {
-                match compare_unresolved(base_record, delta_record) {
-                    std::cmp::Ordering::Less => {
-                        writer.write_all(&base_record.encode())?;
-                        base_map.set_u64(*base_index, final_index + 1)?;
-                        base_next =
-                            next_base_unresolved(&mut reader, &changed.unresolved, strings)?;
-                    }
-                    std::cmp::Ordering::Greater => {
-                        writer.write_all(&delta_record.encode())?;
-                        delta_map[delta_index] = final_index + 1;
-                        delta_index += 1;
-                        delta_next = next_delta_unresolved(delta, delta_index, strings)?;
-                    }
-                    std::cmp::Ordering::Equal => {
-                        writer.write_all(&base_record.encode())?;
-                        base_map.set_u64(*base_index, final_index + 1)?;
-                        delta_map[delta_index] = final_index + 1;
-                        base_next =
-                            next_base_unresolved(&mut reader, &changed.unresolved, strings)?;
-                        delta_index += 1;
-                        delta_next = next_delta_unresolved(delta, delta_index, strings)?;
-                    }
-                }
-            }
-            (Some((base_index, base_record)), None) => {
-                writer.write_all(&base_record.encode())?;
-                base_map.set_u64(*base_index, final_index + 1)?;
-                base_next = next_base_unresolved(&mut reader, &changed.unresolved, strings)?;
-            }
-            (None, Some(delta_record)) => {
-                writer.write_all(&delta_record.encode())?;
-                delta_map[delta_index] = final_index + 1;
-                delta_index += 1;
-                delta_next = next_delta_unresolved(delta, delta_index, strings)?;
-            }
-            (None, None) => break,
+fn stage_ordered_records<T: Copy, const N: usize>(
+    mut writer: BufWriter<File>,
+    mut stage: RecordStage,
+    strings: &mut RewriteStrings,
+    mut next_base: impl FnMut(
+        &mut RewriteStrings,
+    ) -> Result<Option<(u64, T)>, RepositoryStoreWriteError>,
+    next_delta: impl Fn(usize, &RewriteStrings) -> Result<Option<T>, RepositoryStoreWriteError>,
+    compare: impl Fn(&T, &T) -> Ordering,
+    encode: impl Fn(T) -> [u8; N],
+) -> Result<RecordStage, RepositoryStoreWriteError> {
+    let mut delta_index = 0;
+    let mut base_next = next_base(strings)?;
+    let mut delta_next = next_delta(delta_index, strings)?;
+
+    while let Some((record, base_index, advance_delta)) =
+        select_record(base_next.as_ref(), delta_next.as_ref(), &compare)
+    {
+        writer.write_all(&encode(*record))?;
+        let mapped_index = stage.count + 1;
+        if let Some(index) = base_index {
+            stage.base_map.set_u64(index, mapped_index)?;
         }
-        final_index += 1;
+        if advance_delta {
+            stage.delta_map[delta_index] = mapped_index;
+        }
+        if base_index.is_some() {
+            base_next = next_base(strings)?;
+        }
+        if advance_delta {
+            delta_index += 1;
+            delta_next = next_delta(delta_index, strings)?;
+        }
+        stage.count = mapped_index;
     }
     writer.flush()?;
+    Ok(stage)
+}
 
-    Ok(RecordStage {
-        path,
-        count: final_index,
-        base_map,
-        delta_map,
-    })
+fn select_record<'a, T>(
+    base: Option<&'a (u64, T)>,
+    delta: Option<&'a T>,
+    compare: &impl Fn(&T, &T) -> Ordering,
+) -> Option<(&'a T, Option<u64>, bool)> {
+    match (base, delta) {
+        (Some((index, base)), Some(delta)) => match compare(base, delta) {
+            Ordering::Less => Some((base, Some(*index), false)),
+            Ordering::Equal => Some((base, Some(*index), true)),
+            Ordering::Greater => Some((delta, None, true)),
+        },
+        (Some((index, base)), None) => Some((base, Some(*index), false)),
+        (None, Some(delta)) => Some((delta, None, true)),
+        (None, None) => None,
+    }
 }

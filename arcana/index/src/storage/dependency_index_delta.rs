@@ -4,7 +4,7 @@ use crate::FactRecord;
 
 use super::dependency_index_build::write_shards;
 use super::dependency_index_delta_links::{refresh_links, update_lookup};
-use super::dependency_index_model::{FileTopology, VERSION, language_signature};
+use super::dependency_index_model::{FileTopology, IndexRoot, VERSION, language_signature};
 use super::dependency_index_partition::Partitions;
 use super::dependency_index_parts::{file_records, shared_nodes};
 use super::{LanguageEntry, StorageError, Store};
@@ -35,140 +35,21 @@ impl Store {
             .map(|file| file.path.clone())
             .collect::<BTreeSet<_>>();
         let touched = changed.union(removed).cloned().collect::<BTreeSet<_>>();
-        let mut files = Partitions::<FileTopology>::new(self, root.files);
-        let mut owners = Partitions::<String>::new(self, root.nodes);
-        let mut refs = Partitions::<BTreeSet<String>>::new(self, root.references);
-        let mut unresolved = Partitions::<BTreeSet<String>>::new(self, root.unresolved);
-        let mut shared = Partitions::<BTreeSet<String>>::new(self, root.shared_paths);
-
-        let mut updated = BTreeMap::new();
-        let mut changed_ids = BTreeSet::new();
-        if previous.shared_object_id != next.shared_object_id {
-            let old_paths = self.shared_paths(previous, &mut fact_reads)?;
-            let new_paths = self.shared_paths(next, &mut fact_reads)?;
-            update_shared_paths(
-                &mut shared,
-                &old_paths,
-                &new_paths,
-                &known,
-                &touched,
-                &mut changed_ids,
-            )?;
-        }
-        let mut desired_owners = BTreeMap::<String, String>::new();
-        files.prefetch(touched.iter().map(String::as_str))?;
-        shared.prefetch(touched.iter().map(String::as_str))?;
-        for path in &touched {
-            let old = files.get(path)?;
-            let next_file = if known.contains(path) {
-                Some(file_records(
-                    records.get(path).map(Vec::as_slice).unwrap_or(&[]),
-                ))
-            } else {
-                None
-            };
-            match (&old, &next_file) {
-                (Some(old_data), Some(next_data)) => {
-                    for id in old_data.nodes.symmetric_difference(&next_data.nodes) {
-                        changed_ids.insert(id.clone());
-                    }
-                    for id in &next_data.nodes {
-                        assign(&mut desired_owners, id, path)?;
-                    }
-                }
-                (Some(old_data), None) => {
-                    changed_ids.extend(old_data.nodes.iter().cloned());
-                }
-                (None, Some(next_data)) => {
-                    changed_ids.extend(next_data.nodes.iter().cloned());
-                    for id in &next_data.nodes {
-                        assign(&mut desired_owners, id, path)?;
-                    }
-                }
-                (None, None) => {}
-            }
-            // Shared-node path ownership overrides local node ownership.
-            for id in shared.get(path)?.unwrap_or_default() {
-                if known.contains(path) {
-                    assign(&mut desired_owners, &id, path)?;
-                    if old.is_none() {
-                        changed_ids.insert(id);
-                    }
-                } else {
-                    changed_ids.insert(id);
-                }
-            }
-            update_lookup(
-                &mut refs,
-                path,
-                &old.as_ref()
-                    .map(|v| v.referenced_nodes.clone())
-                    .unwrap_or_default(),
-                &next_file
-                    .as_ref()
-                    .map(|v| v.referenced_nodes.clone())
-                    .unwrap_or_default(),
-            )?;
-            update_lookup(
-                &mut unresolved,
-                path,
-                &old.as_ref()
-                    .map(|v| v.unresolved_candidates.clone())
-                    .unwrap_or_default(),
-                &next_file
-                    .as_ref()
-                    .map(|v| v.unresolved_candidates.clone())
-                    .unwrap_or_default(),
-            )?;
-            updated.insert(path.clone(), next_file);
-        }
-
-        let mut affected = touched.clone();
-        refs.prefetch(changed_ids.iter().map(String::as_str))?;
-        owners.prefetch(changed_ids.iter().map(String::as_str))?;
-        for id in &changed_ids {
-            affected.extend(refs.get(id)?.unwrap_or_default());
-            let old = owners.get(id)?;
-            match desired_owners.get(id) {
-                Some(path) => {
-                    if old
-                        .as_ref()
-                        .is_some_and(|owner| !touched.contains(owner) && owner != path)
-                    {
-                        return Err(StorageError::UnsafeIndexDelta(format!(
-                            "node {id} has conflicting retained ownership"
-                        )));
-                    }
-                    owners.set(id, Some(path.clone()))?;
-                }
-                None if old.as_ref().is_some_and(|owner| touched.contains(owner)) => {
-                    owners.set(id, None)?;
-                }
-                None => {}
-            }
-        }
-        let ownership_stable = changed_ids.is_empty() && removed.is_empty();
+        let mut delta = DependencyDelta::new(self, root);
+        delta.reconcile_shared_paths(self, previous, next, &known, &touched, &mut fact_reads)?;
+        let updated = delta.reconcile_files(records, &known, &touched)?;
+        let affected = delta.update_owners(&touched)?;
+        let ownership_stable = delta.changed_ids.is_empty() && removed.is_empty();
         refresh_links(
-            &mut files,
-            &mut owners,
+            &mut delta.files,
+            &mut delta.owners,
             &affected,
             &updated,
             &known,
             ownership_stable,
         )?;
 
-        let (file_ids, file_reads, file_writes) = files.finish()?;
-        let (owner_ids, owner_reads, owner_writes) = owners.finish()?;
-        let (ref_ids, ref_reads, ref_writes) = refs.finish()?;
-        let (unresolved_ids, unresolved_reads, unresolved_writes) = unresolved.finish()?;
-        let (shared_ids, shared_reads, shared_writes) = shared.finish()?;
-        root.version = VERSION;
-        root.language_signature = language_signature(next)?;
-        root.files = file_ids;
-        root.nodes = owner_ids;
-        root.references = ref_ids;
-        root.unresolved = unresolved_ids;
-        root.shared_paths = shared_ids;
+        let (root, loaded_partitions, rewritten_partitions) = delta.finish(next)?;
         let id = self.write_index_object(&root)?;
         if let Some(started) = started {
             crate::perf::emit(
@@ -177,14 +58,8 @@ impl Store {
                 &[
                     ("changed_files", touched.len() as u64),
                     ("affected_files", affected.len() as u64),
-                    (
-                        "loaded_partitions",
-                        file_reads + owner_reads + ref_reads + unresolved_reads + shared_reads,
-                    ),
-                    (
-                        "rewritten_partitions",
-                        file_writes + owner_writes + ref_writes + unresolved_writes + shared_writes,
-                    ),
+                    ("loaded_partitions", loaded_partitions),
+                    ("rewritten_partitions", rewritten_partitions),
                     ("fact_object_reads", fact_reads),
                 ],
             );
@@ -217,6 +92,175 @@ impl Store {
             ));
         }
         self.index_for_snapshot(&snapshot, previous)
+    }
+}
+
+struct DependencyDelta<'a> {
+    files: Partitions<'a, FileTopology>,
+    owners: Partitions<'a, String>,
+    refs: Partitions<'a, BTreeSet<String>>,
+    unresolved: Partitions<'a, BTreeSet<String>>,
+    shared: Partitions<'a, BTreeSet<String>>,
+    changed_ids: BTreeSet<String>,
+    desired_owners: BTreeMap<String, String>,
+}
+
+impl<'a> DependencyDelta<'a> {
+    fn new(store: &'a Store, root: IndexRoot) -> Self {
+        Self {
+            files: Partitions::new(store, root.files),
+            owners: Partitions::new(store, root.nodes),
+            refs: Partitions::new(store, root.references),
+            unresolved: Partitions::new(store, root.unresolved),
+            shared: Partitions::new(store, root.shared_paths),
+            changed_ids: BTreeSet::new(),
+            desired_owners: BTreeMap::new(),
+        }
+    }
+
+    fn reconcile_shared_paths(
+        &mut self,
+        store: &Store,
+        previous: &LanguageEntry,
+        next: &LanguageEntry,
+        known: &BTreeSet<String>,
+        touched: &BTreeSet<String>,
+        fact_reads: &mut u64,
+    ) -> Result<(), StorageError> {
+        if previous.shared_object_id == next.shared_object_id {
+            return Ok(());
+        }
+        let old_paths = store.shared_paths(previous, fact_reads)?;
+        let new_paths = store.shared_paths(next, fact_reads)?;
+        update_shared_paths(
+            &mut self.shared,
+            &old_paths,
+            &new_paths,
+            known,
+            touched,
+            &mut self.changed_ids,
+        )
+    }
+
+    fn reconcile_files(
+        &mut self,
+        records: &BTreeMap<String, Vec<&FactRecord>>,
+        known: &BTreeSet<String>,
+        touched: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Option<FileTopology>>, StorageError> {
+        self.files.prefetch(touched.iter().map(String::as_str))?;
+        self.shared.prefetch(touched.iter().map(String::as_str))?;
+        let mut updated = BTreeMap::new();
+        for path in touched {
+            let next = self.reconcile_file(path, records, known.contains(path))?;
+            updated.insert(path.clone(), next);
+        }
+        Ok(updated)
+    }
+
+    fn reconcile_file(
+        &mut self,
+        path: &str,
+        records: &BTreeMap<String, Vec<&FactRecord>>,
+        known: bool,
+    ) -> Result<Option<FileTopology>, StorageError> {
+        let old = self.files.get(path)?;
+        let next = if known {
+            Some(file_records(
+                records.get(path).map(Vec::as_slice).unwrap_or(&[]),
+            ))
+        } else {
+            None
+        };
+        let empty = FileTopology::default();
+        let old_data = old.as_ref().unwrap_or(&empty);
+        let next_data = next.as_ref().unwrap_or(&empty);
+        self.changed_ids.extend(
+            old_data
+                .nodes
+                .symmetric_difference(&next_data.nodes)
+                .cloned(),
+        );
+        for id in &next_data.nodes {
+            assign(&mut self.desired_owners, id, path)?;
+        }
+        // Shared-node path ownership overrides local node ownership.
+        for id in self.shared.get(path)?.unwrap_or_default() {
+            if known {
+                assign(&mut self.desired_owners, &id, path)?;
+            }
+            if !known || old.is_none() {
+                self.changed_ids.insert(id);
+            }
+        }
+        update_lookup(
+            &mut self.refs,
+            path,
+            &old_data.referenced_nodes,
+            &next_data.referenced_nodes,
+        )?;
+        update_lookup(
+            &mut self.unresolved,
+            path,
+            &old_data.unresolved_candidates,
+            &next_data.unresolved_candidates,
+        )?;
+        Ok(next)
+    }
+
+    fn update_owners(
+        &mut self,
+        touched: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, StorageError> {
+        let mut affected = touched.clone();
+        self.refs
+            .prefetch(self.changed_ids.iter().map(String::as_str))?;
+        self.owners
+            .prefetch(self.changed_ids.iter().map(String::as_str))?;
+        for id in &self.changed_ids {
+            affected.extend(self.refs.get(id)?.unwrap_or_default());
+            let old = self.owners.get(id)?;
+            match self.desired_owners.get(id) {
+                Some(path) => {
+                    if old
+                        .as_ref()
+                        .is_some_and(|owner| !touched.contains(owner) && owner != path)
+                    {
+                        return Err(StorageError::UnsafeIndexDelta(format!(
+                            "node {id} has conflicting retained ownership"
+                        )));
+                    }
+                    self.owners.set(id, Some(path.clone()))?;
+                }
+                None if old.as_ref().is_some_and(|owner| touched.contains(owner)) => {
+                    self.owners.set(id, None)?;
+                }
+                None => {}
+            }
+        }
+        Ok(affected)
+    }
+
+    fn finish(self, next: &LanguageEntry) -> Result<(IndexRoot, u64, u64), StorageError> {
+        let (files, file_reads, file_writes) = self.files.finish()?;
+        let (nodes, owner_reads, owner_writes) = self.owners.finish()?;
+        let (references, ref_reads, ref_writes) = self.refs.finish()?;
+        let (unresolved, unresolved_reads, unresolved_writes) = self.unresolved.finish()?;
+        let (shared_paths, shared_reads, shared_writes) = self.shared.finish()?;
+        let root = IndexRoot {
+            version: VERSION,
+            language_signature: language_signature(next)?,
+            files,
+            nodes,
+            references,
+            unresolved,
+            shared_paths,
+        };
+        Ok((
+            root,
+            file_reads + owner_reads + ref_reads + unresolved_reads + shared_reads,
+            file_writes + owner_writes + ref_writes + unresolved_writes + shared_writes,
+        ))
     }
 }
 

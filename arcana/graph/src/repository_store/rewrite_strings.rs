@@ -1,5 +1,7 @@
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 
 use super::format::{
@@ -10,8 +12,8 @@ use super::rewrite::ChangedRecords;
 use super::rewrite_io::{FixedMap, FixedSectionReader, RewriteWorkspace, copy_file};
 use super::rewrite_sort::{read_u32, sort_unique_u32};
 use super::{
-    CompactEdgeRecord, CompactNodeRecord, CompactRepositoryDelta, CompactUnresolvedRecord,
-    RepositoryStoreFile, RepositoryStoreWriteError, StringId,
+    CompactEdgeRecord, CompactNodeRecord, CompactRepositoryDelta, CompactStringTable,
+    CompactUnresolvedRecord, RepositoryStoreFile, RepositoryStoreWriteError, StringId,
 };
 
 pub(super) struct RewriteStrings {
@@ -43,63 +45,21 @@ impl RewriteStrings {
         let mut blob_writer = BufWriter::new(File::create(&blob_path)?);
 
         let mut used_reader = BufReader::new(File::open(&used)?);
-        let mut base_id = read_u32(&mut used_reader)?;
-        let mut delta_id = 0_usize;
-        let mut blob_offset = 0_u64;
-        let mut final_id = 0_u32;
-
-        while base_id.is_some() || delta_id < delta.strings().len() {
-            let base_value = base_id.map(|id| base.string(StringId(id))).transpose()?;
-            let delta_value = if delta_id < delta.strings().len() {
-                Some(delta.strings().get(StringId(delta_id as u32))?)
-            } else {
-                None
-            };
-
-            let take = match (base_value.as_deref(), delta_value) {
-                (Some(left), Some(right)) => left.cmp(right),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => break,
-            };
-
-            let value = match take {
-                std::cmp::Ordering::Less => base_value.as_deref().expect("base value"),
-                std::cmp::Ordering::Greater => delta_value.expect("delta value"),
-                std::cmp::Ordering::Equal => base_value.as_deref().expect("equal value"),
-            };
-            write_string_entry(&mut index_writer, &mut blob_writer, blob_offset, value)?;
-            let encoded = final_id
-                .checked_add(1)
-                .ok_or(RepositoryStoreWriteError::SizeOverflow)?;
-
-            if take != std::cmp::Ordering::Greater {
-                let id = base_id.expect("base id");
-                base_map.set_u32(u64::from(id), encoded)?;
-                base_id = read_u32(&mut used_reader)?;
-            }
-            if take != std::cmp::Ordering::Less {
-                delta_map[delta_id] = final_id;
-                delta_id += 1;
-            }
-
-            blob_offset = blob_offset
-                .checked_add(value.len() as u64)
-                .ok_or(RepositoryStoreWriteError::SizeOverflow)?;
-            final_id = final_id
-                .checked_add(1)
-                .ok_or(RepositoryStoreWriteError::SizeOverflow)?;
-            if final_id == StringId::ABSENT.0 {
-                return Err(super::StoreFormatError::TooManyStrings.into());
-            }
-        }
-
+        let count = merge_strings(
+            base,
+            delta.strings(),
+            &mut used_reader,
+            &mut index_writer,
+            &mut blob_writer,
+            &mut base_map,
+            &mut delta_map,
+        )?;
         index_writer.flush()?;
         blob_writer.flush()?;
         Ok(Self {
             index_path,
             blob_path,
-            count: u64::from(final_id),
+            count,
             base_map,
             delta_map,
         })
@@ -169,6 +129,71 @@ impl RewriteStrings {
     }
 }
 
+fn merge_strings(
+    base: &mut RepositoryStoreFile,
+    delta: &CompactStringTable,
+    used_reader: &mut impl Read,
+    index_writer: &mut impl Write,
+    blob_writer: &mut impl Write,
+    base_map: &mut FixedMap,
+    delta_map: &mut [u32],
+) -> Result<u64, RepositoryStoreWriteError> {
+    let mut base_id = read_u32(used_reader)?;
+    let mut delta_id = 0_usize;
+    let mut blob_offset = 0_u64;
+    let mut final_id = 0_u32;
+
+    loop {
+        let base_value = base_id.map(|id| base.string(StringId(id))).transpose()?;
+        let delta_value = (delta_id < delta.len())
+            .then(|| delta.get(StringId(delta_id as u32)))
+            .transpose()?;
+        let Some((value, take)) = next_string(base_value.as_deref(), delta_value) else {
+            break;
+        };
+
+        write_string_entry(index_writer, blob_writer, blob_offset, value)?;
+        let encoded = final_id
+            .checked_add(1)
+            .ok_or(RepositoryStoreWriteError::SizeOverflow)?;
+        if take != Ordering::Greater {
+            let id = base_id.expect("base id");
+            base_map.set_u32(u64::from(id), encoded)?;
+            base_id = read_u32(used_reader)?;
+        }
+        if take != Ordering::Less {
+            delta_map[delta_id] = final_id;
+            delta_id += 1;
+        }
+
+        blob_offset = blob_offset
+            .checked_add(value.len() as u64)
+            .ok_or(RepositoryStoreWriteError::SizeOverflow)?;
+        final_id = encoded;
+        if final_id == StringId::ABSENT.0 {
+            return Err(super::StoreFormatError::TooManyStrings.into());
+        }
+    }
+    Ok(u64::from(final_id))
+}
+
+fn next_string<'a>(base: Option<&'a str>, delta: Option<&'a str>) -> Option<(&'a str, Ordering)> {
+    match (base, delta) {
+        (Some(left), Some(right)) => {
+            let take = left.cmp(right);
+            let value = if take == Ordering::Greater {
+                right
+            } else {
+                left
+            };
+            Some((value, take))
+        }
+        (Some(value), None) => Some((value, Ordering::Less)),
+        (None, Some(value)) => Some((value, Ordering::Greater)),
+        (None, None) => None,
+    }
+}
+
 fn collect_used_base_strings(
     base: &RepositoryStoreFile,
     changed: &ChangedRecords,
@@ -176,56 +201,69 @@ fn collect_used_base_strings(
 ) -> Result<(), RepositoryStoreWriteError> {
     let mut writer = BufWriter::new(File::create(path)?);
 
-    let mut nodes =
-        FixedSectionReader::<{ NODE_RECORD_LEN as usize }>::open(base, SectionKind::Nodes)?;
-    while let Some((index, bytes)) = nodes.next()? {
-        if changed.nodes.contains(&index) {
-            continue;
-        }
-        let record = CompactNodeRecord::decode(&bytes)?;
-        for id in [record.path, record.name, record.qualified_name] {
-            write_id(&mut writer, id)?;
-        }
-        if let Some(span) = record.span {
-            write_id(&mut writer, span.path)?;
-        }
-    }
-
-    let mut edges =
-        FixedSectionReader::<{ EDGE_RECORD_LEN as usize }>::open(base, SectionKind::Edges)?;
-    while let Some((index, bytes)) = edges.next()? {
-        if changed.edges.contains(&index) {
-            continue;
-        }
-        let record = CompactEdgeRecord::decode(&bytes)?;
-        if let Some(span) = record.span {
-            write_id(&mut writer, span.path)?;
-        }
-    }
-
-    let mut unresolved = FixedSectionReader::<{ UNRESOLVED_RECORD_LEN as usize }>::open(
+    scan_unchanged_records::<{ NODE_RECORD_LEN as usize }>(
+        base,
+        SectionKind::Nodes,
+        &changed.nodes,
+        |bytes| {
+            let record = CompactNodeRecord::decode(bytes)?;
+            for id in [record.path, record.name, record.qualified_name] {
+                write_id(&mut writer, id)?;
+            }
+            if let Some(span) = record.span {
+                write_id(&mut writer, span.path)?;
+            }
+            Ok(())
+        },
+    )?;
+    scan_unchanged_records::<{ EDGE_RECORD_LEN as usize }>(
+        base,
+        SectionKind::Edges,
+        &changed.edges,
+        |bytes| {
+            let record = CompactEdgeRecord::decode(bytes)?;
+            if let Some(span) = record.span {
+                write_id(&mut writer, span.path)?;
+            }
+            Ok(())
+        },
+    )?;
+    scan_unchanged_records::<{ UNRESOLVED_RECORD_LEN as usize }>(
         base,
         SectionKind::Unresolved,
+        &changed.unresolved,
+        |bytes| {
+            let record = CompactUnresolvedRecord::decode(bytes)?;
+            for id in [
+                record.expression,
+                record.candidate_namespace,
+                record.candidate_name,
+                record.unknown_reason,
+            ] {
+                write_id(&mut writer, id)?;
+            }
+            if let Some(span) = record.span {
+                write_id(&mut writer, span.path)?;
+            }
+            Ok(())
+        },
     )?;
-    while let Some((index, bytes)) = unresolved.next()? {
-        if changed.unresolved.contains(&index) {
-            continue;
-        }
-        let record = CompactUnresolvedRecord::decode(&bytes)?;
-        for id in [
-            record.expression,
-            record.candidate_namespace,
-            record.candidate_name,
-            record.unknown_reason,
-        ] {
-            write_id(&mut writer, id)?;
-        }
-        if let Some(span) = record.span {
-            write_id(&mut writer, span.path)?;
+    writer.flush()?;
+    Ok(())
+}
+
+fn scan_unchanged_records<const N: usize>(
+    base: &RepositoryStoreFile,
+    kind: SectionKind,
+    changed: &BTreeSet<u64>,
+    mut visit: impl FnMut(&[u8; N]) -> Result<(), RepositoryStoreWriteError>,
+) -> Result<(), RepositoryStoreWriteError> {
+    let mut reader = FixedSectionReader::<N>::open(base, kind)?;
+    while let Some((index, bytes)) = reader.next()? {
+        if !changed.contains(&index) {
+            visit(&bytes)?;
         }
     }
-
-    writer.flush()?;
     Ok(())
 }
 

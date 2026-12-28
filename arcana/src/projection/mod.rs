@@ -52,16 +52,8 @@ pub(super) fn build(
             if paths.is_empty() {
                 Some("no-changed-paths")
             } else {
-                let mut languages = input.source_languages();
-                for (path, label) in head.source_languages()? {
-                    if paths.binary_search(&path).is_err()
-                        && let Some(previous) = languages.get_mut(&path)
-                    {
-                        *previous = label;
-                    }
-                }
                 let mut metadata = Metadata {
-                    languages,
+                    languages: overlay_languages(input, head, &paths)?,
                     ..Default::default()
                 };
                 match incremental(input, output, (head, previous), &paths, &mut metadata)? {
@@ -93,6 +85,22 @@ pub(super) fn build(
         languages: metadata.languages,
         locations: metadata.origins.finish(input)?,
     })
+}
+
+fn overlay_languages(
+    input: &SnapshotMetadata,
+    head: &Head,
+    changed: &[String],
+) -> io::Result<BTreeMap<String, String>> {
+    let mut languages = input.source_languages();
+    for (path, label) in head.source_languages()? {
+        if changed.binary_search(&path).is_err()
+            && let Some(previous) = languages.get_mut(&path)
+        {
+            *previous = label;
+        }
+    }
+    Ok(languages)
 }
 
 // Only known, unsupported deltas select a clean build. All corruption, write

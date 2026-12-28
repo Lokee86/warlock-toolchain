@@ -129,42 +129,8 @@ impl SnapshotLookup {
         let root = fs::canonicalize(repository_root).map_err(|error| {
             format!("resolve repository {}: {error}", repository_root.display())
         })?;
-        let mut indexed_files = BTreeMap::new();
-        for (path, digest) in &self.source_files {
-            let path = normalize_path(path);
-            if prefix
-                .as_deref()
-                .is_some_and(|p| !path_under_prefix(&path, p))
-            {
-                continue;
-            }
-            let expected = indexed_files.entry(path).or_insert(Some(digest.as_str()));
-            if *expected != Some(digest.as_str()) {
-                *expected = None;
-            }
-        }
-        let mut symbols_by_file: HashMap<String, Vec<SymbolSpan<'_>>> = HashMap::new();
-
-        for node in self.nodes.iter() {
-            let path = normalize_path(&node.node.path);
-            if indexed_files.contains_key(&path)
-                && !matches!(node.node.kind.as_str(), "file" | "repository" | "directory")
-                && let Some(span) = &node.node.span
-                && span.start_line > 0
-                && span.end_line >= span.start_line
-            {
-                symbols_by_file.entry(path).or_default().push(SymbolSpan {
-                    node,
-                    start_line: span.start_line,
-                    end_line: span.end_line,
-                });
-            }
-        }
-
-        for spans in symbols_by_file.values_mut() {
-            spans.sort_by_key(|span| (span.start_line, span.end_line));
-        }
-
+        let indexed_files = self.indexed_files(prefix.as_deref());
+        let symbols_by_file = self.symbols_by_file(&indexed_files);
         let mut files_searched = 0;
         let mut truncated = GrepTruncated::default();
         let mut retained = BTreeMap::new();
@@ -251,9 +217,52 @@ impl SnapshotLookup {
             truncated,
         })
     }
+
+    fn indexed_files(&self, prefix: Option<&str>) -> BTreeMap<String, Option<&str>> {
+        let mut indexed_files = BTreeMap::new();
+        for (path, digest) in &self.source_files {
+            let path = normalize_path(path);
+            if prefix.is_some_and(|p| !path_under_prefix(&path, p)) {
+                continue;
+            }
+            let expected = indexed_files.entry(path).or_insert(Some(digest.as_str()));
+            if *expected != Some(digest.as_str()) {
+                *expected = None;
+            }
+        }
+        indexed_files
+    }
+
+    fn symbols_by_file(
+        &self,
+        indexed_files: &BTreeMap<String, Option<&str>>,
+    ) -> HashMap<String, Vec<SymbolSpan<'_>>> {
+        let mut symbols_by_file: HashMap<String, Vec<SymbolSpan<'_>>> = HashMap::new();
+
+        for node in self.nodes.iter() {
+            let path = normalize_path(&node.node.path);
+            if indexed_files.contains_key(&path)
+                && !matches!(node.node.kind.as_str(), "file" | "repository" | "directory")
+                && let Some(span) = &node.node.span
+                && span.start_line > 0
+                && span.end_line >= span.start_line
+            {
+                symbols_by_file.entry(path).or_default().push(SymbolSpan {
+                    node,
+                    start_line: span.start_line,
+                    end_line: span.end_line,
+                });
+            }
+        }
+
+        for spans in symbols_by_file.values_mut() {
+            spans.sort_by_key(|span| (span.start_line, span.end_line));
+        }
+        symbols_by_file
+    }
 }
 
-fn verified_source(root: &Path, relative: &str, digest: &str) -> Option<String> {
+fn resolve_source(root: &Path, relative: &str) -> Option<std::path::PathBuf> {
     let mut path = root.to_owned();
     for part in relative.split('/') {
         if part.is_empty() || matches!(part, "." | "..") || (cfg!(windows) && part.contains(':')) {
@@ -268,6 +277,11 @@ fn verified_source(root: &Path, relative: &str, digest: &str) -> Option<String> 
     if !resolved.starts_with(root) || !resolved.is_file() {
         return None;
     }
+    Some(resolved)
+}
+
+fn verified_source(root: &Path, relative: &str, digest: &str) -> Option<String> {
+    let resolved = resolve_source(root, relative)?;
     let file = fs::File::open(resolved).ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES {

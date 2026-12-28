@@ -6,8 +6,7 @@ use super::dependency_index_build::write_shards;
 use super::dependency_index_delta_links::{refresh_links, update_lookup};
 use super::dependency_index_model::{FileTopology, VERSION, language_signature};
 use super::dependency_index_partition::Partitions;
-use super::dependency_index_parts::file_records;
-use super::dependency_support::normalize_owner;
+use super::dependency_index_parts::{file_records, shared_nodes};
 use super::{LanguageEntry, StorageError, Store};
 
 impl Store {
@@ -22,21 +21,10 @@ impl Store {
         let started = crate::perf::start();
         let id = self.previous_index_id(previous)?;
         let mut root = self.validated_index(&id, previous)?;
-        // Phase 2 roots predate the shared-path lookup. Read ONLY the old shared
-        // object once when upgrading them; all later generations reuse shards.
-        let v1_shared_reads = u64::from(root.version == 1 && !previous.shared_object_id.is_empty());
-        if v1_shared_reads != 0 {
-            let object = self.load_object(&previous.shared_object_id)?;
-            let mut paths = BTreeMap::<String, BTreeSet<String>>::new();
-            for record in &object.records {
-                if let FactRecord::Node(node) = record {
-                    paths
-                        .entry(normalize_owner(&node.path))
-                        .or_default()
-                        .insert(node.id.clone());
-                }
-            }
-            root.shared_paths = write_shards(self, paths)?;
+        // Version 1 roots predate the shared-path lookup.
+        let mut fact_reads = 0;
+        if root.version == 1 {
+            root.shared_paths = write_shards(self, self.shared_paths(previous, &mut fact_reads)?)?;
         }
 
         let known = next
@@ -55,6 +43,18 @@ impl Store {
 
         let mut updated = BTreeMap::new();
         let mut changed_ids = BTreeSet::new();
+        if previous.shared_object_id != next.shared_object_id {
+            let old_paths = self.shared_paths(previous, &mut fact_reads)?;
+            let new_paths = self.shared_paths(next, &mut fact_reads)?;
+            update_shared_paths(
+                &mut shared,
+                &old_paths,
+                &new_paths,
+                &known,
+                &touched,
+                &mut changed_ids,
+            )?;
+        }
         let mut desired_owners = BTreeMap::<String, String>::new();
         files.prefetch(touched.iter().map(String::as_str))?;
         shared.prefetch(touched.iter().map(String::as_str))?;
@@ -185,11 +185,25 @@ impl Store {
                         "rewritten_partitions",
                         file_writes + owner_writes + ref_writes + unresolved_writes + shared_writes,
                     ),
-                    ("fact_object_reads", v1_shared_reads),
+                    ("fact_object_reads", fact_reads),
                 ],
             );
         }
         Ok(id)
+    }
+
+    fn shared_paths(
+        &self,
+        entry: &LanguageEntry,
+        reads: &mut u64,
+    ) -> Result<BTreeMap<String, BTreeSet<String>>, StorageError> {
+        if entry.shared_object_id.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let object = self.load_object(&entry.shared_object_id)?;
+        entry.validate_object_owner(&object, None)?;
+        *reads += 1;
+        Ok(shared_nodes(&object.records.iter().collect::<Vec<_>>()))
     }
 
     fn previous_index_id(&self, previous: &LanguageEntry) -> Result<String, StorageError> {
@@ -204,6 +218,38 @@ impl Store {
         }
         self.index_for_snapshot(&snapshot, previous)
     }
+}
+
+// A shared merge may add or remove directories outside the edited paths.
+// Reconcile those shards too, and invalidate users of changed file-owned IDs.
+fn update_shared_paths(
+    shared: &mut Partitions<'_, BTreeSet<String>>,
+    old: &BTreeMap<String, BTreeSet<String>>,
+    new: &BTreeMap<String, BTreeSet<String>>,
+    known: &BTreeSet<String>,
+    touched: &BTreeSet<String>,
+    changed_ids: &mut BTreeSet<String>,
+) -> Result<(), StorageError> {
+    let empty = BTreeSet::new();
+    for path in old
+        .keys()
+        .chain(new.keys().filter(|p| !old.contains_key(*p)))
+    {
+        let before = old.get(path).unwrap_or(&empty);
+        let after = new.get(path).unwrap_or(&empty);
+        if before == after {
+            continue;
+        }
+        if touched.contains(path) {
+            changed_ids.extend(before.symmetric_difference(after).cloned());
+        } else if known.contains(path) {
+            return Err(StorageError::UnsafeIndexDelta(format!(
+                "shared ownership changed for retained file {path:?}"
+            )));
+        }
+        shared.set(path, new.get(path).cloned())?;
+    }
+    Ok(())
 }
 
 fn assign(

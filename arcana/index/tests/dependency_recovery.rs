@@ -117,4 +117,19 @@ fn complete_shared_replacement_merges_incremental_index() {
     // `shared-a` lived on the touched path a.py and was not re-emitted;
     // `shared-e` on untouched e.py is retained.
     assert_eq!(names, ["shared-e"]);
+    // The path shard and reverse links must forget shared-a along with the fact.
+    let mut records = state.all_records();
+    records.retain(
+        |record| !matches!(record, arcana_index::FactRecord::Node(n) if n.id == "shared-a"),
+    );
+    let clean = store
+        .build_full_language(
+            &Analysis::new(header("full", &[], &[]), records),
+            &state.sources(),
+            "python",
+            "cfg",
+            "fp",
+        )
+        .unwrap();
+    assert_eq!(entry.dependency_index_id, clean.dependency_index_id);
 }

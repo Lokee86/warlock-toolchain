@@ -151,6 +151,40 @@ def assert_hidden_compile_input_is_excluded(directory: Path) -> None:
         assert result == clean[mode], f"explicit bundle input changed {mode} graph"
 
 
+def assert_arcana_repository(arcana, adapter_args, env, plain, repo, directory):
+    def run_arcana(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([arcana, *args], env=env, check=True, capture_output=True, text=True)
+
+    initialized = json.loads(run_arcana(
+        "init", "--repo", plain, *adapter_args, "--languages", "csharp", "--json",
+    ).stdout)
+    assert initialized["outcome"] == "published", initialized
+    assert not list((repo / "obj").rglob("*.cs"))
+    unchanged = json.loads(run_arcana("scan", "--repo", plain, "--json").stdout)
+    assert unchanged["outcome"] == "unchanged", unchanged
+    assert unchanged["generation"] == initialized["generation"], (initialized, unchanged)
+    assert not list((repo / "obj").rglob("*.cs"))
+    exported = directory / "exported"
+    run_arcana("export", "--repo", plain, "--output", str(exported), "--languages", "csharp")
+    records = [json.loads(line) for line in (exported / "csharp.jsonl").read_text(
+        encoding="utf-8",
+    ).splitlines()]
+    assert_valid(records)
+    attributes = repository_node(records)["attributes"]
+    assert attributes["analysis_mode"] == "msbuild", attributes
+    assert attributes["project_count"] == 1, attributes
+    assert attributes["target_framework"] == "net8.0", attributes
+    assert attributes["workspace_diagnostic_count"] == 0, attributes
+    nodes = {record["id"]: record for record in records if record.get("record") == "node"}
+    symbols = {node["name"] for node in nodes.values() if node.get("path") == "Class1.cs"}
+    assert {"Example", "Count", "Run"} <= symbols, symbols
+    assert any(
+        nodes[edge["source"]].get("name") == "Run" and nodes[edge["target"]].get("name") == "Count"
+        for edge in records if edge.get("record") == "edge" and edge.get("relation") == "calls"
+    ), "Run call to Count was not resolved"
+
+
+
 def assert_windows_repository_paths(directory: Path, installed_bin: Path | None = None) -> None:
     if os.name != "nt":
         return
@@ -192,36 +226,7 @@ def assert_windows_repository_paths(directory: Path, installed_bin: Path | None 
             adapter_args = ["--adapters", str(ADAPTER.parent)]
             env["LEXICON_CSHARP_ADAPTER"] = str(adapter)
     if arcana:
-        def run_arcana(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([arcana, *args], env=env, check=True, capture_output=True, text=True)
-
-        initialized = json.loads(run_arcana(
-            "init", "--repo", plain, *adapter_args, "--languages", "csharp", "--json",
-        ).stdout)
-        assert initialized["outcome"] == "published", initialized
-        assert not list((repo / "obj").rglob("*.cs"))
-        unchanged = json.loads(run_arcana("scan", "--repo", plain, "--json").stdout)
-        assert unchanged["outcome"] == "unchanged", unchanged
-        assert unchanged["generation"] == initialized["generation"], (initialized, unchanged)
-        assert not list((repo / "obj").rglob("*.cs"))
-        exported = directory / "exported"
-        run_arcana("export", "--repo", plain, "--output", str(exported), "--languages", "csharp")
-        records = [json.loads(line) for line in (exported / "csharp.jsonl").read_text(
-            encoding="utf-8",
-        ).splitlines()]
-        assert_valid(records)
-        attributes = repository_node(records)["attributes"]
-        assert attributes["analysis_mode"] == "msbuild", attributes
-        assert attributes["project_count"] == 1, attributes
-        assert attributes["target_framework"] == "net8.0", attributes
-        assert attributes["workspace_diagnostic_count"] == 0, attributes
-        nodes = {record["id"]: record for record in records if record.get("record") == "node"}
-        symbols = {node["name"] for node in nodes.values() if node.get("path") == "Class1.cs"}
-        assert {"Example", "Count", "Run"} <= symbols, symbols
-        assert any(
-            nodes[edge["source"]].get("name") == "Run" and nodes[edge["target"]].get("name") == "Count"
-            for edge in records if edge.get("record") == "edge" and edge.get("relation") == "calls"
-        ), "Run call to Count was not resolved"
+        assert_arcana_repository(arcana, adapter_args, env, plain, repo, directory)
 
     ordinary = run_adapter(repo, directory / "ordinary.jsonl", "--project-loading", "msbuild",
                            executable=binary)

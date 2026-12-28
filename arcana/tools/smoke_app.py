@@ -85,30 +85,71 @@ def file_objects(manifest: dict[str, object]) -> dict[tuple[str, str], str]:
     return result
 
 
+def make_repository(temporary: Path) -> tuple[Path, Path]:
+    repository = temporary / "repository"
+    repository.mkdir()
+    source = repository / "main.py"
+    source.write_text("def answer():\n    return 42\n", encoding="utf-8")
+    (repository / "helper.py").write_text("def helper():\n    return 7\n", encoding="utf-8")
+    (repository / "main.rb").write_text("def answer = 42\n", encoding="utf-8")
+    (repository / "main.gd").write_text("extends Node\nfunc answer():\n    return 42\n", encoding="utf-8")
+    (repository / "main.lss").write_text("Public Function Answer() As Integer\n    Answer = 42\nEnd Function\n", encoding="utf-8")
+    (repository / "main.go").write_text("package smoke\n\nfunc Answer() int { return 42 }\n", encoding="utf-8")
+    (repository / "go.mod").write_text("module example.com/smoke\n\ngo 1.26\n", encoding="utf-8")
+    (repository / "main.c").write_text("int answer(void) { return 42; }\n", encoding="utf-8")
+    (repository / "app.ts").write_text("export function answer(): number { return 42; }\n", encoding="utf-8")
+    (repository / "package.json").write_text('{"name":"lexicon-smoke","private":true}\n', encoding="utf-8")
+    (repository / "src").mkdir()
+    (repository / "src" / "lib.rs").write_text("pub fn answer() -> i32 { 42 }\n", encoding="utf-8")
+    (repository / "Cargo.toml").write_text(
+        '[package]\nname = "lexicon-smoke"\nversion = "0.1.0"\nedition = "2024"\n',
+        encoding="utf-8",
+    )
+
+    return repository, source
+
+
+def check_incremental(binary, selection, state, source, repository, initial_id, initial_manifest):
+    source.write_text("def answer():\n    return 43\n", encoding="utf-8")
+    updated = json.loads(run(binary, "scan", *selection, "--json"))
+    updated_id, updated_manifest = validate_snapshot(state)
+    if updated["languages"] != ["python"] or updated["changed"] != 1:
+        raise RuntimeError(f"unexpected Python scan report: {updated}")
+    if updated_id == initial_id or updated["snapshot_id"] != updated_id:
+        raise RuntimeError("source change did not publish a new snapshot")
+    initial_objects = file_objects(initial_manifest)
+    updated_objects = file_objects(updated_manifest)
+    if initial_objects[("ruby", "main.rb")] != updated_objects[("ruby", "main.rb")]:
+        raise RuntimeError("unchanged Ruby fact object was not reused")
+    if initial_objects[("python", "helper.py")] != updated_objects[("python", "helper.py")]:
+        raise RuntimeError("unchanged Python fact object was not reused")
+
+    incremental_updates = (
+        ("c-family", repository / "main.c", "int answer(void) { return 43; }\n"),
+        ("ruby", repository / "main.rb", "def answer = 43\n"),
+        ("gdscript", repository / "main.gd", "extends Node\nfunc answer():\n    return 43\n"),
+        ("go", repository / "main.go", "package smoke\n\nfunc Answer() int { return 43 }\n"),
+        ("typescript", repository / "app.ts", "export function answer(): number { return 43; }\n"),
+        ("rust", repository / "src" / "lib.rs", "pub fn answer() -> i32 { 43 }\n"),
+    )
+    for language, path, content in incremental_updates:
+        path.write_text(content, encoding="utf-8")
+        result = json.loads(run(binary, "scan", *selection, "--json"))
+        next_id, _ = validate_snapshot(state)
+        if result["languages"] != [language] or result["changed"] != 1:
+            raise RuntimeError(f"unexpected {language} scan report: {result}")
+        if next_id == updated_id or result["snapshot_id"] != next_id:
+            raise RuntimeError(f"edit did not publish {language} facts")
+        updated_id = next_id
+
+
+
 def main() -> int:
     args = bundle_parser("Exercise Arcana publication and watch end to end.").parse_args()
     binary, adapters = bundle(args)
     with tempfile.TemporaryDirectory(prefix="arcana-smoke-") as directory:
         temporary = Path(directory)
-        repository = temporary / "repository"
-        repository.mkdir()
-        source = repository / "main.py"
-        source.write_text("def answer():\n    return 42\n", encoding="utf-8")
-        (repository / "helper.py").write_text("def helper():\n    return 7\n", encoding="utf-8")
-        (repository / "main.rb").write_text("def answer = 42\n", encoding="utf-8")
-        (repository / "main.gd").write_text("extends Node\nfunc answer():\n    return 42\n", encoding="utf-8")
-        (repository / "main.lss").write_text("Public Function Answer() As Integer\n    Answer = 42\nEnd Function\n", encoding="utf-8")
-        (repository / "main.go").write_text("package smoke\n\nfunc Answer() int { return 42 }\n", encoding="utf-8")
-        (repository / "go.mod").write_text("module example.com/smoke\n\ngo 1.26\n", encoding="utf-8")
-        (repository / "main.c").write_text("int answer(void) { return 42; }\n", encoding="utf-8")
-        (repository / "app.ts").write_text("export function answer(): number { return 42; }\n", encoding="utf-8")
-        (repository / "package.json").write_text('{"name":"lexicon-smoke","private":true}\n', encoding="utf-8")
-        (repository / "src").mkdir()
-        (repository / "src" / "lib.rs").write_text("pub fn answer() -> i32 { 42 }\n", encoding="utf-8")
-        (repository / "Cargo.toml").write_text(
-            '[package]\nname = "lexicon-smoke"\nversion = "0.1.0"\nedition = "2024"\n',
-            encoding="utf-8",
-        )
+        repository, source = make_repository(temporary)
 
         state_base = temporary / "analysis"
         state = state_base / "v2"
@@ -122,37 +163,7 @@ def main() -> int:
         if languages != expected:
             raise RuntimeError(f"unexpected snapshot languages: {sorted(languages)}")
 
-        source.write_text("def answer():\n    return 43\n", encoding="utf-8")
-        updated = json.loads(run(binary, "scan", *selection, "--json"))
-        updated_id, updated_manifest = validate_snapshot(state)
-        if updated["languages"] != ["python"] or updated["changed"] != 1:
-            raise RuntimeError(f"unexpected Python scan report: {updated}")
-        if updated_id == initial_id or updated["snapshot_id"] != updated_id:
-            raise RuntimeError("source change did not publish a new snapshot")
-        initial_objects = file_objects(initial_manifest)
-        updated_objects = file_objects(updated_manifest)
-        if initial_objects[("ruby", "main.rb")] != updated_objects[("ruby", "main.rb")]:
-            raise RuntimeError("unchanged Ruby fact object was not reused")
-        if initial_objects[("python", "helper.py")] != updated_objects[("python", "helper.py")]:
-            raise RuntimeError("unchanged Python fact object was not reused")
-
-        incremental_updates = (
-            ("c-family", repository / "main.c", "int answer(void) { return 43; }\n"),
-            ("ruby", repository / "main.rb", "def answer = 43\n"),
-            ("gdscript", repository / "main.gd", "extends Node\nfunc answer():\n    return 43\n"),
-            ("go", repository / "main.go", "package smoke\n\nfunc Answer() int { return 43 }\n"),
-            ("typescript", repository / "app.ts", "export function answer(): number { return 43; }\n"),
-            ("rust", repository / "src" / "lib.rs", "pub fn answer() -> i32 { 43 }\n"),
-        )
-        for language, path, content in incremental_updates:
-            path.write_text(content, encoding="utf-8")
-            result = json.loads(run(binary, "scan", *selection, "--json"))
-            next_id, _ = validate_snapshot(state)
-            if result["languages"] != [language] or result["changed"] != 1:
-                raise RuntimeError(f"unexpected {language} scan report: {result}")
-            if next_id == updated_id or result["snapshot_id"] != next_id:
-                raise RuntimeError(f"edit did not publish {language} facts")
-            updated_id = next_id
+        check_incremental(binary, selection, state, source, repository, initial_id, initial_manifest)
 
         current_path = state / "CURRENT"
         banner = temporary / "watch.log"

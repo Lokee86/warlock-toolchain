@@ -128,7 +128,7 @@ impl RepositoryQuerySnapshot {
     /// lookups refer to the same generation.
     ///
     /// ```no_run
-    /// use arcana::repository::{NodeKey, RepositoryQuerySnapshot};
+    /// use arcana_graph::repository::{NodeKey, RepositoryQuerySnapshot};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let query = RepositoryQuerySnapshot::open("repository.manifest")?;

@@ -434,7 +434,6 @@ fn all_tools_match_across_native_and_stdio() {
         bundle: Some(bundle.clone()),
         consumer_presets: Some(presets.clone()),
         embedding_endpoint: Some(endpoint.url.clone()),
-        ..Default::default()
     };
     let setup = || {
         fs::create_dir(&repo).unwrap();

@@ -34,7 +34,7 @@ An agent can trace callers, read source and suggest tests. Try this after [conne
 
 **On connection**, Warlock MCP lets the agent read text files in one checkout, even before indexing. Index exclusions don’t block direct reads. Your client may send results to its model provider. Choose a trusted checkout without secrets.
 
-**With approval**, Warlock can index code, save reports, edit Markdown, run Clippy or send data to an optional embedding service. Indexing writes `.warlock/` and may update `.gitignore`. A source build also offers [Cerberus](docs/reference/cerberus.md). Hosts can explicitly enable approved source edits and arbitrary check commands inside the caller’s sandbox. The agent’s separate shell, editor and Git permissions still apply.
+**With approval**, Warlock can index code, save reports, edit Markdown, run Clippy or send data to an optional embedding service. Indexing writes `.warlock/` and may update `.gitignore`. This experimental branch adds [Cerberus](docs/reference/cerberus.md) for local testing. Stable releases through 1.0 exclude it. Hosts can explicitly enable approved source edits and arbitrary check commands inside the caller’s sandbox. The agent’s separate shell, editor and Git permissions still apply.
 
 [Access and approvals](docs/reference/warlock-mcp.md#what-you-authorize) · [MCP setup](docs/reference/warlock-mcp.md#try-it-on-one-checkout) · [CLI skill](skills/lexicon-arcana/SKILL.md) · [Hermes plugin](integrations/hermes/README.md)
 

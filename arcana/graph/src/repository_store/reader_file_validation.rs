@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
@@ -8,6 +9,11 @@ use crate::storage::StableHasher;
 
 use super::RepositoryStoreReadError;
 use super::format::{HEADER_LEN, RepositoryHeader, SectionKind};
+
+// The exact header binds the payload digest, layout and section checksums.
+// Cache one fully checked artifact, without a path, file handle or reader lease.
+type Verified = ([u8; HEADER_LEN as usize], u64);
+static LAST_VERIFIED: Mutex<Option<Verified>> = Mutex::new(None);
 
 pub(super) fn open_validated(
     path: &Path,
@@ -24,11 +30,31 @@ pub(super) fn open_validated(
         });
     }
 
+    let mut buffer = [0_u8; 64 * 1024];
+    let previous = *LAST_VERIFIED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((bytes, checksum)) = previous
+        && bytes == header_bytes
+    {
+        let mut payload = Sha256::new();
+        read_region(
+            &mut file,
+            actual - u64::from(HEADER_LEN),
+            &mut buffer,
+            |chunk| {
+                payload.update(chunk);
+            },
+        )?;
+        if <[u8; 32]>::from(payload.finalize()) == header.payload_checksum {
+            file.seek(SeekFrom::Start(0))?;
+            return Ok((file, header, checksum));
+        }
+        // Run the normal checks to identify the damaged section or padding.
+        file.seek(SeekFrom::Start(u64::from(HEADER_LEN)))?;
+    }
     let mut artifact = StableHasher::new();
     artifact.update(&header_bytes);
     let mut payload = Sha256::new();
     let mut cursor = u64::from(HEADER_LEN);
-    let mut buffer = [0_u8; 64 * 1024];
 
     for kind in SectionKind::ALL {
         let descriptor = header.section(kind);
@@ -71,7 +97,9 @@ pub(super) fn open_validated(
     }
 
     file.seek(SeekFrom::Start(0))?;
-    Ok((file, header, artifact.finish()))
+    let checksum = artifact.finish();
+    *LAST_VERIFIED.lock().unwrap_or_else(|e| e.into_inner()) = Some((header_bytes, checksum));
+    Ok((file, header, checksum))
 }
 
 fn read_padding(

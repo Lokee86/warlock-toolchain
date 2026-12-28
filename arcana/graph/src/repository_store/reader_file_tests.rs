@@ -81,6 +81,26 @@ fn file_reader_rejects_section_corruption_during_streaming_validation() {
     write_repository_store(&path, &sample_facts()).unwrap();
     let mut bytes = fs::read(&path).unwrap();
     let header = RepositoryHeader::decode(&bytes).unwrap();
+    let checksum = repository_artifact_checksum(&bytes);
+    for _ in 0..2 {
+        assert_eq!(
+            RepositoryStoreFile::open(&path)
+                .unwrap()
+                .artifact_checksum(),
+            checksum
+        );
+    }
+    let mut damaged = header;
+    damaged.sections[SectionKind::Nodes.index()].checksum[0] ^= 1;
+    let mut changed_header = bytes.clone();
+    changed_header[..damaged.encode().len()].copy_from_slice(&damaged.encode());
+    fs::write(&path, changed_header).unwrap();
+    assert!(matches!(
+        RepositoryStoreFile::open(&path),
+        Err(RepositoryStoreReadError::SectionChecksum(
+            SectionKind::Nodes
+        ))
+    ));
     bytes[header.section(SectionKind::Nodes).offset as usize] ^= 0x80;
     fs::write(&path, bytes).unwrap();
 

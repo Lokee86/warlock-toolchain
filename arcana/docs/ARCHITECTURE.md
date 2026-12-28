@@ -147,6 +147,8 @@ Compare the prior and candidate manifests. Shared input changes require a clean 
 
 ### Lookups and graph export
 
+Node lookups share one [immutable sorted table](../index/src/lookup/cache.rs) within the process, keyed by the store root and verified semantic snapshot ID. The retention budget is 96 MiB, including nested attributes. Larger lookups still execute. The table holds no generation lease. Each request selects a generation and rechecks the manifest and every referenced object, including on a hit. Relationship queries still load full records. CLI processes cannot share this memory.
+
 The index reader selects `S` from a pinned generation. Graph operations use its immutable graph directory. A JSON Lines session holds the pair for its entire lifetime. `export_graph` emits stable page ordering, optional explicit pins, selected language labels and edges between returned nodes. Vector jobs share the same generation binding.
 
 ## Invariants

@@ -76,7 +76,9 @@ arcana update-facts \
   --output .arcana/generation-2
 ```
 
-The standalone `update-facts` command applies declared-path replacement semantics to its complete TSV inputs. Managed `arcana scan` uses the binary path. the prior `repository.arcana` ownership index exposes only changed-path node identities, so the previous generation is never reconstructed as a full fact set before planning the cumulative overlay.
+The standalone `update-facts` command applies declared-path replacement semantics to its complete TSV inputs. Managed `arcana scan` uses the binary path. The prior `repository.arcana` ownership index exposes only changed-path node identities, so the previous generation is never reconstructed as a full fact set before planning the cumulative overlay.
+
+The [streaming rewrite](../graph/src/repository_store/rewrite.rs) checks the string table, node fields and owned relation occurrences, including unresolved evidence. When only content IDs differ, it writes the updated nodes to a new store and copies the other verified sections with checksum checks. The old generation remains untouched. General rewrites retain name and path keys during sequential node processing. Those keys and the three mapping tables share a 40 MiB scratch budget. Oversized tables use the file-backed path.
 
 The replacement input is currently a complete adapter fact file. Only facts owned by `--changed` paths are selected from it. This keeps the storage/update boundary ready for adapters that later emit file-scoped fact batches directly.
 
@@ -89,6 +91,8 @@ Packed node IDs are dense and immutable within a base generation. An overlay can
 This rule preserves fast packed traversal and prevents an incremental update from silently invalidating node identities used by consumers.
 
 ## Read-only query generations
+
+The [file reader](../graph/src/repository_store/reader_file_validation.rs) remembers one fully validated header and artifact checksum per process. Every open checks the layout and length and reads the complete payload. An exact header match and matching SHA-256 payload digest allow reuse of the prior section checks. A mismatch runs the full validator for a specific diagnostic. The remembered result contains no file handles or leases.
 
 `RepositoryQuerySnapshot::open` is the canonical interactive-query boundary. It opens the visible graph and a file-backed `RepositoryStoreFile`, checks manifest/generation identity, graph and metadata counts, and artifact integrity, and never reconstructs facts or invokes the repository compiler. Store validation computes the manifest checksum, section SHA-256 checksums, and payload SHA-256 in one file pass. Publication remains responsible for semantic graph/store consistency; `RepositorySnapshot::open` remains the explicit full reconstruction/audit interface for rich-data consumers.
 

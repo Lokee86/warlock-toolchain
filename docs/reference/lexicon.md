@@ -32,6 +32,8 @@ The library preserves unresolved evidence and possible edges. Rust path dependen
 
 The [Python adapter](../../lexicon/src/adapters/python/scope.rs) uses RustPython to identify import statements, including multiline and relative imports. It follows local imports and package initializers and keeps competing module suffixes available to the resolver. A partial scan must preserve an ambiguous import when neither candidate has priority.
 
+During a single-file incremental scan, [Arcana](../../arcana/index/src/scan/python_reuse.rs) can reuse the built-in Python adapter's prior records for an append. The old bytes must match the authenticated source digest, the new bytes must match the scan, and both inputs must parse to identical syntax trees including ranges. Directory facts and generated-source status must still agree. Reuse updates the file content identity and topology signature. Other edits and custom adapters take the ordinary analysis path.
+
 ## Code map
 
 | Surface | Source |

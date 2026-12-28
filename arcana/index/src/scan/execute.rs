@@ -260,7 +260,14 @@ fn stage_scope(
     }
     let planned = plan.changed_files.iter().chain(&plan.context_files);
     let mut context: BTreeSet<String> = planned.clone().cloned().collect();
-    expand_language_context(source_root, plan, &mut context)?;
+    if !plan.changed_files.is_empty()
+        && matches!(plan.language.as_str(), "typescript" | "javascript")
+    {
+        context.extend(super::script_scope::changed_context(
+            source_root,
+            &plan.changed_files,
+        )?);
+    }
     let context = context.into_iter().collect::<Vec<_>>();
     let scope = build_analysis_scope(
         source_root,
@@ -479,32 +486,6 @@ fn apply_full(
         );
     }
     result.map_err(ScanExecutionError::from)
-}
-
-/// Language-specific context expansion: local imports of changed files must
-/// be staged into the scoped repository so scoped adapters can re-derive
-/// resolved edges (`python_scope`/`script_scope` walks).
-fn expand_language_context(
-    source_root: &Path,
-    plan: &AnalysisPlan,
-    context: &mut BTreeSet<String>,
-) -> Result<(), ScanExecutionError> {
-    if plan.changed_files.is_empty() {
-        return Ok(());
-    }
-    if plan.language == "python" {
-        context.extend(super::python_scope::changed_context(
-            source_root,
-            &plan.changed_files,
-        )?);
-    }
-    if matches!(plan.language.as_str(), "typescript" | "javascript") {
-        context.extend(super::script_scope::changed_context(
-            source_root,
-            &plan.changed_files,
-        )?);
-    }
-    Ok(())
 }
 
 /// Source-content guards the dependency index cannot see: a Go `interface`

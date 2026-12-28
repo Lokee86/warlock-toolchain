@@ -141,6 +141,8 @@ The [fact contract](LEXICON_CONTRACT.md) specifies compatibility warnings and st
 
 ### Managed delta
 
+For a scoped Python edit, the [dependency reader](../index/src/storage/dependency_index_read.rs) follows callers transitively because their arguments can affect types in the edited file. Only the changed files and their direct dependents are selected for new file records. The [scope builder](../index/src/scope.rs) preserves directory names even for data-only folders and asks Lexicon which local Python sources to stage. A connected project can require substantially more context than the files being rewritten.
+
 Compare the prior and candidate manifests. Shared input changes require a clean graph. For a supported delta, authenticate the unchanged objects and decode only changed owners. Resolve untouched targets against the verified base store. Check stable ownership, rewrite affected metadata and compose changes with the previous effective overlay. Removing a prior change can eliminate the overlay completely. Verify the resulting store, graph identity and reverse adjacency through the same publication path.
 
 ### Lookups and graph export

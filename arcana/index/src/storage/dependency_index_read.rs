@@ -100,28 +100,34 @@ impl<'a> IndexReader<'a> {
         }
     }
 
-    /// Forward dependencies staged alongside the emit set. Go and
-    /// TypeScript/JavaScript resolution follows transitive import/type
-    /// chains (`A -> B -> C`), so those languages stage the full forward
-    /// closure; other languages keep the bounded one-hop context.
-    fn expand_forward_context(
+    /// Keep emission separate from the inputs needed for resolution.
+    /// Python infers parameter types from callers, including callers of
+    /// callers. Go and JS/TS follow transitive imports in the other direction.
+    fn expand_context(
         &mut self,
         language: &str,
         emit: &BTreeSet<String>,
     ) -> Result<BTreeSet<String>, StorageError> {
         let mut context = emit.clone();
-        if matches!(language, "go" | "typescript" | "javascript") {
+        let forward = matches!(language, "go" | "typescript" | "javascript");
+        if forward || language == "python" {
             let mut frontier: VecDeque<String> = emit.iter().cloned().collect();
             while let Some(file) = frontier.pop_front() {
                 if let Some(entry) = self.file(&file)? {
-                    for target in entry.forward {
+                    let neighbors = if forward {
+                        entry.forward
+                    } else {
+                        entry.reverse
+                    };
+                    for target in neighbors {
                         if context.insert(target.clone()) {
                             frontier.push_back(target);
                         }
                     }
                 }
             }
-        } else {
+        }
+        if !forward {
             for file in emit {
                 if let Some(entry) = self.file(file)? {
                     context.extend(entry.forward);
@@ -175,7 +181,7 @@ impl<'a> IndexReader<'a> {
                 None => missing = true,
             }
         }
-        let context = self.expand_forward_context(language, &emit)?;
+        let context = self.expand_context(language, &emit)?;
         let mut full_required = missing;
         for path in additions {
             if self.addition_hits_unresolved(language, path)? {

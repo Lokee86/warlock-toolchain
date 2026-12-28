@@ -110,7 +110,7 @@ fn full_index_and_legacy_bootstrap_match_scope_and_additions() {
     let roots = ["a.py".to_owned()];
     let expected = store.incremental_scope("python", &roots).unwrap();
     assert_eq!(expected.emit, ["a.py", "b.py"]);
-    assert_eq!(expected.context, ["a.py", "b.py"]);
+    assert_eq!(expected.context, ["a.py", "b.py", "c.py"]);
     assert!(!expected.full_required);
     // b -> shared-a is the ONLY b -> a edge: shared-node ownership matters.
     let from_b = store.incremental_scope("python", &["b.py".into()]).unwrap();
@@ -170,7 +170,7 @@ fn indexed_queries_never_load_unrelated_fact_objects() {
     .unwrap();
     let scope = store.incremental_scope("python", &["a.py".into()]).unwrap();
     assert_eq!(scope.emit, ["a.py", "b.py"]);
-    assert_eq!(scope.context, ["a.py", "b.py"]);
+    assert_eq!(scope.context, ["a.py", "b.py", "c.py"]);
 }
 
 #[test]

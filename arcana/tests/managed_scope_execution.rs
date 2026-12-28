@@ -33,6 +33,47 @@ fn scope_copies_selected_source_and_language_configuration() {
 }
 
 #[test]
+fn python_scope_uses_import_statements_and_obeys_repository_ignores() {
+    let source = TestDirectory::new("scope-imports");
+    let temp = TestDirectory::new("scope-temp");
+    write(
+        &source.path,
+        "app.py",
+        "'''\nimport unrelated\n'''\nfrom pkg import (\n    child as alias,\n)\n",
+    );
+    write(&source.path, "pkg/__init__.py", "");
+    write(
+        &source.path,
+        "pkg/child.py",
+        "if True: import a; from . import b\n",
+    );
+    write(&source.path, "pkg/b.py", "from ..c \\\n    import run\n");
+    write(&source.path, "a.py", "import app\n");
+    write(&source.path, "c.py", "def run(): pass\n");
+    write(&source.path, "unrelated.py", "");
+    write(&source.path, ".lexiconignore", "ignored/\n");
+    write(&source.path, "ignored/a.py", "raise Exception()\n");
+    write(&source.path, "ignored/schemas/payload.json", "{}");
+    write(&source.path, "schemas/payload.json", "{}");
+    let repo =
+        build_analysis_scope(&source.path, &temp.path, "python", &["app.py".into()]).unwrap();
+    for file in [
+        "app.py",
+        "a.py",
+        "pkg/__init__.py",
+        "pkg/child.py",
+        "pkg/b.py",
+        "c.py",
+    ] {
+        assert!(repo.join(file).is_file(), "missing {file}");
+    }
+    assert!(repo.join("schemas").is_dir());
+    assert!(!repo.join("schemas/payload.json").exists());
+    assert!(!repo.join("ignored").exists());
+    assert!(!repo.join("unrelated.py").exists());
+}
+
+#[test]
 fn scope_never_copies_its_own_output_inside_the_checkout() {
     for (language, config) in [
         ("rust", "Cargo.toml"),

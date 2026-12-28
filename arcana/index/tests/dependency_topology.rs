@@ -11,7 +11,7 @@ use graph::{
 use support::TestDirectory;
 
 #[test]
-fn dependency_scope_matches_bounded_one_hop_behavior() {
+fn python_stages_transitive_callers_but_only_emits_direct_dependents() {
     let directory = TestDirectory::new("dependency-scope");
     let store = Store::new(&directory.path);
     let files = vec![
@@ -62,7 +62,7 @@ fn dependency_scope_matches_bounded_one_hop_behavior() {
     let scope = store.incremental_scope("python", &["a.py".into()]).unwrap();
     assert!(!scope.full_required);
     assert_eq!(scope.emit, vec!["a.py", "b.py"]);
-    assert_eq!(scope.context, vec!["a.py", "b.py"]);
+    assert_eq!(scope.context, vec!["a.py", "b.py", "c.py"]);
 
     for path in ["b.py", "d.py", "e.py"] {
         assert!(
@@ -116,7 +116,7 @@ fn typescript_scope_follows_transitive_forward_context() {
     );
 
     // Transitive forward context (`a.ts -> b.ts -> c.ts`): unlike the
-    // one-hop python scope, `c.ts` must be staged for scoped analysis.
+    // one-hop Python forward scope, `c.ts` must be staged for scoped analysis.
     let scope = store
         .incremental_scope("typescript", &["a.ts".into()])
         .unwrap();

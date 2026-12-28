@@ -4,6 +4,7 @@ mod extract;
 mod facts;
 mod model;
 mod resolve;
+mod scope;
 mod semantic;
 mod source;
 
@@ -13,9 +14,11 @@ use crate::{
 };
 
 use discovery::discover;
+pub use discovery::excluded_directory;
 use extract::{ExtractionMetrics, extract_repository};
 use facts::Facts;
 use resolve::resolve;
+pub use scope::expand_context;
 
 pub const ADAPTER_VERSION: &str = "0.5.0";
 
@@ -114,6 +117,7 @@ impl LanguageAdapter for PythonAdapter {
                     "semantic/outcomes.rs",
                     include_bytes!("semantic/outcomes.rs"),
                 ),
+                ("scope.rs", include_bytes!("scope.rs")),
                 ("source.rs", include_bytes!("source.rs")),
             ],
         )

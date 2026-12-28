@@ -295,6 +295,63 @@ fn write_both(inc: &Path, oracle: &Path, path: &str, content: &str) {
 }
 
 #[test]
+fn python_scoped_edit_preserves_ambiguous_imports_and_data_directories() {
+    let root = TestDirectory::new("python-scope");
+    let inc = root.path.join("inc/repo");
+    let oracle = root.path.join("oracle/repo");
+    let source = "import a.tools\nfrom tools import run\nrun()\n";
+    for repo in [&inc, &oracle] {
+        write(repo, "app.py", source);
+        write(repo, "a/tools.py", "def run(): pass\n");
+        write(repo, "b/tools.py", "def run(): pass\n");
+        write(repo, "data/schemas/example.json", "{}");
+    }
+    let (lex, requests) = init_incremental(&inc, &root.path.join("adapters"), "python");
+    write_both(&inc, &oracle, "app.py", &format!("{source}# edit\n"));
+    lex.scan().unwrap();
+    assert_last_requests(&requests, "comment edit", &["app.py"], &[]);
+    assert_incremental_parity(
+        &lex,
+        &oracle,
+        &root.path.join("oracle-adapters"),
+        "python",
+        "scoped edit",
+    );
+}
+
+#[test]
+fn python_scoped_target_keeps_transitive_caller_evidence() {
+    let root = TestDirectory::new("python-flow");
+    let inc = root.path.join("inc/repo");
+    let oracle = root.path.join("oracle/repo");
+    let source = "from pathlib import Path\ndef read(path: Path): return path.exists()\n";
+    for repo in [&inc, &oracle] {
+        write(repo, "a.py", source);
+        write(
+            repo,
+            "b.py",
+            "from a import read\ndef middle(path): return read(path)\n",
+        );
+        write(
+            repo,
+            "c.py",
+            "from b import middle\ndef caller(path=None): return middle(path)\n",
+        );
+    }
+    let (lex, requests) = init_incremental(&inc, &root.path.join("adapters"), "python");
+    write_both(&inc, &oracle, "a.py", &format!("{source}# edit\n"));
+    lex.scan().unwrap();
+    assert_last_requests(&requests, "caller context", &["a.py", "b.py"], &[]);
+    assert_incremental_parity(
+        &lex,
+        &oracle,
+        &root.path.join("oracle-adapters"),
+        "python",
+        "parameter flow",
+    );
+}
+
+#[test]
 fn python_add_rename_delete_stay_incremental_and_match_full() {
     let root = TestDirectory::new("structural-python");
     let inc = root.path.join("inc").join("repo");

@@ -22,11 +22,9 @@ impl BindingResolver {
         module_names.sort();
         let mut modules_by_suffix: HashMap<String, Vec<String>> = HashMap::new();
         for name in module_names {
-            let parts = name.split('.').collect::<Vec<_>>();
-            for index in 0..parts.len() {
-                let suffix = parts[index..].join(".");
+            for suffix in super::super::scope::module_suffixes(&name) {
                 modules_by_suffix
-                    .entry(suffix)
+                    .entry(suffix.to_owned())
                     .or_default()
                     .push(name.clone());
             }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare old Lexicon+Arcana and unified Arcana on isolated Git archives."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 import math
@@ -118,17 +119,28 @@ def stop_tree(process):
         try:
             child.kill()
         except psutil.NoSuchProcess:
-            pass
+            # The child has already exited.
+            continue
     if process.poll() is None:
         process.kill()
     process.wait()
 
 
-def metrics(stderr):
-    stages = []
-    for name, elapsed, fields in PERF.findall(stderr):
-        stages.append({'stage': name, 'elapsed_ms': float(elapsed), 'fields': fields.strip()})
-    return {'stages': stages, 'adapter_modes': {k: sorted(v) for k, v in adapter_modes(stderr).items()}}
+def metrics(stderr, stdout=''):
+    def records(text):
+        return [(name, elapsed, fields.strip()) for name, elapsed, fields in PERF.findall(text)]
+    errors = records(stderr)
+    seen = Counter(errors)
+    extra = []
+    for record in records(stdout):
+        if seen[record]:
+            seen[record] -= 1
+        else:
+            extra.append(record)
+    stages = [{'stage': name, 'elapsed_ms': float(elapsed), 'fields': fields}
+              for name, elapsed, fields in (*errors, *extra)]
+    modes = adapter_modes(stderr + '\n' + stdout)
+    return {'stages': stages, 'adapter_modes': {k: sorted(v) for k, v in modes.items()}}
 
 
 def state_bytes(repo):
@@ -187,7 +199,7 @@ def published_source(repo, old, relative):
     return {'generation': generation, 'snapshot_id': semantic, 'content_id': files[0]['content_id']}
 
 
-def run(command, env, timeout):
+def run(command, env, timeout, *, legacy=False):
     with tempfile.TemporaryFile(mode='w+t', encoding='utf-8') as out, tempfile.TemporaryFile(mode='w+t', encoding='utf-8') as err:
         start = time.perf_counter()
         process = subprocess.Popen([str(x) for x in command], stdout=out, stderr=err, env=env)
@@ -207,7 +219,7 @@ def run(command, env, timeout):
         raise RuntimeError(f'command failed ({code}): {command}\n{stderr}\n{stdout}')
     return {'elapsed_ms': elapsed, 'peak_rss_bytes': peak, 'rss_complete': complete,
             'observed_write_bytes': sampler.observed_write_bytes,
-            'stdout': stdout, 'stderr': stderr, **metrics(stderr)}
+            'stdout': stdout, 'stderr': stderr, **metrics(stderr, stdout if legacy else '')}
 
 
 def watch(command, env, target, repo, relative, old, timeout):
@@ -261,10 +273,11 @@ def watch(command, env, target, repo, relative, old, timeout):
         finally:
             stop_tree(process)
             peak, complete = sampler.stop()
+        stdout = out_path.read_text(encoding='utf-8') if old else ''
         return {'elapsed_ms': elapsed, 'peak_rss_bytes': peak, 'rss_complete': complete,
                 'observed_write_bytes': sampler.observed_write_bytes,
                 'readiness_publication': ready, 'publication': proof, 'notice_source': source,
-                'stderr': text, **metrics(text)}
+                'stdout': stdout, 'stderr': text, **metrics(text, stdout)}
 
 
 def lookups(command, env, timeout, term, samples):
@@ -302,14 +315,16 @@ def scenario(spec, old, repository, revision, edit, timeout, term=None, samples=
         phases = {}
         def measure(name, command):
             before = state_bytes(repo)
-            result = run(command, env, timeout)
+            result = run(command, env, timeout, legacy=old)
             after = state_bytes(repo)
             result.update(state_bytes_after=after, state_bytes_delta=after - before)
             try:
                 report = json.loads(result['stdout'])
                 result['publication'] = {k: report.get(k) for k in ('mode', 'fallback', 'changed')}
             except (ValueError, AttributeError):
-                pass
+                # Older commands need not emit a JSON publication report.
+                phases[name] = result
+                return
             phases[name] = result
         measure('cold_index', [base, 'init', *root, '--languages', 'python', '--adapters', spec['adapters']] + ([] if old else ['--json']))
         if old:
@@ -338,7 +353,7 @@ def scenario(spec, old, repository, revision, edit, timeout, term=None, samples=
         return phases, fixture
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', type=Path, required=True)
     parser.add_argument('--revision', required=True)
@@ -354,6 +369,11 @@ def main():
         parser.error('lookup samples must be positive')
     if not math.isfinite(args.timeout) or args.timeout <= 0 or Path(args.edit).is_absolute() or '..' in Path(args.edit).parts:
         parser.error('timeout must be positive and edit must be a relative path without ..')
+    return args
+
+
+def main():
+    args = parse_args()
     old, new = bundle(args.old_bundle, True), bundle(args.new_bundle, False)
     specs = {'old': old, 'new': new}
     binaries = {name: {k: {'path': str(v), 'sha256': digest(v)}

@@ -36,7 +36,8 @@ def read_tree(root, writes=None) -> tuple[int | None, bool]:
                 # including children which have exited between samples.
                 writes[(member.pid, member.create_time())] = member.io_counters().write_bytes
             except (AttributeError, NotImplementedError, psutil.Error):
-                pass
+                # Per-process I/O counters are optional; retain earlier samples.
+                continue
     return total, complete and total is not None
 
 

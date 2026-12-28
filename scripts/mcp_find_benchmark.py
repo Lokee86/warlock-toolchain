@@ -91,13 +91,16 @@ async def benchmark(args):
     start = time.perf_counter()
     async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
         await asyncio.wait_for(client.initialize(), args.timeout)
-        startup_ms = (time.perf_counter() - start) * 1000
+        initialized = time.perf_counter()
         tools = await asyncio.wait_for(client.list_tools(), args.timeout)
         tool = find_tool(item.name for item in tools.tools)
+        listed = time.perf_counter()
         status_result = await asyncio.wait_for(client.call_tool("warlock_status", {}), args.timeout)
         status = response("warlock_status", status_result)
+        ready = time.perf_counter()
         result = await measure(client, tool, status, args.find, args.samples, timeout=args.timeout)
-    return {"startup_ms": startup_ms, **result}
+    return {"startup_ms": (initialized - start) * 1000, "list_ms": (listed - initialized) * 1000,
+            "status_ms": (ready - listed) * 1000, **result}
 
 
 def main():

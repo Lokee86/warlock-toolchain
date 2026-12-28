@@ -55,6 +55,28 @@ class AcceptanceTests(unittest.TestCase):
             (repo / 'source').write_bytes(b'123456')
             self.assertEqual(bench.state_bytes(repo), 3)
 
+    def test_legacy_metrics_include_both_streams_without_duplicate_copies(self):
+        shared = '[lexicon-perf] stage=scan.adapter.python.incremental elapsed_ms=4.5 files=2\n'
+        child = '[lexicon-perf] stage=graph.project elapsed_ms=8.0 nodes=3\n'
+        parsed = bench.metrics(shared + shared, shared + child + child)
+        self.assertEqual([stage['stage'] for stage in parsed['stages']],
+                         ['scan.adapter.python.incremental', 'scan.adapter.python.incremental',
+                          'graph.project', 'graph.project'])
+        self.assertEqual(parsed['adapter_modes']['python'], ['incremental'])
+
+    def test_legacy_run_includes_consumer_stdout_metrics(self):
+        program = (
+            "import sys; "
+            "print('[lexicon-perf] stage=graph.project elapsed_ms=8.0 nodes=3'); "
+            "print('[lexicon-perf] stage=scan.input elapsed_ms=1.0 files=2', file=sys.stderr)"
+        )
+        command = [sys.executable, '-c', program]
+        legacy = bench.run(command, os.environ.copy(), 10, legacy=True)
+        current = bench.run(command, os.environ.copy(), 10)
+        self.assertEqual([stage['stage'] for stage in legacy['stages']],
+                         ['scan.input', 'graph.project'])
+        self.assertEqual([stage['stage'] for stage in current['stages']], ['scan.input'])
+
     def test_failed_command_surfaces_diagnostics(self):
         with self.assertRaisesRegex(RuntimeError, 'diagnostic'):
             bench.run([sys.executable, '-c', "import sys; print('diagnostic', file=sys.stderr); sys.exit(1)"], os.environ.copy(), 10)
@@ -183,7 +205,7 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_scenario_routes_all_phases_and_isolates_state(self):
         calls = []
-        def fake_run(command, env, timeout):
+        def fake_run(command, env, timeout, *, legacy=False):
             calls.append([str(p) for p in command])
             return {'stdout': json.dumps({'mode': 'overlay', 'fallback': None}), 'stderr': ''}
         def fake_archive(repo, revision, destination):

@@ -5,15 +5,15 @@ from graphlib import CycleError
 import io
 import json
 from pathlib import Path
-import tempfile
 import unittest
 
 import check_architecture as gate
+from self_review import review_directory
 
 
 class Imports(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
+        scratch = review_directory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         (self.root / "Cargo.toml").write_text(
@@ -45,6 +45,15 @@ class Imports(unittest.TestCase):
         self.assertEqual(rules["app-imports"]["to_areas"], ["arcana", "rust"])
         self.assertIn("app", rules["lexicon-imports"]["to_areas"])
         self.assertEqual(rules["no-crate-cycles"]["type"], "forbid_area_cycles")
+
+    def test_approved_name_at_another_path_is_rejected(self):
+        with (self.root / "app/Cargo.toml").open("a") as f:
+            f.write('[dependencies]\nlexicon = { path = "../lexicon" }\n')
+        crates = gate.packages(self.root)
+        app = next(crate for crate in crates if crate["name"] == "app")
+        app["dependencies"][0]["path"] = str(self.root / "arcana")
+        with self.assertRaisesRegex(ValueError, "app -> lexicon"):
+            gate.import_policy(self.root, crates, self.allowed)
 
     def test_renamed_optional_target_build_and_dev_imports(self):
         manifest = self.root / "lexicon/Cargo.toml"

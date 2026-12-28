@@ -91,7 +91,9 @@ def import_policy(root, crates, allowed):
             # Runtime code must still go through arcana-index.
             if (name, target) == ("arcana", "lexicon") and dep["kind"] != "dev":
                 raise ValueError(f"{path}/Cargo.toml: arcana -> lexicon is restricted to dev-dependencies")
-            if target not in allowed[name] or not dep.get("path") or Path(dep["path"]) != root / paths[target]:
+            # Cargo can drop the Windows extended-path prefix on dependencies.
+            if (target not in allowed[name] or not dep.get("path")
+                    or not Path(dep["path"]).samefile(root / paths[target])):
                 raise ValueError(f"{path}/Cargo.toml: forbidden {dep['kind'] or 'normal'} dependency "
                                  f"{name} -> {target} (allowed: {', '.join(allowed[name]) or 'none'})")
         forbidden = sorted(paths.keys() - {name, *allowed[name]})

@@ -17,6 +17,7 @@ let
   binaries = [
     "lexicon"
     "arcana"
+    "cerberus"
     "pitlord"
     "scribe"
     "warlock"
@@ -34,6 +35,7 @@ rustPlatform.buildRustPackage {
       ../Cargo.toml
       ../arcana
       ../archivist
+      ../cerberus
       ../lexicon
       ../lexicon-cli
       ../man
@@ -81,7 +83,7 @@ rustPlatform.buildRustPackage {
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
-    for tool in arcana pitlord scribe warlock warlock-mcp; do
+    for tool in arcana cerberus pitlord scribe warlock warlock-mcp; do
       $out/bin/$tool --version | grep -F "$version"
     done
     $out/bin/lexicon version | grep -F "$version"

@@ -83,13 +83,17 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
 
 
 def bundle_tools(version: str) -> tuple[str, ...]:
-    """The standalone warlock front door first shipped after the 0.7.2 bundles."""
+    """Executables declared by the manifests for a released bundle.
+
+    Released bundles ship the five toolchain commands. The standalone
+    `warlock` front door and `warlock-ui` are source builds and never
+    manifest entries; the unified 0.8 line carries its own program
+    contract on its release branch.
+    """
     core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
     if not core:
         raise ValueError(f"invalid release version {version!r}")
-    if version_parts(core[1]) <= (0, 7, 2):
-        return tuple(name for name in TOOLS if name != "warlock")
-    return TOOLS
+    return tuple(name for name in TOOLS if name != "warlock")
 
 
 def render_homebrew(version: str, digests: dict[str, str], repo: str) -> str:

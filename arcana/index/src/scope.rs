@@ -48,11 +48,22 @@ pub fn build_analysis_scope(
             Ok(())
         })?;
     }
+    stage_sources(&root, &destination, &policy, language, &mut selected)?;
+    Ok(repository)
+}
+
+fn stage_sources(
+    root: &Path,
+    destination: &Path,
+    policy: &IgnorePolicy,
+    language: &str,
+    selected: &mut BTreeSet<String>,
+) -> std::io::Result<()> {
     // Python resolves imports against the repository's module names and
     // emits directory facts even for folders containing no Python source.
     let python = language == "python";
     let mut modules = BTreeSet::new();
-    walk_scope_files(&root, &destination, &policy, python, |path, relative| {
+    walk_scope_files(root, destination, policy, python, |path, relative| {
         let normalized = relative
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
@@ -64,12 +75,12 @@ pub fn build_analysis_scope(
         Ok(())
     })?;
     if python {
-        lexicon::adapters::python::expand_context(&root, &modules, &mut selected)?;
-        for relative in modules.intersection(&selected) {
+        lexicon::adapters::python::expand_context(root, &modules, selected)?;
+        for relative in modules.intersection(selected) {
             copy_file(&root.join(relative), &destination.join(relative))?;
         }
     }
-    Ok(repository)
+    Ok(())
 }
 
 fn expand_semantic_units(
@@ -189,18 +200,9 @@ fn walk_scope_files(
                 continue;
             }
             if ty.is_dir() {
-                if python
-                    && lexicon::adapters::python::excluded_directory(
-                        &entry.file_name().to_string_lossy(),
-                    )
-                {
-                    continue;
+                if !python || mirror_python_directory(source_root, destination, &path)? {
+                    stack.push(path);
                 }
-                if python && !destination.starts_with(&path) {
-                    let relative = path.strip_prefix(source_root).expect("walked directory");
-                    fs::create_dir_all(destination.join(relative))?;
-                }
-                stack.push(path);
             } else if ty.is_file() {
                 let relative = path
                     .strip_prefix(source_root)
@@ -210,6 +212,18 @@ fn walk_scope_files(
         }
     }
     Ok(())
+}
+
+fn mirror_python_directory(root: &Path, destination: &Path, path: &Path) -> std::io::Result<bool> {
+    let name = path.file_name().expect("directory entry").to_string_lossy();
+    if lexicon::adapters::python::excluded_directory(&name) {
+        return Ok(false);
+    }
+    if !destination.starts_with(path) {
+        let relative = path.strip_prefix(root).expect("walked directory");
+        fs::create_dir_all(destination.join(relative))?;
+    }
+    Ok(true)
 }
 
 fn include_directory_sources(

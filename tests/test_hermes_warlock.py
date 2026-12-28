@@ -251,7 +251,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
 
         return before
 
-    async def check_graph_queries(self, call, before):
+    async def check_graph_queries(self, call, names, before):
         graph_ops = (await call("warlock_arcana_capabilities"))["result"]["operations"]
         self.assertTrue(all("warlock_arcana_" + op in names for op in graph_ops))
         route = (await call("warlock_arcana_resolve_symbol", {"name": "route"}))["result"]["nodes"][0]["node_id"]
@@ -357,7 +357,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 await call(semantic + "refs", {"selector": "respond", "snapshot": before})
                 await call(semantic + "calls", {"selector": "respond", "snapshot": before})
 
-                await self.check_graph_queries(call, before)
+                await self.check_graph_queries(call, names, before)
 
                 await call("warlock_pitlord_inspect")
                 await call("warlock_pitlord_scan")

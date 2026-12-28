@@ -16,8 +16,8 @@ fn run(args: &[&str]) -> Output {
         .expect("spawn warlock-mcp")
 }
 
-fn run_with_path(args: &[&str], path: &Path) -> Output {
-    warlock_mcp()
+fn run_with_path(exe: &Path, args: &[&str], path: &Path) -> Output {
+    Command::new(exe)
         .args(args)
         .env("PATH", path)
         .output()
@@ -25,18 +25,21 @@ fn run_with_path(args: &[&str], path: &Path) -> Output {
 }
 
 /// Stage a bundle bin/ where each named tool is a copy of the warlock-mcp
-/// binary, so every tool reports the expected version.
-fn stage_bundle(root: &Path, tools: &[&str]) {
+/// binary, so every tool reports the expected version. Returns the staged
+/// warlock-mcp executable; running it keeps sibling resolution inside the
+/// staged bin directory.
+fn stage_bundle(root: &Path, tools: &[&str]) -> PathBuf {
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
     for tool in tools {
-        let exe = if cfg!(windows) {
-            format!("{tool}.exe")
-        } else {
-            tool.to_string()
-        };
-        std::fs::copy(env!("CARGO_BIN_EXE_warlock-mcp"), bin.join(exe)).unwrap();
+        std::fs::copy(
+            env!("CARGO_BIN_EXE_warlock-mcp"),
+            bin.join(format!("{tool}{exe_suffix}")),
+        )
+        .unwrap();
     }
+    bin.join(format!("warlock-mcp{exe_suffix}"))
 }
 
 fn stdout_json(output: &Output) -> Value {
@@ -238,11 +241,12 @@ fn doctor_bundle_probes_bundled_warlock_mcp() {
 fn doctor_five_program_bundle_exits_zero() {
     let bundle = tempfile::tempdir().expect("bundle");
     let empty_path = tempfile::tempdir().expect("empty path");
-    stage_bundle(
+    let staged = stage_bundle(
         bundle.path(),
         &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"],
     );
     let output = run_with_path(
+        &staged,
         &[
             "doctor",
             "--json",
@@ -267,11 +271,12 @@ fn doctor_five_program_bundle_exits_zero() {
 fn doctor_missing_required_binary_exits_one() {
     let bundle = tempfile::tempdir().expect("bundle");
     let empty_path = tempfile::tempdir().expect("empty path");
-    stage_bundle(
+    let staged = stage_bundle(
         bundle.path(),
         &["lexicon", "pitlord", "scribe", "warlock-mcp"],
     );
     let output = run_with_path(
+        &staged,
         &[
             "doctor",
             "--json",
@@ -297,7 +302,7 @@ fn doctor_missing_required_binary_exits_one() {
 fn doctor_mismatched_optional_warlock_exits_one() {
     let bundle = tempfile::tempdir().expect("bundle");
     let empty_path = tempfile::tempdir().expect("empty path");
-    stage_bundle(
+    let staged = stage_bundle(
         bundle.path(),
         &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"],
     );
@@ -309,6 +314,7 @@ fn doctor_mismatched_optional_warlock_exits_one() {
     };
     std::fs::write(bundle.path().join("bin").join(warlock_exe), b"stub").unwrap();
     let output = run_with_path(
+        &staged,
         &[
             "doctor",
             "--json",

@@ -81,22 +81,28 @@ fn open_root(path: &Path) -> io::Result<Dir> {
     Dir::open_ambient_dir(path, cap_std::ambient_authority())
 }
 
+fn directory_id(path: &str, directory: &Dir) -> Result<Id> {
+    let meta = directory.dir_metadata().map_err(|e| Failure::io(path, e))?;
+    if redirected(&meta) {
+        return Err(Failure::stale(path));
+    }
+    Ok(id(&meta))
+}
+
 impl Checkout {
     pub fn open(root: &Path) -> Result<Self> {
         let path = root.canonicalize().map_err(|e| Failure::io(".", e))?;
-        let metadata = open_root(&path)
-            .and_then(|dir| dir.dir_metadata())
-            .map_err(|e| Failure::io(".", e))?;
+        let dir = open_root(&path).map_err(|e| Failure::io(".", e))?;
         Ok(Self {
             path,
-            root: id(&metadata),
+            root: directory_id(".", &dir)?,
             parents: BTreeMap::new(),
         })
     }
 
     fn root_handle(&self) -> Result<Dir> {
         let dir = open_root(&self.path).map_err(|e| Failure::io(".", e))?;
-        if id(&dir.dir_metadata().map_err(|e| Failure::io(".", e))?) != self.root {
+        if directory_id(".", &dir)? != self.root {
             return Err(Failure::stale("."));
         }
         Ok(dir)
@@ -129,14 +135,11 @@ impl Checkout {
             parent = parent
                 .open_dir_nofollow(component)
                 .map_err(|e| Failure::io(&prefix, e))?;
-            let meta = parent.dir_metadata().map_err(|e| Failure::io(&prefix, e))?;
-            if redirected(&meta) {
-                return Err(Failure::stale(&prefix));
-            }
+            let identity = Some(directory_id(&prefix, &parent)?);
             if current.is_none() {
-                self.parents.insert(prefix.clone(), Some(id(&meta)));
+                self.parents.insert(prefix.clone(), identity);
             } else {
-                self.pin(&prefix, Some(id(&meta)), pass)?;
+                self.pin(&prefix, identity, pass)?;
             }
         }
         Ok(Some(parent))

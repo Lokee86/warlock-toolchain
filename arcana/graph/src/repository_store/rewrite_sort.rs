@@ -65,10 +65,6 @@ fn make_runs(input: &Path, work: &Path) -> Result<Vec<PathBuf>, RepositoryStoreW
         }
         writer.flush()?;
         runs.push(path);
-
-        if chunk.len() < CHUNK_VALUES {
-            break;
-        }
     }
     Ok(runs)
 }
@@ -110,5 +106,30 @@ pub(super) fn read_u32(reader: &mut impl Read) -> Result<Option<u32>, Repository
         Ok(()) => Ok(Some(u32::from_le_bytes(bytes))),
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_run_with_duplicates_keeps_later_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input");
+        let output = dir.path().join("output");
+        let mut ids = 7_u32.to_le_bytes().repeat(CHUNK_VALUES);
+        for id in [9_u32, 7, 3] {
+            ids.extend(id.to_le_bytes());
+        }
+        std::fs::write(&input, ids).unwrap();
+
+        sort_unique_u32(&input, &output, dir.path()).unwrap();
+
+        let mut reader = File::open(output).unwrap();
+        for id in [3, 7, 9] {
+            assert_eq!(read_u32(&mut reader).unwrap(), Some(id));
+        }
+        assert_eq!(read_u32(&mut reader).unwrap(), None);
     }
 }

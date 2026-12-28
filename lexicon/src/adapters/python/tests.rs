@@ -60,7 +60,13 @@ fn extraction_equivalence_requires_same_valid_syntax_and_metadata() {
     };
     let base = "def call():\n    return 'h\u{e9}llo'\n";
     assert!(eligible(base, "\n# trailing note\n"));
-    assert!(eligible(base, "\n \t\n"));
+    assert!(eligible(base, "\n\n"));
+    // A line with mixed indentation may be rejected by the parser. Never
+    // bypass extraction for an edit the configured parser cannot consume.
+    let mixed = "\n \t\n";
+    use rustpython_parser::{Parse, ast};
+    assert!(ast::Suite::parse(&format!("{base}{mixed}"), "m.py").is_err());
+    assert!(!eligible(base, mixed));
     assert!(!eligible(base, "# @Generated\n"));
     assert!(!eligible(base, "# type: ignore\n"));
     assert!(!eligible(base, "call()\n"));

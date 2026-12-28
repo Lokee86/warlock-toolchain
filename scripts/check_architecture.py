@@ -27,7 +27,9 @@ def stage(destination, base=None, *, sources=SOURCES):
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             if any(not (m.isfile() or m.isdir()) for m in archive):
                 raise ValueError("Unexpected link in baseline")
-            archive.extractall(destination, filter="data")
+            # Extracting files creates parents. Windows extended paths reject
+            # the raw slash-separated names used for tar directory metadata.
+            archive.extractall(destination, members=(m for m in archive if m.isfile()), filter="data")
         return
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *sources],

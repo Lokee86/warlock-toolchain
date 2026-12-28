@@ -26,6 +26,9 @@ class ReviewTests(unittest.TestCase):
         git("init", "-q")
         (repo / ".gitignore").write_text(".warlock/\n")
         (repo / "old.go").write_text("package old\n")
+        nested = Path("engine/src/stable.go")
+        (repo / nested).parent.mkdir(parents=True)
+        (repo / nested).write_text("package stable\n")
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
             "commit", "-qm", "base")
@@ -44,7 +47,8 @@ class ReviewTests(unittest.TestCase):
             with review.review_directory() as temporary:
                 deep = Path(temporary) / ("long" * 55)
                 before, after = review.stage_revisions(deep, base)
-                self.assertGreater(len(str(before / "old.go")), 260)
+                self.assertGreater(len(str(before / nested)), 260)
+                self.assertEqual((before / nested).read_bytes(), (after / nested).read_bytes())
                 self.assertEqual((before / "old.go").read_bytes(), (after / "new.go").read_bytes())
             self.assertFalse(Path(temporary).exists())
         self.assertEqual(old.name, new.name)

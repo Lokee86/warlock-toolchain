@@ -174,6 +174,8 @@ python scripts/sync_distribution.py --version 0.8.0 --checksums dist/SHA256SUMS.
 python scripts/sync_distribution.py --version 0.8.0 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version auto
 ```
 
+The 0.7.2 manifests list five commands. They exclude the unified CLI, desktop app and Cerberus. The 0.8 manifests also drop the standalone Lexicon executable.
+
 It writes `packaging/homebrew/warlock-toolchain.rb` (macOS arm/intel + Linux x86-64, `libexec` layout keeping `bin`/`adapters` co-located), `packaging/scoop/warlock-toolchain.json`, and `packaging/winget/Lokee86.WarlockToolchain.yaml` (manifest 1.6 singleton). `--check` verifies committed manifests without writing and exits 1 on drift. `--sync-hermes` updates `WARLOCK_VERSION` in `integrations/hermes/launch.py` and `tests/test_hermes_warlock.py`, refreshes the pinned `v<version>`/`warlock-mcp <version>` strings in the Hermes README, and optionally bumps the plugin `"version"` in `integrations/hermes/plugin.json` and the README.
 
 Only `--sync-hermes` updates the [Hermes release file](../../packaging/hermes/release.json), which supplies the pinned version and all four archive digests to CI. Package-only refreshes leave that file and the installed launcher pin alone. Use `--sync-hermes --hermes-plugin-version auto` to increment the plugin patch number once when the stable bundle advances. Repeating a release preserves the plugin version. Automatic sync rejects a downgrade. Pass an exact plugin version instead for a deliberate version choice, or omit the plugin option for a bundle-only edit. Repeat the sync command with `--check` to verify all files without writing.

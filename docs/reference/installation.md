@@ -12,7 +12,7 @@ The [Warlock tools](../../README.md#tools) are separate programs developed in th
 
 | What you install | Commands you get |
 | --- | --- |
-| [Warlock v0.7.2](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2) | `lexicon`, `arcana`, `pitlord`, `scribe` and `warlock-mcp` |
+| [Warlock v0.7.2](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2), [v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
 | [0.8 bundle or source build](#recommended-installation) | `arcana`, `pitlord`, `scribe` and `warlock-mcp` |
 | [Optional unified CLI](warlock-manual.md#warlock-unified-cli-warlock) | Build `warlock` separately from the same source revision |
 | [Optional desktop app](warlock-manual.md#optional-native-gui-warlock-ui) | Build `warlock-ui` separately from the same revision as the command-line tools |

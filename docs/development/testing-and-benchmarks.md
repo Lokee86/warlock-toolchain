@@ -95,6 +95,8 @@ See [Lexicon-wide Performance Restoration](lexicon-wide-performance-restoration.
 
 The benchmark measures cold analysis and edit, add, rename and delete rounds. It records wall time, throughput, sampled process-tree RSS and incremental stage evidence. Use `--json PATH` for machine-readable results or `--markdown` to print a table. For pre-cutover comparisons, use the [acceptance benchmark](../../scripts/arcana_acceptance_benchmark.md) with two packaged builds and a pinned Git revision.
 
+For graph protocol parity, set `ARCANA_PARITY_BASELINE` to the 0.7.2 Arcana executable and run `cargo test -p arcana-graph --lib every_operation_matches_pre_cutover_json_responses -- --ignored`. This checks each implementation version against its own build and compares all other response fields exactly, including protocol version and operation names.
+
 ```bash
 python scripts/benchmark_scale.py --quick --markdown
 python scripts/benchmark_scale.py --scale --json results.json

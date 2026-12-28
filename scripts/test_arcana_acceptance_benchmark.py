@@ -203,6 +203,25 @@ class AcceptanceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'different nodes'):
                 bench.lookups(['cli'], {}, 30, 'term', 1)
 
+    @mock.patch.object(bench.time, 'sleep')
+    def test_cleanup_retries_only_transient_sharing_violations(self, sleep):
+        locked = PermissionError('checkout in use')
+        locked.winerror = 32
+        with mock.patch.object(bench.tempfile, 'TemporaryDirectory') as directory:
+            cleanup = directory.return_value.cleanup
+            cleanup.side_effect = [locked, None]
+            with bench.temporary_checkout():
+                pass
+            sleep.assert_called_once()
+            self.assertEqual(cleanup.call_count, 2)
+
+            for error, attempts in [(PermissionError('denied'), 1), (locked, 6)]:
+                cleanup.reset_mock()
+                cleanup.side_effect = error
+                with self.assertRaises(PermissionError), bench.temporary_checkout():
+                    pass
+                self.assertEqual(cleanup.call_count, attempts)
+
     def test_scenario_routes_all_phases_and_isolates_state(self):
         calls = []
         def fake_run(command, env, timeout, *, legacy=False):

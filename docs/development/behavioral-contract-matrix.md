@@ -26,6 +26,8 @@ The matrix protects independently usable component boundaries, immutable publica
 | Arcana publishes the matching index and graph as one generation. Failed publication preserves the previous head. | `arcana/tests/managed_publication.rs`, `arcana/tests/managed_recovery.rs` |
 | Current reads detect source inventory and configuration changes; explicit historical reads remain pinned. | `arcana/tests/managed_status_report.rs`, `pitlord/pitlord-arcana/src/snapshot.rs` |
 | Raw and managed index readers reject malformed snapshot manifests even when the digest matches. | `arcana/index/tests/lookup.rs` |
+| All 17 graph operations match the pre-cutover protocol. The capabilities response reports the version of its own build. | `arcana/graph/src/protocol/tests.rs` with `ARCANA_PARITY_BASELINE` |
+| Acceptance timings exclude temporary checkout cleanup. Windows sharing violations get bounded retries and persistent errors surface. | `scripts/test_arcana_acceptance_benchmark.py` |
 | Arcana lookup, graph queries, and protocol use the selected generation. | `arcana/src/commands/lookup_tests.rs`, `arcana/graph/src/` |
 | A managed handle checks freshness with the adapters used for its scan. A newly opened handle uses its own configured adapters. | `arcana/tests/managed_status_report.rs` and `arcana/tests/managed_semantic_matrix.rs` |
 | Replacing an external helper invalidates reuse once. Cancelling a running helper stops its descendants and preserves the old snapshot. | `arcana/index/tests/frontend_freshness.rs` |

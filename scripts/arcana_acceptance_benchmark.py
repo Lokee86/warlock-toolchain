@@ -2,6 +2,7 @@
 """Compare old Lexicon+Arcana and unified Arcana on isolated Git archives."""
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -297,13 +298,30 @@ def lookups(command, env, timeout, term, samples):
             'repeat_ms': timings[1:], 'median_repeat_ms': statistics.median(timings[1:])}
 
 
+@contextmanager
+def temporary_checkout():
+    directory = tempfile.TemporaryDirectory(prefix='arcana-acceptance-')
+    try:
+        yield directory.name
+    finally:
+        # Windows can briefly retain a handle to the checkout after a child exits.
+        for attempt in range(6):
+            try:
+                directory.cleanup()
+                break
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) != 32 or attempt == 5:
+                    raise
+                time.sleep(0.1 * 2**attempt)
+
+
 def scenario(spec, old, repository, revision, edit, timeout, term=None, samples=5):
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')}
     env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM='1')
     for name in ('LEXICON_STATE_DIR', 'ARCANA_STATE_DIR', 'WARLOCK_STATE_DIR'):
         env.pop(name, None)
     env['LEXICON_PERF'] = '1'
-    with tempfile.TemporaryDirectory(prefix='arcana-acceptance-') as temp:
+    with temporary_checkout() as temp:
         repo = Path(temp) / 'repo'; repo.mkdir()
         fixture = archive(repository, revision, repo)
         target = repo / edit

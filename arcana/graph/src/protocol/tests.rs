@@ -1022,6 +1022,11 @@ fn every_operation_matches_pre_cutover_json_responses() {
     for (id, request) in requests.iter_mut().enumerate() {
         request["id"] = json!(id);
     }
+    let version = Command::new(&executable).arg("--version").output().unwrap();
+    assert!(version.status.success());
+    let version = String::from_utf8(version.stdout).unwrap();
+    let baseline = version.trim().strip_prefix("Arcana ").unwrap();
+    assert!(!baseline.is_empty());
     let mut child = Command::new(executable)
         .args(["protocol", "--snapshot"])
         .arg(&current)
@@ -1048,7 +1053,12 @@ fn every_operation_matches_pre_cutover_json_responses() {
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(responses.len(), requests.len());
-    for (request, expected) in requests.iter().zip(responses) {
+    for (request, mut expected) in requests.iter().zip(responses) {
+        if request["op"] == "capabilities" {
+            let version = &mut expected["result"]["implementation_version"];
+            assert_eq!(*version, baseline);
+            *version = json!(env!("CARGO_PKG_VERSION"));
+        }
         assert_eq!(
             snapshot.handle_line(&request.to_string()),
             expected,

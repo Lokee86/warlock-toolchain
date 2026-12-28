@@ -170,7 +170,10 @@ class WorkflowSmokeTests(unittest.TestCase):
                 (installed / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").is_file()
             )
             self.assertTrue((skills / "lexicon-arcana" / "SKILL.md").is_file())
-            self.assertFalse((installed / "share/man").exists())
+            self.assertEqual(
+                {page.name for page in (installed / "man" / "man1").iterdir() if page.is_file()},
+                {f"{tool}.1" for tool in expected},
+            )
             self.assertFalse((installed / "grimoire.exe").exists())
 
             workflow.install(build, root / "full", skill_roots=[])
@@ -731,8 +734,11 @@ class WorkflowSmokeTests(unittest.TestCase):
             # Unselected components do not get their man page installed.
             self.assertFalse((man_dir / "lexicon.1").exists())
 
-    def test_installer_skip_man_and_platform_gating(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
+    def test_windows_installer_can_override_or_skip_manual_directory(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as raw,
+            mock.patch("platform.system", return_value="Windows"),
+        ):
             root = Path(raw)
             adapter_payload(root / "adapters")
             (root / "bin").mkdir()
@@ -744,11 +750,16 @@ class WorkflowSmokeTests(unittest.TestCase):
             )
             man_dir = root / "man-out"
             out = root / "out"
+            bundle_installer.install(root, out, ["arcana"], skill_roots=[], skip_man=True)
+            self.assertFalse((out / "man").exists())
+
             bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir, skip_man=True)
             self.assertFalse(man_dir.exists())
-            # An explicit --man-dir installs pages even on non-Unix platforms.
+            self.assertFalse((out / "man").exists())
+
             bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir)
             self.assertTrue((man_dir / "arcana.1").is_file())
+            self.assertFalse((out / "man").exists())
 
 
 if __name__ == "__main__":

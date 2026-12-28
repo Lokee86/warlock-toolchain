@@ -8,7 +8,7 @@ Define the build, test, packaging, installation, verification, and GitHub releas
 
 ## Overview
 
-The [0.8 bundle](../../README.md#tools) contains four commands. Arcana includes the Lexicon language adapters. Pitlord, Archivist (`scribe`) and `warlock-mcp` ship alongside it. Build the optional `warlock` CLI and `warlock-ui` separately. The 0.7.2 bundle contains Lexicon, Arcana, Pitlord, Scribe and Warlock MCP.
+The [0.8 bundle](../../README.md#tools) contains four commands. Arcana includes the Lexicon language adapters. Pitlord, Archivist (`scribe`) and `warlock-mcp` ship alongside it. Build the optional `warlock` CLI and `warlock-ui` separately. The 0.7.3 bundle contains Lexicon, Arcana, Pitlord, Scribe and Warlock MCP.
 
 Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legacy Go Lexicon engine/adapters are not active release inputs.
 
@@ -119,7 +119,7 @@ Install a single product:
 python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH --component arcana
 ```
 
-The workflow uses the same installer as `python scripts/install.py --source build`. On Unix it installs the selected [manual pages](../reference/installation.md#manual-pages) by default. Use `--man-dir <DIR>` to choose their destination or `--skip-man` to omit them.
+The workflow uses the same installer as `python scripts/install.py --source build`. On every platform it installs the selected [manual pages](../reference/installation.md#manual-pages) by default. Use `--man-dir <DIR>` to choose their destination or `--skip-man` to omit them.
 
 Selecting Arcana installs the adapter tree and the production `lexicon-arcana` skill. The default skill roots are `~/.agents/skills` and `~/.hermes/skills`. Use repeatable `--skills-dir` options or pass `--skip-skills`. Configure clients with an authorized checkout. See [Warlock MCP setup](../reference/warlock-mcp.md).
 
@@ -174,7 +174,7 @@ python scripts/sync_distribution.py --version 0.8.0 --checksums dist/SHA256SUMS.
 python scripts/sync_distribution.py --version 0.8.0 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version auto
 ```
 
-The 0.7.2 manifests list five commands. They exclude the unified CLI, desktop app and Cerberus. The 0.8 manifests also drop the standalone Lexicon executable.
+The 0.7.3 manifests list five commands. They exclude the unified CLI, desktop app and Cerberus. The 0.8 manifests also drop the standalone Lexicon executable.
 
 It writes `packaging/homebrew/warlock-toolchain.rb` (macOS arm/intel + Linux x86-64, `libexec` layout keeping `bin`/`adapters` co-located), `packaging/scoop/warlock-toolchain.json`, and `packaging/winget/Lokee86.WarlockToolchain.yaml` (manifest 1.6 singleton). `--check` verifies committed manifests without writing and exits 1 on drift. `--sync-hermes` updates `WARLOCK_VERSION` in `integrations/hermes/launch.py` and `tests/test_hermes_warlock.py`, refreshes the pinned `v<version>`/`warlock-mcp <version>` strings in the Hermes README, and optionally bumps the plugin `"version"` in `integrations/hermes/plugin.json` and the README.
 

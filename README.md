@@ -48,7 +48,7 @@ This branch targets **0.8.0**. From the Warlock checkout, install the [build pre
 python scripts/workflow.py build --version 0.8.0 --jobs 1
 ```
 
-Add the resulting `build/bin` directory to your session’s `PATH`. Keep `build/adapters` beside it. The [0.7.2 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2) includes `lexicon` and uses toolset 0.1.0. Follow the [0.7.2 instructions](https://github.com/Lokee86/warlock-toolchain/tree/v0.7.2#readme) for that bundle. The source build uses Arcana for analysis.
+Add the resulting `build/bin` directory to your session’s `PATH`. Keep `build/adapters` beside it. The [0.7.3 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3) includes `lexicon` and uses toolset 0.1.0. Follow the [0.7.3 instructions](https://github.com/Lokee86/warlock-toolchain/tree/v0.7.3#readme) for that bundle. The source build uses Arcana for analysis.
 
 ### 2. Try the caller lookup
 

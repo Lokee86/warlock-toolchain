@@ -184,12 +184,16 @@ fn doctor_bundle_accepts_the_four_shipped_programs() {
         }
     }
 
-    let output = run(&[
+    let source_only = bin.join(format!("warlock{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(source_only, b"unrunnable source-only executable").unwrap();
+
+    let args = [
         "doctor",
         "--json",
         "--bundle",
         temp.path().to_str().unwrap(),
-    ]);
+    ];
+    let output = run(&args);
     assert!(output.status.success(), "{}", stderr_text(&output));
     let report = stdout_json(&output);
     assert_eq!(report["ok"], true);
@@ -202,6 +206,23 @@ fn doctor_bundle_accepts_the_four_shipped_programs() {
         assert_eq!(binary["matches_expected"], true);
         assert_eq!(binary["path"], path.display().to_string());
     }
+
+    let pitlord = bin.join(format!("pitlord{}", std::env::consts::EXE_SUFFIX));
+    // Remove its hard link before replacing it with an unrunnable file.
+    std::fs::remove_file(&pitlord).unwrap();
+    std::fs::write(&pitlord, b"unrunnable required executable").unwrap();
+    let output = run(&args);
+    assert_eq!(output.status.code(), Some(1));
+    let report = stdout_json(&output);
+    assert_eq!(report["ok"], false);
+    let pitlord = report["binaries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "pitlord")
+        .unwrap();
+    assert_eq!(pitlord["found"], true);
+    assert_eq!(pitlord["matches_expected"], false);
 }
 
 #[test]

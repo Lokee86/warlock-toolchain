@@ -12,12 +12,12 @@ The [Warlock tools](../../README.md#tools) are separate programs developed in th
 
 | What you install | Commands you get |
 | --- | --- |
-| [Warlock v0.7.2](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2), [v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
+| [Warlock v0.7.3](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3), [v0.7.2](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2), [v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
 | [0.8 bundle or source build](#recommended-installation) | `arcana`, `pitlord`, `scribe` and `warlock-mcp` |
 | [Optional unified CLI](warlock-manual.md#warlock-unified-cli-warlock) | Build `warlock` separately from the same source revision |
 | [Optional desktop app](warlock-manual.md#optional-native-gui-warlock-ui) | Build `warlock-ui` separately from the same revision as the command-line tools |
 
-These instructions target the 0.8 source tree. The 0.7.2 bundle uses toolset 0.1.0 and separate Lexicon and Arcana executables. The 0.8 bundle uses toolset 0.3.0 and Arcana for analysis. Use `arcana find create_path` after indexing. For 0.7.2, use the [tagged instructions](https://github.com/Lokee86/warlock-toolchain/tree/v0.7.2#readme).
+These instructions target the 0.8 source tree. The 0.7.3 bundle uses toolset 0.1.0 and separate Lexicon and Arcana executables. The 0.8 bundle uses toolset 0.3.0 and Arcana for analysis. Use `arcana find create_path` after indexing. For 0.7.3, use the [tagged instructions](https://github.com/Lokee86/warlock-toolchain/tree/v0.7.3#readme).
 
 ## Prerequisites
 
@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/inst
 irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
 ```
 
-Flags: `--version <VER>` / `-Version` (default `latest`, resolved via the GitHub API), `--bin-dir`, `--adapters-dir`, repeatable `--component`, `--skip-skills`, `--repo <OWNER/REPO>` (default `Lokee86/warlock-toolchain`), `--base-url <URL>` (local mirrors/testing), `--dry-run`, and `--help`. Select components supported by the downloaded bundle. In 0.7.2, install both `lexicon` and `arcana` to install the CLI skill, and select `lexicon` to install adapters. In 0.8, `arcana` supplies the skill and adapters. The installers then print the `warlock-mcp doctor` and `warlock-mcp init` next steps.
+Flags: `--version <VER>` / `-Version` (default `latest`, resolved via the GitHub API), `--bin-dir`, `--adapters-dir`, repeatable `--component`, `--skip-skills`, `--repo <OWNER/REPO>` (default `Lokee86/warlock-toolchain`), `--base-url <URL>` (local mirrors/testing), `--dry-run`, and `--help`. Select components supported by the downloaded bundle. In 0.7.3, install both `lexicon` and `arcana` to install the CLI skill, and select `lexicon` to install adapters. In 0.8, `arcana` supplies the skill and adapters. The installers then print the `warlock-mcp doctor` and `warlock-mcp init` next steps.
 
 ## Package managers
 
@@ -87,9 +87,9 @@ For native-only analysis, `cargo build --release --locked -p arcana -p pitlord-c
 
 The source build stages one page per built command in `build/share/man/man1`. Both Python installers prefer those pages even if the checkout changes afterward. Cargo-only builds and older checkout builds use the pages in `man/`.
 
-On macOS and Linux, installs into `<prefix>/bin` or `<prefix>/sbin` use `<prefix>/share/man/man1`. Other binary directories use `<bin-dir>/man/man1`, which [man-db searches before a sibling `share/man`](https://man7.org/linux/man-pages/man5/manpath.5.html) for unmapped paths. If `<bin-dir>/man` is a file or link, the installer preserves it and uses `<bin-dir>/share/man/man1`. The installer prints the destination and a command to read the installed copy directly.
+On all platforms, installs into `<prefix>/bin` or `<prefix>/sbin` use `<prefix>/share/man/man1`. Other binary directories use `<bin-dir>/man/man1`, which [man-db searches before a sibling `share/man`](https://man7.org/linux/man-pages/man5/manpath.5.html) for unmapped paths. If `<bin-dir>/man` is a file or link, the installer preserves it and uses `<bin-dir>/share/man/man1`. The installer prints the destination and a command to read the installed copy directly.
 
-To check a default install, run these commands in the same shell.
+To check a default install on macOS or Linux, run these commands in the same shell.
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
@@ -99,7 +99,7 @@ man arcana
 
 If `man -w` points to an older page in a linked directory, use the printed `man -M` command to read the new copy. To prioritize the default installation, add the parent of `man1` with `export MANPATH="$HOME/.local/share/man:${MANPATH:-}"`. For an uninstalled build, use `man -M "$PWD/build/share/man" arcana`. Preview the optional desktop manual directly with `man ./man/warlock-ui.1`.
 
-The Python installers and `install.sh` accept `--man-dir <DIR>` for the directory containing the `.1` files and `--skip-man` to omit them. Windows requires an explicit `--man-dir`.
+Starting with 0.7.3, Windows installs manual pages by default too. Use `-ManDir <DIR>` in PowerShell or `--man-dir <DIR>` in Python and Bash to choose the directory for the `.1` files. Use `-SkipMan` or `--skip-man` to omit them. The 0.7.2 installer on Windows requires an explicit manual directory.
 
 ### Upgrade an existing installation
 
@@ -119,7 +119,7 @@ Stop new writers and restore the old tools, adapters, skills and client configur
 
 ## Combined bundle
 
-The combined archive is named `lexicon-arcana-bundle` in 0.7.2 and `warlock-bundle` in 0.8. It includes the [programs for that version](#overview), language adapters and the agent skill. See [Warlock MCP setup](warlock-mcp.md) to connect a coding agent.
+The combined archive is named `lexicon-arcana-bundle` in 0.7.3 and `warlock-bundle` in 0.8. It includes the [programs for that version](#overview), language adapters and the agent skill. See [Warlock MCP setup](warlock-mcp.md) to connect a coding agent.
 
 [GitHub Releases](https://github.com/Lokee86/warlock-toolchain/releases/latest) provides macOS bundles for Apple Silicon (`darwin-aarch64`) and Intel (`darwin-x86_64`), plus Windows and Linux x86-64 bundles.
 

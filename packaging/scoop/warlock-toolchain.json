@@ -1,12 +1,12 @@
 {
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "Repository intelligence toolchain: Lexicon, Arcana, Pitlord, Scribe, and the Warlock MCP server",
   "homepage": "https://github.com/Lokee86/warlock-toolchain",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-windows-x86_64.zip",
-      "hash": "7e7d2904ba5ce0bd05c11f584be5e87feaf2c2bb5d57a60a66593baefe1f5390"
+      "url": "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.3/lexicon-arcana-bundle-0.7.3-windows-x86_64.zip",
+      "hash": "b89e45309d919d300f802e77fe06e82af29823e659229810fc3269bff91cd192"
     }
   },
   "bin": [

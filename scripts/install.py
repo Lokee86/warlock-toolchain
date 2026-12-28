@@ -234,8 +234,6 @@ def plan_man_files(
 ) -> list[tuple[Path, Path]]:
     if skip_man or not man_source.is_dir():
         return []
-    if man_dir is None and platform.system().lower() == "windows":
-        return []
     resolved = man_dir.resolve() if man_dir is not None else default_man_dir(bin_dir)
     return [
         (man_source / f"{name}.1", resolved / f"{name}.1")
@@ -342,12 +340,12 @@ def add_man_options(parser: argparse.ArgumentParser) -> None:
         "--man-dir",
         type=Path,
         default=None,
-        help="directory receiving Unix man pages (default: share/man/man1 beside bin or sbin, man/man1 inside other directories)",
+        help="directory receiving manual pages (default: share/man/man1 beside bin or sbin, man/man1 inside other directories)",
     )
     parser.add_argument(
         "--skip-man",
         action="store_true",
-        help="install binaries without installing Unix man pages",
+        help="install binaries without installing manual pages",
     )
 
 

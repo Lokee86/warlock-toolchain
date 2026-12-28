@@ -27,7 +27,7 @@ PACKAGE = ROOT / "integrations" / "hermes"
 BUNDLE = os.environ.get("WARLOCK_TEST_BUNDLE")
 SOURCE_BUNDLE = os.environ.get("WARLOCK_TEST_SOURCE_BUNDLE")
 SOURCE_VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-WARLOCK_VERSION = "0.7.2"
+WARLOCK_VERSION = "0.7.3"
 # Exercise the exact published API independently of the source bundle.
 RELEASE_UNIFIED = tuple(map(int, WARLOCK_VERSION.split(".")[:2])) >= (0, 8)
 

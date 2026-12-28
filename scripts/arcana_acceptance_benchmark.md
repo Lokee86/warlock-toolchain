@@ -4,7 +4,7 @@
 
 ```powershell
 python scripts/arcana_acceptance_benchmark.py `
-  --corpus C:\!bin\workspace\hermes-agent `
+  --corpus C:\path\to\hermes-agent `
   --revision 7798df0a83721df7ff44b9ba023d56b85b351d1e `
   --edit hermes_cli/main.py `
   --old-bundle C:\path\to\old-bundle `

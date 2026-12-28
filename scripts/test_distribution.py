@@ -216,8 +216,10 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("warlock", sd.bundle_tools("0.7.2"))
 
     def test_release_layouts_exclude_optional_frontends(self):
+        historical_tools = {"lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"}
         for version, expected in (
-            ("0.7.2", {"lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"}),
+            ("0.7.2", historical_tools),
+            ("0.7.3", historical_tools),
             ("0.8.0", {"arcana", "pitlord", "scribe", "warlock-mcp"}),
         ):
             with self.subTest(version=version):
@@ -226,17 +228,26 @@ class ManifestTests(unittest.TestCase):
                 brew = entries["homebrew/warlock-toolchain.rb"]
                 scoop = json.loads(entries["scoop/warlock-toolchain.json"])
                 winget = entries["winget/Lokee86.WarlockToolchain.yaml"]
-                for tool in ("warlock", "warlock-ui", "cerberus"):
+                for tool in expected:
+                    self.assertIn(f'libexec/"bin/{tool}"', brew)
+                    self.assertIn(f"RelativeFilePath: bin/{tool}.exe", winget)
+                for tool in {"lexicon", "warlock", "warlock-ui", "cerberus"} - expected:
                     self.assertNotIn(f'libexec/"bin/{tool}"', brew)
                     self.assertNotIn(f"bin/{tool}.exe", scoop["bin"])
                     self.assertNotIn(f"RelativeFilePath: bin/{tool}.exe", winget)
                 self.assertEqual(set(scoop["bin"]), {f"bin/{tool}.exe" for tool in expected})
 
     def test_prerelease_suffix_does_not_change_tool_selection(self):
-        for version in ("0.7.2.rc1", "0.7.2-rc.1"):
-            entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
-            self.assertIn(f"bundle-{version}-", entries["homebrew/warlock-toolchain.rb"])
-            self.assertEqual(sd.bundle_tools(version), sd.bundle_tools("0.7.2"))
+        for stable in ("0.7.2", "0.7.3"):
+            for suffix in (".rc1", "-rc.1"):
+                version = stable + suffix
+                with self.subTest(version=version):
+                    entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+                    self.assertIn(
+                        f"lexicon-arcana-bundle-{version}-",
+                        entries["homebrew/warlock-toolchain.rb"],
+                    )
+                    self.assertEqual(sd.bundle_tools(version), sd.bundle_tools(stable))
         for version in ("0.8.0-rc.1", "0.8.0", "1.0.0"):
             self.assertNotIn("lexicon", sd.bundle_tools(version))
             self.assertNotIn("cerberus", sd.bundle_tools(version))
@@ -283,6 +294,11 @@ class HermesSyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         return tmp
+
+    def test_unified_release_preserves_historical_toolset(self):
+        readme = sd.hermes_plan(REPO_ROOT, "0.8.0", None)["integrations/hermes/README.md"]
+        self.assertIn("/releases/tag/v0.8.0", readme)
+        self.assertIn("Warlock 0.7.3 exposes toolset `0.1.0`", readme)
 
     def test_sync_hermes_updates_pins(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -528,6 +544,7 @@ class PowerShellInstallerTests(unittest.TestCase):
             root = Path(tmp)
             site, staging, bin_dir = root / "site", root / "run", root / "bin"
             site.mkdir(); staging.mkdir()
+            man_dir = root / "man pages"
             name, digest = make_bundle(site, "windows-x86_64")
             write_sums(site, {t: DIGESTS[t] for t in sd.REQUIRED_TARGETS[:3]}
                        | {"windows-x86_64": digest})
@@ -536,12 +553,15 @@ class PowerShellInstallerTests(unittest.TestCase):
             try:
                 ok = self.run_ps1(
                     "-Version", VERSION, "-BaseUrl", base,
-                    "-BinDir", str(bin_dir), marker=marker,
+                    "-BinDir", str(bin_dir), "-ManDir", str(man_dir),
+                    "-SkipMan", marker=marker,
                 )
                 self.assertEqual(ok.returncode, 0, ok.stderr)
                 argv = marker_argv(marker)
                 self.assertIn("--bin-dir", argv)
                 self.assertIn(str(bin_dir), argv)
+                self.assertEqual(argv[argv.index("--man-dir") + 1], str(man_dir))
+                self.assertIn("--skip-man", argv)
 
                 sums = site / "SHA256SUMS.txt"
                 sums.write_text(sums.read_text().replace(digest, "0" * 64))

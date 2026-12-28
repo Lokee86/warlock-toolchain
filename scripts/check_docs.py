@@ -57,13 +57,11 @@ REQUIRED_DOCUMENTS = (
     "arcana/docs/STATUS.md",
 )
 REQUIRED_MAN_PAGES = (
-    "man/warlock.1",
     "man/lexicon.1",
     "man/arcana.1",
     "man/pitlord.1",
     "man/scribe.1",
     "man/warlock-mcp.1",
-    "man/warlock-ui.1",
 )
 REQUIRED_MAN_SECTIONS = (".SH NAME", ".SH SYNOPSIS", ".SH DESCRIPTION", ".SH SEE ALSO")
 RETIRED_CENTRAL_CODEMAPS = (

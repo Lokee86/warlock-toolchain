@@ -29,7 +29,7 @@ DEFAULT_DIST = ROOT / "dist"
 LEGAL_FILES = ("LICENSE.md", "LICENSING.md", "THIRD_PARTY_NOTICES.md")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
 ARCANA_PROTOCOL = "arcana.query.v1"
-BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe", "warlock")
+BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe")
 ARCANA_PROTOCOL_VERSION = 1
 ARCANA_REQUIRED_OPERATIONS = {
     "stats", "export_graph", "search_nodes", "neighbors", "impact", "paths", "operational_role"
@@ -184,7 +184,6 @@ def build(
     for name, package in (
         ("warlock-mcp", "warlock-mcp"),
         ("scribe", "archivist-cli"),
-        ("warlock", "warlock-cli"),
     ):
         if name not in selected:
             continue
@@ -297,7 +296,6 @@ def verify_versions(build_root: Path, version: str, components: Sequence[str] = 
         "pitlord": ("version", f"pitlord {version}"),
         "warlock-mcp": ("--version", f"warlock-mcp {version}"),
         "scribe": ("--version", f"scribe {version}"),
-        "warlock": ("--version", f"warlock {version}"),
     }
     commands = [
         ([build_root / "bin" / executable_name(name), argument], value)

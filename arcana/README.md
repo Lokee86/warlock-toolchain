@@ -98,6 +98,8 @@ manifest last. The source snapshot remains untouched.
 
 The default store is `.warlock/arcana/v2`. A single `CURRENT` selects an immutable physical generation `G`. Its authenticated manifest identifies the semantic snapshot `S`, the graph built from that exact input and the selected languages. A rebuild can produce a new `G` for the same `S`. Use SHA-256 fact identities across generations and resolve dense graph IDs afresh in each one.
 
+A file edit replaces all graph contributions owned by that path. Some come from shared index objects. For example, the index can store a repository-to-file containment edge with the repository while the graph assigns it to the file. Arcana includes those contributions in the update. If shared objects change or node identities differ, Arcana rebuilds the graph from verified facts.
+
 ```sh
 arcana query --repo . --name main --reverse
 arcana protocol --repo .

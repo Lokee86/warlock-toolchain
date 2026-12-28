@@ -144,6 +144,25 @@ impl SnapshotMetadata {
         Ok(all_v2)
     }
 
+    /// A graph owner can differ from the index partition. Replay unchanged shared
+    /// records separately so a file delta can retain those owned by its paths.
+    pub fn visit_shared<E: From<StorageError>>(
+        &self,
+        pass: Pass,
+        mut emit: impl FnMut(FactRecord) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let store = Store::new(&self.root);
+        for language in self.languages() {
+            if !language.shared_object_id.is_empty() {
+                visit::object(&store, language, None, pass, &mut |event| match event {
+                    Event::Record(record) => emit(record),
+                    Event::Counts { .. } => Ok(()),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     /// A no-op may only reuse a pair if every referenced object still authenticates.
     pub fn verify_objects(&self) -> Result<(), StorageError> {
         Store::new(&self.root).verify_indexes(&self.manifest)?;

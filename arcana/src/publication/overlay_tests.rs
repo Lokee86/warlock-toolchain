@@ -495,6 +495,135 @@ fn managed_incremental_store_matches_clean_rebuild() {
 }
 
 #[test]
+fn content_edit_preserves_shared_containment() {
+    assert_content_edit_preserves_shared_facts(None);
+}
+
+#[test]
+fn content_edit_preserves_shared_file_node_on_overlay() {
+    assert_content_edit_preserves_shared_facts(Some("semantic-capabilities"));
+}
+
+fn assert_content_edit_preserves_shared_facts(shared_file_node: Option<&str>) {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("v2");
+    let path = "src/a.go";
+    let repository = sha_id("shared-containment-repository");
+    let file = sha_id("shared-containment-file");
+    let mut contains = edge(&repository, &file);
+    contains["relation"] = json!("contains");
+    let mut shared_records = vec![
+        node(&repository, "repository", ".lexicon-repository", "repo"),
+        // The index stores this relationship in shared facts. The graph
+        // assigns it to the target path because the source has no file owner.
+        contains,
+    ];
+    if let Some(name) = shared_file_node {
+        // File-scoped metadata with neither a span nor an explicit index owner.
+        shared_records.push(node(&sha_id(name), "protocol", path, name));
+    }
+    let shared = write_object(&state, None, None, shared_records);
+    let prepare = |source: &str| {
+        let content_id = sha_id(source);
+        let mut record = node(&file, "file", path, "a.go");
+        record["content_id"] = json!(content_id);
+        let object = write_object(&state, Some(path), Some(&content_id), vec![record]);
+        write_snapshot(&state, source, &shared, &content_id, &object)
+    };
+
+    let first = prepare("shared-file-before");
+    let before = publish(&state, &first, false, false, || Ok(())).unwrap();
+    let second = prepare("shared-file-after");
+    let updated = publish(&state, &second, false, false, || Ok(())).unwrap();
+
+    let clean = compare_clean(&state, &second, &updated.pin.graph, Some(&before.pin.graph));
+    let clean = RepositorySnapshot::open(clean.path().join("repository.manifest")).unwrap();
+    let facts = clean.facts();
+    assert_eq!(
+        facts.nodes.len(),
+        2 + usize::from(shared_file_node.is_some())
+    );
+    assert_eq!(facts.edges.len(), 1);
+    assert_eq!(facts.edges[0].relation.as_str(), "contains");
+    assert_eq!(updated.mode, "overlay", "fallback: {:?}", updated.fallback);
+}
+
+#[test]
+fn content_edit_preserves_shared_relations_by_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("v2");
+    let edited = "src/a.go";
+    let unchanged = "src/b.go";
+    let a = sha_id("shared-relations-a");
+    let b = sha_id("shared-relations-b");
+    let shared = write_object(
+        &state,
+        None,
+        None,
+        vec![
+            node(
+                &sha_id("shared-relations-repo"),
+                "repository",
+                ".lexicon-repository",
+                "repo",
+            ),
+            // Without spans or explicit owners the functions and their relations
+            // are shared index records. The graph owns each relation by its source.
+            node(&a, "function", edited, "a"),
+            node(&b, "function", unchanged, "b"),
+            edge(&a, &b),
+            edge(&b, &a),
+            json!({
+                "record": "unresolved",
+                "source": a,
+                "relation": "calls",
+                "expression": "missing()",
+                "reason": "dynamic-target"
+            }),
+        ],
+    );
+    let file = |path: &str, name: &str, content_id: &str| {
+        let mut record = node(&sha_id(path), "file", path, name);
+        record["content_id"] = json!(content_id);
+        write_object(&state, Some(path), Some(content_id), vec![record])
+    };
+    let b_content = sha_id("unchanged");
+    let b_object = file(unchanged, "b.go", &b_content);
+    let prepare = |source: &str| {
+        let content = sha_id(source);
+        let object = file(edited, "a.go", &content);
+        write_multi_file_snapshot(
+            &state,
+            source,
+            &shared,
+            &[
+                (edited, &content, &object),
+                (unchanged, &b_content, &b_object),
+            ],
+        )
+    };
+    let before = publish(&state, &prepare("before"), false, false, || Ok(())).unwrap();
+    let second = prepare("after");
+    let updated = publish(&state, &second, false, false, || Ok(())).unwrap();
+
+    let clean = compare_clean(&state, &second, &updated.pin.graph, Some(&before.pin.graph));
+    let control = RepositorySnapshot::open(clean.path().join("repository.manifest")).unwrap();
+    assert_eq!(control.facts().edges.len(), 2);
+    assert_eq!(control.facts().unresolved.len(), 1);
+    assert_eq!(updated.mode, "overlay", "fallback: {:?}", updated.fallback);
+    let overlay = crate::repository::RepositoryUpdateBase::open(
+        updated.pin.graph.join("repository.manifest"),
+    )
+    .unwrap()
+    .overlay_changes();
+    assert_eq!(
+        overlay,
+        crate::snapshot::OverlayChanges::default(),
+        "an incoming edge owned by the untouched source is not an overlay addition"
+    );
+}
+
+#[test]
 fn graph_export_uses_reported_file_languages_across_overlay_updates() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

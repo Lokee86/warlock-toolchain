@@ -229,7 +229,8 @@ impl RepositoryStoreFile {
         CompactUnresolvedRecord::decode(&bytes).map_err(Into::into)
     }
 
-    pub(crate) fn node_owner_path(
+    /// Return the graph contribution owner, including the span and path fallbacks.
+    pub fn node_owner_path(
         &mut self,
         key: NodeKey,
     ) -> Result<Option<String>, RepositoryStoreReadError> {

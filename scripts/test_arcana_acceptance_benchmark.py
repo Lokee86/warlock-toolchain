@@ -19,7 +19,7 @@ from process_rss import read_tree
 
 class AcceptanceTests(unittest.TestCase):
     def test_archive_uses_commit_and_leaves_dirty_checkout_alone(self):
-        with tempfile.TemporaryDirectory() as raw:
+        with bench.temporary_checkout() as raw:
             root = Path(raw); repo = root / 'source'; repo.mkdir()
             (repo / 'item.py').write_text('original\n')
             git_init(repo)

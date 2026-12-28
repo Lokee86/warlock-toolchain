@@ -38,6 +38,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | Dense and filtered Pitlord graph reads agree on edges, out-of-prefix targets and unfiltered relationship counts. | `pitlord/pitlord-arcana/src/repository_source.rs` |
 | Warlock composes one Arcana publication and reports v2 status, sync and review. | `warlock-cli/tests/cli.rs`, `warlock-operations/tests/workflow.rs` |
 | Desktop reads retain a pinned generation and verify current findings. | `warlock-ui/src/backend.rs`, `pitlord/pitlord-arcana/src/snapshot.rs` |
+| Documentation validation skips disposable checkouts under the workspace `target/` directory and checks authored pages such as `docs/target/README.md`. | `scripts/test_workflow.py` (`test_documentation_ignores_generated_checkout_fixtures`) |
 | A failed install rolls back replaced commands and skills and preserves existing adapter trees | `scripts/test_workflow.py` |
 | Python call targets respect shadowed helpers, imported partials and dictionary defaults | `lexicon/tests/python_adapter.rs`, `lexicon/adapters/python/tests/test_adapter.py` |
 | Ruby imports and local file dependencies use the same literal require arguments | `lexicon/tests/ruby_adapter.rs` |

@@ -571,6 +571,14 @@ class WorkflowSmokeTests(unittest.TestCase):
             self.assertTrue((skills_dir / "lexicon-arcana" / "SKILL.md").is_file())
             self.assertEqual(bundle_installer.default_bin_dir().name, "bin")
 
+    def test_documentation_ignores_generated_checkout_fixtures(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch.object(check_docs, "ROOT", Path(raw)):
+            for folder in ("target/corpus", "docs/target"):
+                directory = Path(raw) / folder
+                directory.mkdir(parents=True)
+                (directory / "README.md").touch()
+            self.assertEqual(check_docs.documentation_files(), [Path(raw) / "docs/target/README.md"])
+
     def test_manual_requires_exact_section_headings(self) -> None:
         with tempfile.TemporaryDirectory() as raw, mock.patch.object(check_docs, "ROOT", Path(raw)), \
                 mock.patch.object(check_docs, "REQUIRED_DOCUMENTS", ()), \

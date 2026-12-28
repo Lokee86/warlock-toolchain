@@ -1,6 +1,8 @@
 use std::fmt::Write as FmtWrite;
 
-use crate::repository::{NodeFact, RelationKind, RepositoryCatalogue, edge_kind_to_relation};
+use crate::repository::{
+    NodeFact, RelationKind, RepositoryCatalogue, RepositoryQuerySnapshot, edge_kind_to_relation,
+};
 use crate::storage::PackedGraph;
 use crate::synthetic::NodeId;
 
@@ -58,7 +60,7 @@ pub fn run_snapshot_query(command: &SnapshotQueryCommand) -> Result<String, CliC
         .flatten()
     {
         Some(query) => query,
-        None => crate::repository::RepositoryQuerySnapshot::open(path.join("repository.manifest"))?,
+        None => RepositoryQuerySnapshot::open(path.join("repository.manifest"))?,
     };
     let matches = snapshot
         .node_ids_by_name(&command.name)
@@ -75,6 +77,16 @@ pub fn run_snapshot_query(command: &SnapshotQueryCommand) -> Result<String, CliC
         )
         .expect("writing to a String");
     }
+    write_matches(&mut output, command, &snapshot, matches)?;
+    Ok(output)
+}
+
+fn write_matches(
+    output: &mut String,
+    command: &SnapshotQueryCommand,
+    snapshot: &RepositoryQuerySnapshot,
+    matches: Vec<NodeId>,
+) -> Result<(), CliCommandError> {
     let entry = |id| {
         snapshot
             .entry(id)
@@ -82,7 +94,7 @@ pub fn run_snapshot_query(command: &SnapshotQueryCommand) -> Result<String, CliC
             .ok_or(CliCommandError::MissingCatalogueNode(id))
     };
     for id in matches {
-        write_node(&mut output, "node", &entry(id)?.fact, id);
+        write_node(output, "node", &entry(id)?.fact, id);
         let neighbors = if command.reverse {
             snapshot.graph().reverse_neighbors(id)?
         } else {
@@ -101,14 +113,14 @@ pub fn run_snapshot_query(command: &SnapshotQueryCommand) -> Result<String, CliC
             write!(output, "  relation={} ", relation_name(&relation))
                 .expect("writing to a String");
             write_node(
-                &mut output,
+                output,
                 "neighbor",
                 &entry(neighbor.node)?.fact,
                 neighbor.node,
             );
         }
     }
-    Ok(output)
+    Ok(())
 }
 
 fn write_node(output: &mut String, label: &str, fact: &NodeFact, node_id: NodeId) {

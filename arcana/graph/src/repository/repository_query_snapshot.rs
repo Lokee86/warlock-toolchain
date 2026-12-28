@@ -52,6 +52,26 @@ impl RepositoryQuerySnapshot {
                 store_start.elapsed().as_secs_f64() * 1000.0
             );
         }
+        Self::verify_artifacts(&manifest, &graph, &mut store)?;
+        if trace {
+            eprintln!(
+                "arcana query startup_ms={:.3} fact_materializations=0 compiler_invocations=0",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        Ok(Self {
+            root: root.to_path_buf(),
+            graph,
+            manifest,
+            store: RefCell::new(store),
+        })
+    }
+
+    fn verify_artifacts(
+        manifest: &RepositorySnapshotManifest,
+        graph: &GraphSnapshot,
+        store: &mut RepositoryStoreFile,
+    ) -> Result<(), RepositorySnapshotError> {
         compare(
             "repository_store_checksum",
             manifest.repository_store_checksum,
@@ -96,20 +116,9 @@ impl RepositoryQuerySnapshot {
                 &manifest.adapter_name,
                 &manifest.adapter_version,
             ),
-        )?;
-        if trace {
-            eprintln!(
-                "arcana query startup_ms={:.3} fact_materializations=0 compiler_invocations=0",
-                start.elapsed().as_secs_f64() * 1000.0
-            );
-        }
-        Ok(Self {
-            root: root.to_path_buf(),
-            graph,
-            manifest,
-            store: RefCell::new(store),
-        })
+        )
     }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

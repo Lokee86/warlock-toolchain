@@ -33,12 +33,16 @@ pub(crate) fn write_immutable(path: &Path, data: &[u8]) -> Result<(), StorageErr
         return Err(StorageError::InvalidObject("object size"));
     }
     match read_immutable(path) {
-        Ok(existing) if existing == data => return Ok(()),
-        Ok(_) => return Err(StorageError::Collision(path.display().to_string())),
-        Err(StorageError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+        Ok(existing) if existing == data => Ok(()),
+        Ok(_) => Err(StorageError::Collision(path.display().to_string())),
+        Err(StorageError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+            install_immutable(path, data)
+        }
+        Err(error) => Err(error),
     }
+}
 
+fn install_immutable(path: &Path, data: &[u8]) -> Result<(), StorageError> {
     let temporary = write_temporary(path, data)?;
     match fs::rename(&temporary, path) {
         Ok(()) => sync_parent(path),

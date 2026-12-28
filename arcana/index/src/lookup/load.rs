@@ -3,7 +3,7 @@ use std::thread;
 
 use crate::{FactRecord, LanguageEntry, NodeRecord, SnapshotManifest, StorageError, Store};
 
-use super::{LookupError, LookupNode, SnapshotLookup, StoredEdge, StoredUnresolved};
+use super::{IndexSource, LookupError, LookupNode, SnapshotLookup, StoredEdge, StoredUnresolved};
 
 const MAX_LOOKUP_WORKERS: usize = 16;
 
@@ -22,22 +22,6 @@ enum LoadedObject {
         language: String,
         nodes: Vec<NodeRecord>,
     },
-}
-
-/// A managed source retains its generation lease for the entire lookup.
-/// An index selected explicitly by the caller already has a stable binding.
-pub trait IndexSource {
-    type Selection<'a>: std::ops::Deref<Target = Store>
-    where
-        Self: 'a;
-    fn select(&self, snapshot: &str) -> Result<Self::Selection<'_>, StorageError>;
-}
-
-impl IndexSource for Store {
-    type Selection<'a> = &'a Store;
-    fn select(&self, _snapshot: &str) -> Result<&Store, StorageError> {
-        Ok(self)
-    }
 }
 
 impl SnapshotLookup {

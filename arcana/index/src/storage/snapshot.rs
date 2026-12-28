@@ -1,5 +1,8 @@
 use super::digest::domain_id;
-use super::{SNAPSHOT_VERSION, SnapshotManifest, StorageError};
+use super::error::StorageError;
+use super::model::SnapshotManifest;
+
+pub const SNAPSHOT_VERSION: u64 = 1;
 
 const SNAPSHOT_DOMAIN: &[u8] = b"lexicon:snapshot:v1\0";
 

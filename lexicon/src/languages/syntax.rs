@@ -1,7 +1,15 @@
 //! Syntax selection without loading an adapter, parsing a file or requiring
 //! the consumer to link a tree-sitter grammar for every language.
 
-use super::{GENERIC_EXTENSIONS, definition::source_adapter};
+use super::definition::source_adapter;
+
+pub(super) const GENERIC_EXTENSIONS: &[&str] = &[
+    ".asm", ".bash", ".bat", ".clj", ".cljs", ".cmd", ".cr", ".dart", ".elm", ".erl", ".ex",
+    ".exs", ".f03", ".f90", ".f95", ".fish", ".fs", ".fsx", ".groovy", ".hs", ".jl", ".lhs",
+    ".lua", ".m", ".ml", ".mli", ".mm", ".nim", ".nims", ".pas", ".php", ".pl", ".pm", ".proto",
+    ".ps1", ".r", ".scala", ".sc", ".s", ".sh", ".sol", ".sql", ".swift", ".sv", ".v", ".vb",
+    ".vbs", ".vim", ".zig",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Grammar {

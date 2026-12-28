@@ -14,6 +14,21 @@ pub struct Store {
     selected: Option<String>,
 }
 
+/// Selects an index while retaining any caller-owned generation lease.
+pub trait IndexSource {
+    type Selection<'a>: std::ops::Deref<Target = Store>
+    where
+        Self: 'a;
+    fn select(&self, snapshot: &str) -> Result<Self::Selection<'_>, StorageError>;
+}
+
+impl IndexSource for Store {
+    type Selection<'a> = &'a Store;
+    fn select(&self, _snapshot: &str) -> Result<&Store, StorageError> {
+        Ok(self)
+    }
+}
+
 impl Store {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {

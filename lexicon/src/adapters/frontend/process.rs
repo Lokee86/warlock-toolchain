@@ -154,7 +154,7 @@ impl<T> PipeTask<T> {
         if self.completed.is_none() {
             match self.result.try_recv() {
                 Ok(result) => self.completed = Some(result?),
-                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Empty) => return Ok(()),
                 Err(TryRecvError::Disconnected) => {
                     return Err(io::Error::other("frontend pipe worker stopped"));
                 }
@@ -171,7 +171,7 @@ impl<T> PipeTask<T> {
             check_cancelled(cancelled)?;
             match self.result.recv_timeout(POLL) {
                 Ok(result) => return result,
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => continue,
                 Err(error) => return Err(io::Error::other(error)),
             }
         }

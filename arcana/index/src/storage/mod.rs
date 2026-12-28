@@ -29,7 +29,7 @@ mod materialize_parallel;
 mod materialize_support;
 mod model;
 mod snapshot;
-mod store;
+pub(crate) mod store;
 mod topology;
 
 pub use binary::{decode_node_facts, decode_object, encode_object};
@@ -40,8 +40,7 @@ pub use lexicon::Analysis;
 pub use model::{
     FactObject, FileEntry, IncrementalScope, LanguageEntry, SnapshotManifest, SourceFile,
 };
-pub use snapshot::{snapshot_bytes, snapshot_id};
+pub use snapshot::{SNAPSHOT_VERSION, snapshot_bytes, snapshot_id};
 pub use store::Store;
 
 pub const OBJECT_VERSION: u64 = 1;
-pub const SNAPSHOT_VERSION: u64 = 1;

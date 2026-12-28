@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::{EdgeRecord, NodeRecord, StorageError, UnresolvedRecord};
@@ -82,5 +83,70 @@ impl std::error::Error for LookupError {}
 impl From<StorageError> for LookupError {
     fn from(value: StorageError) -> Self {
         Self::Storage(value)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SnapshotLookup {
+    pub(super) snapshot_id: String,
+    pub(super) nodes: BTreeMap<String, LookupNode>,
+    pub(super) edges: Vec<StoredEdge>,
+    pub(super) unresolved: Vec<StoredUnresolved>,
+    pub(super) relationships_loaded: bool,
+    pub(super) source_files: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct StoredEdge {
+    pub(super) language: String,
+    pub(super) record: EdgeRecord,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct StoredUnresolved {
+    pub(super) language: String,
+    pub(super) record: UnresolvedRecord,
+}
+
+impl SnapshotLookup {
+    pub(super) fn validate_sources(&self) -> Result<(), LookupError> {
+        for edge in &self.edges {
+            if !self.nodes.contains_key(&edge.record.source) {
+                return Err(crate::StorageError::Operation(format!(
+                    "lookup edge has unknown source {}",
+                    edge.record.source
+                ))
+                .into());
+            }
+        }
+        for unresolved in &self.unresolved {
+            if !self.nodes.contains_key(&unresolved.record.source) {
+                return Err(crate::StorageError::Operation(format!(
+                    "lookup unresolved record has unknown source {}",
+                    unresolved.record.source
+                ))
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn sort_evidence(&mut self) {
+        self.edges.sort_by(|left, right| {
+            left.record
+                .source
+                .cmp(&right.record.source)
+                .then_with(|| left.record.target.cmp(&right.record.target))
+                .then_with(|| left.record.relation.cmp(&right.record.relation))
+                .then_with(|| left.language.cmp(&right.language))
+        });
+        self.unresolved.sort_by(|left, right| {
+            left.record
+                .source
+                .cmp(&right.record.source)
+                .then_with(|| left.record.relation.cmp(&right.record.relation))
+                .then_with(|| left.record.expression.cmp(&right.record.expression))
+                .then_with(|| left.language.cmp(&right.language))
+        });
     }
 }

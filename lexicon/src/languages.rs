@@ -9,14 +9,7 @@ pub use evidence::{PathEvidence, ProjectFact, project_fact};
 pub use syntax::{Grammar, SourceLanguage, source};
 
 use definition::{static_definitions, static_lookup};
-
-const GENERIC_EXTENSIONS: &[&str] = &[
-    ".asm", ".bash", ".bat", ".clj", ".cljs", ".cmd", ".cr", ".dart", ".elm", ".erl", ".ex",
-    ".exs", ".f03", ".f90", ".f95", ".fish", ".fs", ".fsx", ".groovy", ".hs", ".jl", ".lhs",
-    ".lua", ".m", ".ml", ".mli", ".mm", ".nim", ".nims", ".pas", ".php", ".pl", ".pm", ".proto",
-    ".ps1", ".r", ".scala", ".sc", ".s", ".sh", ".sol", ".sql", ".swift", ".sv", ".v", ".vb",
-    ".vbs", ".vim", ".zig",
-];
+use syntax::GENERIC_EXTENSIONS;
 
 /// Resolve display names and common aliases to a concrete analysis adapter.
 /// Generic extension adapters are selected by path, not by an alias.

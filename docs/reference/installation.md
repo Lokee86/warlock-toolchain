@@ -25,7 +25,7 @@ Building the source toolchain requires Rust 1.90 or newer, Go 1.26 for `lexicon-
 
 ## One-command installers
 
-The source installers select `lexicon-arcana-bundle-<version>-<target>.zip` for 0.7 releases and `warlock-bundle-<version>-<target>.zip` for 0.8 onward. They verify the SHA-256 digest in `SHA256SUMS.txt` before extracting and running the bundle's `install.py`. To use the experimental 0.8 commands, [build from this checkout](#recommended-installation). These examples fetch the installer on `main`, which tracks released tooling.
+The source installers select `lexicon-arcana-bundle-<version>-<target>.zip` for 0.7 releases and `warlock-bundle-<version>-<target>.zip` for 0.8 onward. They verify the SHA-256 digest in `SHA256SUMS.txt` before extracting and running the bundle's `install.py`. To use the 0.8 commands, [build from this checkout](#recommended-installation). These examples fetch the installer on `main`, which tracks released tooling.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh

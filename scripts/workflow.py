@@ -716,6 +716,8 @@ def release(version: str, output: Path, jobs: int = 1) -> Path:
             check=True,
         )
         verify_versions(installed, version)
+        run([str(installed / "bin" / executable_name("warlock-mcp")),
+             "doctor", "--bundle", str(installed), "--json"], installed)
         if os.name == "nt":
             run([sys.executable, "lexicon/adapters/csharp/tests/test_adapter.py",
                  "--installed-bin", str(installed / "bin")], ROOT)

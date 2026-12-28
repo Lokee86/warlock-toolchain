@@ -8,7 +8,7 @@ Define the build, test, packaging, installation, verification, and GitHub releas
 
 ## Overview
 
-The experimental [0.8 bundle](../../README.md#tools) contains four commands. Arcana includes the Lexicon language adapters. Pitlord, Archivist (`scribe`) and `warlock-mcp` ship alongside it. Build the optional `warlock` CLI and `warlock-ui` separately. The 0.7.2 bundle contains Lexicon, Arcana, Pitlord, Scribe and Warlock MCP.
+The [0.8 bundle](../../README.md#tools) contains four commands. Arcana includes the Lexicon language adapters. Pitlord, Archivist (`scribe`) and `warlock-mcp` ship alongside it. Build the optional `warlock` CLI and `warlock-ui` separately. The 0.7.2 bundle contains Lexicon, Arcana, Pitlord, Scribe and Warlock MCP.
 
 Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legacy Go Lexicon engine/adapters are not active release inputs.
 
@@ -163,7 +163,7 @@ Archives use sorted entries and fixed timestamps for deterministic packaging. Lo
 
 `.github/workflows/release.yml` builds combined bundles on version tags or manual dispatch (default `0.8.0`). The matrix runs natively on Windows and Linux x86-64, macOS Apple Silicon (`darwin-aarch64`), and macOS Intel (`darwin-x86_64`). It checks out only this repository, installs Go 1.26 (for `lexicon/adapters/go-semantic/`), .NET 8 SDK (for `lexicon/adapters/csharp/`), Node 22 (for `lexicon/adapters/typescript/`), and Rust (for the bundled executables), runs the same root release workflow, and uploads `warlock-bundle-*` artifacts.
 
-Each release job runs the MCP stdio contract fixture, installs the combined ZIP into a temporary directory, checks bundled command versions and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
+Each release job runs the MCP stdio contract fixture, installs the combined ZIP into a temporary directory, checks bundled command versions, runs `warlock-mcp doctor` on the installed bundle and compares the installed skill with the source. The macOS jobs also run the extracted binaries directly. Historical artifact builds check `scribe` and `warlock-mcp` when present. The publish job attaches four ZIPs and a combined SHA-256 manifest to the GitHub release.
 
 ### Distribution manifests and Hermes pin
 

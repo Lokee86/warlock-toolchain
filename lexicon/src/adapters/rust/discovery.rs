@@ -481,6 +481,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) -> Vec<Pa
                 continue;
             };
             let is_library = is_importable_library(&target);
+            let is_binary = target.is_bin();
             let qn = format!("{}::{}", package.name, target.name);
             let path = relative_path(&context.repo, package_root.join("Cargo.toml"));
             let mut attributes = std::collections::BTreeMap::new();
@@ -519,6 +520,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) -> Vec<Pa
                     root,
                     package_root: package_root.clone(),
                     is_library,
+                    is_binary,
                     local_crates: local_crates.clone(),
                     external_crates: external_crates.clone(),
                 });
@@ -1210,6 +1212,50 @@ mod tests {
                 "missing {qn}"
             );
         }
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn fallback_identity_is_stable_when_unrelated_test_targets_change() {
+        let repo = temp_repo("fallback-identity");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::write(repo.join("src/lib.rs"), "pub fn library() {}").unwrap();
+        fs::write(repo.join("src/orphan.rs"), "pub fn orphan() {}").unwrap();
+
+        let identities = || {
+            let analysis = RustAdapter
+                .analyze(&AdapterRequest {
+                    repository: repo.canonicalize().unwrap(),
+                    language: "rust".into(),
+                    mode: AdapterMode::Full,
+                    changed_files: Vec::new(),
+                    removed_files: Vec::new(),
+                    workers: 1,
+                    shards: 1,
+                    merge_fan_in: 2,
+                })
+                .unwrap();
+            analysis
+                .records
+                .iter()
+                .find_map(|record| match record {
+                    FactRecord::Node(node) if node.name == "orphan" => {
+                        Some((node.id.clone(), node.qualified_name.clone()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let before = identities();
+        assert_eq!(before.1, "demo::demo::orphan");
+        fs::create_dir_all(repo.join("tests")).unwrap();
+        fs::write(repo.join("tests/zzz.rs"), "#[test] fn extra() {}").unwrap();
+        assert_eq!(before, identities());
         let _ = fs::remove_dir_all(&repo);
     }
 

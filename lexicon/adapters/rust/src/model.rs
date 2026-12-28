@@ -17,6 +17,7 @@ pub(crate) struct CrateContext {
     pub(crate) node_id: String,
     pub(crate) root: PathBuf,
     pub(crate) package_root: PathBuf,
+    pub(crate) fallback_rank: u8,
     pub(crate) external_crates: BTreeSet<String>,
 }
 

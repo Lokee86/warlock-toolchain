@@ -19,6 +19,7 @@ pub(crate) struct CrateContext {
     pub(crate) root: PathBuf,
     pub(crate) package_root: PathBuf,
     pub(crate) is_library: bool,
+    pub(crate) is_binary: bool,
     pub(crate) local_crates: BTreeMap<String, BTreeSet<String>>,
     pub(crate) external_crates: BTreeSet<String>,
 }

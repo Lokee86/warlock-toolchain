@@ -371,6 +371,46 @@ fn python_add_rename_delete_stay_incremental_and_match_full() {
 }
 
 #[test]
+fn rust_moving_include_between_modules_matches_clean_full_scan() {
+    let root = TestDirectory::new("rust-include-move");
+    let inc = root.path.join("inc/repo");
+    let oracle = root.path.join("oracle/repo");
+    let inc_adapters = root.path.join("inc-adapters");
+    let oracle_adapters = root.path.join("oracle-adapters");
+    for repo in [&inc, &oracle] {
+        write(
+            repo,
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(repo, "src/lib.rs", "mod a { include!(\"part.rs\"); }\n");
+        write(repo, "src/part.rs", "pub fn included() {}\n");
+    }
+    let (arcana, requests) = init_incremental(&inc, &inc_adapters, "rust");
+    assert_incremental_parity(&arcana, &oracle, &oracle_adapters, "rust", "include-in-a");
+
+    write_both(
+        &inc,
+        &oracle,
+        "src/lib.rs",
+        "mod b { include!(\"part.rs\"); }\n",
+    );
+    arcana.scan().unwrap();
+    assert!(!requests.take().is_empty(), "expected Rust adapter request");
+    let nodes = SnapshotLookup::load_nodes(arcana.store(), "CURRENT")
+        .unwrap()
+        .find("included", 20);
+    assert_eq!(nodes.len(), 1);
+    assert_incremental_parity(
+        &arcana,
+        &oracle,
+        &oracle_adapters,
+        "rust",
+        "include-moved-to-b",
+    );
+}
+
+#[test]
 fn rust_add_rename_delete_stay_incremental_and_match_full() {
     let root = TestDirectory::new("structural-rust");
     let inc = root.path.join("inc").join("repo");

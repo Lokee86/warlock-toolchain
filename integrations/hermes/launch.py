@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 
-WARLOCK_VERSION = "0.7.1"
+WARLOCK_VERSION = "0.7.2"
 
 
 def directory(variable):

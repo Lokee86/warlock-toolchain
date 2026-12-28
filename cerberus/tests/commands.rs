@@ -154,6 +154,33 @@ fn ordered_commands_receive_literal_args_closed_stdin_and_see_all_changes() {
     assert!(root.path().join("next/started").exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn relative_script_runs_from_pinned_check_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempdir().unwrap();
+    let directory = root.path().join("check work");
+    fs::create_dir(&directory).unwrap();
+    let script = directory.join("check.sh");
+    fs::write(
+        &script,
+        "#!/bin/sh\nread -r value < note.txt && test \"$value\" = ready\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let request = json!({
+        "edits": [{"path": "check work/note.txt", "create": "ready\n"}],
+        "checks": [{"argv": ["./check.sh"], "cwd": "check work"}]
+    });
+    let result = prepare(root.path(), &request)
+        .unwrap()
+        .execute(|| true, || false)
+        .unwrap();
+    assert_eq!(result["verification"], "passed", "{result}");
+    assert_eq!(result["checks_run"], 1);
+}
+
 #[test]
 fn failed_check_bounds_logs_skips_other_checks_and_returns_normal_cli_failure() {
     let root = tempdir().unwrap();

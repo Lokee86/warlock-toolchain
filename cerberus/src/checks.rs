@@ -78,11 +78,16 @@ pub(crate) fn run(
 fn spawn(check: &Check, cwd: &Path) -> io::Result<(Box<dyn ChildWrapper>, io::PipeReader)> {
     let (reader, writer) = io::pipe()?;
     let executable = Path::new(&check.argv[0]);
-    let mut command = Command::new(if executable.components().count() > 1 {
-        cwd.join(executable)
-    } else {
-        executable.to_path_buf()
-    });
+    // Linux changes to the pinned directory before exec. The descriptor used
+    // for that chdir closes on exec, so a script interpreter must reopen the
+    // original relative name from its working directory.
+    let mut command = Command::new(
+        if cfg!(target_os = "linux") || executable.components().count() <= 1 {
+            executable.to_path_buf()
+        } else {
+            cwd.join(executable)
+        },
+    );
     command
         .current_dir(cwd)
         .args(&check.argv[1..])

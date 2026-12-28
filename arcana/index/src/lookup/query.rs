@@ -38,7 +38,7 @@ impl SnapshotLookup {
 
         let mut matches = self
             .nodes
-            .values()
+            .iter()
             .filter(|node| {
                 if !include_locals && is_local_noise_kind(&node.node.kind) {
                     return false;
@@ -82,12 +82,12 @@ impl SnapshotLookup {
     }
 
     pub fn resolve(&self, selector: &str) -> Result<LookupNode, LookupError> {
-        if let Some(node) = self.nodes.get(selector) {
+        if let Some(node) = self.node(selector) {
             return Ok(node.clone());
         }
         let candidates = self
             .nodes
-            .values()
+            .iter()
             .filter(|node| {
                 node.node.qualified_name == selector
                     || node.node.name == selector
@@ -187,8 +187,8 @@ impl SnapshotLookup {
                 values.push(LookupReference::Edge(Box::new(LookupEdge {
                     language: stored.language.clone(),
                     direction,
-                    source: self.nodes.get(&stored.record.source).cloned(),
-                    target: self.nodes.get(&stored.record.target).cloned(),
+                    source: self.node(&stored.record.source).cloned(),
+                    target: self.node(&stored.record.target).cloned(),
                     edge: stored.record.clone(),
                 })));
             }

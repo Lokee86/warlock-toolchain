@@ -187,17 +187,43 @@ impl Store {
 
     pub(crate) fn load_verified_object_bytes(&self, id: &str) -> Result<Vec<u8>, StorageError> {
         validate_storage_id(id)?;
-        let bytes = read_immutable(&self.object_path(id))?;
-        let canonical = if is_binary_object(&bytes) {
-            bytes
-        } else {
-            trim_ascii(&bytes).to_vec()
-        };
-        if object_id(&canonical) != id {
-            return Err(StorageError::Verification(id.to_owned()));
-        }
-        Ok(canonical)
+        verify_bytes(id, read_immutable(&self.object_path(id))?)
     }
+
+    /// Validate shared ancestors once per batch, never across requests.
+    /// As with reject_symlink_path, directory components must not be replaced
+    /// during a read. Recheck before accepting results, including cache hits.
+    pub(crate) fn with_object_reader<T, E: From<StorageError>>(
+        &self,
+        read: impl FnOnce(&ObjectReader<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let root = self.root.join("objects");
+        crate::config::reject_symlink_path(&root).map_err(StorageError::Io)?;
+        let result = read(&ObjectReader(self))?;
+        crate::config::reject_symlink_path(&root).map_err(StorageError::Io)?;
+        Ok(result)
+    }
+}
+
+pub(crate) struct ObjectReader<'a>(&'a Store);
+
+impl ObjectReader<'_> {
+    pub(crate) fn read(&self, id: &str) -> Result<Vec<u8>, StorageError> {
+        validate_storage_id(id)?;
+        verify_bytes(id, super::io::read_sharded_object(&self.0.object_path(id))?)
+    }
+}
+
+fn verify_bytes(id: &str, bytes: Vec<u8>) -> Result<Vec<u8>, StorageError> {
+    let canonical = if is_binary_object(&bytes) {
+        bytes
+    } else {
+        trim_ascii(&bytes).to_vec()
+    };
+    if object_id(&canonical) != id {
+        return Err(StorageError::Verification(id.to_owned()));
+    }
+    Ok(canonical)
 }
 
 pub(crate) fn trim_ascii(bytes: &[u8]) -> &[u8] {

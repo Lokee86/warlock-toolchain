@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::thread;
 
+use crate::storage::store::ObjectReader;
 use crate::{FactRecord, LanguageEntry, NodeRecord, SnapshotManifest, StorageError, Store};
 
 use super::{IndexSource, LookupError, LookupNode, SnapshotLookup, StoredEdge, StoredUnresolved};
@@ -24,6 +25,28 @@ enum LoadedObject {
     },
 }
 
+fn object_jobs(languages: &[LanguageEntry]) -> Vec<ObjectJob<'_>> {
+    let mut jobs = Vec::new();
+    for entry in languages {
+        if !entry.shared_object_id.is_empty() {
+            jobs.push(ObjectJob {
+                entry,
+                object_id: &entry.shared_object_id,
+                expected_file: None,
+            });
+        }
+        for file in entry.files.as_deref().unwrap_or_default() {
+            jobs.push(ObjectJob {
+                entry,
+                object_id: &file.object_id,
+                expected_file: Some((&file.path, &file.content_id)),
+            });
+        }
+    }
+
+    jobs
+}
+
 impl SnapshotLookup {
     pub fn load(store: &impl IndexSource, snapshot: &str) -> Result<Self, LookupError> {
         Self::load_mode(&*store.select(snapshot)?, snapshot, true)
@@ -42,29 +65,50 @@ impl SnapshotLookup {
         crate::reader::validate_manifest(&manifest)?;
         let languages = manifest.languages.unwrap_or_default();
 
-        let mut jobs = Vec::new();
-        for entry in &languages {
-            if !entry.shared_object_id.is_empty() {
-                jobs.push(ObjectJob {
-                    entry,
-                    object_id: &entry.shared_object_id,
-                    expected_file: None,
-                });
-            }
-            for file in entry.files.as_deref().unwrap_or_default() {
-                jobs.push(ObjectJob {
-                    entry,
-                    object_id: &file.object_id,
-                    expected_file: Some((&file.path, &file.content_id)),
-                });
-            }
+        let jobs = object_jobs(&languages);
+        if !relationships_loaded && let Some(cached) = super::cache::get(store.root(), &snapshot_id)
+        {
+            // Same verified manifest binds object identities and owners. A hit
+            // saves decoding, never the integrity check of any underlying file.
+            store.with_object_reader(|reader| {
+                load_objects_parallel(&jobs, |job| {
+                    reader.read(job.object_id)?;
+                    Ok(())
+                })
+            })?;
+            return Ok(cached);
         }
+        let decoded = store.with_object_reader(|reader| {
+            load_objects_parallel(&jobs, |job| load_one(reader, job, relationships_loaded))
+        })?;
+        let value = Self::assemble(snapshot_id, languages, decoded, relationships_loaded)?;
+        if !relationships_loaded {
+            super::cache::remember(store.root(), &value);
+        }
+        Ok(value)
+    }
 
-        let decoded = load_objects_parallel(store, &jobs, relationships_loaded)?;
+    fn assemble(
+        snapshot_id: String,
+        languages: Vec<LanguageEntry>,
+        decoded: Vec<LoadedObject>,
+        relationships_loaded: bool,
+    ) -> Result<Self, LookupError> {
+        let count = decoded
+            .iter()
+            .map(|object| match object {
+                LoadedObject::Full { records, .. } => records
+                    .iter()
+                    .filter(|r| matches!(r, FactRecord::Node(_)))
+                    .count(),
+                LoadedObject::NodesOnly { nodes, .. } => nodes.len(),
+            })
+            .sum();
+        let mut all_nodes = Vec::with_capacity(count);
 
         let mut value = Self {
             snapshot_id,
-            nodes: BTreeMap::new(),
+            nodes: Arc::default(),
             edges: Vec::new(),
             unresolved: Vec::new(),
             relationships_loaded,
@@ -80,12 +124,18 @@ impl SnapshotLookup {
         };
         for item in decoded {
             match item {
-                LoadedObject::Full { language, records } => value.ingest(&language, records)?,
+                LoadedObject::Full { language, records } => {
+                    value.ingest(&language, records, &mut all_nodes)
+                }
                 LoadedObject::NodesOnly { language, nodes } => {
-                    value.ingest_nodes(&language, nodes)?
+                    all_nodes.extend(nodes.into_iter().map(|node| LookupNode {
+                        language: language.clone(),
+                        node,
+                    }))
                 }
             }
         }
+        value.nodes = sorted_nodes(all_nodes)?;
         if relationships_loaded {
             value.validate_sources()?;
             value.sort_evidence();
@@ -93,10 +143,13 @@ impl SnapshotLookup {
         Ok(value)
     }
 
-    fn ingest(&mut self, language: &str, records: Vec<FactRecord>) -> Result<(), LookupError> {
+    fn ingest(&mut self, language: &str, records: Vec<FactRecord>, nodes: &mut Vec<LookupNode>) {
         for record in records {
             match record {
-                FactRecord::Node(node) => self.insert_node(language, node)?,
+                FactRecord::Node(node) => nodes.push(LookupNode {
+                    language: language.to_owned(),
+                    node,
+                }),
                 FactRecord::Edge(record) => self.edges.push(StoredEdge {
                     language: language.to_owned(),
                     record,
@@ -107,41 +160,30 @@ impl SnapshotLookup {
                 }),
             }
         }
-        Ok(())
-    }
-
-    fn ingest_nodes(&mut self, language: &str, nodes: Vec<NodeRecord>) -> Result<(), LookupError> {
-        for node in nodes {
-            self.insert_node(language, node)?;
-        }
-        Ok(())
-    }
-
-    fn insert_node(&mut self, language: &str, node: NodeRecord) -> Result<(), LookupError> {
-        let candidate = LookupNode {
-            language: language.to_owned(),
-            node,
-        };
-        if let Some(existing) = self.nodes.get(&candidate.node.id) {
-            if existing != &candidate {
-                return Err(operation(format!(
-                    "conflicting lookup node identity {}",
-                    candidate.node.id
-                ))
-                .into());
-            }
-            return Ok(());
-        }
-        self.nodes.insert(candidate.node.id.clone(), candidate);
-        Ok(())
     }
 }
 
-fn load_objects_parallel(
-    store: &Store,
+// Keep the original ID iteration order without duplicating each ID as a map key.
+fn sorted_nodes(mut nodes: Vec<LookupNode>) -> Result<Arc<Vec<LookupNode>>, LookupError> {
+    nodes.sort_unstable_by(|a, b| a.node.id.cmp(&b.node.id));
+    nodes.dedup();
+    if let Some(conflict) = nodes
+        .windows(2)
+        .find(|pair| pair[0].node.id == pair[1].node.id)
+    {
+        return Err(operation(format!(
+            "conflicting lookup node identity {}",
+            conflict[0].node.id
+        ))
+        .into());
+    }
+    Ok(Arc::new(nodes))
+}
+
+fn load_objects_parallel<T: Send>(
     jobs: &[ObjectJob<'_>],
-    relationships_loaded: bool,
-) -> Result<Vec<LoadedObject>, LookupError> {
+    load: impl Fn(&ObjectJob<'_>) -> Result<T, LookupError> + Sync,
+) -> Result<Vec<T>, LookupError> {
     if jobs.is_empty() {
         return Ok(Vec::new());
     }
@@ -154,10 +196,7 @@ fn load_objects_parallel(
         )
         .clamp(1, MAX_LOOKUP_WORKERS);
     if workers == 1 {
-        return jobs
-            .iter()
-            .map(|job| load_one(store, job, relationships_loaded))
-            .collect();
+        return jobs.iter().map(load).collect();
     }
 
     let mut buckets = (0..workers).map(|_| Vec::new()).collect::<Vec<_>>();
@@ -165,6 +204,7 @@ fn load_objects_parallel(
         buckets[index % workers].push((index, job));
     }
 
+    let load = &load;
     thread::scope(|scope| {
         let handles = buckets
             .into_iter()
@@ -172,15 +212,13 @@ fn load_objects_parallel(
                 scope.spawn(move || {
                     bucket
                         .into_iter()
-                        .map(|(index, job)| {
-                            Ok((index, load_one(store, job, relationships_loaded)?))
-                        })
+                        .map(|(index, job)| Ok((index, load(job)?)))
                         .collect::<Result<Vec<_>, LookupError>>()
                 })
             })
             .collect::<Vec<_>>();
 
-        let mut ordered: Vec<Option<LoadedObject>> = (0..jobs.len()).map(|_| None).collect();
+        let mut ordered: Vec<Option<T>> = (0..jobs.len()).map(|_| None).collect();
         for handle in handles {
             let results = handle
                 .join()
@@ -197,12 +235,13 @@ fn load_objects_parallel(
 }
 
 fn load_one(
-    store: &Store,
+    reader: &ObjectReader<'_>,
     job: &ObjectJob<'_>,
     relationships_loaded: bool,
 ) -> Result<LoadedObject, LookupError> {
+    let bytes = reader.read(job.object_id)?;
     if relationships_loaded {
-        let object = store.load_object(job.object_id)?;
+        let object = crate::storage::decode_object(&bytes)?;
         job.entry
             .validate_object_owner(&object, job.expected_file)?;
         Ok(LoadedObject::Full {
@@ -210,7 +249,7 @@ fn load_one(
             records: object.records,
         })
     } else {
-        let (object, nodes) = store.load_node_facts(job.object_id)?;
+        let (object, nodes) = crate::storage::decode_node_facts(&bytes)?;
         job.entry
             .validate_object_owner(&object, job.expected_file)?;
         Ok(LoadedObject::NodesOnly {

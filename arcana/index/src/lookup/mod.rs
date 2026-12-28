@@ -1,3 +1,4 @@
+mod cache;
 mod grep;
 mod load;
 pub use crate::storage::store::IndexSource;

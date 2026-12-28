@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::{EdgeRecord, NodeRecord, StorageError, UnresolvedRecord};
 
@@ -89,7 +89,7 @@ impl From<StorageError> for LookupError {
 #[derive(Debug, Clone)]
 pub struct SnapshotLookup {
     pub(super) snapshot_id: String,
-    pub(super) nodes: BTreeMap<String, LookupNode>,
+    pub(super) nodes: Arc<Vec<LookupNode>>,
     pub(super) edges: Vec<StoredEdge>,
     pub(super) unresolved: Vec<StoredUnresolved>,
     pub(super) relationships_loaded: bool,
@@ -109,9 +109,17 @@ pub(super) struct StoredUnresolved {
 }
 
 impl SnapshotLookup {
+    pub(super) fn node(&self, id: &str) -> Option<&LookupNode> {
+        let index = self
+            .nodes
+            .binary_search_by(|entry| entry.node.id.as_str().cmp(id))
+            .ok()?;
+        Some(&self.nodes[index])
+    }
+
     pub(super) fn validate_sources(&self) -> Result<(), LookupError> {
         for edge in &self.edges {
-            if !self.nodes.contains_key(&edge.record.source) {
+            if self.node(&edge.record.source).is_none() {
                 return Err(crate::StorageError::Operation(format!(
                     "lookup edge has unknown source {}",
                     edge.record.source
@@ -120,7 +128,7 @@ impl SnapshotLookup {
             }
         }
         for unresolved in &self.unresolved {
-            if !self.nodes.contains_key(&unresolved.record.source) {
+            if self.node(&unresolved.record.source).is_none() {
                 return Err(crate::StorageError::Operation(format!(
                     "lookup unresolved record has unknown source {}",
                     unresolved.record.source

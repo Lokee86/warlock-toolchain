@@ -133,6 +133,102 @@ fn find_is_ranked_case_insensitively_and_bounded() {
 }
 
 #[test]
+fn repeated_node_lookups_preserve_metadata_recheck_every_object_and_follow_selection() {
+    let root = TestDirectory::new("lookup-reuse");
+    let mut store = Store::new(root.path.join("state"));
+    let mut record = node(&id("foo"), "foo", "pkg.foo", "a.py");
+    if let FactRecord::Node(n) = &mut record {
+        n.content_id = Some(content_id(b"a.py"));
+        n.attributes = Some(serde_json::json!({"tags": ["abc", "def"]}));
+    }
+    let a = write_object(&store, "a.py", vec![record]);
+    let b = write_object(
+        &store,
+        "b.py",
+        vec![node(&id("bar"), "bar", "pkg.bar", "b.py")],
+    );
+    let first = publish(&mut store, vec![a.clone(), b.clone()]);
+    let complete = SnapshotLookup::load(&store, "CURRENT").unwrap();
+    for selector in ["foo", "pkg.bar", "pkg.foo"] {
+        let nodes = SnapshotLookup::load_nodes(&store, "CURRENT").unwrap();
+        assert_eq!(
+            nodes.resolve(selector).unwrap(),
+            complete.resolve(selector).unwrap()
+        );
+        assert_eq!(nodes.find(selector, 1), complete.find(selector, 1));
+        assert!(matches!(
+            nodes.refs(selector, 1),
+            Err(LookupError::RelationshipsNotLoaded)
+        ));
+    }
+
+    let other = store.object_path(&b.object_id);
+    let saved = std::fs::read(&other).unwrap();
+    std::fs::write(&other, b"corrupt").unwrap();
+    assert!(matches!(
+        SnapshotLookup::load_nodes(&store, "CURRENT"),
+        Err(LookupError::Storage(StorageError::Verification(_)))
+    ));
+    std::fs::write(other, saved).unwrap();
+    publish(&mut store, vec![a]);
+    assert!(
+        SnapshotLookup::load_nodes(&store, "CURRENT")
+            .unwrap()
+            .find("bar", 1)
+            .is_empty()
+    );
+    assert_eq!(
+        SnapshotLookup::load_nodes(&store, &first)
+            .unwrap()
+            .find("bar", 1),
+        complete.find("bar", 1)
+    );
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn warm_lookup_rejects_redirected_object_ancestors() {
+    let root = TestDirectory::new("lookup-redirect");
+    let mut store = Store::new(root.path.join("state"));
+    let a = write_object(
+        &store,
+        "a.py",
+        vec![node(&id("foo"), "foo", "pkg.foo", "a.py")],
+    );
+    let path = store.object_path(&a.object_id);
+    publish(&mut store, vec![a]);
+    for dir in path.ancestors().skip(1).take(2) {
+        SnapshotLookup::load_nodes(&store, "CURRENT").unwrap();
+        let backup = root.path.join("original");
+        std::fs::rename(dir, &backup).unwrap();
+        support::redirect_directory(dir, &backup);
+        let result = SnapshotLookup::load_nodes(&store, "CURRENT");
+        support::remove_directory_redirect(dir);
+        std::fs::rename(&backup, dir).unwrap();
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn sorted_nodes_reject_conflicting_ids() {
+    let root = TestDirectory::new("lookup-duplicate-id");
+    let mut store = Store::new(root.path.join("state"));
+    let a = write_object(
+        &store,
+        "a.py",
+        vec![node(&id("foo"), "foo", "pkg.foo", "a.py")],
+    );
+    let b = write_object(
+        &store,
+        "b.py",
+        vec![node(&id("foo"), "other", "pkg.other", "b.py")],
+    );
+    publish(&mut store, vec![a, b]);
+    let err = SnapshotLookup::load_nodes(&store, "CURRENT").unwrap_err();
+    assert!(err.to_string().contains("conflicting lookup node identity"));
+}
+
+#[test]
 fn lookup_and_metadata_reject_the_same_authenticated_invalid_manifests() {
     let root = TestDirectory::new("lookup-manifest-validation");
     let mut store = Store::new(root.path.join("state"));

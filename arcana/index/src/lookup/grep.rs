@@ -145,7 +145,7 @@ impl SnapshotLookup {
         }
         let mut symbols_by_file: HashMap<String, Vec<SymbolSpan<'_>>> = HashMap::new();
 
-        for node in self.nodes.values() {
+        for node in self.nodes.iter() {
             let path = normalize_path(&node.node.path);
             if indexed_files.contains_key(&path)
                 && !matches!(node.node.kind.as_str(), "file" | "repository" | "directory")

@@ -14,7 +14,27 @@ const MAX_OBJECT_BYTES: u64 = 512 * 1024 * 1024;
 /// bytes consumed in case a file grows after the metadata check.
 pub(super) fn read_immutable(path: &Path) -> Result<Vec<u8>, StorageError> {
     crate::config::reject_symlink_path(path)?;
-    let metadata = fs::metadata(path)?;
+    read_regular(path, fs::metadata(path)?)
+}
+
+// Used only beneath the checked object directory. Both descendants are
+// generated from a validated object ID; never accept arbitrary relative paths.
+pub(super) fn read_sharded_object(path: &Path) -> Result<Vec<u8>, StorageError> {
+    let shard = path
+        .parent()
+        .ok_or(StorageError::InvalidObject("object path"))?;
+    let dir = fs::symlink_metadata(shard)?;
+    if !dir.is_dir() || crate::config::is_redirected(&dir) {
+        return Err(StorageError::InvalidObject("invalid object directory"));
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    if crate::config::is_redirected(&metadata) {
+        return Err(StorageError::InvalidObject("redirected object"));
+    }
+    read_regular(path, metadata)
+}
+
+fn read_regular(path: &Path, metadata: fs::Metadata) -> Result<Vec<u8>, StorageError> {
     if !metadata.is_file() || metadata.len() > MAX_OBJECT_BYTES {
         return Err(StorageError::InvalidObject("object size"));
     }

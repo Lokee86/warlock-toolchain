@@ -640,6 +640,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             self.assertFalse(man_dir.exists())
             # Default install publishes pages on all platforms including Windows; --skip-man opts out.
             with mock.patch("platform.system", return_value="Windows"):
+                (root / "bin" / "arcana.exe").write_bytes(b"arcana")
                 win_out = root / "win-out"
                 bundle_installer.install(root, win_out, ["arcana"], skill_roots=[], skip_man=True)
                 self.assertFalse((win_out / "man").exists())

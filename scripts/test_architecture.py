@@ -6,9 +6,31 @@ import io
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import call, patch
 
 import check_architecture as gate
 from self_review import review_directory
+
+
+class Indexing(unittest.TestCase):
+    @patch("check_architecture.subprocess.run")
+    def test_unified_bundle(self, run):
+        repo, binaries = Path("current"), Path("bin")
+        gate.index(repo, binaries, None)
+        run.assert_called_once_with([
+            binaries / "arcana", "init", "--state", repo / ".warlock/arcana",
+            "--repo", repo, "--languages", "rust", "--adapters", gate.ROOT / "lexicon/adapters",
+        ], check=True)
+
+    @patch("check_architecture.subprocess.run")
+    def test_pinned_checker_uses_its_own_adapters_and_syncs_staged_repo(self, run):
+        repo, binaries, adapters = Path("base"), Path("bin"), Path("../checker/lexicon/adapters")
+        gate.index(repo, binaries, adapters)
+        self.assertEqual(run.call_args_list, [
+            call([binaries / "lexicon", "init", "--repo", repo, "--languages", "rust",
+                  "--adapters", adapters.resolve()], check=True),
+            call([binaries / "arcana", "sync"], cwd=repo, check=True),
+        ])
 
 
 class Imports(unittest.TestCase):

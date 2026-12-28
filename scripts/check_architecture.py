@@ -194,9 +194,21 @@ def report_changes(previous, current):
     return blocked > 0
 
 
+def index(repo, binaries, legacy_adapters):
+    source = ["--repo", repo, "--languages", "rust", "--adapters"]
+    if legacy_adapters is not None:
+        # The independent CI checker is pinned to Warlock v0.5.4.
+        subprocess.run([binaries / "lexicon", "init", *source, legacy_adapters.resolve()], check=True)
+        subprocess.run([binaries / "arcana", "sync"], cwd=repo, check=True)
+    else:
+        subprocess.run([binaries / "arcana", "init", "--state", repo / ".warlock/arcana",
+                        *source, ROOT / "lexicon/adapters"], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--legacy-adapters", type=Path, help="Use the split CLIs and adapters from the pinned checker")
     parser.add_argument("--base", help="Full commit SHA to compare against")
     parser.add_argument("--output", type=Path, default=ROOT / ".tmp/pitlord")
     args = parser.parse_args()
@@ -208,10 +220,6 @@ def main():
     subprocess.run([pitlord, "validate", "--policy", policy], check=True)
     subprocess.run([pitlord, "check", "--repo", ROOT, "--policy", policy], check=True, timeout=120)
 
-    def index(repo):
-        subprocess.run([binaries / "arcana", "init", "--state", repo / ".warlock/arcana", "--repo", repo, "--languages", "rust",
-                        "--adapters", ROOT / "lexicon/adapters"], check=True)
-
     def scan(repo, fmt):
         return subprocess.check_output([pitlord, "scan", "--repo", repo, "--analyzers",
                                         "architecture,semantic", "--format", fmt], timeout=240)
@@ -221,7 +229,7 @@ def main():
         stage(repo)
         allowed = json.loads((POLICIES / "imports.json").read_text(encoding="utf-8"))
         boundaries = import_policy(repo, packages(repo), allowed)
-        index(repo)
+        index(repo, binaries, args.legacy_adapters)
         check_graph(pitlord, repo, boundaries, allowed, output)
         current = json.loads(scan(repo, "json"))["findings"]
         (output / "scan.sarif").write_bytes(scan(repo, "sarif"))
@@ -233,7 +241,7 @@ def main():
             raise ValueError("Expected a full Git commit SHA for --base")
         previous = Path(tmp) / "base"
         stage(previous, base)
-        index(previous)
+        index(previous, binaries, args.legacy_adapters)
         return int(report_changes(json.loads(scan(previous, "json"))["findings"], current))
 
 

@@ -101,6 +101,12 @@ class WorkflowSmokeTests(unittest.TestCase):
             (target / "user-data").write_bytes(b"keep")
             self.assertEqual(workflow.generated_digest(output), digest)
 
+    def assert_installed_manuals(self, man_dir: Path, tools: set[str]) -> None:
+        self.assertEqual(
+            {page.name for page in man_dir.iterdir() if page.is_file()},
+            {f"{tool}.1" for tool in tools},
+        )
+
     def test_windows_package_and_install_layout(self) -> None:
         with (
             tempfile.TemporaryDirectory(prefix="lexicon-arcana-workflow-") as temporary,
@@ -170,10 +176,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 (installed / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").is_file()
             )
             self.assertTrue((skills / "lexicon-arcana" / "SKILL.md").is_file())
-            self.assertEqual(
-                {page.name for page in (installed / "man" / "man1").iterdir() if page.is_file()},
-                {f"{tool}.1" for tool in expected},
-            )
+            self.assert_installed_manuals(installed / "man" / "man1", expected)
             self.assertFalse((installed / "grimoire.exe").exists())
 
             workflow.install(build, root / "full", skill_roots=[])
@@ -684,7 +687,8 @@ class WorkflowSmokeTests(unittest.TestCase):
                 env.pop("MANPATH", None)
                 page = subprocess.check_output(["man", "-w", "arcana"], env=env, text=True)
                 self.assertEqual(Path(page.strip()), bundle_installer.default_man_dir(bin_dir) / "arcana.1")
-                self.assertIn(b"repository graph engine", subprocess.check_output(["man", "arcana"], env=env))
+                rendered = subprocess.check_output(["man", "arcana"], env=env)
+                self.assertIn(b"repository analysis, index and graph queries", b" ".join(rendered.split()))
             self.assertEqual(competing.read_bytes(), b"old manual")
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("man"), "requires Linux man")
@@ -710,7 +714,8 @@ class WorkflowSmokeTests(unittest.TestCase):
             command = shlex.split(next(line.removeprefix(prefix) for line in lines if line.startswith(prefix)))
             self.assertEqual(command, ["man", "-M", str(tools / "share/man"), "arcana"])
             env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", LC_ALL="C", MANPAGER="cat")
-            self.assertIn(b"repository graph engine", subprocess.check_output(command, env=env))
+            rendered = subprocess.check_output(command, env=env)
+            self.assertIn(b"repository analysis, index and graph queries", b" ".join(rendered.split()))
             self.assertTrue((tools / "man").is_symlink())
             self.assertEqual(old.read_bytes(), b"old manual")
 

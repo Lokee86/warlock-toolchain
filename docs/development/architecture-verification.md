@@ -95,11 +95,12 @@ The repository rules and crate boundaries always apply in the pinned job. For sc
 - Other new findings, including hubs, bypasses, swallowed errors and unobserved outcomes, produce warnings. Growth in the reported direct or transitive dependent count also produces a warning.
 - The job annotates changes and saves the generated policy, area analysis and full SARIF reports in the `pitlord-architecture` artifact. The full scan includes existing findings. Each Pitlord policy check has a two-minute process limit. The complete comparison step has a ten-minute limit.
 
-To reproduce locally, use the directory containing all three binaries from the pinned revision. Pass the full base SHA. For example, on a PR branch with an up-to-date `origin/main`, run the following from the repository root.
+To reproduce CI locally, use all three binaries and the adapters from the pinned checker checkout. The `--legacy-adapters` option selects its split indexing commands for both revisions. Omit it when using a local 0.8 bundle, which uses `arcana init` instead.
 
 ```bash
 python -m unittest discover -s scripts -p test_architecture.py
-python scripts/check_architecture.py --bin-dir /path/to/warlock/bin --base "$(git merge-base HEAD origin/main)"
+python scripts/check_architecture.py --bin-dir ../checker/target/release \
+  --legacy-adapters ../checker/lexicon/adapters --base "$(git merge-base HEAD origin/main)"
 ```
 
 Reports default to `.tmp/pitlord/`. The [platform jobs](release-workflow.md#pull-request-checks) run component tests independently. Local `python scripts/workflow.py test` and release builds still run the repository file policy with the local Pitlord binary.

@@ -26,7 +26,7 @@ pub(crate) fn query(workspace: &Workspace, name: &str, options: &Fields) -> Resu
             confined(&workspace.root, relative(value)?)?;
         }
     }
-    let selected = workspace.graph_snapshot(selection)?;
+    let selected = workspace.graph_snapshot_for_query(selection)?;
     let mut request = options.clone();
     request.remove("snapshot");
     let other = options

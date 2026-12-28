@@ -157,7 +157,6 @@ pub(crate) fn recover(root: &Path) -> io::Result<Option<String>> {
     }
     validate_base(root, &current, &pending.base)?;
     discard_uncommitted(root, &pending, &stage)?;
-    retire(root)?;
     Ok(None)
 }
 
@@ -197,7 +196,7 @@ fn recover_committed(
     Ok(head.snapshot_id)
 }
 
-fn discard_uncommitted(root: &Path, pending: &Journal, stage: &Path) -> io::Result<()> {
+fn uncommitted_path(root: &Path, pending: &Journal, stage: &Path) -> io::Result<Option<PathBuf>> {
     let stage_exists = stage.try_exists()?;
     let mut abandoned = stage_exists.then(|| stage.to_owned());
     if let Some(g) = &pending.candidate {
@@ -215,6 +214,11 @@ fn discard_uncommitted(root: &Path, pending: &Journal, stage: &Path) -> io::Resu
     if let Some(path) = &abandoned {
         pending.verify_stage(path)?;
     }
+    Ok(abandoned)
+}
+
+fn discard_uncommitted(root: &Path, pending: &Journal, stage: &Path) -> io::Result<()> {
+    let abandoned = uncommitted_path(root, pending, stage)?;
     if let Some(generation) = &pending.candidate {
         crate::managed::consumer::discard_uncommitted_intents(
             root,
@@ -223,8 +227,19 @@ fn discard_uncommitted(root: &Path, pending: &Journal, stage: &Path) -> io::Resu
             &pending.transaction,
         )?;
     }
-    if let Some(path) = abandoned {
-        fs::remove_dir_all(path)?;
+    let Some(path) = abandoned else {
+        return retire(root);
+    };
+    // Recovery recognizes both locations. Keep the marker and manifest
+    // intact until no journal can refer to either one.
+    if path != stage {
+        fs::rename(path, stage)?;
     }
-    Ok(())
+    sync_directory(&root.join("generations"))?;
+    super::gc::clear_payload(stage)?;
+    #[cfg(test)]
+    super::recovery_tests::checkpoint("rollback")?;
+    retire(root)?;
+    // A crash here leaves only inert records outside the generation namespace.
+    fs::remove_dir_all(stage)
 }

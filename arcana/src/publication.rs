@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use arcana_index::StorageError;
 use arcana_index::config::reject_symlink_path;
@@ -33,6 +34,7 @@ pub struct Head {
 pub struct Pin {
     head: Head,
     root: PathBuf,
+    validated: Mutex<Option<crate::repository::RepositoryQuerySnapshot>>,
     _lease: File,
 }
 
@@ -42,8 +44,23 @@ impl Pin {
     pub fn protocol(
         &self,
     ) -> Result<crate::protocol::ProtocolSnapshot, crate::protocol::ProtocolError> {
-        Ok(crate::protocol::ProtocolSnapshot::open(&self.graph)?
-            .with_source_languages(self.source_languages()?))
+        let query = self.take_validated_query()?;
+        let snapshot = match query {
+            Some(query) => crate::protocol::ProtocolSnapshot::from_validated(query),
+            None => crate::protocol::ProtocolSnapshot::open(&self.graph)?,
+        };
+        Ok(snapshot.with_source_languages(self.source_languages()?))
+    }
+
+    /// Consume the query handle retained by a query-specific pin, if present.
+    pub fn take_validated_query(
+        &self,
+    ) -> io::Result<Option<crate::repository::RepositoryQuerySnapshot>> {
+        Ok(self
+            .validated
+            .lock()
+            .map_err(|_| io::Error::other("Arcana pin lock poisoned"))?
+            .take())
     }
 
     pub fn root(&self) -> &Path {
@@ -93,13 +110,22 @@ pub(crate) fn current_index_id_for_rebuild(root: &Path) -> io::Result<Option<Str
 /// Pin the selected physical generation. An explicit generation has to have
 /// been committed in this store. Never silently replace it with a newer one.
 pub fn pin(root: &Path, generation: Option<&str>) -> io::Result<Pin> {
+    pin_inner(root, generation, false)
+}
+
+/// Pin a pair and retain its validated graph for one graph query session.
+pub fn pin_for_query(root: &Path, generation: Option<&str>) -> io::Result<Pin> {
+    pin_inner(root, generation, true)
+}
+
+fn pin_inner(root: &Path, generation: Option<&str>, retain_query: bool) -> io::Result<Pin> {
     let lease = reader_lease(root)?;
     let current = pointer(root)?;
     let g = generation.or(current.as_deref()).ok_or_else(no_current)?;
     let historical = (current.as_deref() != Some(g))
         .then(|| check_history(root, g))
         .transpose()?;
-    let (head, _) = manifest::load(root, g).map_err(damaged_if_missing)?;
+    let (head, _, query) = manifest::load_pinned(root, g).map_err(damaged_if_missing)?;
     if historical.is_some_and(|s| s != head.snapshot_id) {
         return Err(invalid(
             "history record does not match the selected generation",
@@ -108,6 +134,7 @@ pub fn pin(root: &Path, generation: Option<&str>) -> io::Result<Pin> {
     Ok(Pin {
         head,
         root: root.to_owned(),
+        validated: Mutex::new(retain_query.then_some(query)),
         _lease: lease,
     })
 }
@@ -118,9 +145,26 @@ pub fn pin_repository(repo: &Path, state: &Path, generation: Option<&str>) -> io
     pin(state, generation)
 }
 
+pub fn pin_repository_for_query(
+    repo: &Path,
+    state: &Path,
+    generation: Option<&str>,
+) -> io::Result<Pin> {
+    crate::managed::config::verify_repository(repo, state)?;
+    pin_for_query(state, generation)
+}
+
 /// Explicit standalone artifacts have no managed lifetime. A path under the
 /// managed generation layout must name a committed, still-retained pair.
 pub fn pin_graph_path(graph: &Path) -> io::Result<Option<Pin>> {
+    pin_graph_path_inner(graph, false)
+}
+
+pub fn pin_graph_path_for_query(graph: &Path) -> io::Result<Option<Pin>> {
+    pin_graph_path_inner(graph, true)
+}
+
+fn pin_graph_path_inner(graph: &Path, retain_query: bool) -> io::Result<Option<Pin>> {
     reject_symlink_path(graph)?;
     let path = fs::canonicalize(graph)?;
     let mut ancestors = path.ancestors();
@@ -142,7 +186,7 @@ pub fn pin_graph_path(graph: &Path) -> io::Result<Option<Pin>> {
         .file_name()
         .and_then(|v| v.to_str())
         .ok_or_else(|| invalid("invalid generation path"))?;
-    let pin = pin(root, Some(&format!("sha256:{name}")))?;
+    let pin = pin_inner(root, Some(&format!("sha256:{name}")), retain_query)?;
     if fs::canonicalize(&pin.graph)? != path {
         return Err(invalid("explicit graph does not match its generation"));
     }
@@ -176,6 +220,7 @@ pub fn pin_snapshot(root: &Path, snapshot_id: &str) -> io::Result<Pin> {
     Ok(Pin {
         head,
         root: root.to_owned(),
+        validated: Mutex::new(None),
         _lease: lease,
     })
 }
@@ -315,6 +360,8 @@ fn damaged_if_missing(e: io::Error) -> io::Error {
     }
 }
 
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]

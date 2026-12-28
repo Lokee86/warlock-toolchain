@@ -107,6 +107,7 @@ fn reuse_existing(
         pin: Pin {
             head: head.clone(),
             root: root.to_owned(),
+            validated: std::sync::Mutex::new(None),
             _lease: lease,
         },
         mode: "existing".into(),
@@ -150,6 +151,7 @@ fn stage_and_install(
     let pin = Pin {
         head,
         root: root.to_owned(),
+        validated: std::sync::Mutex::new(None),
         _lease: lease,
     };
     // Intents are durable before CURRENT and bound to this transaction and G.
@@ -179,7 +181,7 @@ fn prepare_stage(
     prior: Option<String>,
     generations: &Path,
 ) -> io::Result<(tempfile::TempDir, journal::Journal)> {
-    let stage = tempfile::Builder::new()
+    let mut stage = tempfile::Builder::new()
         .prefix(journal::PREFIX)
         .rand_bytes(journal::TOKEN_LEN)
         .tempdir_in(generations)?;
@@ -203,6 +205,8 @@ fn prepare_stage(
         candidate: None,
     };
     journal.write(root)?;
+    // PENDING now owns cleanup, including errors before installation.
+    stage.disable_cleanup(true);
     #[cfg(test)]
     super::recovery_tests::checkpoint("stage")?;
     Ok((stage, journal))

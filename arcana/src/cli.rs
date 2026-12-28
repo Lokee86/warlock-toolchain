@@ -675,10 +675,17 @@ impl GraphSelection {
                 state,
                 generation,
             } => {
-                let pin = crate::publication::pin_repository(repo, state, generation.as_deref())?;
+                let pin = crate::publication::pin_repository_for_query(
+                    repo,
+                    state,
+                    generation.as_deref(),
+                )?;
                 Ok((pin.graph.clone(), Some(pin)))
             }
-            Self::Artifact(path) => Ok((path.clone(), crate::publication::pin_graph_path(path)?)),
+            Self::Artifact(path) => Ok((
+                path.clone(),
+                crate::publication::pin_graph_path_for_query(path)?,
+            )),
         }
     }
 }

@@ -552,6 +552,23 @@ fn abrupt_writer_exit_recovers_a_complete_pair() {
             .unwrap();
         assert_eq!(output.status.code(), Some(73), "{point}: {output:?}");
         assert!(journal::pending(root).unwrap());
+        if point != "committed" {
+            // Interrupt rollback after payload deletion, then retry it.
+            FAULT.set(Some(("rollback", Fault::Error(io::ErrorKind::Interrupted))));
+            assert_eq!(
+                recover(root).unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+            let pending: journal::Journal =
+                serde_json::from_slice(&fs::read(root.join("PENDING")).unwrap()).unwrap();
+            let stage = root.join("generations").join(&pending.transaction);
+            assert!(stage.join("transaction").is_file());
+            assert!(!stage.join("graph").exists());
+            assert_eq!(
+                stage.join("manifest.json").is_file(),
+                pending.candidate.is_some()
+            );
+        }
         check_recovery(root, &old, &next, point == "committed");
     }
 }

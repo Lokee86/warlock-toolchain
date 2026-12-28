@@ -197,6 +197,11 @@ fn dispose_retired(path: &Path, record: &Manifest) -> io::Result<()> {
     fs::remove_dir(path)
 }
 
+pub(super) fn clear_payload(path: &Path) -> io::Result<()> {
+    let children = payload_entries(path, &path.join("transaction"), &path.join("manifest.json"))?;
+    remove_payload(path, children)
+}
+
 fn payload_entries(path: &Path, marker: &Path, manifest: &Path) -> io::Result<Vec<fs::DirEntry>> {
     let mut children = Vec::new();
     for entry in fs::read_dir(path)? {

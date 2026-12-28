@@ -118,12 +118,20 @@ fn sync_graph(graph: &Path) -> io::Result<()> {
 }
 
 pub(super) fn load(root: &Path, generation: &str) -> io::Result<(Head, SnapshotMetadata)> {
+    let (head, input, _) = load_pinned(root, generation)?;
+    Ok((head, input))
+}
+
+pub(super) fn load_pinned(
+    root: &Path,
+    generation: &str,
+) -> io::Result<(Head, SnapshotMetadata, RepositoryQuerySnapshot)> {
     let dir = generation_dir(root, generation)?;
     let record = Manifest::read(&dir, generation)?;
     let input = super::index(root, &record.snapshot_id)?;
     language_bytes(&dir, &record)?;
     let graph = dir.join("graph");
-    validate_graph(&graph, &record)?;
+    let query = validate_graph(&graph, &record)?;
     Ok((
         Head {
             generation: generation.to_owned(),
@@ -132,6 +140,7 @@ pub(super) fn load(root: &Path, generation: &str) -> io::Result<(Head, SnapshotM
             warnings: record.warnings,
         },
         input,
+        query,
     ))
 }
 
@@ -172,7 +181,7 @@ fn repository_hash(graph: &Path) -> io::Result<String> {
     Ok(format!("sha256:{:x}", Sha256::digest(data)))
 }
 
-fn validate_graph(dir: &Path, record: &Manifest) -> io::Result<()> {
+fn validate_graph(dir: &Path, record: &Manifest) -> io::Result<RepositoryQuerySnapshot> {
     let identity = read_limited(&dir.join("lexicon.snapshot"), 128)?;
     if identity != format!("{}\n", record.snapshot_id).as_bytes()
         || repository_hash(dir)? != record.repository_sha256
@@ -188,8 +197,7 @@ fn validate_graph(dir: &Path, record: &Manifest) -> io::Result<()> {
         reject_symlink_path(&dir.join(file))?;
     }
     validate_graph_manifests(dir, record)?;
-    RepositoryQuerySnapshot::open(dir.join("repository.manifest")).map_err(io::Error::other)?;
-    Ok(())
+    RepositoryQuerySnapshot::open(dir.join("repository.manifest")).map_err(io::Error::other)
 }
 
 fn validate_graph_manifests(dir: &Path, record: &Manifest) -> io::Result<()> {

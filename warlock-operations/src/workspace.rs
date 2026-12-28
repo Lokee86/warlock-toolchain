@@ -355,6 +355,10 @@ impl Workspace {
     }
 
     pub(crate) fn pin(&self, requested: Option<&str>) -> Result<Pin> {
+        self.pin_inner(requested, false)
+    }
+
+    fn pin_inner(&self, requested: Option<&str>, query: bool) -> Result<Pin> {
         if let Some(generation) = requested {
             snapshot_digest(generation)?;
         }
@@ -365,7 +369,12 @@ impl Workspace {
                 "Run warlock_arcana_init to publish the first generation.",
             ));
         }
-        publication::pin_repository(&self.root, &root, requested).map_err(|e| {
+        let pin = if query {
+            publication::pin_repository_for_query(&self.root, &root, requested)
+        } else {
+            publication::pin_repository(&self.root, &root, requested)
+        };
+        pin.map_err(|e| {
             let code = if requested.is_some() && e.kind() == std::io::ErrorKind::NotFound {
                 "missing_snapshot"
             } else {
@@ -376,6 +385,17 @@ impl Workspace {
     }
 
     pub(crate) fn graph_snapshot(&self, requested: Option<&str>) -> Result<GraphSelection> {
+        self.graph_snapshot_inner(requested, false)
+    }
+
+    pub(crate) fn graph_snapshot_for_query(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<GraphSelection> {
+        self.graph_snapshot_inner(requested, true)
+    }
+
+    fn graph_snapshot_inner(&self, requested: Option<&str>, query: bool) -> Result<GraphSelection> {
         if let Some(id) = requested
             && let Some(artifact) = id.strip_prefix("artifact:")
         {
@@ -403,7 +423,7 @@ impl Workspace {
                 pin: None,
             });
         }
-        let pin = self.pin(requested)?;
+        let pin = self.pin_inner(requested, query)?;
         Ok(GraphSelection {
             id: pin.generation.clone(),
             directory: pin.graph.clone(),

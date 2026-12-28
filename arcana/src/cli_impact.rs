@@ -7,7 +7,10 @@ use crate::repository::RelationKind;
 
 pub fn run_impact(command: &ImpactCommand) -> Result<String, CliCommandError> {
     let (path, pin) = command.selection.open()?;
-    let snapshot = ProtocolSnapshot::open(&path)?;
+    let snapshot = match pin.as_ref() {
+        Some(pin) => pin.protocol()?,
+        None => ProtocolSnapshot::open(&path)?,
+    };
     let node_id = match command.node {
         Some(node_id) => node_id,
         None => resolve_node(&snapshot, command)?,

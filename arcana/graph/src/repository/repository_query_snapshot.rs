@@ -8,10 +8,11 @@ use crate::snapshot::GraphSnapshot;
 use crate::synthetic::NodeId;
 use std::cell::RefCell;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub struct RepositoryQuerySnapshot {
+    root: PathBuf,
     graph: GraphSnapshot,
     manifest: RepositorySnapshotManifest,
     store: RefCell<RepositoryStoreFile>,
@@ -103,10 +104,14 @@ impl RepositoryQuerySnapshot {
             );
         }
         Ok(Self {
+            root: root.to_path_buf(),
             graph,
             manifest,
             store: RefCell::new(store),
         })
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
     }
     /// Move the validated store into a reader and release the graph.
     ///

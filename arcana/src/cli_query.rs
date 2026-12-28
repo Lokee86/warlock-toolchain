@@ -51,8 +51,15 @@ pub fn run_query(command: &QueryCommand) -> Result<String, CliCommandError> {
 /// GraphSnapshot includes the effective overlay in both traversal directions.
 pub fn run_snapshot_query(command: &SnapshotQueryCommand) -> Result<String, CliCommandError> {
     let (path, pin) = command.selection.open()?;
-    let snapshot =
-        crate::repository::RepositoryQuerySnapshot::open(path.join("repository.manifest"))?;
+    let snapshot = match pin
+        .as_ref()
+        .map(|pin| pin.take_validated_query())
+        .transpose()?
+        .flatten()
+    {
+        Some(query) => query,
+        None => crate::repository::RepositoryQuerySnapshot::open(path.join("repository.manifest"))?,
+    };
     let matches = snapshot
         .node_ids_by_name(&command.name)
         .map_err(std::io::Error::other)?;

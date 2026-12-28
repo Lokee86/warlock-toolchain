@@ -35,11 +35,16 @@ impl ProtocolSnapshot {
                 ProtocolError::InvalidSnapshot(error.to_string())
             },
         )?;
-        Ok(Self {
-            root,
+        Ok(Self::from_validated(query))
+    }
+
+    /// Reuse an already verified query without accepting a separate root path.
+    pub fn from_validated(query: RepositoryQuerySnapshot) -> Self {
+        Self {
+            root: query.root().to_path_buf(),
             query,
             source_languages: BTreeMap::new(),
-        })
+        }
     }
 
     /// Attach only the language labels recorded by the selected input.

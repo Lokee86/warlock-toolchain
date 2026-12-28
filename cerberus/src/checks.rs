@@ -9,7 +9,7 @@ use process_wrap::std::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde_json::{Value, json};
 
 use crate::{
-    checkout::{Checkout, Pass},
+    checkout::Checkout,
     outcome::{Failure, Result},
     request::Check,
 };
@@ -28,15 +28,16 @@ pub(crate) fn run(
     for (index, check) in checks.iter().enumerate() {
         let mut started = false;
         let mut run = || {
-            let cwd = checkout.cwd(&check.cwd, Pass::Validate, false)?;
+            let cwd = checkout.pin_cwd(&check.cwd)?;
             guard()?;
-            let (mut child, pipe) = spawn(check, &cwd).map_err(|e| {
+            let (mut child, pipe) = spawn(check, &cwd.path).map_err(|e| {
                 Failure::new(
                     "launch_error",
                     format!("Could not start check {}: {e}", index + 1),
                 )
             })?;
             started = true;
+            drop(cwd);
             collect(&mut *child, pipe, guard, timeout)
         };
         let outcome = run();

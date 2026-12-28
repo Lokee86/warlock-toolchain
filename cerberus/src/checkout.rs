@@ -18,6 +18,14 @@ pub(crate) struct Checkout {
     parents: BTreeMap<String, Option<Id>>,
 }
 
+pub(crate) struct PinnedCwd {
+    pub path: PathBuf,
+    #[cfg(unix)]
+    _directory: Dir,
+    #[cfg(windows)]
+    _handles: Vec<std::fs::File>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Pass {
     Prepare,
@@ -145,6 +153,60 @@ impl Checkout {
         Ok(self.path.join(cwd))
     }
 
+    pub fn pin_cwd(&mut self, cwd: &str) -> Result<PinnedCwd> {
+        #[cfg(unix)]
+        {
+            #[cfg(target_os = "linux")]
+            use std::os::fd::AsRawFd;
+            let directory = self
+                .directory(cwd, Pass::Validate)?
+                .ok_or_else(|| Failure::conflict(cwd, "Missing check directory"))?;
+            #[cfg(target_os = "linux")]
+            let prefix = "/proc/self/fd";
+            #[cfg(target_os = "linux")]
+            let path = PathBuf::from(format!("{prefix}/{}", directory.as_raw_fd()));
+            #[cfg(target_os = "linux")]
+            std::fs::metadata(&path).map_err(|e| Failure::io(cwd, e))?;
+            #[cfg(not(target_os = "linux"))]
+            let path = self.path.join(cwd);
+            Ok(PinnedCwd {
+                path,
+                _directory: directory,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut path = self.path.clone();
+            let mut handles = Vec::new();
+            let mut lock = |path: &Path| -> Result<()> {
+                let handle = std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0x1 | 0x2)
+                    .custom_flags(0x02000000 | 0x00200000)
+                    .open(path)
+                    .map_err(|e| Failure::io(cwd, e))?;
+                handles.push(handle);
+                Ok(())
+            };
+            for ancestor in self.path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+                lock(ancestor)?;
+            }
+            if cwd != "." {
+                for component in cwd.split('/') {
+                    path.push(component);
+                    lock(&path)?;
+                }
+            }
+            self.directory(cwd, Pass::Validate)?
+                .ok_or_else(|| Failure::conflict(cwd, "Missing check directory"))?;
+            Ok(PinnedCwd {
+                path,
+                _handles: handles,
+            })
+        }
+    }
+
     pub fn inspect(&mut self, path: &str, pass: Pass) -> Result<Option<(File, Original, String)>> {
         let (relative, name) = split(path);
         let Some(dir) = self.directory(relative, pass)? else {
@@ -208,6 +270,51 @@ fn checked_info(path: &str, file: &File) -> Result<Metadata> {
         ));
     }
     Ok(meta)
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod cwd_pin_tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn replacement_cannot_redirect_spawn_directory() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sub");
+        let moved = root.path().join("moved");
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        let mut checkout = Checkout::open(root.path()).unwrap();
+        checkout.cwd("sub", Pass::Prepare, false).unwrap();
+        let pinned = checkout.pin_cwd("sub").unwrap();
+        std::fs::rename(&dir, &moved).unwrap();
+        symlink(other.path(), &dir).unwrap();
+        let output = std::process::Command::new("pwd")
+            .current_dir(&pinned.path)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            std::fs::canonicalize(String::from_utf8(output.stdout).unwrap().trim()).unwrap(),
+            std::fs::canonicalize(moved).unwrap()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pinned_components_cannot_be_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sub");
+        let moved = root.path().join("moved");
+        std::fs::create_dir(&dir).unwrap();
+        let mut checkout = Checkout::open(root.path()).unwrap();
+        checkout.cwd("sub", Pass::Prepare, false).unwrap();
+        let pinned = checkout.pin_cwd("sub").unwrap();
+        assert!(std::fs::rename(&dir, &moved).is_err());
+        drop(pinned);
+        std::fs::rename(&dir, &moved).unwrap();
+    }
 }
 
 fn read_text(path: &str, file: &mut File) -> Result<String> {

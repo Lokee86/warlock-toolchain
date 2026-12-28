@@ -45,6 +45,10 @@ pub fn prepare_bytes(root: &Path, bytes: &[u8]) -> Result<Prepared> {
     };
     call.prepare_edits()?;
     call.check_directories(Pass::Prepare)?;
+    #[cfg(target_os = "linux")]
+    if call.runs_commands() {
+        call.checkout.pin_cwd(".")?;
+    }
     Ok(call)
 }
 

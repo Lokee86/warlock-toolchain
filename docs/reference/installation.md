@@ -75,7 +75,7 @@ The installer reads `build/bin` and `build/adapters`. Without `build/bin`, it lo
 
 Executables default to `%LOCALAPPDATA%\warlock\bin` on Windows (falling back to `~/AppData/Local/warlock/bin`) and `~/.local/bin` on macOS and Linux. Add that directory to `PATH` or pass `--bin-dir`.
 
-Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters`. For CLI-managed repositories, use the resolved absolute path printed by the installer with `arcana init --repo /path/to/repository --adapters /path/to/adapters` or set `LEXICON_ADAPTERS` before initialization. Scans and watchers use the saved path.
+Lexicon adapters default to the `adapters` child of the binary directory. For a separate tree, pass `--adapters-dir /path/to/adapters`. For CLI-managed repositories, use the resolved absolute path printed by the installer with `arcana init --repo /path/to/repository --adapters /path/to/adapters` or set `LEXICON_ADAPTERS` before initialization. Scans and watchers use the saved path. To switch paths, initialize a separate base with `arcana init --repo . --state /outside/checkout/new-base --adapters /path/to/new-adapters`. Use that same `--state` for subsequent commands and configure any custom consumers there.
 
 The installer rejects linked commands and overlapping adapter paths before copying. It reuses identical adapters with executable helpers and preserves other nonempty directories. Installing Arcana also installs the CLI skill unless you pass `--skip-skills`.
 

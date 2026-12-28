@@ -548,14 +548,20 @@ class WorkflowSmokeTests(unittest.TestCase):
             bin_dir = root / "bin"
             adapters_dir = root / "share" / "warlock" / "adapters"
             skills_dir = root / "skills"
-            bundle_installer.install(
-                scripts_dir,
-                bin_dir,
-                [],
-                [skills_dir],
-                adapters_dir=adapters_dir,
-                man_dir=root / "manuals",
-            )
+            with mock.patch("builtins.print") as output:
+                bundle_installer.install(
+                    scripts_dir,
+                    bin_dir,
+                    [],
+                    [skills_dir],
+                    adapters_dir=adapters_dir,
+                    man_dir=root / "manuals",
+                )
+            messages = "\n".join(call.args[0] for call in output.call_args_list)
+            self.assertIn(f'For new Arcana state, run arcana init --adapters "{adapters_dir.resolve()}"', messages)
+            self.assertIn("arcana scan for existing state", messages)
+            self.assertIn("initialize a separate --state base", messages)
+            self.assertNotIn("A failed init", messages)
             self.assertEqual((root / "manuals/arcana.1").read_bytes(), b"manual")
             self.assertFalse((bin_dir / bundle_installer.executable_name("lexicon")).exists())
             self.assertTrue((bin_dir / bundle_installer.executable_name("arcana")).is_file())

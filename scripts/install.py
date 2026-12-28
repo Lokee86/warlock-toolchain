@@ -318,9 +318,9 @@ def install(
     publish(files, source_bin, payload)
 
     if "arcana" in selected:
-        print(f"run arcana init --adapters \"{destination}\" in each repository to select these adapters")
+        print(f'For new Arcana state, run arcana init --adapters "{destination}".')
         print("LEXICON_ADAPTERS also applies at init. Existing scans use the saved adapter path.")
-        print("Before upgrading, back up config.json. A failed init can still change the saved path.")
+        print("Use arcana scan for existing state. To switch adapter paths, initialize a separate --state base.")
     report_install(selected, bin_dir, manuals)
 
 

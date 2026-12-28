@@ -17,12 +17,16 @@ use crate::repository::{
 use crate::repository_store::{RepositoryStoreWriteError, rewrite_repository_store};
 
 mod input;
+mod origins;
+use crate::publication::locations::Locations;
+use origins::Metadata;
 
 pub(super) struct Projection {
     pub mode: &'static str,
     pub fallback: Option<&'static str>,
     pub warnings: Vec<String>,
     pub languages: BTreeMap<String, String>,
+    pub locations: Locations,
 }
 
 /// The generation is self-contained, including its packed base graph, so
@@ -56,13 +60,18 @@ pub(super) fn build(
                         *previous = label;
                     }
                 }
-                match incremental(input, output, head, &paths, &mut languages)? {
-                    Ok(warnings) => {
+                let mut metadata = Metadata {
+                    languages,
+                    ..Default::default()
+                };
+                match incremental(input, output, (head, previous), &paths, &mut metadata)? {
+                    Ok((warnings, locations)) => {
                         return Ok(Projection {
                             mode: "overlay",
                             fallback: None,
                             warnings,
-                            languages,
+                            languages: metadata.languages,
+                            locations,
                         });
                     }
                     Err(reason) => Some(reason),
@@ -70,15 +79,19 @@ pub(super) fn build(
             }
         }
     };
-    let mut languages = input.source_languages();
-    let (repository, warnings) = input::full(input, &mut languages)?;
+    let mut metadata = Metadata {
+        languages: input.source_languages(),
+        ..Default::default()
+    };
+    let (repository, warnings) = input::full(input, &mut metadata)?;
     write_compiled_compact_owned(output, repository, "arcana-index", input.id())
         .map_err(io::Error::other)?;
     Ok(Projection {
         mode: "rebuild",
         fallback,
         warnings,
-        languages,
+        languages: metadata.languages,
+        locations: metadata.origins.finish(input)?,
     })
 }
 
@@ -87,17 +100,17 @@ pub(super) fn build(
 fn incremental(
     input: &SnapshotMetadata,
     output: &Path,
-    previous: &Head,
+    (previous, prior): (&Head, &SnapshotMetadata),
     changed: &[String],
-    languages: &mut BTreeMap<String, String>,
-) -> io::Result<Result<Vec<String>, &'static str>> {
+    metadata: &mut Metadata,
+) -> io::Result<Result<(Vec<String>, Locations), &'static str>> {
     let base = RepositoryUpdateBase::open(previous.graph.join("repository.manifest"))
         .map_err(io::Error::other)?;
     let mut store = base.open_incremental_store().map_err(io::Error::other)?;
     input
         .verify_unchanged(&changed.iter().cloned().collect())
         .map_err(io::Error::other)?;
-    let (delta, warnings) = match input::delta(input, changed, &mut store, languages) {
+    let (delta, warnings) = match input::delta(input, changed, &mut store, metadata) {
         Ok(delta) => delta,
         Err(input::InputError::Graph(ProjectionError::UnknownRelationshipNode)) => {
             return Ok(Err("dangling-edge-endpoint"));
@@ -135,7 +148,9 @@ fn incremental(
         rewrite.write,
     )
     .map_err(io::Error::other)?;
-    Ok(Ok(warnings))
+    let locations = std::mem::take(&mut metadata.origins)
+        .overlay(previous, input, prior, changed, &mut store)?;
+    Ok(Ok((warnings, locations)))
 }
 
 #[cfg(test)]

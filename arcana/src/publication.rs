@@ -11,10 +11,35 @@ use fs2::FileExt;
 
 pub(crate) mod gc;
 mod journal;
+pub(crate) mod locations;
 mod manifest;
 pub(crate) mod state;
+mod symbols;
 mod writer;
 
+pub use symbols::SymbolLookup;
+
+pub fn pin_repository_symbols(
+    repo: &Path,
+    state: &Path,
+    generation: Option<&str>,
+) -> io::Result<SymbolLookup> {
+    crate::managed::config::verify_repository(repo, state)?;
+    SymbolLookup::open(state, generation)
+}
+
+pub(crate) fn lookup_snapshot(root: &Path, snapshot: &str) -> io::Result<SymbolLookup> {
+    if snapshot.trim().is_empty() || snapshot.eq_ignore_ascii_case("CURRENT") {
+        SymbolLookup::open(root, None)
+    } else {
+        let (generation, lease) = select_snapshot(root, snapshot)?;
+        let lookup = SymbolLookup::read(root, &generation, lease).map_err(damaged_if_missing)?;
+        if lookup.snapshot_id() != snapshot {
+            return Err(invalid("history does not match generation"));
+        }
+        Ok(lookup)
+    }
+}
 #[cfg(test)]
 use gc::{graph_deletions, prune_graphs};
 pub(crate) use journal::recover;
@@ -152,6 +177,20 @@ fn pin_graph_path_inner(graph: &Path, retain_query: bool) -> io::Result<Option<P
 
 /// Resolve a semantic ID to the current pair first, then committed history.
 pub fn pin_snapshot(root: &Path, snapshot_id: &str) -> io::Result<Pin> {
+    let (generation, lease) = select_snapshot(root, snapshot_id)?;
+    let (head, _) = manifest::load(root, &generation).map_err(damaged_if_missing)?;
+    if head.snapshot_id != snapshot_id {
+        return Err(invalid("history does not match generation"));
+    }
+    Ok(Pin {
+        head,
+        root: root.to_owned(),
+        validated: Mutex::new(None),
+        _lease: lease,
+    })
+}
+
+fn select_snapshot(root: &Path, snapshot_id: &str) -> io::Result<(String, File)> {
     digest(snapshot_id)?;
     let lease = reader_lease(root)?;
     let current = pointer(root)?.ok_or_else(no_current)?;
@@ -159,10 +198,8 @@ pub fn pin_snapshot(root: &Path, snapshot_id: &str) -> io::Result<Pin> {
     let directory = generation_dir(root, &current)?;
     let current_record =
         manifest::Manifest::read_for_rebuild(&directory, &current).map_err(damaged_if_missing)?;
-    let head = if current_record.snapshot_id == snapshot_id {
-        manifest::load(root, &current)
-            .map_err(damaged_if_missing)?
-            .0
+    let generation = if current_record.snapshot_id == snapshot_id {
+        current
     } else {
         let history = root.join("history");
         reject_symlink_path(&history)?;
@@ -174,23 +211,28 @@ pub fn pin_snapshot(root: &Path, snapshot_id: &str) -> io::Result<Pin> {
         names.sort_unstable();
         history_match(root, &names, snapshot_id)?
     };
-    Ok(Pin {
-        head,
-        root: root.to_owned(),
-        validated: Mutex::new(None),
-        _lease: lease,
-    })
+    Ok((generation, lease))
 }
 
-fn history_match(root: &Path, names: &[std::ffi::OsString], snapshot_id: &str) -> io::Result<Head> {
+fn history_match(
+    root: &Path,
+    names: &[std::ffi::OsString],
+    snapshot_id: &str,
+) -> io::Result<String> {
     for name in names {
         let g = format!("sha256:{}", name.to_string_lossy());
         if digest(&g).is_ok() && check_history(root, &g)? == snapshot_id {
-            let (head, _) = manifest::load(root, &g).map_err(damaged_if_missing)?;
-            if head.snapshot_id != snapshot_id {
+            let directory = generation_dir(root, &g)?;
+            let record =
+                manifest::Manifest::read_for_rebuild(&directory, &g).map_err(damaged_if_missing)?;
+            if record.snapshot_id != snapshot_id {
                 return Err(invalid("history does not match generation"));
             }
-            return Ok(head);
+            // A rebuild can publish the same semantic snapshot with a newer
+            // builder. Use the same representative eligibility rule as GC.
+            if record.builder == manifest::BUILDER {
+                return Ok(g);
+            }
         }
     }
     Err(io::Error::new(

@@ -46,6 +46,40 @@ impl Store {
         StoreLock::acquire(self.root())
     }
 
+    pub(crate) fn symbols(
+        &self,
+        snapshot: &str,
+    ) -> Result<crate::publication::SymbolLookup, StorageError> {
+        match crate::publication::lookup_snapshot(self.root(), snapshot) {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && !self.root().join("CURRENT").try_exists()? =>
+            {
+                Err(StorageError::NoCurrentSnapshot)
+            }
+            result => result.map_err(StorageError::from),
+        }
+    }
+
+    /// Search published symbols and verify the selected results' fact objects.
+    pub fn find_filtered(
+        &self,
+        snapshot: &str,
+        query: &str,
+        filter: &arcana_index::FindFilter,
+        limit: usize,
+    ) -> Result<Vec<arcana_index::LookupNode>, arcana_index::LookupError> {
+        self.symbols(snapshot)?.find_filtered(query, filter, limit)
+    }
+
+    pub fn resolve(
+        &self,
+        snapshot: &str,
+        selector: &str,
+    ) -> Result<arcana_index::LookupNode, arcana_index::LookupError> {
+        self.symbols(snapshot)?.resolve(selector)
+    }
+
     pub fn pin(&self, snapshot: &str) -> Result<PinnedIndex, StorageError> {
         let pin = if snapshot.trim().is_empty() || snapshot.eq_ignore_ascii_case("CURRENT") {
             pin(self.root(), None)

@@ -1,5 +1,6 @@
 //! The only bridge between records from arcana-index and arcana-graph views.
-use std::collections::{BTreeMap, BTreeSet};
+use super::origins::Metadata;
+use std::collections::BTreeSet;
 use std::io;
 
 use arcana_graph::projection::{
@@ -44,10 +45,10 @@ impl From<InputError> for io::Error {
 
 pub(super) fn full(
     input: &SnapshotMetadata,
-    languages: &mut BTreeMap<String, String>,
+    metadata: &mut Metadata,
 ) -> Result<(CompactRepositoryBuild, Vec<String>), InputError> {
     let mut pass = CompactPass::new();
-    nodes(input, None, &mut pass, languages)?;
+    nodes(input, None, &mut pass, metadata)?;
     pass.finish_node_pass()?;
     relations(input, None, &mut pass, None)?;
     Ok(pass.finish()?)
@@ -57,7 +58,7 @@ pub(super) fn delta(
     input: &SnapshotMetadata,
     changed: &[String],
     base: &mut RepositoryStoreFile,
-    languages: &mut BTreeMap<String, String>,
+    metadata: &mut Metadata,
 ) -> Result<(CompactRepositoryDelta, Vec<String>), InputError> {
     let selected = changed.iter().cloned().collect();
     let mut pass = CompactPass::new();
@@ -74,7 +75,7 @@ pub(super) fn delta(
         }
         Ok::<_, InputError>(())
     })?;
-    nodes(input, Some(&selected), &mut pass, languages)?;
+    nodes(input, Some(&selected), &mut pass, metadata)?;
     pass.finish_delta_node_pass()?;
     input.visit_shared(Pass::Relations, |fact| {
         if shared_relation(&fact, &selected, &owned, base)? {
@@ -90,9 +91,9 @@ fn nodes(
     input: &SnapshotMetadata,
     selected: Option<&BTreeSet<String>>,
     pass: &mut CompactPass,
-    languages: &mut BTreeMap<String, String>,
+    metadata: &mut Metadata,
 ) -> Result<bool, InputError> {
-    input.visit(Pass::Nodes, selected, |event| {
+    input.visit_indexed(Pass::Nodes, selected, |ordinal, event| {
         match event {
             Event::Counts {
                 nodes,
@@ -113,10 +114,11 @@ fn nodes(
                         .and_then(|a| a.get("language"))
                         .and_then(|v| v.as_str())
                         .filter(|s| !s.is_empty())
-                    && let Some(language) = languages.get_mut(&record.path)
+                    && let Some(language) = metadata.languages.get_mut(&record.path)
                 {
                     label.clone_into(language);
                 }
+                metadata.origins.record(ordinal, &record)?;
                 node(pass, &record)?;
             }
             _ => {

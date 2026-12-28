@@ -546,6 +546,12 @@ fn assert_content_edit_preserves_shared_facts(shared_file_node: Option<&str>) {
     assert_eq!(facts.edges.len(), 1);
     assert_eq!(facts.edges[0].relation.as_str(), "contains");
     assert_eq!(updated.mode, "overlay", "fallback: {:?}", updated.fallback);
+    let store = crate::Store::new(&state);
+    let strict = crate::SnapshotLookup::load_nodes(&store, "CURRENT").unwrap();
+    for term in ["repo", "a.go"].into_iter().chain(shared_file_node) {
+        let expected = strict.resolve(term).unwrap();
+        assert_eq!(store.resolve("CURRENT", term).unwrap(), expected);
+    }
 }
 
 #[test]
@@ -666,6 +672,11 @@ fn graph_export_uses_reported_file_languages_across_overlay_updates() {
         let languages = selected.source_languages().unwrap();
         assert_eq!(languages["first.h"], "c");
         assert_eq!(languages["next.h"], language);
+        let store = crate::Store::new(root);
+        let strict = crate::SnapshotLookup::load_nodes(&store, "CURRENT").unwrap();
+        let packed = store.resolve("CURRENT", "next.h").unwrap();
+        assert_eq!(packed, strict.resolve("next.h").unwrap());
+        assert_eq!(packed.language, "go"); // File labels do not change the adapter.
         let graph = selected
             .protocol()
             .unwrap()

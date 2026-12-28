@@ -30,6 +30,42 @@ fn commit(root: &Path, revision: &str) -> Publication {
 }
 
 #[test]
+fn older_builder_cannot_shadow_a_retained_rebuild() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let first = commit(root, "first").pin;
+    let mut legacy =
+        manifest::Manifest::read(first.graph.parent().unwrap(), &first.generation).unwrap();
+    legacy.builder -= 1;
+    legacy.lookup = None;
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    let id = manifest::identity(&bytes);
+    let dir = generation_dir(root, &id).unwrap();
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("manifest.json"), bytes).unwrap();
+    let old = digest(&id).unwrap();
+    fs::write(root.join("history").join(old), &first.snapshot_id).unwrap();
+    commit(root, "next");
+
+    let order = [old.into(), digest(&first.generation).unwrap().into()];
+    assert_eq!(
+        history_match(root, &order, &first.snapshot_id).unwrap(),
+        first.generation
+    );
+    assert_eq!(
+        pin_snapshot(root, &first.snapshot_id).unwrap().generation,
+        first.generation
+    );
+    assert_eq!(
+        lookup_snapshot(root, &first.snapshot_id)
+            .unwrap()
+            .generation(),
+        first.generation
+    );
+    assert!(pin(root, Some(&id)).is_err());
+}
+
+#[test]
 fn pinned_pair_survives_commits_and_reclamation_waits_for_readers() {
     let directory = tempfile::tempdir().unwrap();
     let root = &directory.path().join("v2");

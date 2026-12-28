@@ -10,6 +10,25 @@ use crate::{
 mod visit;
 pub use visit::{Event, Pass};
 
+/// An object ordinal is local to a single validated snapshot manifest. Shared
+/// objects have no file, even when individual facts have a source path.
+#[derive(Clone, Copy)]
+pub struct ObjectSource<'a> {
+    pub language: &'a LanguageEntry,
+    pub file: Option<&'a FileEntry>,
+}
+
+impl ObjectSource<'_> {
+    pub fn load_nodes(&self, store: &Store) -> Result<Vec<crate::NodeRecord>, StorageError> {
+        let id = self
+            .file
+            .map_or(&self.language.shared_object_id, |f| &f.object_id);
+        let (object, nodes) = store.load_node_facts(id)?;
+        check_owner(&object, self.language, self.file)?;
+        Ok(nodes)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotMetadata {
     root: PathBuf,
@@ -79,6 +98,16 @@ impl SnapshotMetadata {
         self.manifest.languages.as_deref().unwrap_or_default()
     }
 
+    pub fn objects(&self) -> impl Iterator<Item = ObjectSource<'_>> {
+        self.languages().iter().flat_map(|language| {
+            let shared = (!language.shared_object_id.is_empty()).then_some(None);
+            shared
+                .into_iter()
+                .chain(language.files.iter().flatten().map(Some))
+                .map(move |file| ObjectSource { language, file })
+        })
+    }
+
     pub fn shared_objects_changed(&self, other: &Self) -> bool {
         self.languages()
             .iter()
@@ -129,16 +158,25 @@ impl SnapshotMetadata {
         selected: Option<&BTreeSet<String>>,
         mut emit: impl FnMut(Event) -> Result<(), E>,
     ) -> Result<bool, E> {
+        self.visit_indexed(pass, selected, |_, event| emit(event))
+    }
+
+    /// Keep ordinals stable when visiting only a subset of this manifest.
+    pub fn visit_indexed<E: From<StorageError>>(
+        &self,
+        pass: Pass,
+        selected: Option<&BTreeSet<String>>,
+        mut emit: impl FnMut(usize, Event) -> Result<(), E>,
+    ) -> Result<bool, E> {
         let store = Store::new(&self.root);
         let mut all_v2 = true;
-        for language in self.languages() {
-            if selected.is_none() && !language.shared_object_id.is_empty() {
-                all_v2 &= visit::object(&store, language, None, pass, &mut emit)?;
-            }
-            for file in language.files.iter().flatten() {
-                if selected.is_none_or(|paths| paths.contains(&file.path)) {
-                    all_v2 &= visit::object(&store, language, Some(file), pass, &mut emit)?;
-                }
+        for (i, source) in self.objects().enumerate() {
+            if selected
+                .is_none_or(|paths| source.file.is_some_and(|file| paths.contains(&file.path)))
+            {
+                all_v2 &= visit::object(&store, source.language, source.file, pass, &mut |e| {
+                    emit(i, e)
+                })?;
             }
         }
         Ok(all_v2)

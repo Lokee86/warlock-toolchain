@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use crate::managed::{Arcana, Store};
-use crate::publication::Pin;
+use crate::publication::{Pin, SymbolLookup};
 use arcana_index::lookup::IndexSource;
 use arcana_index::{
     DEFAULT_GREP_LIMIT, FindFilter, GrepOptions, LookupDirection, LookupNode, LookupReference,
@@ -21,6 +21,12 @@ pub(super) fn lookup(
 ) -> Result<(), String> {
     let options = parse_options(command, arguments, None)?;
     let store = prepare_store(&options)?;
+    if matches!(command, "find" | "show") {
+        let symbols = store
+            .symbols(&options.snapshot)
+            .map_err(|e| e.to_string())?;
+        return execute_symbols(command, &options, &symbols, stdout);
+    }
     execute(command, &options, &store, stdout)
 }
 
@@ -36,6 +42,10 @@ pub fn lookup_pinned(
     let mut options = parse_options(command, flags, Some(selector))?;
     options.snapshot.clone_from(&pin.snapshot_id);
     options.json = true;
+    if matches!(command, "find" | "show") {
+        let symbols = SymbolLookup::from_pin(pin).map_err(io_error)?;
+        return execute_symbols(command, &options, &symbols, stdout);
+    }
     let index = arcana_index::Store::new(pin.root());
     execute(command, &options, &index, stdout)
 }
@@ -46,25 +56,47 @@ fn execute(
     store: &impl IndexSource,
     stdout: &mut dyn Write,
 ) -> Result<(), String> {
-    let lookup = match command {
-        "find" | "show" => SnapshotLookup::load_nodes(store, &options.snapshot),
-        "refs" | "calls" => SnapshotLookup::load(store, &options.snapshot),
-        _ => return Err(format!("unknown lookup {command:?}")),
+    if !matches!(command, "refs" | "calls") {
+        return Err(format!("unknown lookup {command:?}"));
     }
-    .map_err(|error| error.to_string())?;
+    let lookup =
+        SnapshotLookup::load(store, &options.snapshot).map_err(|error| error.to_string())?;
+    relationships(&lookup, options, stdout, command == "calls")
+}
+
+pub fn lookup_symbols(
+    symbols: &SymbolLookup,
+    command: &str,
+    selector: &str,
+    flags: &[String],
+    stdout: &mut dyn Write,
+) -> Result<(), String> {
+    let mut options = parse_options(command, flags, Some(selector))?;
+    options.json = true;
+    execute_symbols(command, &options, symbols, stdout)
+}
+
+fn execute_symbols(
+    command: &str,
+    options: &LookupOptions,
+    lookup: &SymbolLookup,
+    stdout: &mut dyn Write,
+) -> Result<(), String> {
     match command {
-        "find" => find(&lookup, options, stdout),
-        "show" => show(&lookup, options, stdout),
-        _ => relationships(&lookup, options, stdout, command == "calls"),
+        "find" => find(lookup, options, stdout),
+        "show" => show(lookup, options, stdout),
+        _ => Err(format!("unknown symbol lookup {command:?}")),
     }
 }
 
 fn find(
-    lookup: &SnapshotLookup,
+    lookup: &SymbolLookup,
     options: &LookupOptions,
     stdout: &mut dyn Write,
 ) -> Result<(), String> {
-    let nodes = lookup.find_filtered(&options.term, &options.filter, options.limit);
+    let nodes = lookup
+        .find_filtered(&options.term, &options.filter, options.limit)
+        .map_err(|e| e.to_string())?;
     if options.json {
         let items: Vec<_> = nodes.iter().map(node_json).collect();
         let encoded = serde_json::to_string_pretty(&items).map_err(|error| error.to_string())?;
@@ -78,7 +110,7 @@ fn find(
 }
 
 fn show(
-    lookup: &SnapshotLookup,
+    lookup: &SymbolLookup,
     options: &LookupOptions,
     stdout: &mut dyn Write,
 ) -> Result<(), String> {

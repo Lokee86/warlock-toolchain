@@ -107,6 +107,17 @@ fn unknown_labels_preserve_evidence_and_warn_even_on_a_later_change() {
         RepositorySnapshot::open(published.pin.graph.join("repository.manifest")).unwrap();
     let facts = snapshot.facts();
     assert!(facts.nodes.iter().any(|node| node.kind == NodeKind::Symbol));
+    let store = crate::Store::new(state);
+    let filter = crate::lookup::FindFilter {
+        kind: Some("future-node-kind".into()),
+        ..Default::default()
+    };
+    let found = store
+        .find_filtered("CURRENT", "future-node-kind", &filter, 1)
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].node.id, source);
+    assert_eq!(found[0].node.kind, "future-node-kind");
     assert!(facts.edges.is_empty());
     assert_eq!(facts.unresolved.len(), 1);
     assert_eq!(

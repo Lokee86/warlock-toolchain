@@ -141,6 +141,7 @@ fn stage_and_install(
         input,
         projection.warnings.clone(),
         &projection.languages,
+        &projection.locations,
     )?;
     let target = install_stage(root, &generations, stage, &mut journal, &generation)?;
     let head = Head {

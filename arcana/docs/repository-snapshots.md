@@ -100,6 +100,12 @@ Exact names, paths, path prefixes, kinds, and node keys use persisted indexes. R
 
 The query protocol preserves `arcana.query.v1` ordering, filtering, pagination, errors, and generation-local dense IDs. It owns no reconstructed catalogue, global unresolved vector, or source-reference map. The obsolete rich-snapshot protocol extraction method has been removed.
 
+## Managed symbol lookups
+
+Managed `find` and `show` use a leased generation. They verify the generation identity, its index manifest binding, and the packed repository header plus the complete `Strings` and `Nodes` sections. The generation manifest binds the compact `index/lookup.bin`. This file maps packed rows to the original shared or file fact object by its manifest ordinal, with occasional kind and path overrides that preserve fact lookup semantics. Names, identities and other searchable fields come from the existing packed repository metadata. The reader uses the full source ID to recover the winning record from each verified object. On an overlay, the writer rebinds changed rows. It rebuilds the mapping when the manifest object order or duplicate ownership prevents safe reuse.
+
+The lookup verifies the fact objects needed for the returned nodes and hydrates those nodes from the original records, preserving their metadata. Damage confined to unread fact objects or packed sections can escape this read. Full graph opening and `arcana doctor` retain their integrity checks, and strict `SnapshotLookup::load_nodes` still verifies every referenced fact object. `refs`, `calls` and `grep` continue to use relationship-backed fact lookup. Managed generations from earlier 0.8 builds require `arcana rebuild` to publish the new lookup artifact.
+
 ## Metadata reader transfer
 
 A consumer that has finished graph projection calls `RepositoryQuerySnapshot::into_metadata_reader(self)`. This moves the already validated file-backed store and verified snapshot ID into `RepositoryMetadataReader`; the graph and preparation manifest are released. Transfer reuses the open file handle and its page cache. It requires no further validation, compilation or catalogue reconstruction.
@@ -113,6 +119,7 @@ The snapshot tests cover identity, graph release, repeated queries, missing keys
 | Snapshot concern | Primary implementation | Related tests |
 | --- | --- | --- |
 | Repository manifest and publication | `graph/src/repository/repository_snapshot.rs`, `repository_snapshot_format.rs`, `repository_snapshot_validation.rs` | `repository_snapshot_tests.rs` |
+| Managed symbol lookup | `graph/src/repository_store/packed_symbols.rs`, `index/src/lookup/find.rs` | `tests/packed_lookup.rs`, `graph/src/repository_store/packed_symbols_tests.rs` |
 | Packed graph manifest | `graph/src/snapshot/graph.rs`, `manifest.rs`, `manifest_io.rs` | graph and manifest tests |
 | Overlay format and visible reads | `graph/src/snapshot/overlay_*.rs`, `overlay.rs` | overlay and graph tests |
 | Initial import | `src/cli_commands.rs`, repository compiler, storage writer | CLI, repository, and storage tests |

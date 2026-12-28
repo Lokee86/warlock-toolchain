@@ -604,8 +604,17 @@ fn pinned_lookup_uses_one_generation_even_when_current_moves() {
     let store = arcana_index::Store::new(&root);
     let manifest = store.load_snapshot(&fixture.snapshot).unwrap();
     let languages = manifest.languages.unwrap();
-    let object = &languages[0].files.as_ref().unwrap()[0].object_id;
-    fs::write(store.object_path(object), b"corrupt").unwrap();
+    let files = languages[0].files.as_ref().unwrap();
+    let damage = |path: &str| {
+        let object = &files.iter().find(|f| f.path == path).unwrap().object_id;
+        fs::write(store.object_path(object), b"corrupt").unwrap();
+    };
+    damage("a.py");
+    assert_eq!(
+        find(&["--path".into(), "b.py".into(), "--limit".into(), "1".into()]).unwrap(),
+        filtered
+    );
+    damage("b.py");
     assert!(find(&[]).is_err());
 }
 

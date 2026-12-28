@@ -11,13 +11,14 @@ use arcana_index::reader::SnapshotMetadata;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::locations::{Binding, Locations};
 use super::state::{Head, digest, generation_dir, index, invalid, read_limited, sync_directory};
 use arcana_graph::repository::{RepositoryQuerySnapshot, RepositorySnapshotManifest};
 
 const VERSION: u32 = 2;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
-// Older update chains could forget the preceding overlay. Never reuse one.
-pub(super) const BUILDER: u32 = 2;
+// Builder 3 binds the packed node and string sections plus lookup map.
+pub(super) const BUILDER: u32 = 3;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,21 +29,31 @@ pub(super) struct Manifest {
     pub snapshot_id: String,
     pub repository_sha256: String,
     pub languages_sha256: String,
+    #[serde(default)]
+    pub lookup: Option<Binding>,
     pub warnings: Vec<String>,
 }
 
 impl Manifest {
+    pub(super) fn binding(&self) -> io::Result<&Binding> {
+        self.lookup
+            .as_ref()
+            .ok_or_else(|| invalid("missing packed lookup binding; run arcana rebuild"))
+    }
+
     pub(super) fn create(
         stage: &Path,
         transaction: String,
         input: &SnapshotMetadata,
         warnings: Vec<String>,
         languages: &BTreeMap<String, String>,
+        locations: &Locations,
     ) -> io::Result<String> {
         let languages = write_languages(stage, languages)?;
         let graph = stage.join("graph");
         fs::write(graph.join("lexicon.snapshot"), format!("{}\n", input.id()))?;
         let record = Self {
+            lookup: Some(locations.publish(stage)?),
             version: VERSION,
             builder: BUILDER,
             transaction,
@@ -130,6 +141,7 @@ pub(super) fn load_pinned(
     let record = Manifest::read(&dir, generation)?;
     let input = index(root, &record.snapshot_id)?;
     language_bytes(&dir, &record)?;
+    record.binding()?.verified_bytes(&dir)?;
     let graph = dir.join("graph");
     let query = validate_graph(&graph, &record)?;
     Ok((
@@ -169,7 +181,7 @@ impl Head {
     }
 }
 
-fn identity(bytes: &[u8]) -> String {
+pub(super) fn identity(bytes: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(b"arcana:generation:v2\0");
     hash.update(bytes);

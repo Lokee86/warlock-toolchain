@@ -359,6 +359,25 @@ impl Workspace {
     }
 
     fn pin_inner(&self, requested: Option<&str>, query: bool) -> Result<Pin> {
+        self.select_generation(
+            requested,
+            if query {
+                publication::pin_repository_for_query
+            } else {
+                publication::pin_repository
+            },
+        )
+    }
+
+    pub(crate) fn symbols(&self, requested: Option<&str>) -> Result<publication::SymbolLookup> {
+        self.select_generation(requested, publication::pin_repository_symbols)
+    }
+
+    fn select_generation<T>(
+        &self,
+        requested: Option<&str>,
+        select: fn(&Path, &Path, Option<&str>) -> std::io::Result<T>,
+    ) -> Result<T> {
         if let Some(generation) = requested {
             snapshot_digest(generation)?;
         }
@@ -369,11 +388,7 @@ impl Workspace {
                 "Run warlock_arcana_init to publish the first generation.",
             ));
         }
-        let pin = if query {
-            publication::pin_repository_for_query(&self.root, &root, requested)
-        } else {
-            publication::pin_repository(&self.root, &root, requested)
-        };
+        let pin = select(&self.root, &root, requested);
         pin.map_err(|e| {
             let code = if requested.is_some() && e.kind() == std::io::ErrorKind::NotFound {
                 "missing_snapshot"

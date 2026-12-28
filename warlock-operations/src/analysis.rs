@@ -23,7 +23,6 @@ use crate::{Error, Result};
 use ::arcana::publication::Pin;
 
 pub(crate) fn lookup(workspace: &Workspace, name: &str, options: &Fields) -> Result<Value> {
-    let pin = workspace.pin(options.word("snapshot"))?;
     let command = name.trim_start_matches("warlock_arcana_");
     let selector = options
         .word("query")
@@ -44,10 +43,23 @@ pub(crate) fn lookup(workspace: &Workspace, name: &str, options: &Fields) -> Res
         &mut args,
     );
     let mut output = Capture::default();
-    ::arcana::commands::lookup_pinned(&pin, command, selector, &args, &mut output)
-        .map_err(failure)?;
+    let requested = options.word("snapshot");
+    let (generation, snapshot_id) = if matches!(command, "find" | "show") {
+        let symbols = workspace.symbols(requested)?;
+        ::arcana::commands::lookup_symbols(&symbols, command, selector, &args, &mut output)
+            .map_err(failure)?;
+        (
+            symbols.generation().to_owned(),
+            symbols.snapshot_id().to_owned(),
+        )
+    } else {
+        let pin = workspace.pin(requested)?;
+        ::arcana::commands::lookup_pinned(&pin, command, selector, &args, &mut output)
+            .map_err(failure)?;
+        (pin.generation.clone(), pin.snapshot_id.clone())
+    };
     Ok(
-        json!({"generation": pin.generation, "snapshot_id": pin.snapshot_id, "result": serde_json::from_str::<Value>(&output.text())?}),
+        json!({"generation": generation, "snapshot_id": snapshot_id, "result": serde_json::from_str::<Value>(&output.text())?}),
     )
 }
 

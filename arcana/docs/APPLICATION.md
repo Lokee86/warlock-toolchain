@@ -130,6 +130,8 @@ arcana gc --repo . --dry-run
 
 `--no-refresh` keeps direct lookups on published facts. A named semantic `--snapshot S` selects retained index history where supported. Graph commands instead use `--generation G` for physical history and `--snapshot DIRECTORY` for explicit artifact paths. Status is read-only. Its `arcana.status.v2` JSON includes `initialized`, `stale`, `generation`, `snapshot_id`, the graph directory in `snapshot`, warnings, language selection and registered consumers.
 
+Managed `find` and `show` read packed symbols from the selected generation and verify the original fact objects for the returned nodes. Use `arcana doctor` to verify all referenced fact objects in the current generation. If an earlier 0.8 build published the generation, run `arcana rebuild --repo .` to publish the lookup artifact. See [managed symbol lookups](repository-snapshots.md#managed-symbol-lookups).
+
 ## `query`
 
 ```sh
@@ -230,6 +232,7 @@ The benchmark tests cover option parsing and all tier/topology presets, plus che
   generations/<G>/
     manifest.json            # semantic ID, graph and language digests, epoch, warnings
     index/languages.json     # recorded file language labels
+    index/lookup.bin         # packed node rows to source fact objects
     graph/
       lexicon.snapshot       # exact S consumed by this graph
       repository.manifest

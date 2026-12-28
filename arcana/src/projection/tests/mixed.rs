@@ -82,6 +82,19 @@ fn graph_deduplicates_mixed_repository_and_preserves_typescript_exports_and_gdsc
     let snapshot_id = write_snapshot(&root, &manifest);
     let published =
         crate::publication::publish(&root, &snapshot_id, false, false, || Ok(())).unwrap();
+    // Shared graph nodes can coalesce even when the lookup contract
+    // rejects two language labels for the same source identity.
+    let store = crate::Store::new(&root);
+    let strict = crate::SnapshotLookup::load_nodes(&store, "CURRENT")
+        .err()
+        .unwrap();
+    let managed = store.resolve("CURRENT", &repository_id).unwrap_err();
+    assert!(
+        strict
+            .to_string()
+            .contains("conflicting lookup node identity")
+    );
+    assert_eq!(managed.to_string(), strict.to_string());
     let snapshot = crate::repository::RepositorySnapshot::open(
         published.pin.graph.join("repository.manifest"),
     )

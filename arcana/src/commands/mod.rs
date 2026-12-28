@@ -8,7 +8,7 @@ mod commands_lookup;
 mod commands_scan;
 #[cfg(test)]
 mod lookup_tests;
-pub use commands_lookup::lookup_pinned;
+pub use commands_lookup::{lookup_pinned, lookup_symbols};
 pub use commands_scan::publication;
 mod commands_storage;
 pub mod diagnostics;

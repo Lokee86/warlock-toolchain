@@ -23,13 +23,11 @@
         rec {
           default = warlock-toolchain;
           warlock-toolchain = pkgs.callPackage ./nix/package.nix { };
-          warlock-ui = pkgs.callPackage ./nix/ui.nix { inherit warlock-toolchain; };
         }
       );
 
       overlays.default = final: _prev: {
         warlock-toolchain = final.callPackage ./nix/package.nix { };
-        warlock-ui = final.callPackage ./nix/ui.nix { };
       };
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);

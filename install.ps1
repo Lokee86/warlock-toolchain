@@ -6,8 +6,10 @@ param(
     [string]$Version = "latest",
     [string]$BinDir = "",
     [string]$AdaptersDir = "",
+    [string]$ManDir = "",
     [string[]]$Component = @(),
     [switch]$SkipSkills,
+    [switch]$SkipMan,
     [string]$Repo = "Lokee86/warlock-toolchain",
     [string]$BaseUrl = "",
     [switch]$DryRun,
@@ -19,8 +21,8 @@ $ErrorActionPreference = "Stop"
 if ($Help) {
     @'
 Usage: install.ps1 [-Version <VER>] [-Repo <OWNER/REPO>] [-BaseUrl <URL>]
-                   [-BinDir <DIR>] [-AdaptersDir <DIR>]
-                   [-Component lexicon,arcana] [-SkipSkills] [-DryRun] [-Help]
+                   [-BinDir <DIR>] [-AdaptersDir <DIR>] [-ManDir <DIR>]
+                   [-Component lexicon,arcana] [-SkipSkills] [-SkipMan] [-DryRun] [-Help]
 '@ | Write-Output
     exit 0
 }
@@ -101,7 +103,9 @@ try {
     $argv = @($installer, "--source", $unpacked)
     if ($BinDir) { $argv += @("--bin-dir", $BinDir) }
     if ($AdaptersDir) { $argv += @("--adapters-dir", $AdaptersDir) }
+    if ($ManDir) { $argv += @("--man-dir", $ManDir) }
     if ($SkipSkills) { $argv += "--skip-skills" }
+    if ($SkipMan) { $argv += "--skip-man" }
     foreach ($name in $Component) { $argv += @("--component", $name) }
     if ($python) {
         & $python.Source @argv

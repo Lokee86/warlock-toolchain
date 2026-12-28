@@ -19,7 +19,6 @@ let
     "arcana"
     "pitlord"
     "scribe"
-    "warlock"
     "warlock-mcp"
   ];
 in
@@ -81,7 +80,7 @@ rustPlatform.buildRustPackage {
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
-    for tool in arcana pitlord scribe warlock warlock-mcp; do
+    for tool in arcana pitlord scribe warlock-mcp; do
       $out/bin/$tool --version | grep -F "$version"
     done
     $out/bin/lexicon version | grep -F "$version"
@@ -95,6 +94,6 @@ rustPlatform.buildRustPackage {
     homepage = "https://github.com/Lokee86/warlock-toolchain";
     license = lib.licenses.asl20;
     platforms = lib.platforms.unix;
-    mainProgram = "warlock";
+    mainProgram = "warlock-mcp";
   };
 }

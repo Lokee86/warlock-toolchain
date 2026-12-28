@@ -4,15 +4,15 @@ Warlock gives Hermes local repository indexing, semantic lookup, graph analysis,
 
 ## Setup
 
-Use Hermes 1.0.0 or newer with MCP enabled and make uv and Python available on the Hermes backend. Install the official [Warlock v0.7.2 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2) for your OS and CPU. Verify the ZIP against the published SHA-256 manifest and extract it. Keep `bin/` and `adapters/` together.
+Use Hermes 1.0.0 or newer with MCP enabled and make uv and Python available on the Hermes backend. Install the official [Warlock v0.7.3 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3) for your OS and CPU. Verify the ZIP against the published SHA-256 manifest and extract it. Keep `bin/` and `adapters/` together.
 
 Choose the installation method that matches your setup.
 
-- **Catalogue** — When the catalogue lists plugin 0.2.3, run `hermes plugins install warlock --no-enable` for a new install or `hermes plugins update warlock` for an existing catalogue install.
+- **Catalogue** — When the catalogue lists plugin 0.2.4, run `hermes plugins install warlock --no-enable` for a new install or `hermes plugins update warlock` for an existing catalogue install.
 - **Direct pin** — Install with `hermes plugins install Lokee86/warlock-toolchain/integrations/hermes --ref <full-commit-sha> --no-enable`. To replace an existing direct pin, run `hermes plugins install Lokee86/warlock-toolchain/integrations/hermes --force --ref <new-full-commit-sha>`.
 - **Local development** — Place the package directory at `<active Hermes profile>/plugins/warlock/`.
 
-Check `plugins/warlock/plugin.json` in the active profile after installation. If the catalogue still serves an older plugin, keep its matching bundle or install the reviewed commit directly. The required bundle version is `WARLOCK_VERSION` in the installed `launch.py`. For this plugin, point `WARLOCK_HOME` at v0.7.2 before restarting Hermes.
+Check `plugins/warlock/plugin.json` in the active profile after installation. If the catalogue still serves an older plugin, keep its matching bundle or install the reviewed commit directly. The required bundle version is `WARLOCK_VERSION` in the installed `launch.py`. For this plugin, point `WARLOCK_HOME` at v0.7.3 before restarting Hermes.
 
 Set these nonsecret values in the active Hermes profile's .env file or the backend environment.
 
@@ -72,9 +72,9 @@ Embeddings send graph-derived text or query text to the configured HTTP endpoint
 - For `needs_sync`, run `warlock_arcana_sync` or retry the refresh. Verify the reported Lexicon and Arcana snapshot IDs.
 - For `unapproved_consumer`, review local definitions and configure a matching preset or remove the stale registration. Reinitialize against the selected bundle if the stored adapter root points elsewhere.
 - For `approval_required`, rerun in an interactive Hermes session that supports MCP form consent.
-- If Warlock fails to start, check the backend log. Confirm uv can find Python with `uv python find`, and run `bin/warlock-mcp --version` from the extracted bundle. The launcher expects `warlock-mcp 0.7.2`. Use `bin\warlock-mcp.exe` on Windows.
-- Warlock v0.7.2 puts Archivist search hits in the `result` field of the structured MCP response. In Hermes, decode the tool result as JSON and read its `result` list.
-- Before retrying an interrupted move or undo, inspect both paths, links and the working diff. Warlock v0.7.2 uses the ledger to distinguish completed changes from unfinished ones. The next document writer rolls back unfinished work unless it finds conflicting edits. See [recovery instructions](https://github.com/Lokee86/warlock-toolchain/blob/v0.7.2/archivist/docs/README.md#write-modes-and-recovery).
+- If Warlock fails to start, check the backend log. Confirm uv can find Python with `uv python find`, and run `bin/warlock-mcp --version` from the extracted bundle. The launcher expects `warlock-mcp 0.7.3`. Use `bin\warlock-mcp.exe` on Windows.
+- Warlock v0.7.3 puts Archivist search hits in the `result` field of the structured MCP response. In Hermes, decode the tool result as JSON and read its `result` list.
+- Before retrying an interrupted move or undo, inspect both paths, links and the working diff. Warlock v0.7.3 uses the ledger to distinguish completed changes from unfinished ones. The next document writer rolls back unfinished work unless it finds conflicting edits. See [recovery instructions](https://github.com/Lokee86/warlock-toolchain/blob/v0.7.3/archivist/docs/README.md#write-modes-and-recovery).
 - For a result limit, narrow the path, depth, or page. Use an approved report export for a complete large Pitlord report.
 
 ## Catalogue review

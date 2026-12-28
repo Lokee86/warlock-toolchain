@@ -59,6 +59,20 @@
       <type>pom</type>
       <scope>import</scope>
     </dependency>
+    <!--
+    <dependency>
+      <groupId>com.commented</groupId>
+      <artifactId>commented-out</artifactId>
+      <version>1.0</version>
+    </dependency>
+    -->
+    <![CDATA[
+    <dependency>
+      <groupId>com.cdata</groupId>
+      <artifactId>cdata-dep</artifactId>
+      <version>1.0</version>
+    </dependency>
+    ]]>
   </dependencies>
   <profiles>
     <profile>

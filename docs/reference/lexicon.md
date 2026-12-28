@@ -136,6 +136,8 @@ When the [Rust adapter](../../lexicon/adapters/rust/README.md) knows a callee in
 
 The [Rust adapter](../../lexicon/adapters/rust/README.md) resolves local Cargo path dependencies to the dependency's importable library target. `depends-on` edges do not claim runtime coupling to that package's helper binaries, tests, examples or benches.
 
+The Kotlin adapter treats XML comments and CDATA sections in `pom.xml` as non-markup content, so dependencies declared inside them are not indexed.
+
 The Ruby adapter reads single- or double-quoted `gem` calls in a `Gemfile`, classifies `group :test` entries as `test` dependencies rather than runtime, and ignores `#` comment lines in manifests.
 
 ## Runtime ownership

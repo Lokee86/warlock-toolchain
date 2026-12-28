@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: Lokee86.WarlockToolchain
-PackageVersion: 0.7.1
+PackageVersion: 0.7.2
 PackageLocale: en-US
 PackageName: Warlock Toolchain
 Publisher: Lokee86
@@ -22,7 +22,9 @@ Installers:
         PortableCommandAlias: scribe
       - RelativeFilePath: bin/warlock-mcp.exe
         PortableCommandAlias: warlock-mcp
-    InstallerUrl: https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.1/lexicon-arcana-bundle-0.7.1-windows-x86_64.zip
-    InstallerSha256: 9A23CA4BAD3AE21A88744832B0765CA8298C72AC304E940BCD39992959FECA2B
+      - RelativeFilePath: bin/warlock.exe
+        PortableCommandAlias: warlock
+    InstallerUrl: https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-windows-x86_64.zip
+    InstallerSha256: B2F3076A358B1C8B96F49BD92C227B23B8E83CEC8F91355CA75B0B7C8E1E6858
 ManifestType: singleton
 ManifestVersion: 1.6.0

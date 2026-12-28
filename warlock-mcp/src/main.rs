@@ -90,6 +90,9 @@ impl Server {
                     _ = context.ct.cancelled() => false,
                     answer = context.peer.create_elicitation_with_timeout(prompt, Some(APPROVAL_TIMEOUT)) => {
                         answer.is_ok_and(|answer| {
+                            if answer.action == ElicitationAction::Cancel {
+                                context.ct.cancel();
+                            }
                             answer.action == ElicitationAction::Accept
                                 && answer.content.is_none_or(|content| content == json!({}))
                         })

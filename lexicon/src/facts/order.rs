@@ -2,7 +2,7 @@ use super::{FactRecord, SourceSpan};
 use serde::Serialize;
 use std::cmp::Ordering;
 
-pub(crate) fn compare(left: &FactRecord, right: &FactRecord) -> Ordering {
+pub fn compare(left: &FactRecord, right: &FactRecord) -> Ordering {
     compare_primary(left, right).then_with(|| compare_tie_break(left, right))
 }
 

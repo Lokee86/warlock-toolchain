@@ -21,23 +21,40 @@ REQUIRED_TARGETS = (
     "linux-x86_64",
     "windows-x86_64",
 )
-TOOLS = ("lexicon", "arcana", "pitlord", "scribe", "warlock-mcp", "warlock")
+TOOLS = ("arcana", "pitlord", "scribe", "warlock-mcp")
 DIGEST_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 BUNDLE_RE = re.compile(
-    r"^lexicon-arcana-bundle-(?P<version>[^\s]+)-(?P<target>"
+    r"^(?:warlock|lexicon-arcana)-bundle-(?P<version>[^\s]+)-(?P<target>"
     + "|".join(REQUIRED_TARGETS)
     + r")\.zip$"
 )
 PIN_RE = re.compile(r'^WARLOCK_VERSION = "([^"\n]+)"$', re.MULTILINE)
-DESCRIPTION = (
+HISTORICAL_DESCRIPTION = (
     "Repository intelligence toolchain: Lexicon, Arcana, Pitlord, Scribe, "
     "and the Warlock MCP server"
 )
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def release_core(version: str) -> tuple[int, ...]:
+    core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
+    if not core:
+        raise ValueError(f"invalid release version {version!r}")
+    return version_parts(core[1])
+
+
+def prefix(version: str) -> str:
+    return "warlock" if release_core(version) >= (0, 8, 0) else "lexicon-arcana"
+
+
+def description(version: str) -> str:
+    if release_core(version) < (0, 8, 0):
+        return HISTORICAL_DESCRIPTION
+    return "Repository analysis, review and documentation with Arcana, Pitlord and Scribe"
+
+
 def bundle_name(version: str, target: str) -> str:
-    return f"lexicon-arcana-bundle-{version}-{target}.zip"
+    return f"{prefix(version)}-bundle-{version}-{target}.zip"
 
 
 def bundle_url(repo: str, version: str, target: str) -> str:
@@ -71,6 +88,8 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
                 f"{path}:{lineno}: {name} is version "
                 f"{match.group('version')}, expected {expected_version}"
             )
+        if name.lstrip("*") != bundle_name(match.group("version"), target):
+            raise ValueError(f"{path}:{lineno}: unexpected archive name {name}")
         if not DIGEST_RE.match(digest):
             raise ValueError(f"{path}:{lineno}: malformed digest {digest!r}")
         if target in digests:
@@ -83,12 +102,10 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
 
 
 def bundle_tools(version: str) -> tuple[str, ...]:
-    """The standalone warlock front door first shipped after the 0.7.1 bundles."""
-    core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
-    if not core:
-        raise ValueError(f"invalid release version {version!r}")
-    if version_parts(core[1]) <= (0, 7, 1):
-        return tuple(name for name in TOOLS if name != "warlock")
+    """Select the executable layout for each release line."""
+    core = release_core(version)
+    if core < (0, 8, 0):
+        return ("lexicon", "arcana", "pitlord", "scribe", "warlock-mcp")
     return TOOLS
 
 
@@ -99,7 +116,7 @@ def render_homebrew(version: str, digests: dict[str, str], repo: str) -> str:
         for tool in bundle_tools(version)
     )
     return f'''class WarlockToolchain < Formula
-  desc "{DESCRIPTION}"
+  desc "{description(version)}"
   homepage "https://github.com/{repo}"
   version "{version}"
   license "Apache-2.0"
@@ -130,7 +147,7 @@ def render_homebrew(version: str, digests: dict[str, str], repo: str) -> str:
 
   test do
     assert_match version.to_s, shell_output("#{{bin}}/warlock-mcp --version")
-    assert_match version.to_s, shell_output("#{{bin}}/lexicon version")
+    assert_match version.to_s, shell_output("#{{bin}}/{'lexicon version' if release_core(version) < (0, 8, 0) else 'arcana --version'}")
   end
 end
 '''
@@ -140,7 +157,7 @@ def render_scoop(version: str, digests: dict[str, str], repo: str) -> str:
     homepage = f"https://github.com/{repo}"
     manifest = {
         "version": version,
-        "description": DESCRIPTION,
+        "description": description(version),
         "homepage": homepage,
         "license": "Apache-2.0",
         "architecture": {
@@ -156,7 +173,7 @@ def render_scoop(version: str, digests: dict[str, str], repo: str) -> str:
                 "64bit": {
                     "url": (
                         f"{homepage}/releases/download/v$version/"
-                        "lexicon-arcana-bundle-$version-windows-x86_64.zip"
+                        f"{prefix(version)}-bundle-$version-windows-x86_64.zip"
                     )
                 }
             }
@@ -179,7 +196,7 @@ PackageName: Warlock Toolchain
 Publisher: Lokee86
 PackageUrl: https://github.com/{repo}
 License: Apache-2.0
-ShortDescription: "Fast, honest repository intelligence: Lexicon, Arcana, Pitlord, Archivist, and Warlock MCP"
+ShortDescription: "{'Fast, honest repository intelligence: Lexicon, Arcana, Pitlord, Archivist, and Warlock MCP' if release_core(version) < (0, 8, 0) else description(version)}"
 Installers:
   - Architecture: x64
     InstallerType: zip

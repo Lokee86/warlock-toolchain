@@ -85,6 +85,10 @@ def import_policy(root, crates, allowed):
             target = dep["name"]
             if not dep.get("path") and target not in paths:
                 continue
+            # Pitlord sees normalized fact constructors in fixtures and examples.
+            # Runtime code must still go through arcana-index.
+            if (name, target) == ("arcana", "lexicon") and dep["kind"] != "dev":
+                raise ValueError(f"{path}/Cargo.toml: arcana -> lexicon is restricted to dev-dependencies")
             if target not in allowed[name] or not dep.get("path") or Path(dep["path"]) != root / paths[target]:
                 raise ValueError(f"{path}/Cargo.toml: forbidden {dep['kind'] or 'normal'} dependency "
                                  f"{name} -> {target} (allowed: {', '.join(allowed[name]) or 'none'})")
@@ -192,9 +196,8 @@ def main():
     subprocess.run([pitlord, "check", "--repo", ROOT, "--policy", policy], check=True, timeout=120)
 
     def index(repo):
-        subprocess.run([binaries / "lexicon", "init", "--repo", repo, "--languages", "rust",
+        subprocess.run([binaries / "arcana", "init", "--state", repo / ".warlock/arcana", "--repo", repo, "--languages", "rust",
                         "--adapters", ROOT / "lexicon/adapters"], check=True)
-        subprocess.run([binaries / "arcana", "sync"], cwd=repo, check=True)
 
     def scan(repo, fmt):
         return subprocess.check_output([pitlord, "scan", "--repo", repo, "--analyzers",

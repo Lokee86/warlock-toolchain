@@ -55,9 +55,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           toolchain: stable
-      - name: Build pinned Lexicon, Arcana and Pitlord
+      - name: Build pinned Arcana and Pitlord
         working-directory: checker
-        run: cargo build --locked --release --jobs 4 -p lexicon-cli -p arcana -p pitlord-cli
+        run: cargo build --locked --release --jobs 4 -p arcana -p pitlord-cli
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: source

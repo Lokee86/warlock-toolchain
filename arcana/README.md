@@ -1,34 +1,25 @@
 # Arcana
 
-> **Canonical source:** Arcana lives under `arcana/` in the shared `Lokee86/lexicon-arcana` repository. It remains an independently buildable Rust application, CLI, protocol, and reusable graph engine.
+One Arcana scan publishes symbol lookup and graph queries for the same checkout. Lexicon supplies the language adapters. Arcana owns the repository index, graph and refresh lifecycle in [Warlock Toolchain](https://github.com/Lokee86/warlock-toolchain).
 
-Arcana is a reusable deterministic graph engine and the graph-analysis product in the Lexicon + Arcana stack. It is also a deterministic analysis provider for the [**Warlock Toolchain**](https://github.com/Lokee86/warlock-toolchain).
+```sh
+arcana init --repo .
+arcana find --repo . --no-refresh main
+arcana impact --repo . --name main --max-depth 3 --limit 20 --json
+# After editing sources
+arcana scan --repo . --json
+arcana status --repo . --json
+```
 
-The crate has two intentionally separate layers:
-
-- **Domain-neutral graph substrate** — reusable graph primitives, packed forward/reverse storage, immutable snapshots, overlays, compaction, and bounded traversal. This layer does not require Lexicon or repository semantics.
-- **Bundled repository-analysis layer** — Lexicon ingestion, repository facts and catalogues, repository snapshots, repository-oriented queries, and the `arcana.query.v1` protocol.
-
-The repository layer is included because repository intelligence is Arcana's primary shipped application, not because the graph engine is repository-specific. Other domains can build their own stable identities and relation semantics over the same Arcana substrate. Reliquary already does this for its memory/entity/observation semantic graph.
+Initialization includes the first scan. A subsequent scan can reuse a complete publication, overlay supported changes or rebuild from the prepared facts. A successful scan needs no graph registration or follow-up command. See the [operator guide](docs/HOWTO.md).
 
 ## Ownership boundaries
 
-- **Lexicon** owns language parsing and the normalized symbol/relationship fact contract.
-- **Arcana graph core** owns domain-neutral graph primitives, packed storage, snapshots, overlays, compaction, and deterministic traversal.
-- **Arcana's repository layer** owns Lexicon ingestion, repository fact compilation, repository snapshots, repository-oriented protocol queries, optional semantic graph indexes, and measurements of repository graph representations.
-- **Demon Docs** owns documentation semantics, policy, review history, and
-  Codemap decisions. It consumes Arcana facts without owning the graph
-  engine.
-- **Warlock or another consumer** owns agent/task/context orchestration and higher-level probabilistic workflow.
-- **Grimoire** is retired. Its former discovery, retrieval, stable-handle, and investigation-session responsibilities are not being transferred into Arcana.
-
-
-Arcana remains a standalone Rust process or CLI boundary. Go consumers do
-not link it through cgo or FFI.
-
-### Repository boundary
-
-Arcana and Lexicon share the `lexicon-arcana` repository, but the implementation boundary remains intentional. Arcana is a separate Rust process, independently testable and directly usable for graph work. Lexicon snapshots and the Arcana protocol remain the authoritative integration boundaries; source co-location does not permit direct mutation of Lexicon state or language-analysis ownership.
+- [Lexicon](../lexicon/README.md) owns language detection, adapters, normalized facts and their identities.
+- [arcana-index](index/src/lib.rs) owns source inventory, incremental planning, immutable manifests and objects, verified fact decoding and direct lookup.
+- [arcana-graph](graph/src/lib.rs) owns projection, repository storage, packed graphs, overlays, traversal, protocol and vector indexing. Its graph primitives work independently of repository analysis.
+- [arcana](src/lib.rs) joins the two libraries. It owns repository selection, writer coordination, publication, reader leases, watch and user-facing commands.
+- Warlock and other consumers own their workflows and policy. They can link the Rust library or invoke the Arcana executable.
 
 ## Graph workload foundation
 
@@ -105,107 +96,20 @@ manifest last. The source snapshot remains untouched.
 
 ## Repository ingestion
 
-Arcana consumes Lexicon's immutable snapshot store, verifies each content-addressed
-fact object, and decodes Lexicon binary v2 or v1 node, edge, and unresolved sections
-into typed repository facts without reconstructing JSONL. Legacy canonical JSON
-fact objects remain readable during migration. Language adapters live in the co-located [`../lexicon`](../lexicon/) component; Arcana does not own language parsers.
+The default store is `.warlock/arcana/v2`. A single `CURRENT` selects an immutable physical generation `G`. Its authenticated manifest identifies the semantic snapshot `S`, the graph built from that exact input and the selected languages. A rebuild can produce a new `G` for the same `S`. Use SHA-256 fact identities across generations and resolve dense graph IDs afresh in each one.
 
-### Lexicon synchronization
-
-With no overrides, existing `.lexicon` and `.arcana` stores are selected independently when the corresponding new directory is absent. See [state layout and migration](../docs/reference/state-and-migration.md).
-
-In a fresh checkout, a one-shot sync reads `.warlock/lexicon/CURRENT`, verifies the referenced manifest and
-fact objects, and publishes an immutable graph snapshot under `.warlock/arcana/`:
-
-```text
-lexicon scan
-arcana sync
+```sh
+arcana query --repo . --name main --reverse
+arcana protocol --repo .
 ```
 
-Run `arcana sync --register` once to add Arcana as a Lexicon post-publication
-consumer. Every later successful manual or daemon-triggered Lexicon scan then
-invokes the same one-shot Arcana sync command. Arcana compares successive
-Lexicon file-object identities, writes an overlay when the graph node set is
-stable, and rebuilds the packed base when symbols were added or removed or any
-language-level shared fact object changed. Neither process must remain resident
-for this event-driven path.
+`protocol` reads JSON Lines on standard input and serves the pinned graph until EOF. Try `{"op":"stats"}` or `{"op":"search_nodes","query":"main","limit":10}`. For historical work, pass `--generation G` from an earlier report while retained. Use `import-facts` or `update-facts` to create standalone artifacts, then `--snapshot DIRECTORY` to inspect one explicitly.
 
-Each Arcana snapshot records the consumed Lexicon snapshot ID. Arcana serializes
-writers through `.warlock/arcana/LOCK` and atomically replaces `.warlock/arcana/CURRENT` only
-after the new graph state verifies, so manual and hook-triggered syncs cannot race
-or expose a partial publication.
-
-The compiled output contains:
-
-- `graph.arcana` — packed forward and reverse adjacency;
-- `graph.manifest` — the immutable graph publication record;
-- `repository.arcana` — canonical compact node metadata, occurrence facts, unresolved evidence, ownership, and query indexes;
-- `repository.manifest` — manifest v2 binding the graph and repository store into one verified generation.
-
-Use the active Arcana directory for `<arcana-store>`. Read its `CURRENT` file and omit the `sha256:` prefix to obtain `<digest>`.
-
-```text
-cd /path/to/repository
-arcana sync
-
-arcana protocol --snapshot <arcana-store>/snapshots/<digest>
-{"id":"symbol","op":"resolve_symbol","name":"ExampleFunction"}
-{"id":"chain","op":"shortest_call_chain","from_node_id":12,"to_node_id":42}
-{"id":"impact","op":"impact","node_id":42,"max_depth":8}
-{"id":"architecture","op":"architecture_summary","path_prefix":"src","min_community_size":3}
-```
-
-Arcana also reads its legacy TSV fact format during migration. Lexicon SHA-256
-identities remain the durable cross-tool identity; Arcana compacts them into
-snapshot-local packed IDs and rejects any detected compaction collision.
-
-The stable protocol identifier is `arcana.query.v1`. In addition to symbol,
-file, neighbor, unresolved, statistics, and snapshot-diff operations, it supports
-bounded multi-hop paths, entry-point reachability, transitive impact, shortest
-call chains, dead-symbol detection, operational-role summaries, and deterministic
-architecture communities. Architecture summaries can be path-scoped and relation-
-scoped, and report representative nodes, internal relation counts, and incoming or
-outgoing boundary counts.
-
-The repository fact model also accepts `observed-calls`, `routes-to`,
-`communicates-with`, and `similar-to` evidence. Runtime-observed calls participate
-in call traversal and are reported separately from static call resolution.
-
-See [`docs/LEXICON_CONTRACT.md`](docs/LEXICON_CONTRACT.md) for the exact consumer
-boundary and incremental ownership policy.
+Fresh installations start with `arcana init`. This pre-1.0 cutover leaves former stores untouched. Regenerate state from the checkout. Keep generated state out of version control.
 
 ## Optional semantic graph index
 
-Arcana can explicitly vectorize the current immutable graph through a generic
-OpenAI-compatible embedding endpoint. Arcana stores and invalidates the
-graph vectors; it does not install or own the embedding runtime. Warlock or another local service may provide the endpoint. Ordinary `arcana sync`
-and graph-protocol operations remain embedding-free.
-
-```text
-# start an OpenAI-compatible embedding service separately
-arcana sync
-arcana vectorize
-arcana semantic-query --query "where is profile persistence handled?"
-```
-
-The packed index lives under
-`.warlock/arcana/vectors/<snapshot-digest>/<embedding-identity>/`. Immutable graph-document
-vectors live under `.warlock/arcana/vector-cache/<embedding-identity>/` and are reused
-across snapshots when rendered content is byte-identical. Successful concurrent
-embedding batches persist immediately, so interrupted builds resume without
-repeating completed work. Each vector represents an eligible declaration-level
-graph entry point plus a bounded immediate neighborhood. Variables, parameters,
-fields, imports, exports, directories, and repository roots remain in the complete
-graph but are not indexed directly. Semantic matches provide entry points; exact
-Arcana traversal remains authoritative for relationships, impact, and call chains.
-
-The semantic index is currently consumed by Arcana's standalone `semantic-query`
-command and paired Arcana evaluation. The semantic index is optional;
-deterministic Lexicon facts and Arcana graph queries do not
-silently build or require the semantic index.
-
-See [`docs/vector-index.md`](docs/vector-index.md) for storage, invalidation,
-commands, and integration details.
+With an OpenAI-compatible embedding service available, run `arcana vectorize --repo .` followed by `arcana semantic-query --repo . --query "request routing"`. Vector data belongs to one physical generation and embedding identity. A query fails if the required index is absent or stale. Deterministic graph operations need no embedding service. See the [vector contract](docs/vector-index.md).
 
 ## Benchmarks
 
@@ -239,20 +143,18 @@ graph checksums and query fingerprints.
 - [Maintainer map](docs/MAINTAINER_MAP.md)
 - [Development and verification](docs/DEVELOPMENT.md)
 - [Current status and limitations](docs/STATUS.md)
-- [Lexicon integration contract](docs/LEXICON_CONTRACT.md)
+- [Lexicon fact contract](docs/LEXICON_CONTRACT.md)
 - [Repository snapshot contract](docs/repository-snapshots.md)
 - [Optional semantic vector index](docs/vector-index.md)
 
 ## Development
 
-The package uses Rust edition 2024.
+From the workspace root with the repository Rust toolchain installed, run the following checks.
 
-```text
-cargo fmt -- --check
-cargo check --all-targets
-cargo test --all-targets
-cargo run -- --help
-cargo run -- --version
+```sh
+cargo fmt -p arcana -p arcana-index -p arcana-graph -- --check
+cargo test --locked -p arcana -p arcana-index -p arcana-graph
+cargo run --locked -p arcana -- --help
 ```
 
 ## License

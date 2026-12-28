@@ -10,7 +10,7 @@ except ImportError as exc:
     raise SystemExit("Process-tree RSS sampling requires psutil. Run python -m pip install psutil.") from exc
 
 
-def read_tree(root) -> tuple[int | None, bool]:
+def read_tree(root, writes=None) -> tuple[int | None, bool]:
     complete = True
     try:
         children = root.children(recursive=True)
@@ -30,6 +30,13 @@ def read_tree(root) -> tuple[int | None, bool]:
             complete = False
             continue
         total = (total or 0) + rss
+        if writes is not None:
+            try:
+                # Absolute counters. Keep one last observation per process,
+                # including children which have exited between samples.
+                writes[(member.pid, member.create_time())] = member.io_counters().write_bytes
+            except (AttributeError, NotImplementedError, psutil.Error):
+                pass
     return total, complete and total is not None
 
 
@@ -71,8 +78,9 @@ class TreeRssSampler:
     measured before `stop()` is not inflated by sampling.
     """
 
-    def __init__(self, process: subprocess.Popen, *, interval: float = 0.05) -> None:
+    def __init__(self, process: subprocess.Popen, *, interval: float = 0.05, track_writes: bool = False) -> None:
         self.peak: int | None = None
+        self._writes = {} if track_writes else None
         self.complete = True
         self._stop = threading.Event()
         self._thread = threading.Thread(
@@ -87,11 +95,16 @@ class TreeRssSampler:
             root = None
         while not self._stop.is_set():
             if root is not None:
-                total, sampled = read_tree(root)
+                total, sampled = read_tree(root, self._writes)
                 self.complete &= sampled
                 if total is not None:
                     self.peak = max(self.peak or 0, total)
             self._stop.wait(interval)
+
+    @property
+    def observed_write_bytes(self) -> int | None:
+        """Sum the last observed per-process counter after stop()."""
+        return sum(self._writes.values()) if self._writes else None
 
     def stop(self) -> tuple[int | None, bool]:
         """Stop sampling, join the thread, return (peak bytes, completeness)."""

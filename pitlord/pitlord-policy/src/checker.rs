@@ -74,7 +74,7 @@ pub fn run_with_tightening(
             non_empty_path(request.snapshot.as_ref()),
         )?
     } else {
-        PathBuf::new()
+        pitlord_arcana::ResolvedSnapshot::default()
     };
 
     let mut result = evaluate(

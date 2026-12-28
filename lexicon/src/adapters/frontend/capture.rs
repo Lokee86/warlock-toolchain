@@ -1,10 +1,4 @@
-use std::{
-    io::Read,
-    process::{Child, ChildStderr},
-    thread::{self, JoinHandle},
-};
-
-use crate::adapters::AdapterError;
+use std::io::{self, Read};
 
 const MAX_STDERR_BYTES: usize = 16 * 1024;
 
@@ -12,21 +6,6 @@ const MAX_STDERR_BYTES: usize = 16 * 1024;
 pub(crate) struct StderrCapture {
     bytes: Vec<u8>,
     truncated: bool,
-}
-
-pub(crate) fn capture_stderr(stderr: ChildStderr) -> JoinHandle<StderrCapture> {
-    thread::spawn(move || read_stderr(stderr))
-}
-
-pub(crate) fn terminate(
-    child: &mut Child,
-    stderr_thread: JoinHandle<StderrCapture>,
-    message: String,
-) -> AdapterError {
-    let _ = child.kill();
-    let _ = child.wait();
-    let stderr = stderr_thread.join().unwrap_or_default();
-    AdapterError::new(format!("{message}{}", stderr_suffix(&stderr)))
 }
 
 pub(crate) fn stderr_suffix(stderr: &StderrCapture) -> String {
@@ -52,10 +31,11 @@ pub(crate) fn replay_stderr(stderr: &StderrCapture) {
     }
 }
 
-fn read_stderr(mut stderr: ChildStderr) -> StderrCapture {
+pub(super) fn read_stderr(mut stderr: io::PipeReader) -> io::Result<StderrCapture> {
     let mut result = StderrCapture::default();
     let mut buffer = [0_u8; 4096];
-    while let Ok(count) = stderr.read(&mut buffer) {
+    loop {
+        let count = stderr.read(&mut buffer)?;
         if count == 0 {
             break;
         }
@@ -65,5 +45,5 @@ fn read_stderr(mut stderr: ChildStderr) -> StderrCapture {
             .extend_from_slice(&buffer[..count.min(remaining)]);
         result.truncated |= count > remaining;
     }
-    result
+    Ok(result)
 }

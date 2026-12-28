@@ -1,24 +1,25 @@
-# Lexicon ingestion boundary
+# Lexicon fact contract
+
 
 Parent index: [Arcana Documentation](README.md)
 
 ## Purpose
 
-This document defines Arcana's exact ingestion boundary for immutable Lexicon snapshots, identities, normalized semantics, compatibility warnings, and synchronization decisions.
+Describe how Arcana preserves normalized language evidence from Lexicon while building a queryable repository graph.
 
 ## Overview
 
-Arcana verifies Lexicon state and converts supported normalized facts into repository graph input without invoking adapters or inventing missing language semantics. Snapshot-manifest verification is available independently of fact-object decoding: the lightweight metadata descriptor indexes file-object and shared-object identities without reading referenced objects. Full snapshot loading uses bounded two-pass ingestion rather than accumulating repository-wide raw records: the first pass retains only exact node records long enough to preserve duplicate/conflict semantics, then the second pass rereads one verified object at a time and converts edges and unresolved references directly into final Arcana facts.
+The Lexicon Rust library accepts explicit sources and analysis requests. Arcana's index planner invokes adapters and stores normalized facts. It prepares a content-addressed manifest without selecting a repository head. Arcana's facade passes that exact identity to graph projection, then publishes the verified pair.
 
-Arcana consumes Lexicon snapshot contract v1 and compacts its durable identities into a packed repository graph. Binary v2 fact objects are the normal snapshot transport; binary v1 and legacy JSON remain readable during migration: Arcana verifies their exact content hashes, decodes their node, edge, and unresolved sections into typed records, and does not reconstruct JSONL. Legacy canonical JSON fact objects and the complete JSONL importer remain available for migration and diagnostics.
+The metadata reader can compare two authenticated manifests without opening fact objects. It detects changed paths, additions, removals and changes to shared language objects. Projection consumes two bounded passes over the selected objects. It verifies content addresses, ownership, schema and configuration before accepting records. Nodes come first, then edges and unresolved references. Direct lookup and graph projection share the binary decoder.
 
-Arcana accepts the optional `dependency_index_id` string in each Lexicon v1 language entry. Lexicon uses this index for incremental scan planning. Arcana builds its graph from the verified shared and per-file fact objects.
+Binary v2 is the normal object encoding. The existing v1 binary and JSON object codecs still handle explicitly supplied objects in the fact contract. These codecs do not open old state layouts or import former repository heads. The standalone graph importer accepts canonical TSV separately.
 
 ## Identity boundary
 
-Lexicon owns cross-tool SHA-256 node identities. Arcana stores each full Lexicon identity in `repository.arcana`, hashes it into an internal 64-bit `NodeKey`, checks for compaction collisions during import, and assigns dense packed `NodeId` values during compilation. Dense IDs are snapshot-local and must never escape as durable cross-tool identities. Lexicon file content IDs are compacted for Arcana's internal change detection.
+Lexicon owns SHA-256 fact identities. Arcana stores the full node identity, compacts it to a 64-bit `NodeKey` and rejects collisions. Dense `NodeId` values belong to one graph generation. The semantic snapshot hash retains the `lexicon:snapshot:v1` domain and its terminating zero byte. Physical generation identity uses a separate domain and covers the publication manifest.
 
-Arcana continues to read its legacy TSV facts during migration, but no language adapter is owned by this repository.
+The index records which adapter emitted each file. Where a file fact gives a concrete language, projection records it for that source path. Graph export includes `language` on nodes with an unambiguous source label. For example, a C-family file may report `c` or `cpp` even for a header. Consumers can mark unlabeled nodes as unknown or explicitly inferred.
 
 ## Preserved semantics
 
@@ -43,33 +44,19 @@ Arcana does not reject an otherwise valid Lexicon snapshot solely because a newe
 - unknown node kinds are conservatively represented as `symbol` so their identities and recognized relationships remain available;
 - edge and unresolved-reference records with unknown relation labels are skipped because Arcana cannot safely invent graph semantics for them.
 
-During managed sync, a missing edge endpoint or unresolved reference source also causes that record to be skipped. Arcana checks both compact keys and full identities before writing repository records. If a delta cannot resolve an endpoint or the base has warnings, sync rebuilds from the full snapshot to recheck affected records. The optional `--fail-on-warnings` gate leaves `CURRENT` and registration untouched on any warning. The completed generation remains on disk.
+A dangling edge or unresolved source generates a compatibility diagnostic. Arcana checks both compact keys and full identities. An unsupported delta is projected once from the full prepared facts. A prior generation with warnings also gets a fresh projection when inputs change.
 
-Every degradation is deduplicated and reported as an `arcana sync WARNING`. The warnings are also written to the immutable Arcana snapshot as `compatibility.warnings` so higher-level consumers can surface them. The retired Grimoire status path historically promoted these warnings. Empty or structurally malformed required fields remain hard errors.
+Warnings are deduplicated and bound to the immutable generation manifest. `--fail-on-warnings` rejects the candidate before pointer replacement and also rejects an unchanged pair with warnings. Structural errors, invalid identities and storage corruption remain fatal.
 
-## Snapshot synchronization
+## Publication and reuse
 
-`arcana sync` resolves Lexicon's atomic `CURRENT` pointer and begins with `LexiconSnapshotMetadata`, verifying and indexing the current manifest without decoding fact objects. It compares that metadata with the Lexicon snapshot consumed by the previous Arcana state before opening previous Arcana payloads or materializing current facts. A language-level shared-object change therefore selects a packed rebuild directly from manifest identities; previous Lexicon fact objects and previous Arcana facts are not loaded for that decision. Added, changed, and removed file-object paths become Arcana's file-scoped replacement set. Only the selected rebuild or overlay path performs the complete `LexiconSnapshot` load, whose raw decode working set is bounded to one fact object plus the node-only first-pass state instead of a repository-wide `Vec<FactRecord>`.
-
-Arcana stores immutable graph states under `.arcana/snapshots/<lexicon-snapshot-digest>/`. All sync writers share `.arcana/LOCK`, and `.arcana/CURRENT` is replaced atomically only after the new state verifies. On a full rebuild, Arcana writes canonical `repository.arcana` directly from the current `RepositoryFacts`, using borrowed canonical/string views rather than cloning repository metadata. The same facts are then graph-compiled into only dense node IDs plus packed graph edges; the writer returns a lightweight node-key checksum/count summary so publication can validate graph identities/counts without reopening the store into memory, constructing a `RepositoryCatalogue`, or duplicating unresolved-reference payloads. Manifest v2 identifies Lexicon as the adapter and records the consumed Lexicon snapshot ID as its adapter version, while a `lexicon.snapshot` sidecar makes the relationship explicit.
-
-When node identities remain unchanged, Arcana emits one cumulative overlay against the packed base. Overlay planning opens prior Arcana state through a lightweight `RepositoryUpdateBase`: only the repository manifest and graph are opened initially, while `repository.arcana` remains unopened. If an overlay is attempted, Arcana opens the compact store, uses the persisted ownership index to inspect only node contributions for the changed paths, and compares those identities with the complete current Lexicon snapshot. It never reconstructs the previous generation as `RepositoryFacts`. The current complete facts are graph-compiled once for node/edge decisions, edge deltas are computed by a linear merge against the packed base, and those current facts are moved forward into the new generation. Node additions or removals, unusable prior state, unsupported incremental ownership, or any incremental planning failure fall back to a complete packed rebuild. This choice is internal; callers invoke the same `sync` operation in every case.
-
-`arcana sync --register` writes a versioned command definition under `.lexicon/consumers/`. Lexicon invokes that one-shot command after every successful manual or daemon-triggered scan. The event only reduces latency: immutable snapshots remain the durable handoff, so Arcana can also catch up later through an explicit `arcana sync`.
-
-Scoped Lexicon `mode=incremental` JSONL streams remain invalid as complete import input. Arcana derives incremental scope from verified snapshot manifests rather than accepting a partial stream without its surrounding snapshot state.
+One writer coordinates indexing and projection. It validates dependency proofs, checks fresh inputs and publishes by atomically replacing `CURRENT`. A no-op requires both halves to authenticate. A supported delta selects only changed owners for decoding and verifies that untouched objects still match their content addresses. The graph includes the effective previous overlay. Consumers are optional and run after commit. See [the architecture](ARCHITECTURE.md) for recovery and leases.
 
 ## Code map
 
-| Contract concern | Primary implementation | Related tests |
-| --- | --- | --- |
-| Snapshot metadata and bounded object loading | `src/lexicon/metadata.rs`, `snapshot.rs`, `snapshot_support.rs`, `stream_records.rs`, `format.rs`, `binary.rs`, `object.rs` | Lexicon module tests, two-pass parity tests, binary/format tests, and the [combined build sync check](../../docs/development/release-workflow.md#build-layout) |
-| Record, identity, and ownership-preserving compilation | `src/lexicon/records.rs`, `src/repository/model.rs`, `src/repository/compiler.rs`, `src/repository/catalogue.rs`, `src/cli_compile.rs` | record conversion, consuming-compiler parity/move tests, and catalogue-index tests |
-| Compatibility warnings | `src/lexicon/mod.rs`, `records.rs`, `src/cli_sync.rs` | Lexicon and sync tests; installed release-consumer warning smoke |
-| Snapshot comparison and update choice | `src/lexicon/metadata.rs`, `src/cli_sync.rs`, `src/cli_sync_build.rs`, `src/repository/repository_update_base.rs`, `incremental.rs`, `incremental_store.rs`, `src/repository_store/reader_incremental.rs` | sync metadata, lightweight update-base, ownership-index, and incremental-store tests |
-| Normative producer contract | `lexicon/spec/` | owned and verified by Lexicon; consumed here |
-
-Arcana reads immutable Lexicon state. It does not invoke adapters or reinterpret source-language semantics.
+- [Language evidence](../../lexicon/src/lib.rs)
+- [Snapshot metadata](../index/src/reader/mod.rs), [verified passes](../index/src/reader/visit.rs) and [shared decoder](../index/src/storage/binary/mod.rs)
+- [Projection bridge](../src/projection/input.rs), [graph builder](../graph/src/projection/mod.rs) and [wire fixtures](../src/projection/tests/wire.rs)
 
 ## Related docs
 
@@ -80,4 +67,4 @@ Arcana reads immutable Lexicon state. It does not invoke adapters or reinterpret
 
 ## Notes
 
-Unknown compatible vocabulary is degraded only according to the documented warning policy; corrupt or unsafe input fails.
+A semantic ID can appear in more than one generation. Pin a generation when correlating graph output, lookup results and consumer delivery.

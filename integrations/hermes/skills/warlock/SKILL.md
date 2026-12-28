@@ -1,14 +1,16 @@
 ---
 name: warlock
-description: Use Lexicon, Arcana, Pitlord and Archivist for repository investigation, refactor review and documentation.
+description: Investigate repositories, verify edits, and review code or documentation changes.
 ---
 
 # Warlock
 
-Start with `warlock_status` and use `warlock_help` with topic `manual` for setup. If the checkout needs an index, request `warlock_lexicon_init` and wait for approval. Verify that Lexicon and Arcana report matching snapshots.
+Call `warlock_status` first. Use the workflows below with toolset `0.3.0` or a live catalog containing the named tools. For other versions, follow `warlock_help` with topic `tools` and the connected server's schemas.
 
-Load Lexicon to find the semantic owner, Arcana to trace effects, or Pitlord diagnostics to interpret architecture evidence. For a refactor, record the starting snapshot, resolve affected symbols, and bound the graph impact. After edits, request a refresh and compare graph and policy results against that starting snapshot.
+Start with `warlock_status`. Use `warlock_help` with topic `tools` for the connected catalog and `manual` for setup. For toolset 0.3.0, request `warlock_arcana_init` if the checkout has no analysis or `warlock_arcana_scan` when it is stale. Both publish the index and graph in one operation.
 
-Load Archivist to search and verify documentation or preview index and link repairs.
+Record `analysis.generation` before a change. Use Arcana to locate the owning declaration and trace impact. Use Pitlord to inspect architecture and policies, and Archivist to search and verify documentation. Check material conclusions against source.
 
-Load Pitlord policy when the goal is to create or maintain the project's rules. Verify conclusions against source. Hermes adds `mcp__warlock__` to the tool names.
+After editing, scan again. Compare retained generations with `warlock_arcana_diff` and `warlock_pitlord_diff`.
+
+Hermes prefixes tool names with `mcp__warlock__`.

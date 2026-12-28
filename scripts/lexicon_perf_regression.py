@@ -14,7 +14,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from lexicon_perf_multilang import multilang_gate
+if __package__:
+    from .lexicon_lifecycle_baseline import build_example
+    from .lexicon_perf_multilang import multilang_gate
+else:
+    from lexicon_lifecycle_baseline import build_example
+    from lexicon_perf_multilang import multilang_gate
 
 ROOT = Path(__file__).resolve().parents[1]
 LEXICON = ROOT / "lexicon"
@@ -35,12 +40,6 @@ REQUIRED_GO_STAGES = {
 
 def run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True, check=True)
-
-
-def build_example(name: str) -> Path:
-    run(["cargo", "build", "--manifest-path", str(LEXICON / "Cargo.toml"), "--example", name], ROOT)
-    suffix = ".exe" if os.name == "nt" else ""
-    return LEXICON / "target/debug/examples" / f"{name}{suffix}"
 
 
 def build_helper(directory: Path) -> Path:
@@ -126,7 +125,7 @@ def revision(path: Path) -> str:
 
 def micro_gate() -> tuple[dict, list[str]]:
     spec = CONFIG["micro"]
-    executable = build_example("fact_stream_perf")
+    executable = build_example("lexicon", "fact_stream_perf")
     completed = run([str(executable), str(spec["small_records"]), str(spec["large_records"])], ROOT)
     result = json.loads(completed.stdout)
     failures = []
@@ -168,7 +167,7 @@ def main() -> int:
             helper = build_helper(temp)
 
             if args.tier in {"quick", "multilang", "all"}:
-                executable = build_example("multilang_perf")
+                executable = build_example("lexicon", "multilang_perf")
                 result, found = multilang_gate(
                     ROOT, executable, helper, CONFIG["multilang"]
                 )
@@ -177,7 +176,7 @@ def main() -> int:
                 print("multilang", summary)
 
             if args.tier in {"quick", "fixture", "repositories", "all"}:
-                executable = build_example("go_adapter_snapshot")
+                executable = build_example("lexicon", "go_adapter_snapshot")
                 if args.tier in {"quick", "fixture", "all"}:
                     spec = CONFIG["fixture"]
                     result = snapshot(

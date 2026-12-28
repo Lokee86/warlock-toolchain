@@ -2,7 +2,7 @@ mod support;
 
 use lexicon::{AdapterHost, AdapterRequest, FactRecord, NodeRecord};
 use std::{collections::BTreeMap, path::Path};
-use support::{TestDirectory, scan_adapter::write};
+use support::{TestDirectory, write};
 
 fn repository(files: &[(&str, &str)]) -> TestDirectory {
     let root = TestDirectory::new("ruby");

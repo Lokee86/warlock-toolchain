@@ -37,6 +37,12 @@ fn main() -> ExitCode {
     }
     if let Some(stdout) = scoped_var(&env_key, "STDOUT") {
         println!("{stdout}");
+    } else if tool == "arcana" && matches!(args.first().map(String::as_str), Some("init" | "scan"))
+    {
+        println!(
+            "{}",
+            serde_json::json!({"schema":"arcana.analysis.v1","generation":"mock-generation","snapshot_id":"mock-id","outcome":"published","warnings":[]})
+        );
     }
     if let Some(stderr) = scoped_var(&env_key, "STDERR") {
         eprintln!("{stderr}");

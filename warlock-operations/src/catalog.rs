@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::{Error, Result};
 
-pub const TOOLSET_VERSION: &str = "0.1.0";
+pub const TOOLSET_VERSION: &str = "0.3.0";
 
 #[derive(Debug, Deserialize)]
 pub struct Operation {
@@ -22,7 +22,7 @@ pub struct Operation {
 pub(crate) enum Handler {
     Status,
     Help,
-    Lexicon,
+    Analysis,
     Lookup,
     Graph,
     Arcana,

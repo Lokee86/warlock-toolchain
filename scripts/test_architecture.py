@@ -74,14 +74,33 @@ class Imports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside its own crate"):
             self.policy()
 
+    def test_arcana_can_construct_lexicon_fixtures_only_in_dev_targets(self):
+        self.allowed["arcana"] = ["lexicon"]
+        manifest = self.root / "arcana/Cargo.toml"
+        package = manifest.read_text()
+        for kind in ("dev-dependencies", "dependencies", "build-dependencies"):
+            manifest.write_text(package + f'[{kind}]\nfacts = {{ package = "lexicon", path = "../lexicon" }}\n')
+            if kind == "dev-dependencies":
+                self.policy()
+            else:
+                with self.assertRaisesRegex(ValueError, "restricted to dev-dependencies"):
+                    self.policy()
+
     def test_tool_boundaries(self):
         allowed = json.loads((gate.POLICIES / "imports.json").read_text())
         self.assertEqual(allowed["tree-sitter-blood"], [])
-        for leaf in ("arcana", "lexicon-rust-adapter"):
+        for leaf in ("arcana-graph", "lexicon-rust-adapter"):
             self.assertEqual(allowed[leaf], [])
         self.assertEqual(allowed["lexicon"], ["tree-sitter-blood"])
-        self.assertEqual(allowed["pitlord-core"], ["tree-sitter-blood"])
-        self.assertEqual(allowed["lexicon-cli"], ["lexicon"])
+        self.assertEqual(allowed["pitlord-core"], ["lexicon", "tree-sitter-blood"])
+        self.assertNotIn("lexicon-cli", allowed)
+        self.assertNotIn("cerberus", allowed)
+        self.assertNotIn("cerberus", allowed["warlock-operations"])
+        self.assertEqual(allowed["arcana-index"], ["lexicon"])
+        self.assertEqual(allowed["arcana"], ["arcana-graph", "arcana-index", "lexicon"])
+        self.assertEqual(allowed["warlock-ui"], ["arcana"])
+        self.assertEqual(allowed["warlock-cli"], ["arcana"])
+        self.assertNotIn("lexicon", allowed["warlock-operations"])
         self.assertEqual(allowed["warlock-mcp"], ["warlock-operations"])
         for name, targets in allowed.items():
             if name.startswith("pitlord-"):
@@ -89,7 +108,7 @@ class Imports(unittest.TestCase):
                 expected = (
                     ["arcana"]
                     if name == "pitlord-arcana"
-                    else ["tree-sitter-blood"]
+                    else ["lexicon", "tree-sitter-blood"]
                     if name == "pitlord-core"
                     else []
                 )

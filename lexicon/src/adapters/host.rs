@@ -58,11 +58,28 @@ impl AdapterHost {
     }
 
     pub fn fingerprint(&self, language: &str) -> Result<String, AdapterError> {
+        self.fingerprint_with_config(language, 1)
+    }
+
+    /// Include the caller’s analysis configuration version in the adapter identity.
+    pub fn fingerprint_with_config(
+        &self,
+        language: &str,
+        config_version: u64,
+    ) -> Result<String, AdapterError> {
         let adapter = self.adapter(language)?;
-        fingerprint::adapter_fingerprint(language, adapter.as_ref())
+        fingerprint::adapter_fingerprint(language, adapter.as_ref(), config_version)
     }
 
     pub fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
+        self.analyze_with_cancel(request, &|| false)
+    }
+
+    pub fn analyze_with_cancel(
+        &self,
+        request: &AdapterRequest,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Analysis, AdapterError> {
         let adapter = self.adapter(&request.language)?;
 
         let contract = adapter.contract();
@@ -81,7 +98,10 @@ impl AdapterHost {
             )));
         }
 
-        let mut analysis = adapter.analyze(request)?;
+        let mut analysis = adapter.analyze_with_cancel(request, cancelled)?;
+        if cancelled() {
+            return Err(AdapterError::new("adapter cancelled"));
+        }
         analysis.restrict_incremental_ownership();
         let canonical_started = crate::perf::start();
         analysis

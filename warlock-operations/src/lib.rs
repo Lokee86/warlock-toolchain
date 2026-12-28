@@ -1,16 +1,17 @@
 //! Host-neutral Warlock tool definitions and native repository operations.
 
+mod analysis;
 mod arcana;
 mod archivist;
+mod capture;
 mod catalog;
-mod lexicon;
 mod manual;
 mod pitlord;
 mod workspace;
 
 pub use catalog::{Operation, TOOLSET_VERSION, catalog};
 pub use manual::{Skill, help, skills};
-pub use workspace::{Configuration, PreparedCall, Workspace};
+pub use workspace::{Configuration, PreparedCall, Workspace, analysis_status};
 
 use serde_json::{Value, json};
 
@@ -70,6 +71,7 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
     }
     let mut summary = json!({"output_truncated": true});
     for key in [
+        "files",
         "proof_cleanup_complete",
         "proof_cleanup_error_count",
         "receipt_error",
@@ -80,8 +82,12 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
         "exit_code",
         "artifact",
         "error",
-        "sync_error",
-        "state",
+        "truncated",
+        "schema",
+        "generation",
+        "snapshot_id",
+        "analysis",
+        "delete_generation_count",
         "offset",
         "next_offset",
         "total",
@@ -95,7 +101,23 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
         });
         if let Some(field) = field {
             let mut field = field.clone();
-            if matches!(key, "error" | "sync_error")
+            if key == "analysis"
+                && let Some(object) = field.as_object_mut()
+            {
+                object.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "generation"
+                            | "snapshot_id"
+                            | "freshness"
+                            | "mode"
+                            | "outcome"
+                            | "cleanup_pending"
+                            | "initialized"
+                    )
+                });
+            }
+            if key == "error"
                 && let Some(message) = field["message"].as_str()
             {
                 let end = message.floor_char_boundary(message.len().min(limit / 8));

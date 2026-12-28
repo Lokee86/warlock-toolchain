@@ -22,7 +22,7 @@ mod facts;
 mod include_facts;
 mod includes;
 mod indirect_calls;
-mod language;
+pub(crate) mod language;
 mod macro_declarations;
 mod macro_expanded_call;
 mod macro_fact_records;

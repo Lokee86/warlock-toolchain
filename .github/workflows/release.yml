@@ -8,7 +8,7 @@ on:
       version:
         description: Release version without the leading v
         required: true
-        default: "0.7.0"
+        default: "0.8.0"
         type: string
       artifact_tag:
         description: Existing version tag to build as artifacts without publishing
@@ -37,13 +37,16 @@ jobs:
       - id: release
         shell: bash
         env:
+          ARTIFACT_TAG: ${{ inputs.artifact_tag }}
           RELEASE_VERSION: ${{ inputs.artifact_tag || inputs.version || github.ref_name }}
           TARGET: ${{ matrix.target }}
         run: |
           version="${RELEASE_VERSION#v}"
           [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "archive=dist-${TARGET}/${version}/lexicon-arcana-bundle-${version}-${TARGET}.zip" >> "${GITHUB_OUTPUT}"
+          prefix=warlock
+          if [[ -n "$ARTIFACT_TAG" && "$version" =~ ^0\.[0-7]\. ]]; then prefix=lexicon-arcana; fi
+          echo "archive=dist-${TARGET}/${version}/${prefix}-bundle-${version}-${TARGET}.zip" >> "${GITHUB_OUTPUT}"
       - uses: actions/checkout@v6
         with:
           path: source
@@ -71,6 +74,32 @@ jobs:
       - name: Build and package release
         working-directory: source
         run: python scripts/workflow.py release --version "${{ steps.release.outputs.version }}" --output "dist-${{ matrix.target }}" --jobs "${{ matrix.workers || 4 }}"
+      - name: Verify bundle executable layout
+        working-directory: source
+        shell: bash
+        env:
+          BUNDLE: ${{ steps.release.outputs.archive }}
+          VERSION: ${{ steps.release.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import zipfile
+
+          version = tuple(map(int, re.match(r"\d+\.\d+\.\d+", os.environ["VERSION"]).group().split(".")))
+          if version >= (0, 8, 0) or version == (0, 7, 2):
+              tools = {"arcana", "pitlord", "scribe", "warlock-mcp"}
+              if version < (0, 8, 0):
+                  tools.add("lexicon")
+              suffix = ".exe" if os.environ["TARGET"].startswith("windows-") else ""
+              expected = {f"bin/{tool}{suffix}" for tool in tools}
+              with zipfile.ZipFile(os.environ["BUNDLE"]) as bundle:
+                  actual = {name for name in bundle.namelist()
+                            if name.startswith("bin/") and name.count("/") == 1 and not name.endswith("/")}
+              if actual != expected:
+                  raise SystemExit(f"bundle executables differ: expected {sorted(expected)}, found {sorted(actual)}")
+          PY
       - name: Sign and notarize macOS bundle
         if: runner.os == 'macOS'
         shell: bash
@@ -156,7 +185,6 @@ jobs:
         run: |
           unpacked="$(mktemp -d)"
           unzip -q "$BUNDLE" -d "$unpacked"
-          "$unpacked/bin/lexicon" version
           "$unpacked/bin/arcana" --version
           "$unpacked/bin/pitlord" version
           if [[ -z "$ARTIFACT_TAG" || -f "$unpacked/bin/scribe" ]]; then
@@ -171,7 +199,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v6
         with:
-          name: lexicon-arcana-${{ matrix.target }}
+          name: warlock-${{ matrix.target }}
           path: source/${{ steps.release.outputs.archive }}
           if-no-files-found: error
 
@@ -199,6 +227,7 @@ jobs:
       - id: release
         shell: bash
         env:
+          ARTIFACT_TAG: ${{ inputs.artifact_tag }}
           RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
         run: |
           version="${RELEASE_VERSION#v}"

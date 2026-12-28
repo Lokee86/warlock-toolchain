@@ -29,7 +29,7 @@ mod usage;
 mod views;
 
 use crate::backend::{
-    BackendConfig, load_impact, load_workspace, read_source_preview, run_sync, snapshot_mtime,
+    BackendConfig, load_impact, load_workspace, read_source_preview, run_scan, snapshot_mtime,
 };
 use crate::camera::Camera3D;
 use crate::graph_canvas::GraphEvent;
@@ -67,10 +67,10 @@ pub enum Message {
     SourceLoaded(u64, Option<usize>, Result<SourceFile, String>),
     SearchChanged(String),
     RefreshRequested,
-    SyncRequested,
+    ScanRequested,
     ResetViewport,
     WorkspaceLoaded(WorkspaceSnapshot),
-    SyncCompleted(Result<WorkspaceSnapshot, String>),
+    ScanCompleted(Result<WorkspaceSnapshot, String>),
     ImpactLoaded(u64, Result<ImpactResult, String>),
     SelectNodeById(String),
     JumpToPath(String),
@@ -215,37 +215,37 @@ impl App {
             | Message::SelectTab(_)
             | Message::SearchChanged(_)
             | Message::ResetViewport => self.update_view(message),
-            Message::RefreshRequested | Message::SyncRequested if self.busy => Task::none(),
+            Message::RefreshRequested | Message::ScanRequested if self.busy => Task::none(),
             Message::RefreshRequested => {
                 self.busy = true;
                 self.busy_since = Some(Instant::now());
                 self.status_message = "Refreshing snapshot...".to_owned();
                 self.load_task()
             }
-            Message::SyncRequested => {
+            Message::ScanRequested => {
                 self.busy = true;
                 self.busy_since = Some(Instant::now());
                 let initialize = self.snapshot.needs_init;
-                self.status_message = "Updating Lexicon and Arcana…".to_owned();
+                self.status_message = "Updating the Arcana index and graph…".to_owned();
                 let cfg = self.config.clone();
                 Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || run_sync(&cfg, initialize))
+                        tokio::task::spawn_blocking(move || run_scan(&cfg, initialize))
                             .await
-                            .unwrap_or_else(|e| Err(format!("sync task panicked: {e}")))
+                            .unwrap_or_else(|e| Err(format!("scan task panicked: {e}")))
                     },
-                    Message::SyncCompleted,
+                    Message::ScanCompleted,
                 )
             }
-            Message::WorkspaceLoaded(snapshot) | Message::SyncCompleted(Ok(snapshot)) => {
+            Message::WorkspaceLoaded(snapshot) | Message::ScanCompleted(Ok(snapshot)) => {
                 self.replace_workspace(snapshot);
                 Task::none()
             }
             Message::SourceLoaded(id, node, result) => self.finish_source(id, node, result),
-            Message::SyncCompleted(Err(err)) => {
+            Message::ScanCompleted(Err(err)) => {
                 self.busy = false;
                 self.busy_since = None;
-                self.status_message = format!("Sync failed: {err}");
+                self.status_message = format!("Scan failed: {err}");
                 Task::none()
             }
             Message::SpinnerTick => {
@@ -508,7 +508,7 @@ impl App {
         self.busy = false;
         self.busy_since = None;
         self.status_message = if snapshot.warnings.is_empty() {
-            if snapshot.snapshot_dir.is_some() {
+            if snapshot.publication.is_some() {
                 "Snapshot ready"
             } else {
                 "No snapshot"
@@ -540,7 +540,7 @@ impl App {
         self.symbol_filter = None;
         self.symbol_limit = 200;
         self.camera = Camera3D::default();
-        self.last_mtime = snapshot_mtime(&self.config.repo);
+        self.last_mtime = self.snapshot.observed_mtime;
         self.graph_cache.clear();
     }
 
@@ -602,7 +602,7 @@ impl App {
         Task::none()
     }
 
-    /// Check for externally-synced snapshot changes (~every 2 s) and trigger a
+    /// Check for external Arcana publications (~every 2 s) and trigger a
     /// background reload when the on-disk snapshot moved forward.
     fn live_tick(&mut self) -> Task<Message> {
         if !self.live_watch || self.busy {
@@ -739,12 +739,11 @@ impl App {
         let request_id = self.impact_request;
         let node_id = node.id.clone();
         let numeric_id = node.node_id;
-        let snapshot_dir = self.snapshot.snapshot_dir.clone();
-        let cfg = self.config.clone();
+        let publication = self.snapshot.publication.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    load_impact(&cfg, snapshot_dir.as_deref(), &node_id, numeric_id)
+                    load_impact(publication.as_deref(), &node_id, numeric_id)
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("impact task panicked: {e}")))
@@ -899,7 +898,7 @@ mod tests {
         assert!(app.busy_since.is_some());
         assert!(app.is_processing());
 
-        let _ = app.update(Message::SyncCompleted(Err("boom".to_owned())));
+        let _ = app.update(Message::ScanCompleted(Err("boom".to_owned())));
         assert!(!app.busy);
         assert!(app.busy_since.is_none());
         assert!(!app.is_processing());

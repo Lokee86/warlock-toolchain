@@ -58,7 +58,6 @@ REQUIRED_DOCUMENTS = (
 )
 REQUIRED_MAN_PAGES = (
     "man/warlock.1",
-    "man/lexicon.1",
     "man/arcana.1",
     "man/pitlord.1",
     "man/scribe.1",

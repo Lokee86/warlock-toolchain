@@ -31,8 +31,8 @@ Use the desktop app to answer a question about a checkout, inspect the supportin
 | Sidebar | Switch between eight screens. Hover over a name for its scope. Badges refer to the loaded workspace or the full check. Searching in one screen leaves these totals alone. A missing check badge can mean the check is running or unavailable. |
 | **Theme** | Choose **Warlock**, **Moonlit Tide** or **Parchment**. Switching preserves your work in the current window. A new window starts in Warlock. |
 | **Refresh** | Reread the published snapshot and rerun the checks. Use this after repairing a tool or publishing an index from another process. Source edits still need indexing. |
-| **Initialize & sync** | On a new checkout with no Lexicon store, create the first local index and sync Arcana. Warlock leaves existing stores intact if they fail to load. |
-| **Sync repository** | Scan the checkout with Lexicon, sync Arcana and load the results. Wait for **Working…** to finish. A failed sync leaves the previous view open with a failure message. |
+| **Initialize & sync** | On a new checkout with no Arcana store, publish the first index and graph with `arcana init`. Warlock leaves existing stores intact if they fail to load. |
+| **Sync repository** | Run `arcana scan` and load the published index and graph. Wait for **Working…** to finish. A failed sync leaves the previous view open with a failure message. |
 | **Live auto-reload** in **Status** | Starts on. Every two seconds the app checks whether the published snapshot marker changed. Editing a file alone does not publish a snapshot. Turn this off to keep the current view while another process indexes. |
 
 **Before reloading**, note any symbol names, paths and change options you need. Loading a workspace replaces the graph. It resets the camera, pins, map filters, selections, history, call path, scenario, source preview, map restriction on findings and symbol kind. The map mode, relationship lens, Pitlord overlay and theme persist. **Symbols**, **Pitlord** and **Archivist** have separate search text. Check the text and severity controls if a list still looks narrow.
@@ -201,7 +201,7 @@ Select a record in the left list and scroll its Markdown text on the right. Warl
 
 | Symptom | What to do |
 | --- | --- |
-| **No snapshot yet** | Use **Initialize & sync** if offered. With an existing Lexicon store, use **Sync repository**. |
+| **No snapshot yet** | Use **Initialize & sync** if offered. With an existing Arcana store, use **Sync repository**. |
 | **Empty map** or **Map unavailable** | Open **Workspace status**. Verify the checkout, tool paths and adapters. An empty snapshot can have no indexed code. For a working graph with no visible results, reset filters and turn off **Isolate**. |
 | **Partial** | The map can request 100,000 nodes and pin up to 100,000 additional IDs in the same export. Omitted nodes can break apparent paths. Check a missing relationship with [Arcana](arcana.md) before concluding there is none. |
 | **Pitlord unavailable**, **Results unavailable** or missing findings | Read the warning. For a stale index, choose **Sync repository**. For a missing binary or version mismatch, use a matching bundle and reopen or refresh. Confirm the scan completed before interpreting a zero. |

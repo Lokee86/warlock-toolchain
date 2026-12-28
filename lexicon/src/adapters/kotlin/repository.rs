@@ -106,7 +106,7 @@ fn walk(
         }
 
         let name = entry.file_name().to_string_lossy().to_string();
-        let format = manifest_format(&name);
+        let format = crate::adapters::jvm_manifest(&name.to_ascii_lowercase());
         let source = format.is_none()
             && matches!(
                 path.extension()
@@ -140,15 +140,6 @@ fn walk(
         }
     }
     Ok(())
-}
-
-fn manifest_format(name: &str) -> Option<&'static str> {
-    match name.to_ascii_lowercase().as_str() {
-        "build.gradle.kts" => Some("gradle-kotlin"),
-        "build.gradle" => Some("gradle-groovy"),
-        "pom.xml" => Some("maven"),
-        _ => None,
-    }
 }
 
 pub fn whole_file_span(path: &str, content: &[u8]) -> SourceSpan {

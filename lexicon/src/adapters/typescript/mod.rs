@@ -8,6 +8,7 @@ use std::{
     process::Command,
 };
 
+use super::fingerprint::{find_executable, frontend_files};
 use crate::{AdapterError, AdapterMode, AdapterRequest, Analysis, LanguageAdapter};
 
 pub const ADAPTER_VERSION: &str = "0.1.0";
@@ -27,6 +28,7 @@ impl TypeScriptAdapter {
         let entrypoint = std::env::var_os(ENTRYPOINT_ENVIRONMENT)
             .map(PathBuf::from)
             .unwrap_or_else(|| adapter_root.join("typescript").join("dist").join("cli.js"));
+        let entrypoint = std::path::absolute(&entrypoint).unwrap_or(entrypoint);
         Self { node, entrypoint }
     }
 
@@ -42,10 +44,9 @@ impl TypeScriptAdapter {
 
     fn verify_runtime(&self) -> Result<(), AdapterError> {
         self.verify_entrypoint()?;
-        let output = Command::new(&self.node)
-            .arg("--version")
-            .output()
-            .map_err(|error| {
+        let mut command = Command::new(self.runtime()?);
+        command.arg("--version");
+        let output = super::frontend::process::output(command, &|| false).map_err(|error| {
                 AdapterError::new(format!(
                     "TypeScript runtime executable {:?} is unavailable: {error}; install Node.js 22 or set {NODE_ENVIRONMENT}",
                     self.node
@@ -60,6 +61,13 @@ impl TypeScriptAdapter {
             )));
         }
         Ok(())
+    }
+
+    fn runtime(&self) -> Result<PathBuf, AdapterError> {
+        find_executable(Path::new(&self.node)).ok_or_else(|| AdapterError::new(format!(
+            "TypeScript runtime executable {:?} is unavailable; install Node.js 22 or set {NODE_ENVIRONMENT}",
+            self.node
+        )))
     }
 
     fn command_arguments(&self, request: &AdapterRequest) -> Vec<OsString> {
@@ -84,7 +92,7 @@ impl TypeScriptAdapter {
     }
 }
 
-pub(crate) fn verify_runtime_helper(adapter_root: &Path) -> Result<(), AdapterError> {
+pub fn verify_runtime_helper(adapter_root: &Path) -> Result<(), AdapterError> {
     TypeScriptAdapter::new(adapter_root).verify_runtime()
 }
 
@@ -97,23 +105,48 @@ impl LanguageAdapter for TypeScriptAdapter {
         fingerprint::implementation_fingerprint(ADAPTER_VERSION)
     }
 
+    fn frontend_fingerprint(&self) -> Result<Option<String>, AdapterError> {
+        let node = find_executable(Path::new(&self.node));
+        let modules = fingerprint::installed_modules(&self.entrypoint)?;
+        frontend_files(
+            [
+                ("runtime", node.as_deref()),
+                ("entrypoint", Some(self.entrypoint.as_path())),
+            ]
+            .into_iter()
+            .chain(
+                modules
+                    .iter()
+                    .map(|(name, path)| (name.as_str(), Some(path.as_path()))),
+            ),
+        )
+    }
+
     fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
+        self.analyze_with_cancel(request, &|| false)
+    }
+
+    fn analyze_with_cancel(
+        &self,
+        request: &AdapterRequest,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Analysis, AdapterError> {
         if request.language != "typescript" {
             return Err(AdapterError::new(
                 "TypeScript adapter received another language",
             ));
         }
         self.verify_entrypoint()?;
-        let output = Command::new(&self.node)
+        let mut command = Command::new(self.runtime()?);
+        command
             .args(self.command_arguments(request))
-            .current_dir(&request.repository)
-            .output()
-            .map_err(|error| {
-                AdapterError::new(format!(
-                    "start TypeScript adapter with {:?}: {error}",
-                    self.node
-                ))
-            })?;
+            .current_dir(&request.repository);
+        let output = super::frontend::process::output(command, cancelled).map_err(|error| {
+            AdapterError::new(format!(
+                "start TypeScript adapter with {:?}: {error}",
+                self.node
+            ))
+        })?;
         if !output.status.success() {
             return Err(AdapterError::new(format!(
                 "TypeScript adapter exited with {}{}",

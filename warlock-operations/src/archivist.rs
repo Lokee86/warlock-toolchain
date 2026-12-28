@@ -26,6 +26,7 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
     }
     let mut cmd: Vec<String> = Vec::new();
     let mut gate_mode = false;
+    let mut pin = None;
 
     match name {
         "warlock_archivist_status" => {
@@ -34,7 +35,7 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
         "warlock_archivist_check" => {
             gate_mode = true;
             cmd.extend(["check".into(), "--repo".into(), repo, "--json".into()]);
-            if let Some(snap_dir) = resolve_arcana_dir(workspace, args)? {
+            if let Some(snap_dir) = resolve_arcana_dir(workspace, args, &mut pin)? {
                 cmd.extend(["--arcana".into(), snap_dir]);
             }
         }
@@ -107,10 +108,10 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
             ]);
             if matches!(action, "verify" | "recommend") {
                 gate_mode = action == "verify";
-                let snap_dir = resolve_arcana_dir(workspace, args)?.ok_or_else(|| {
+                let snap_dir = resolve_arcana_dir(workspace, args, &mut pin)?.ok_or_else(|| {
                     Error::new(
                         "missing_snapshot",
-                        "No published Arcana snapshot found; run warlock_arcana_sync first or pass arcana_dir.",
+                        "No published Arcana snapshot found; run warlock_arcana_init first or pass arcana_dir.",
                     )
                 })?;
                 cmd.extend(["--arcana".into(), snap_dir]);
@@ -176,7 +177,11 @@ pub(crate) fn run(workspace: &Workspace, name: &str, args: &Fields) -> Result<Va
     Ok(payload)
 }
 
-fn resolve_arcana_dir(workspace: &Workspace, args: &Fields) -> Result<Option<String>> {
+fn resolve_arcana_dir(
+    workspace: &Workspace,
+    args: &Fields,
+    pin: &mut Option<::arcana::publication::Pin>,
+) -> Result<Option<String>> {
     let dir = if let Some(rel) = args.word("arcana_dir") {
         let dir = relative(rel)?;
         let manifest = confined(&workspace.root, &dir.join("repository.manifest"))?;
@@ -186,9 +191,23 @@ fn resolve_arcana_dir(workspace: &Workspace, args: &Fields) -> Result<Option<Str
                 "Missing Arcana repository.manifest.",
             ));
         }
-        workspace.root.join(dir)
-    } else if workspace.current("arcana")?.is_some() {
-        workspace.graph_snapshot(None)?.1
+        let path = workspace.root.join(dir);
+        *pin = ::arcana::publication::pin_graph_path(&path)?;
+        if pin
+            .as_ref()
+            .is_some_and(|p| p.root() != workspace.arcana_root())
+        {
+            return Err(Error::new(
+                "invalid_snapshot",
+                "Choose a graph from this checkout.",
+            ));
+        }
+        path
+    } else if workspace.arcana_root().join("CURRENT").try_exists()? {
+        let selected = workspace.pin(None)?;
+        let path = selected.graph.clone();
+        *pin = Some(selected);
+        path
     } else {
         return Ok(None);
     };

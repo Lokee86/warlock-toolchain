@@ -5,6 +5,8 @@ description: Search repository documentation with BM25, validate links and polic
 
 # Archivist (`scribe`) Workflow Skill
 
+Call `warlock_status` first. Use the workflows below with toolset `0.3.0` or a live catalog containing the named tools. For other versions, follow `warlock_help` with topic `tools` and the connected server's schemas.
+
 Use Archivist to search repository documentation, enforce frontmatter and structural policies, reconcile `INDEX.md` files without overwriting hand-written prose, verify authored code maps against Arcana snapshots, and move documents while rewriting links.
 
 ## Read-only discovery

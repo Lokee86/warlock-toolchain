@@ -331,10 +331,18 @@ pub fn measure_sources(
         };
         if !matches_snapshot(&rel_path, content.as_bytes()) {
             return Err(PitlordError::policy(format!(
-                "stale or missing snapshot digest for {rel_path}; refresh the index and sync Arcana"
+                "stale or missing snapshot digest for {rel_path}; run `arcana scan`"
             )));
         }
-        measure_file(&mut results, &rel_path, &content, nodes, require_source)?;
+        let recorded = graph.source_languages.get(&rel_path).map(String::as_str);
+        measure_file(
+            &mut results,
+            &rel_path,
+            &content,
+            nodes,
+            require_source,
+            recorded,
+        )?;
     }
 
     results.sort_by(|a, b| {
@@ -352,6 +360,7 @@ fn measure_file(
     content: &str,
     nodes: Vec<&Node>,
     require_source: bool,
+    recorded: Option<&str>,
 ) -> Result<(), PitlordError> {
     let lines: Vec<&str> = content.lines().collect();
     let ext = Path::new(rel_path)
@@ -359,7 +368,7 @@ fn measure_file(
         .and_then(|e| e.to_str())
         .unwrap_or("");
 
-    let mut parsed = syntax::Syntax::new(content, ext);
+    let mut parsed = syntax::Syntax::new(content, ext, recorded);
     for node in nodes {
         let Some(span) = &node.span else {
             continue;
@@ -408,7 +417,7 @@ fn measure_file(
 
 /// Estimate cyclomatic complexity for a callable or snippet, excluding nested bodies.
 pub fn compute_cyclomatic_complexity(source: &str, ext: &str) -> usize {
-    syntax::Syntax::new(source, ext)
+    syntax::Syntax::new(source, ext, None)
         .map_or_else(|| fallback::estimate(source, ext), |parsed| parsed.score())
 }
 

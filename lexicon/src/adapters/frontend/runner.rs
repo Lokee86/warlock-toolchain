@@ -1,17 +1,17 @@
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::Instant,
+    process::Command,
+    time::{Duration, Instant},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::adapters::AdapterError;
 
-use super::capture::{capture_stderr, replay_stderr, stderr_suffix, terminate};
+use super::capture::{read_stderr, replay_stderr, stderr_suffix};
 
 // Keep frontend IPC bounded while allowing measured multi-module repository responses.
 const MAX_RESPONSE_BYTES: u64 = 128 * 1024 * 1024;
@@ -38,8 +38,10 @@ impl FrontendRunner {
     ) -> Self {
         let executable = executable_name(executable);
         let mut candidates = Vec::new();
-        if let Some(value) = std::env::var_os(environment) {
-            candidates.push(PathBuf::from(value));
+        if let Some(value) = std::env::var_os(environment).filter(|value| !value.is_empty()) {
+            let path = PathBuf::from(value);
+            let path = super::super::fingerprint::find_executable(&path).unwrap_or(path);
+            candidates.push(path);
         }
         candidates.push(adapter_root.join(directory).join(&executable));
         candidates.push(adapter_root.join(&executable));
@@ -73,109 +75,42 @@ impl FrontendRunner {
         environment: &BTreeMap<OsString, OsString>,
         expected_protocol: u32,
         request: &Request,
+        cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<Response, AdapterError>
     where
         Request: Serialize,
-        Response: DeserializeOwned + ProtocolResponse,
+        Response: DeserializeOwned + ProtocolResponse + Send + 'static,
     {
-        let request = serde_json::to_vec(request)
+        let mut request = serde_json::to_vec(request)
             .map_err(|error| AdapterError::new(format!("encode frontend request: {error}")))?;
         let request_bytes = request.len() as u64;
+        request.push(b'\n');
         let profile = crate::perf::enabled() && self.metric_namespace.is_some();
         let ipc_started = profile.then(Instant::now);
         let program = self.resolve()?;
-        let mut child = Command::new(&program)
+        let mut command = Command::new(&program);
+        command
             .args(&self.prefix_args)
             .args(arguments)
             .envs(environment)
-            .current_dir(current_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                AdapterError::new(format!(
-                    "start semantic frontend {}: {error}",
-                    program.display()
-                ))
-            })?;
-        let stderr_thread = capture_stderr(child.stderr.take().expect("stderr was piped"));
-
-        let mut stdin = child.stdin.take().expect("stdin was piped");
-        let write_result = stdin
-            .write_all(&request)
-            .and_then(|_| stdin.write_all(b"\n"));
-        drop(stdin);
-        if let Err(error) = write_result {
-            return Err(terminate(
-                &mut child,
-                stderr_thread,
-                format!("write semantic frontend request: {error}"),
-            ));
-        }
-
-        let stdout = child.stdout.take().expect("stdout was piped");
-        let mut reader = BufReader::new(stdout);
-        let mut frame = Vec::new();
-        let read_result = reader
-            .by_ref()
-            .take(MAX_RESPONSE_BYTES + 1)
-            .read_until(b'\n', &mut frame);
-        if let Err(error) = read_result {
-            return Err(terminate(
-                &mut child,
-                stderr_thread,
-                format!("read semantic frontend response: {error}"),
-            ));
-        }
-        if frame.len() as u64 > MAX_RESPONSE_BYTES {
-            return Err(terminate(
-                &mut child,
-                stderr_thread,
-                "semantic frontend response frame is too large".into(),
-            ));
-        }
-        while matches!(frame.last(), Some(b'\n' | b'\r')) {
-            frame.pop();
-        }
-
-        if frame.is_empty() {
-            return Err(terminate(
-                &mut child,
-                stderr_thread,
-                "semantic frontend returned no response".into(),
-            ));
-        }
-
-        let response_bytes = frame.len() as u64;
-        let decode_started = profile.then(Instant::now);
-        let response: Response = match serde_json::from_slice(&frame) {
-            Ok(response) => response,
-            Err(error) => {
-                return Err(terminate(
-                    &mut child,
-                    stderr_thread,
-                    format!("decode semantic frontend response: {error}"),
-                ));
-            }
-        };
-        let version = response.protocol_version();
-        if version != expected_protocol {
-            return Err(terminate(
-                &mut child,
-                stderr_thread,
-                format!(
-                    "semantic frontend protocol mismatch: got {version}, expected {expected_protocol}"
-                ),
-            ));
-        }
-        let decode_elapsed = decode_started.map(|started| started.elapsed());
-
-        drop(reader);
-        let status = child
-            .wait()
-            .map_err(|error| AdapterError::new(format!("wait for semantic frontend: {error}")))?;
-        let stderr = stderr_thread.join().unwrap_or_default();
+            .current_dir(current_dir);
+        let captured = super::process::capture(
+            command,
+            Some(request),
+            move |stdout| read_response::<Response>(stdout, expected_protocol, profile),
+            read_stderr,
+            cancelled,
+        )
+        .map_err(|error| {
+            AdapterError::new(format!(
+                "start semantic frontend {}: {error}",
+                program.display()
+            ))
+        })?;
+        let stderr = captured.stderr.unwrap_or_default();
+        let (status, decoded) = captured
+            .result
+            .map_err(|error| AdapterError::new(format!("{error}{}", stderr_suffix(&stderr))))?;
         if !status.success() {
             return Err(AdapterError::new(format!(
                 "semantic frontend exited with {status}{}",
@@ -185,7 +120,7 @@ impl FrontendRunner {
         if let (Some(namespace), Some(ipc_started), Some(decode_elapsed)) = (
             self.metric_namespace.as_deref(),
             ipc_started,
-            decode_elapsed,
+            decoded.elapsed,
         ) {
             replay_stderr(&stderr);
             let ipc_stage = format!("{namespace}.helper.ipc");
@@ -194,24 +129,24 @@ impl FrontendRunner {
                 ipc_started.elapsed(),
                 &[
                     ("helper_request_bytes", request_bytes),
-                    ("helper_response_bytes", response_bytes),
+                    ("helper_response_bytes", decoded.bytes),
                 ],
             );
             let decode_stage = format!("{namespace}.frontend_response_decode");
             crate::perf::emit(
                 &decode_stage,
                 decode_elapsed,
-                &[("helper_response_bytes", response_bytes)],
+                &[("helper_response_bytes", decoded.bytes)],
             );
         }
-        Ok(response)
+        Ok(decoded.response)
     }
 
     pub(crate) fn resolve(&self) -> Result<PathBuf, AdapterError> {
         self.candidates
             .iter()
             .find(|candidate| candidate.is_file())
-            .cloned()
+            .and_then(|candidate| std::path::absolute(candidate).ok())
             .ok_or_else(|| {
                 let checked = self
                     .candidates
@@ -229,6 +164,51 @@ impl FrontendRunner {
                 ))
             })
     }
+}
+
+struct Decoded<Response> {
+    response: Response,
+    bytes: u64,
+    elapsed: Option<Duration>,
+}
+
+fn read_response<Response: DeserializeOwned + ProtocolResponse>(
+    pipe: io::PipeReader,
+    expected_protocol: u32,
+    profile: bool,
+) -> io::Result<Decoded<Response>> {
+    let mut reader = BufReader::new(pipe);
+    let mut frame = Vec::new();
+    reader
+        .by_ref()
+        .take(MAX_RESPONSE_BYTES + 1)
+        .read_until(b'\n', &mut frame)
+        .map_err(|error| io::Error::other(format!("read semantic frontend response: {error}")))?;
+    if frame.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err(io::Error::other(
+            "semantic frontend response frame is too large",
+        ));
+    }
+    while matches!(frame.last(), Some(b'\n' | b'\r')) {
+        frame.pop();
+    }
+    if frame.is_empty() {
+        return Err(io::Error::other("semantic frontend returned no response"));
+    }
+    let decode_started = profile.then(Instant::now);
+    let response: Response = serde_json::from_slice(&frame)
+        .map_err(|error| io::Error::other(format!("decode semantic frontend response: {error}")))?;
+    let version = response.protocol_version();
+    if version != expected_protocol {
+        return Err(io::Error::other(format!(
+            "semantic frontend protocol mismatch: got {version}, expected {expected_protocol}"
+        )));
+    }
+    Ok(Decoded {
+        response,
+        bytes: frame.len() as u64,
+        elapsed: decode_started.map(|started| started.elapsed()),
+    })
 }
 
 fn executable_name(name: &str) -> OsString {

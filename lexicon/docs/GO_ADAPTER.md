@@ -14,11 +14,11 @@ The adapter keeps repository discovery, canonical Lexicon identities, facts mate
 
 The retired standalone Go facts adapter has been removed. There is no legacy Go runtime fallback.
 
-This completion applies to the **Go-language adapter migration**. It does not declare the broader Lexicon Go-to-Rust application migration complete or change the current operator-runtime recommendation recorded in [Status](STATUS.md).
+The Go adapter uses the native Lexicon host and a private compiler helper.
 
 ## Runtime boundary
 
-Installed Lexicon packages:
+The Warlock bundle includes the Go helper.
 
 ```text
 adapters/
@@ -47,7 +47,7 @@ Rust owns:
 - repository, directory, file, and dependency facts;
 - canonical semantic identity to Lexicon node-ID mapping;
 - facts-v1 node, edge, unresolved, span, attribute, and owner materialization;
-- incremental scope and publication integration;
+- Go-specific scoped analysis;
 - adapter fingerprinting and helper execution.
 
 The private Go helper owns:
@@ -65,9 +65,9 @@ The helper does not own Lexicon SHA IDs, facts-v1 encoding, snapshot state, obje
 
 ## Source discovery
 
-`warlock init` and `lexicon init` use the same Go inventory. The Rust adapter applies the [repository ignore policy](APPLICATION.md#watch-behavior) before reading manifests or sending paths to the helper. It skips `.devenv/`, `vendor/`, Go `testdata/` directories and versioned module directories under `pkg/mod/`. A fixture project can still be analyzed by selecting its own directory as the repository root.
+`warlock init` and `arcana init` use the same Go inventory. The Rust adapter applies the [repository ignore policy](APPLICATION.md#watch-behavior) before reading manifests or sending paths to the helper. It skips `.devenv/`, `vendor/`, Go `testdata/` directories and versioned module directories under `pkg/mod/`. A fixture project can still be analyzed by selecting its own directory as the repository root.
 
-For a custom cache inside the checkout, add its repository-relative directory to `.lexiconignore`. For example, use `/local-go-cache/` for a cache at the root. Retry initialization or run `lexicon scan` on an existing index.
+For a custom cache inside the checkout, add its repository-relative directory to `.lexiconignore`. For example, use `/local-go-cache/` for a cache at the root. Retry initialization or run `arcana scan` on an existing index.
 
 The Rust host sends only the paths of individually excluded Go files in the optional `ignored_go_files` request field. The helper uses a Go build overlay to keep those files out of type checking, so a broken ignored sibling cannot remove call edges from valid code. Interstack applies the same Go exclusions before detecting HTTP routes. Files on disk stay unchanged.
 

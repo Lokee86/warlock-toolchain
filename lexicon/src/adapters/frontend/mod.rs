@@ -1,4 +1,5 @@
 mod capture;
+pub(super) mod process;
 mod runner;
 
 #[cfg(test)]

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Root build, test, install, and release workflow for Lexicon + Arcana."""
+"""Root build, test, install, and release workflow for Warlock."""
 
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,9 +20,9 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 if __package__:
-    from .install import add_man_options, install
+    from .install import BUNDLE_COMPONENTS as BUILD_COMPONENTS, add_man_options, install
 else:
-    from install import add_man_options, install
+    from install import BUNDLE_COMPONENTS as BUILD_COMPONENTS, add_man_options, install
 
 ROOT = Path(__file__).resolve().parents[1]
 PITLORD_VERSION = "v0.1.2"
@@ -29,15 +31,10 @@ DEFAULT_DIST = ROOT / "dist"
 LEGAL_FILES = ("LICENSE.md", "LICENSING.md", "THIRD_PARTY_NOTICES.md")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
 ARCANA_PROTOCOL = "arcana.query.v1"
-BUILD_COMPONENTS = ("lexicon", "arcana", "pitlord", "warlock-mcp", "scribe", "warlock")
 ARCANA_PROTOCOL_VERSION = 1
 ARCANA_REQUIRED_OPERATIONS = {
     "stats", "export_graph", "search_nodes", "neighbors", "impact", "paths", "operational_role"
 }
-LEXICON_TOOLS = ROOT / "lexicon" / "tools"
-if str(LEXICON_TOOLS) not in sys.path:
-    sys.path.insert(0, str(LEXICON_TOOLS))
-from package_release import build_csharp
 
 
 def executable_name(name: str, platform_name: str | None = None) -> str:
@@ -121,6 +118,92 @@ def write_utf8(path: Path, content: str) -> None:
     path.write_bytes(content.encode("utf-8"))
 
 
+GENERATED_MARKER = ".warlock-generated"
+
+
+def checked_output(path: Path) -> Path:
+    """Reject aliases before resolving the destination."""
+    path = path if path.is_absolute() else Path.cwd() / path
+    if sys.platform == "darwin":
+        # macOS exposes system temporary directories through these fixed aliases.
+        for alias in (Path("/var"), Path("/tmp")):
+            target = Path("/private") / alias.name
+            if (path == alias or alias in path.parents) and alias.resolve() == target:
+                path = target / path.relative_to(alias)
+                break
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError(f"output must not contain symlinks or junctions: {part}")
+    return path.resolve()
+
+
+def generated_digest(root: Path) -> str:
+    """Hash names and contents without following links."""
+    digest = hashlib.sha256()
+
+    def visit(directory: Path) -> None:
+        for path in sorted(directory.iterdir()):
+            if directory == root and path.name == GENERATED_MARKER:
+                continue
+            info = path.lstat()
+            name = path.relative_to(root).as_posix().encode("utf-8", "surrogateescape")
+            digest.update(len(name).to_bytes(8, "big") + name)
+            if stat.S_ISLNK(info.st_mode):
+                # Record the link itself. npm creates relative links in node_modules/.bin.
+                target = os.fsencode(os.readlink(path))
+                digest.update(b"L" + len(target).to_bytes(8, "big") + target)
+                continue
+            if getattr(info, "st_file_attributes", 0) & 0x400:
+                raise ValueError(f"generated output contains a link: {path}")
+            digest.update(stat.S_IMODE(info.st_mode).to_bytes(4, "big"))
+            if stat.S_ISDIR(info.st_mode):
+                digest.update(b"D")
+                visit(path)
+            elif stat.S_ISREG(info.st_mode):
+                with path.open("rb") as file:
+                    digest.update(b"F" + hashlib.file_digest(file, "sha256").digest())
+            else:
+                raise ValueError(f"generated output contains a special file: {path}")
+
+    visit(root)
+    return digest.hexdigest()
+
+
+@contextmanager
+def generated_output(path: Path, kind: str, protected: Sequence[Path] = ()):
+    path = checked_output(path)
+    if path == ROOT or path in ROOT.parents:
+        raise ValueError(f"output would replace the source tree: {path}")
+    for source in protected:
+        source = source.resolve()
+        if path == source or path in source.parents or source in path.parents:
+            raise ValueError(f"output overlaps an input: {path}")
+    identity = hashlib.sha256(f"{ROOT}\0{kind}\0{path}".encode()).hexdigest()
+    marker = path / GENERATED_MARKER
+    if path.exists():
+        if not path.is_dir():
+            raise ValueError(f"output is not a directory: {path}")
+        if any(path.iterdir()):
+            checked_output(marker)
+            if not marker.is_file() or marker.read_text(encoding="ascii") != (
+                identity + "\n" + generated_digest(path) + "\n"
+            ):
+                raise ValueError(f"refusing to replace unrecognized or modified output: {path}")
+            shutil.rmtree(path)
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        yield path
+    finally:
+        # A failed build can be retried if its partial output is still unchanged.
+        digest = generated_digest(path)
+        with marker.open("x", encoding="ascii") as file:
+            file.write(identity + "\n" + digest + "\n")
+
+
 def build(
     version: str,
     output: Path,
@@ -131,12 +214,13 @@ def build(
     validate_version(version)
     jobs = validate_jobs(jobs)
     selected = resolve_install_components(components)
+    with generated_output(output, "build") as destination:
+        return _build(version, destination, jobs, selected)
+
+
+def _build(version: str, output: Path, jobs: int, components: Sequence[str]) -> Path:
+    selected = components
     build_env = bounded_env(jobs)
-    output = output.resolve()
-    if output == ROOT:
-        raise ValueError("build output must not replace the source tree")
-    if output.exists():
-        shutil.rmtree(output)
     bin_dir = output / "bin"
     bin_dir.mkdir(parents=True)
     for name in LEGAL_FILES:
@@ -144,27 +228,10 @@ def build(
 
     cargo = cargo_command()
     release_env = build_env.copy()
-    release_env["LEXICON_VERSION"] = version
     release_env["ARCANA_RELEASE_VERSION"] = version
     release_env["PITLORD_VERSION"] = version
     release_env["WARLOCK_MCP_VERSION"] = version
-    release_env["WARLOCK_VERSION"] = version
     release_env["SCRIBE_VERSION"] = version
-
-    if "lexicon" in selected:
-        run(
-            [
-                cargo, "build", "--jobs", str(jobs), "--release", "--locked",
-                "--manifest-path", str(ROOT / "lexicon-cli" / "Cargo.toml"),
-            ],
-            ROOT,
-            release_env,
-        )
-        copy_file(
-            ROOT / "target" / "release" / executable_name("lexicon"),
-            bin_dir / executable_name("lexicon"),
-        )
-        package_lexicon_adapters(output, cargo, jobs, build_env)
 
     if "arcana" in selected:
         run(
@@ -172,6 +239,7 @@ def build(
             ROOT, release_env,
         )
         copy_file(ROOT / "target" / "release" / executable_name("arcana"), bin_dir / executable_name("arcana"))
+        package_lexicon_adapters(output, cargo, jobs, build_env)
         verify_arcana_protocol(output)
 
     if "pitlord" in selected:
@@ -184,7 +252,6 @@ def build(
     for name, package in (
         ("warlock-mcp", "warlock-mcp"),
         ("scribe", "archivist-cli"),
-        ("warlock", "warlock-cli"),
     ):
         if name not in selected:
             continue
@@ -195,8 +262,8 @@ def build(
         binary = executable_name(name)
         copy_file(ROOT / "target" / "release" / binary, bin_dir / binary)
 
-    if {"lexicon", "arcana"}.issubset(selected):
-        verify_lexicon_snapshot_sync(output)
+    if "arcana" in selected:
+        verify_arcana_publication(output)
         copy_file(
             ROOT / "skills" / "lexicon-arcana" / "SKILL.md",
             output / "skills" / "lexicon-arcana" / "SKILL.md",
@@ -205,6 +272,7 @@ def build(
     for name in selected:
         copy_file(ROOT / "man" / f"{name}.1", output / "share" / "man" / "man1" / f"{name}.1")
     verify_versions(output, version, selected)
+    write_utf8(output / "VERSION", version + "\n")
     return output
 
 
@@ -266,6 +334,87 @@ def package_lexicon_adapters(
         run([npm, "run", "build", "--silent"], typescript, environment)
 
 
+def dotnet_executable() -> str:
+    configured = os.environ.get("LEXICON_DOTNET")
+    if configured:
+        if not Path(configured).is_file():
+            raise FileNotFoundError(f"LEXICON_DOTNET does not exist: {configured}")
+        return configured
+    found = shutil.which("dotnet")
+    if found:
+        return found
+    candidates = (
+        Path("C:/Program Files/dotnet/dotnet.exe"),
+        Path.home() / ".dotnet" / "dotnet",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    raise FileNotFoundError("dotnet executable not found")
+
+
+def dotnet_runtime_identifier() -> str:
+    architecture = platform.machine().lower()
+    if architecture in {"amd64", "x86_64"}:
+        architecture = "x64"
+    elif architecture in {"arm64", "aarch64"}:
+        architecture = "arm64"
+    else:
+        raise RuntimeError(f"unsupported .NET architecture: {architecture}")
+
+    if sys.platform == "win32":
+        operating_system = "win"
+    elif sys.platform == "darwin":
+        operating_system = "osx"
+    elif sys.platform.startswith("linux"):
+        operating_system = "linux"
+    else:
+        raise RuntimeError(f"unsupported .NET platform: {sys.platform}")
+    return f"{operating_system}-{architecture}"
+
+
+def build_csharp(repo: Path, output: Path) -> None:
+    source = repo / "adapters" / "csharp"
+    with tempfile.TemporaryDirectory(prefix="lexicon-csharp-") as temporary:
+        work = Path(temporary) / "adapter"
+        shutil.copytree(source, work, ignore=shutil.ignore_patterns("bin", "obj"))
+        publish = Path(temporary) / "publish"
+        run(
+            [
+                dotnet_executable(),
+                "publish",
+                "Lexicon.CSharp.csproj",
+                "--configuration",
+                "Release",
+                "--nologo",
+                "--output",
+                str(publish),
+                "--self-contained",
+                "true",
+                "--runtime",
+                dotnet_runtime_identifier(),
+                "-p:AssemblyName=lexicon-csharp",
+                "-p:ContinuousIntegrationBuild=true",
+                "-p:DebugSymbols=false",
+                "-p:DebugType=None",
+                "-p:Deterministic=true",
+                "-p:UseAppHost=true",
+            ],
+            work,
+        )
+        executable = publish / executable_name("lexicon-csharp")
+        if not executable.is_file():
+            raise FileNotFoundError(f"dotnet publish did not produce {executable.name}")
+        output.mkdir(parents=True, exist_ok=True)
+        # Roslyn starts its MSBuild worker from a nested runtime directory.
+        host = Path("BuildHost-netcore/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll")
+        if not (publish / host).is_file():
+            raise FileNotFoundError(f"dotnet publish did not produce {host}")
+        for path in sorted(publish.rglob("*")):
+            if path.is_file() and path.suffix.lower() != ".pdb":
+                copy_file(path, output / path.relative_to(publish))
+
+
 def go_semantic_helper_version() -> str:
     version = (ROOT / "lexicon" / "adapters" / "go-semantic" / "VERSION").read_text(
         encoding="utf-8"
@@ -292,12 +441,10 @@ def verify_go_semantic_helper(helper: Path) -> None:
 def verify_versions(build_root: Path, version: str, components: Sequence[str] = BUILD_COMPONENTS) -> None:
     """Exercise version commands for every selected build component."""
     expected = {
-        "lexicon": ("version", f"lexicon version {version}"),
         "arcana": ("--version", f"Arcana {version}"),
         "pitlord": ("version", f"pitlord {version}"),
         "warlock-mcp": ("--version", f"warlock-mcp {version}"),
         "scribe": ("--version", f"scribe {version}"),
-        "warlock": ("--version", f"warlock {version}"),
     }
     commands = [
         ([build_root / "bin" / executable_name(name), argument], value)
@@ -314,7 +461,7 @@ def verify_versions(build_root: Path, version: str, components: Sequence[str] = 
 def verify_arcana_protocol(build_root: Path) -> None:
     """Require the built Arcana binary to satisfy the integration protocol contract."""
     arcana = build_root / "bin" / executable_name("arcana")
-    with tempfile.TemporaryDirectory(prefix="lexicon-arcana-protocol-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="warlock-protocol-") as temporary:
         root = Path(temporary)
         facts = root / "facts.tsv"
         snapshot = root / "snapshot"
@@ -359,47 +506,44 @@ def verify_arcana_protocol(build_root: Path) -> None:
         raise RuntimeError("Arcana protocol is missing required operations: " + ", ".join(missing))
 
 
-def verify_lexicon_snapshot_sync(build_root: Path) -> None:
-    """Verify that the built pair can publish and sync an indexed Lexicon snapshot."""
-    lexicon = build_root / "bin" / executable_name("lexicon")
-    arcana = build_root / "bin" / executable_name("arcana")
-    with tempfile.TemporaryDirectory(prefix="lexicon-arcana-sync-") as temporary:
+def verify_arcana_publication(build_root: Path) -> None:
+    """Require a complete, repeatable Rust analysis from one packaged command."""
+    arcana = build_root.resolve() / "bin" / executable_name("arcana")
+    environment = os.environ.copy()
+    for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR", "LEXICON_ADAPTERS"):
+        environment.pop(key, None)
+    with tempfile.TemporaryDirectory(prefix="warlock-publication-") as temporary:
         repo = Path(temporary)
-        lexicon_state = repo / ".warlock" / "lexicon"
-        arcana_state = repo / ".warlock" / "arcana"
-        environment = os.environ.copy()
-        for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR"):
-            environment.pop(key, None)
-        write_utf8(
-            repo / "Cargo.toml",
-            '[package]\nname = "snapshot_smoke"\nversion = "0.1.0"\nedition = "2024"\n',
-        )
-        write_utf8(repo / "src" / "lib.rs", "pub fn answer() -> u32 { 42 }\n")
-        subprocess.run(
-            [lexicon, "init", "--repo", repo, "--adapters", build_root / "adapters", "--languages", "rust"],
-            cwd=repo,
-            env=environment,
-            check=True,
-            timeout=60,
-        )
-        snapshot_id = (lexicon_state / "CURRENT").read_text(encoding="utf-8").strip()
-        manifest_path = lexicon_state / "snapshots" / f"{snapshot_id.removeprefix('sha256:')}.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if not any(
-            entry["language"] == "rust" and entry.get("dependency_index_id")
-            for entry in manifest["languages"]
-        ):
-            raise RuntimeError("Lexicon did not publish a Rust dependency index for the sync fixture")
+        write_utf8(repo / "Cargo.toml",
+                   '[package]\nname = "snapshot_smoke"\nversion = "0.1.0"\nedition = "2024"\n')
+        source = repo / "src/lib.rs"
+        write_utf8(source, "pub fn answer() -> u32 { 42 }\n")
 
-        subprocess.run(
-            [arcana, "sync"],
-            cwd=repo,
-            env=environment,
-            check=True,
-            timeout=60,
-        )
-        if (arcana_state / "CURRENT").read_text(encoding="utf-8").strip() != snapshot_id:
-            raise RuntimeError("Arcana did not publish the current Lexicon snapshot")
+        def invoke(*args):
+            probe = subprocess.run(
+                [arcana, *args, "--repo", repo, "--json"], cwd=repo, env=environment,
+                capture_output=True, text=True, check=True, timeout=60,
+            )
+            return json.loads(probe.stdout)
+
+        first = invoke("init", "--adapters", build_root.resolve() / "adapters", "--languages", "rust")
+        state = repo / ".warlock/arcana/v2"
+        status = invoke("status")
+        if status["generation"] != first["generation"] or status["snapshot_id"] != first["snapshot_id"]:
+            raise RuntimeError("Arcana status does not identify the new publication")
+        manifest_path = state / "snapshots" / (first["snapshot_id"].removeprefix("sha256:") + ".json")
+        manifest = json.loads(manifest_path.read_bytes())
+        if not any(e["language"] == "rust" and e.get("dependency_index_id") for e in manifest["languages"]):
+            raise RuntimeError("Missing Rust dependency index")
+        if not (Path(status["snapshot"]) / "repository.manifest").is_file():
+            raise RuntimeError("Missing published Arcana graph")
+        again = invoke("scan")
+        if again["outcome"] != "unchanged" or first["generation"] != again["generation"]:
+            raise RuntimeError("A no-op scan changed the generation")
+        write_utf8(source, "pub fn another() -> u32 { 43 }\n")
+        changed = invoke("scan")
+        if changed["generation"] == first["generation"] or changed["generation"] != (state / "CURRENT").read_text().strip():
+            raise RuntimeError("Edited sources failed to publish a fresh generation")
 
 
 def test(jobs: int = 1, *, components_only: bool = False) -> None:
@@ -428,7 +572,8 @@ def test(jobs: int = 1, *, components_only: bool = False) -> None:
     run([npm, "test", "--silent"], typescript, environment)
     for manifest in (
         ROOT / "lexicon" / "Cargo.toml",
-        ROOT / "lexicon-cli" / "Cargo.toml",
+        ROOT / "arcana" / "index" / "Cargo.toml",
+        ROOT / "arcana" / "graph" / "Cargo.toml",
         ROOT / "arcana" / "Cargo.toml",
         ROOT / "lexicon" / "adapters" / "rust" / "Cargo.toml",
     ):
@@ -486,24 +631,24 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
     """Create independent component archives, a combined archive, and SHA-256 sums."""
     validate_version(version)
     build_root = build_root.resolve()
-    output = output.resolve()
-    release_root = output / version
-    if release_root.exists():
-        shutil.rmtree(release_root)
-    release_root.mkdir(parents=True)
+    with generated_output(output / version, "release", (build_root,)) as release_root:
+        return _package_artifacts(build_root, release_root, version, platform_name, machine)
+
+
+def _package_artifacts(build_root: Path, release_root: Path, version: str, platform_name: str | None, machine: str | None) -> Path:
     target = target_label(platform_name, machine)
     exe = lambda name: executable_name(name, platform_name)
     archives: list[Path] = []
 
-    with tempfile.TemporaryDirectory(prefix="lexicon-arcana-release-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="warlock-release-") as temporary:
         staging = Path(temporary)
         common_legal = [(ROOT / name, name) for name in LEGAL_FILES]
         specs = {
-            "lexicon": [(build_root / "bin" / exe("lexicon"), exe("lexicon")), *common_legal],
             "arcana": [(build_root / "bin" / exe("arcana"), exe("arcana")), *common_legal],
         }
-        if (build_root / "bin" / exe("pitlord")).is_file():
-            specs["pitlord"] = [(build_root / "bin" / exe("pitlord"), exe("pitlord")), *common_legal]
+        pitlord = build_root / "bin" / exe("pitlord")
+        if pitlord.is_file():
+            specs["pitlord"] = [(pitlord, pitlord.name), *common_legal]
         man_dir = ROOT / "man"
         for component, files in specs.items():
             component_stage = staging / component
@@ -511,7 +656,7 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
             if page.is_file():
                 files = [*files, (page, f"share/man/man1/{component}.1")]
             _stage_files(component_stage, files, version)
-            if component == "lexicon":
+            if component == "arcana":
                 shutil.copytree(build_root / "adapters", component_stage / "adapters")
             archive = release_root / f"{component}-{version}-{target}.zip"
             _fixed_zip(component_stage, archive)
@@ -519,12 +664,15 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
 
         combined_stage = staging / "combined"
         _stage_files(combined_stage, common_legal, version)
-        for relative in ("bin", "adapters", "skills"):
+        for name in BUILD_COMPONENTS:
+            binary = build_root / "bin" / exe(name)
+            if binary.is_file():
+                copy_file(binary, combined_stage / "bin" / binary.name)
+                copy_file(man_dir / f"{name}.1", combined_stage / "share" / "man" / "man1" / f"{name}.1")
+        for relative in ("adapters", "skills"):
             shutil.copytree(build_root / relative, combined_stage / relative)
-        if man_dir.is_dir():
-            shutil.copytree(man_dir, combined_stage / "share" / "man" / "man1")
         copy_file(ROOT / "scripts" / "install.py", combined_stage / "install.py")
-        combined_archive = release_root / f"lexicon-arcana-bundle-{version}-{target}.zip"
+        combined_archive = release_root / f"warlock-bundle-{version}-{target}.zip"
         _fixed_zip(combined_stage, combined_archive)
         archives.append(combined_archive)
 
@@ -552,12 +700,11 @@ def package_artifacts(build_root: Path, output: Path, version: str, platform_nam
 def release(version: str, output: Path, jobs: int = 1) -> Path:
     validate_version(version)
     jobs = validate_jobs(jobs)
-    output = output.resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="lexicon-arcana-release-build-") as temporary:
+    output = checked_output(output)
+    with tempfile.TemporaryDirectory(prefix="warlock-release-build-") as temporary:
         build_root = build(version, Path(temporary) / "build", jobs)
         release_root = package_artifacts(build_root, output, version)
-        archive = release_root / f"lexicon-arcana-bundle-{version}-{target_label()}.zip"
+        archive = release_root / f"warlock-bundle-{version}-{target_label()}.zip"
         unpacked = Path(temporary) / "unpacked"
         installed = Path(temporary) / "installed"
         with zipfile.ZipFile(archive) as bundle:
@@ -569,9 +716,12 @@ def release(version: str, output: Path, jobs: int = 1) -> Path:
             check=True,
         )
         verify_versions(installed, version)
+        if os.name == "nt":
+            run([sys.executable, "lexicon/adapters/csharp/tests/test_adapter.py",
+                 "--installed-bin", str(installed / "bin")], ROOT)
         skill = Path("skills/lexicon-arcana/SKILL.md")
         if (installed / skill).read_bytes() != (ROOT / skill).read_bytes():
-            raise RuntimeError("installed Lexicon + Arcana skill differs from the release source")
+            raise RuntimeError("installed Arcana skill differs from the release source")
         return release_root
 
 
@@ -594,7 +744,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     install_parser.add_argument("--bin-dir", type=Path, required=True)
     install_parser.add_argument("--component", action="append", choices=BUILD_COMPONENTS, dest="components", help="component to install; repeatable; includes MCP and scribe when bundled by default")
     install_parser.add_argument("--skills-dir", action="append", type=Path, dest="skills_dirs", help="agent skills root receiving lexicon-arcana/SKILL.md; repeatable; defaults to ~/.agents/skills and ~/.hermes/skills")
-    install_parser.add_argument("--skip-skills", action="store_true", help="install binaries without installing the Lexicon + Arcana agent skill")
+    install_parser.add_argument("--skip-skills", action="store_true", help="install binaries without installing the Arcana agent skill")
     add_man_options(install_parser)
 
     release_parser = subparsers.add_parser("release", help="test, build, package, and checksum a release")

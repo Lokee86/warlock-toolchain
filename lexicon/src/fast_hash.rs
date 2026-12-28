@@ -4,7 +4,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 const FX_SEED: u64 = 0x517cc1b727220a95;
 
 #[derive(Default)]
-pub(crate) struct FastHasher {
+pub struct FastHasher {
     hash: u64,
 }
 
@@ -69,6 +69,6 @@ impl Hasher for FastHasher {
     }
 }
 
-pub(crate) type FastBuildHasher = BuildHasherDefault<FastHasher>;
-pub(crate) type FastHashMap<K, V> = HashMap<K, V, FastBuildHasher>;
-pub(crate) type FastHashSet<T> = HashSet<T, FastBuildHasher>;
+pub type FastBuildHasher = BuildHasherDefault<FastHasher>;
+pub type FastHashMap<K, V> = HashMap<K, V, FastBuildHasher>;
+pub type FastHashSet<T> = HashSet<T, FastBuildHasher>;

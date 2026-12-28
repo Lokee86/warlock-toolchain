@@ -167,7 +167,7 @@ pub fn heading(app: &App) -> Element<'_, Message> {
     let c = app.skin.colors();
     let ink = if app.busy {
         c.accent
-    } else if !app.snapshot.warnings.is_empty() || status.starts_with("Sync failed") {
+    } else if !app.snapshot.warnings.is_empty() || status.starts_with("Scan failed") {
         c.warn
     } else {
         c.muted
@@ -175,14 +175,14 @@ pub fn heading(app: &App) -> Element<'_, Message> {
     let mode = if app.busy {
         format!("{} Working…", app.spinner_glyph())
     } else if app.snapshot.needs_init {
-        "Initialize & sync".to_owned()
+        "Initialize repository".to_owned()
     } else {
-        "Sync repository".to_owned()
+        "Scan repository".to_owned()
     };
-    let sync = button(text(mode).size(13))
+    let scan = button(text(mode).size(13))
         .padding([9, 16])
         .style(theme::primary_button_style)
-        .on_press_maybe((!app.busy).then_some(Message::SyncRequested));
+        .on_press_maybe((!app.busy).then_some(Message::ScanRequested));
     let refresh = button(text("Refresh").size(13))
         .padding([9, 14])
         .style(theme::subtle_button_style)
@@ -194,7 +194,7 @@ pub fn heading(app: &App) -> Element<'_, Message> {
     if app.window_size.width > 1000.
         || app.busy
         || !app.snapshot.warnings.is_empty()
-        || status.starts_with("Sync failed")
+        || status.starts_with("Scan failed")
     {
         line = line
             .push(text("·").style(theme::muted))
@@ -206,7 +206,7 @@ pub fn heading(app: &App) -> Element<'_, Message> {
     container(
         row![info,
             hint_at(refresh, "Reload the published snapshot and checks. This resets selections and map filters.", iced::widget::tooltip::Position::Bottom),
-            hint_at(sync, "Index the current source and rebuild the local graph. This resets selections and map filters.", iced::widget::tooltip::Position::Bottom)
+            hint_at(scan, "Index the current source and rebuild the local graph. This resets selections and map filters.", iced::widget::tooltip::Position::Bottom)
         ]
             .spacing(10)
             .align_y(Alignment::Center),

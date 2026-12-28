@@ -4,7 +4,7 @@ use crate::repository::{NodeFact, RelationKind, RepositoryCatalogue, edge_kind_t
 use crate::storage::PackedGraph;
 use crate::synthetic::NodeId;
 
-use crate::cli::QueryCommand;
+use crate::cli::{QueryCommand, SnapshotQueryCommand};
 use crate::cli_commands::CliCommandError;
 
 pub fn run_query(command: &QueryCommand) -> Result<String, CliCommandError> {
@@ -42,6 +42,63 @@ pub fn run_query(command: &QueryCommand) -> Result<String, CliCommandError> {
             write!(output, "  relation={} ", relation_name(&relation))
                 .expect("String writing cannot fail");
             write_node(&mut output, "neighbor", &target.fact, target.node_id);
+        }
+    }
+    Ok(output)
+}
+
+/// Resolve graph-local IDs and their neighbors against the same pinned pair.
+/// GraphSnapshot includes the effective overlay in both traversal directions.
+pub fn run_snapshot_query(command: &SnapshotQueryCommand) -> Result<String, CliCommandError> {
+    let (path, pin) = command.selection.open()?;
+    let snapshot =
+        crate::repository::RepositoryQuerySnapshot::open(path.join("repository.manifest"))?;
+    let matches = snapshot
+        .node_ids_by_name(&command.name)
+        .map_err(std::io::Error::other)?;
+    if matches.is_empty() {
+        return Ok(format!("no exact-name matches for {:?}\n", command.name));
+    }
+    let mut output = format!("exact-name matches: {}\n", matches.len());
+    if let Some(pin) = &pin {
+        writeln!(
+            output,
+            "generation={} snapshot_id={}",
+            pin.generation, pin.snapshot_id
+        )
+        .expect("writing to a String");
+    }
+    let entry = |id| {
+        snapshot
+            .entry(id)
+            .map_err(std::io::Error::other)?
+            .ok_or(CliCommandError::MissingCatalogueNode(id))
+    };
+    for id in matches {
+        write_node(&mut output, "node", &entry(id)?.fact, id);
+        let neighbors = if command.reverse {
+            snapshot.graph().reverse_neighbors(id)?
+        } else {
+            snapshot.graph().forward_neighbors(id)?
+        };
+        for neighbor in neighbors {
+            let relation = edge_kind_to_relation(neighbor.kind)
+                .ok_or(CliCommandError::UnknownEdgeKind(neighbor.kind.0))?;
+            if command
+                .relation
+                .as_ref()
+                .is_some_and(|wanted| wanted != &relation)
+            {
+                continue;
+            }
+            write!(output, "  relation={} ", relation_name(&relation))
+                .expect("writing to a String");
+            write_node(
+                &mut output,
+                "neighbor",
+                &entry(neighbor.node)?.fact,
+                neighbor.node,
+            );
         }
     }
     Ok(output)

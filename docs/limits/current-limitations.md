@@ -16,7 +16,7 @@ Lexicon semantic quality is bounded by its enabled adapters and supported constr
 
 ## Arcana graph completeness depends on Lexicon evidence
 
-Arcana can only compile relationships represented by the consumed Lexicon snapshot or by Arcana-owned deterministic graph semantics. Missing or unresolved Lexicon evidence can therefore produce an incomplete graph without making the graph corrupt.
+Arcana builds relationships from adapter evidence and deterministic graph rules. Missing or unresolved evidence can leave a valid graph incomplete.
 
 Unknown relation semantics must not be invented for compatibility.
 
@@ -28,7 +28,7 @@ The active release does not ship or supervise a Grimoire/Lodestone embedding run
 
 ## Combined distribution is not a third product
 
-The root workflow packages the independent tools — `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, and `warlock` — together for convenience, but there is no umbrella runtime. Each tool keeps its own state and can be used standalone; `warlock` composes component commands and `warlock-ui` presents their results without owning component state or semantics. Consumers that require orchestration, context routing, stopping policy, or probabilistic task decomposition need a downstream owner such as the Warlock agent framework.
+The root workflow packages `arcana`, `pitlord`, `scribe` and `warlock-mcp` together. Lexicon is an adapter library. The unified CLI and optional desktop UI require separate builds.
 
 ## Benchmark evidence is task-shaped
 
@@ -46,9 +46,9 @@ During retirement cleanup, tooling and documentation must distinguish historical
 
 The root workflow defaults to one worker across Go and Cargo. `--jobs N` is an explicit operator choice and can overload a machine when set too high.
 
-## Compatibility follows the v0.7.0 stability tiers
+## Compatibility before 1.0
 
-Pre-1.0 minor releases may refine CLI flags, add languages or analyzers, or tighten contracts, with migration notes when behavior changes. Exact per-surface guarantees and v1.0.0 promises are defined in the [Stability and Compatibility Policy](../../STABILITY.md). CLI exit classes (`0..=7`) and the `warlock.diagnostic.v1` JSON error envelope are documented in [Diagnostics and Exit Classes](../reference/diagnostics.md).
+The [0.8 cutover](../reference/state-and-migration.md) breaks old analysis commands, tool names and state formats. Reinitialize analysis with the matching binaries and adapters. See [stability commitments](../../STABILITY.md).
 
 ## Release signing certificates are optional
 

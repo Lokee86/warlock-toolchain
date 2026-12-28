@@ -1,101 +1,27 @@
 ---
 name: lexicon-arcana
-description: Use Lexicon semantic facts and Arcana graph queries for bounded repository analysis when they reduce source rediscovery.
+description: Use Arcana and its Lexicon language adapters to find definitions, trace callers and assess impact in an authorized checkout.
 ---
 
-# Lexicon + Arcana
+# Arcana repository analysis
 
-Use Lexicon and Arcana as optional deterministic repository-analysis tools alongside normal shell, Git, search, and direct source inspection.
+## Start from the selected checkout
 
-Use them when the task needs semantic ownership, cross-file or cross-language relationships, dependency impact, call paths, unresolved references, or architecture structure. For an exact literal, named file, or obvious local implementation, direct source search is usually cheaper.
+Inspect `arcana status --repo . --json` or `warlock_status`. For a new store, initialize once with `arcana init --repo .` or approve `warlock_arcana_init`. A successful publication makes both the index and graph available. Check `arcana doctor --repo .` for adapter or configuration errors.
 
-Current source is implementation authority. Lexicon and Arcana are discovery and structural evidence; verify material conclusions against source before answering.
+If the saved analysis is stale and you have approval to run helpers and registered consumers, use `arcana scan --repo .` or `warlock_arcana_scan`. A failed consumer can be retried against its generation. Never edit generated state. Rebuild only to request a clean analysis.
 
-## Prepare current state
-
-If Lexicon has not been initialized and structured analysis is useful, initialize once and register Arcana:
-
-```text
-cd <repo>
-lexicon init --repo .
-arcana sync --register
-```
-
-For an already-initialized repository, `lexicon find`, `show`, `refs`, and `calls` automatically run a fast pre-query incremental refresh against the working tree (and trigger registered Arcana sync when files changed). Pass `--no-refresh` to query the existing snapshot without checking the working tree. Explicit `lexicon scan --repo <repo>` and `arcana sync` remain valid.
-
-`--register` makes later successful Lexicon publications invoke Arcana synchronization through Lexicon's deterministic consumer hook. Explicit `arcana sync` remains valid.
-
-Useful diagnostics:
-
-```text
-lexicon status --repo <repo>
-lexicon doctor --repo <repo>
-```
-
-Do not force rebuilds merely to investigate. Use `lexicon rebuild` only for an actual state/adapter recovery need.
-
-## Lexicon semantic lookup and facts
-
-Prefer Lexicon's direct bounded lookup commands for symbol discovery and one-hop relationships (fast, declaration-ranked, and automatically refreshed against working-tree edits):
-
-```text
-lexicon find <query> --repo <repo> [--kind KIND] [--lang LANG] [--path PATH] [--all] [--limit N] [--json] [--no-refresh]
-lexicon show <selector> --repo <repo> [--json] [--no-refresh]
-lexicon refs <selector> --repo <repo> [--limit N] [--json] [--no-refresh]
-lexicon calls <selector> --repo <repo> [--limit N] [--json] [--no-refresh]
-```
-
-By default `lexicon find` ranks primary declarations first and hides local variables and parameters; pass `--all` or `--kind variable` / `--kind parameter` to include them.
-
-When raw normalized fact streams are needed, export the current immutable snapshot to a temporary directory:
-
-```text
-lexicon export --repo <repo> --output <temporary-directory>
-```
-
-Search the resulting `<language>.jsonl` files narrowly for declarations, source spans, relationships, dependencies, semantic facts, and unresolved evidence. Do not dump complete exports into model context, and do not treat the temporary export as source authority.
-
-Prefer Lexicon for questions such as:
-
-- which declaration owns this behavior;
-- where a language-level relationship originates;
-- which symbols or files participate in a cross-language boundary;
-- what semantic or unresolved evidence an adapter actually emitted.
-
-## Arcana graph
-
-Arcana's machine boundary is `arcana.query.v1`. The protocol opens one immutable repository-snapshot directory.
-
-Use the configured Arcana state root, then `<repo>/.warlock/arcana`, falling back to `<repo>/.arcana` when the new directory is absent. Read `CURRENT` and remove the `sha256:` prefix to obtain the snapshot directory name.
-
-```text
-<state>/snapshots/<digest>
-```
-
-For example, in PowerShell:
-
-```powershell
-$state = $env:ARCANA_STATE_DIR
-if (!$state) {
-    $state = '<repo>/.warlock/arcana'
-    if (!(Test-Path -LiteralPath $state)) { $state = '<repo>/.arcana' }
-}
-$id = (Get-Content -LiteralPath (Join-Path $state 'CURRENT') -Raw).Trim()
-$snapshot = Join-Path (Join-Path $state 'snapshots') $id.Substring(7)
-'{"id":1,"op":"search_nodes","query":"background compaction","limit":12}' |
-  arcana protocol --snapshot $snapshot
-```
-
-In a POSIX shell:
+## Answer a specific question
 
 ```sh
-state="${ARCANA_STATE_DIR:-<repo>/.warlock/arcana}"
-if [ -z "$ARCANA_STATE_DIR" ] && [ ! -d "$state" ]; then state='<repo>/.arcana'; fi
-id="$(cat "$state/CURRENT")"
-snapshot="$state/snapshots/${id#sha256:}"
-printf '%s\n' '{"id":1,"op":"search_nodes","query":"background compaction","limit":12}' |
-  arcana protocol --snapshot "$snapshot"
+arcana find dispatch --repo . --limit 10 --no-refresh
+arcana show dispatch --repo . --no-refresh
+arcana calls dispatch --repo . --no-refresh
+arcana refs dispatch --repo . --no-refresh
+arcana protocol --repo .
 ```
+
+Use the first four commands for bounded index reads. Pass a retained semantic ID to `--snapshot` for historical facts. The protocol command reads one JSON request per line. Resolve names first. Graph node IDs are local to the selected generation. Re-resolve after publication. For MCP, supply `snapshot` with the returned generation when using graph node IDs.
 
 Start from the narrowest useful operation. Common request shapes are:
 
@@ -119,7 +45,7 @@ Use `capabilities` when integrating an unfamiliar Arcana binary. Use relationshi
 Follow these rules:
 
 1. Ask one concrete repository question at a time.
-2. Use Lexicon for semantic facts and Arcana for graph structure; do not make one imitate the other.
+2. Use direct lookups for semantic facts and graph queries for paths and impact.
 3. Prefer bounded graph queries over broad graph dumps.
 4. Inspect the identified source directly before making material implementation claims.
 5. Use Git/history only when the question is actually historical.

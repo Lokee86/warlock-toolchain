@@ -120,7 +120,7 @@ class ManifestTests(unittest.TestCase):
         text = sd.render_winget(VERSION, DIGESTS, sd.DEFAULT_REPO)
         self.assertIn("PackageIdentifier: Lokee86.WarlockToolchain", text)
         self.assertIn("PackageLocale: en-US", text)
-        self.assertIn('ShortDescription: "Fast, honest repository', text)
+        self.assertIn('ShortDescription: "Repository analysis, review and documentation', text)
         try:
             import yaml  # type: ignore
         except ImportError:
@@ -209,13 +209,37 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
         self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
         self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
-        self.assertIn("warlock", sd.bundle_tools("0.7.2"))
+        self.assertNotIn("cerberus", sd.bundle_tools("0.7.1"))
+        self.assertNotIn("cerberus", sd.bundle_tools("0.7.2"))
+        self.assertNotIn("cerberus", sd.bundle_tools("0.8.0"))
+        self.assertNotIn("warlock", sd.bundle_tools("0.7.2"))
+
+    def test_release_layouts_exclude_optional_frontends(self):
+        for version, expected in (
+            ("0.7.2", {"lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"}),
+            ("0.8.0", {"arcana", "pitlord", "scribe", "warlock-mcp"}),
+        ):
+            with self.subTest(version=version):
+                self.assertEqual(set(sd.bundle_tools(version)), expected)
+                entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+                brew = entries["homebrew/warlock-toolchain.rb"]
+                scoop = json.loads(entries["scoop/warlock-toolchain.json"])
+                winget = entries["winget/Lokee86.WarlockToolchain.yaml"]
+                for tool in ("warlock", "warlock-ui", "cerberus"):
+                    self.assertNotIn(f'libexec/"bin/{tool}"', brew)
+                    self.assertNotIn(f"bin/{tool}.exe", scoop["bin"])
+                    self.assertNotIn(f"RelativeFilePath: bin/{tool}.exe", winget)
+                self.assertEqual(set(scoop["bin"]), {f"bin/{tool}.exe" for tool in expected})
 
     def test_prerelease_suffix_does_not_change_tool_selection(self):
         for version in ("0.7.2.rc1", "0.7.2-rc.1"):
             entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
             self.assertIn(f"bundle-{version}-", entries["homebrew/warlock-toolchain.rb"])
-            self.assertEqual(sd.bundle_tools(version), sd.TOOLS)
+            self.assertEqual(sd.bundle_tools(version), sd.bundle_tools("0.7.2"))
+        for version in ("0.8.0-rc.1", "0.8.0", "1.0.0"):
+            self.assertNotIn("lexicon", sd.bundle_tools(version))
+            self.assertNotIn("cerberus", sd.bundle_tools(version))
+            self.assertTrue(sd.bundle_name(version, "linux-x86_64").startswith("warlock-bundle-"))
 
 
 class CheckModeTests(unittest.TestCase):
@@ -480,7 +504,7 @@ class PowerShellInstallerTests(unittest.TestCase):
                 "-DryRun", marker=marker,
             )
             self.assertEqual(dry.returncode, 0, dry.stderr)
-            self.assertIn(f"lexicon-arcana-bundle-{VERSION}-windows-x86_64.zip",
+            self.assertIn(f"warlock-bundle-{VERSION}-windows-x86_64.zip",
                           dry.stdout)
 
     def test_remote_http_base_url_rejected(self):

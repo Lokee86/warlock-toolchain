@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use lexicon::{
-    AdapterHost, AdapterRequest, Analysis, EdgeRecord, FactRecord, Lexicon, NodeRecord,
-    UnresolvedRecord, node_id,
+    AdapterHost, AdapterRequest, Analysis, EdgeRecord, FactRecord, NodeRecord, UnresolvedRecord,
+    node_id,
 };
 use serde_json::Value;
 use support::TestDirectory;
@@ -1138,7 +1138,7 @@ fn java_runtime_calls_receivers_overloads_overrides_and_dataflow() {
 }
 
 #[test]
-fn java_var_field_receivers_static_imports_method_refs_and_incremental_scans() {
+fn java_var_field_receivers_static_imports_method_refs() {
     let root = TestDirectory::new("java-extended-incremental");
     let repo = root.path.join("repo");
     let adapters = root.path.join("adapters");
@@ -1187,50 +1187,6 @@ fn java_var_field_receivers_static_imports_method_refs_and_incremental_scans() {
         "demo.App.helper",
         "demo.Helper",
         "references",
-    );
-
-    // Incremental scan: comment edit & adding a new parameterized method keep shared_object_id stable
-    let languages = vec!["java".to_owned()];
-    let (lex, _) =
-        Lexicon::initialize_with_host_and_languages(&repo, AdapterHost::new(&adapters), &languages)
-            .unwrap();
-    let (_, before) = lex.store().current().unwrap();
-    let before_shared = before.language("java").unwrap().shared_object_id.clone();
-    let before_interstack = before
-        .language("interstack")
-        .unwrap()
-        .shared_object_id
-        .clone();
-
-    fs::write(
-        repo.join("src/demo/Helper.java"),
-        "package demo;\n\npublic class Helper {\n    public int compute(int x) { return x + 1; }\n    public static int util(int x) { return x * 2; }\n}\n// trailing comment\n",
-    )
-    .unwrap();
-    lex.scan().unwrap();
-    let (_, after_comment) = lex.store().current().unwrap();
-    assert_eq!(
-        after_comment.language("java").unwrap().shared_object_id,
-        before_shared
-    );
-    assert_eq!(
-        after_comment
-            .language("interstack")
-            .unwrap()
-            .shared_object_id,
-        before_interstack
-    );
-
-    fs::write(
-        repo.join("src/demo/Helper.java"),
-        "package demo;\n\npublic class Helper {\n    public int compute(int x) { return x + 1; }\n    public static int util(int x) { return x * 2; }\n    public int extra(int a, String b) { return a; }\n}\n",
-    )
-    .unwrap();
-    lex.scan().unwrap();
-    let (_, after_method) = lex.store().current().unwrap();
-    assert_eq!(
-        after_method.language("java").unwrap().shared_object_id,
-        before_shared
     );
 }
 

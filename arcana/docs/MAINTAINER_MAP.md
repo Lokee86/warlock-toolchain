@@ -15,21 +15,20 @@ Use this page to select the owning Arcana document. Continue in that document's 
 | Change area | Canonical documentation | Primary implementation boundary |
 | --- | --- | --- |
 | Commands, flags, diagnostics, and exit behavior | [Application](APPLICATION.md) | `src/cli.rs`, `src/cli_*.rs`, `src/main.rs` |
-| Lexicon snapshot ingestion and compatibility | [Lexicon contract](LEXICON_CONTRACT.md) | `src/lexicon/`, `src/cli_sync.rs` |
-| Repository facts, identities, and dense compilation | [Architecture](ARCHITECTURE.md) | `src/repository/` |
-| Packed graph format and validation | [Architecture](ARCHITECTURE.md) | `src/storage/` |
-| Graph and repository snapshots, overlays, and compaction | [Repository snapshots](repository-snapshots.md) | `src/snapshot/`, repository snapshot modules |
-| Deterministic graph protocol and traversal | [Application](APPLICATION.md), [Architecture](ARCHITECTURE.md) | `src/protocol/` |
-| Optional semantic graph vectors | [Vector index](vector-index.md) | `src/vector/`, `src/cli_vectors.rs` |
-| Synthetic graphs and performance evidence | [Development](DEVELOPMENT.md) | `src/synthetic/`, `src/benchmark/` |
+| Lexicon adapters and verified fact input | [Lexicon contract](LEXICON_CONTRACT.md) | `../lexicon/src/`, `index/src/reader/`, `src/projection/` |
+| Repository lifecycle, watch and publication | [Architecture](ARCHITECTURE.md) | `src/managed/`, `src/publication/` |
+| Source discovery, storage and lookup | [Application](APPLICATION.md) | `index/src/`, `src/commands/` |
+| Repository facts, identities, and dense compilation | [Architecture](ARCHITECTURE.md) | `graph/src/repository/` |
+| Packed graph format and validation | [Architecture](ARCHITECTURE.md) | `graph/src/storage/` |
+| Graph and repository snapshots, overlays, and compaction | [Repository snapshots](repository-snapshots.md) | `graph/src/snapshot/`, repository snapshot modules |
+| Deterministic graph protocol and traversal | [Application](APPLICATION.md), [Architecture](ARCHITECTURE.md) | `graph/src/protocol/` |
+| Optional semantic graph vectors | [Vector index](vector-index.md) | `graph/src/vector/`, `src/cli_vectors.rs` |
+| Synthetic graphs and performance evidence | [Development](DEVELOPMENT.md) | `graph/src/synthetic/`, `graph/src/benchmark/` |
 | Build and verification | [Development](DEVELOPMENT.md) | `Cargo.toml`, module tests, integration fixtures |
 
 ## Boundaries
 
-- Arcana consumes normalized facts; it does not parse source languages.
-- Packed graph traversal remains authoritative; semantic vectors provide entry points only.
-- Higher-level consumers own discovery/result assembly and agent workflow; Arcana exposes deterministic graph evidence through its owned protocol.
-- Focused implementation paths and tests belong in each subject document's `## Code map` section.
+The facade coordinates repository state. The index and graph libraries receive explicit inputs and never choose a repository head independently. Lexicon owns parsing and language evidence. Vectors help select entry points. Graph traversal supplies deterministic relationships.
 
 ## Related docs
 

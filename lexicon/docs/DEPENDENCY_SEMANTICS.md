@@ -54,7 +54,7 @@ Unsupported forms include dynamic manifest construction, dependency execution, u
 | Ruby dependencies | `src/adapters/ruby/` (oracle: `adapters/ruby/dependencies.rb`) | `tests/ruby_adapter.rs` |
 | Rust dependencies | `src/adapters/rust/discovery.rs`, `imports.rs`, `paths.rs` | `tests/rust_adapter.rs` |
 | JavaScript/TypeScript/Svelte dependencies | `adapters/typescript/src/dependencies.ts`, `ast-imports.ts`, `svelte.ts` | TypeScript adapter tests |
-| Incremental dependency use | `src/storage/dependency*.rs`, `src/scan/planner*.rs`, `src/scope.rs` | `tests/dependency_*.rs`, `tests/scan_planning.rs`, `tests/scope_execution.rs` |
+| Incremental dependency use | `arcana/index/src/storage/dependency*.rs`, `arcana/index/src/scan/planner*.rs`, `arcana/index/src/scope.rs` | `arcana/index/tests/dependency_*.rs`, `arcana/index/tests/scan_planning.rs`, `arcana/tests/managed_scope_execution.rs` |
 
 Dependency emitters describe evidence available to Lexicon's incremental planner. They do not claim runtime-complete dynamic dependency recovery.
 

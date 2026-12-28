@@ -18,9 +18,13 @@ The C# adapter uses Roslyn syntax trees, semantic models, and optional MSBuild p
 
 The file walker and MSBuild document filter exclude Warlock state directories (`.warlock/`, `.lexicon/`, `.arcana/`, `.archivist/` and `.pitlord/`). MSBuild removes state projects and documents from its solution before compiling. This prevents an explicit `Compile` inclusion from resolving calls to hidden code. A local bundle under `.warlock/tools/` must leave the source graph unchanged, even when it contains C# project files. [Discovery](Discovery.cs) applies the exclusions. The [adapter tests](tests/test_adapter.py) compare the emitted records with and without an installed bundle.
 
-`--project-loading auto` is the default. When the repository contains C# projects and a compatible .NET SDK is available, the adapter loads restored project state through `MSBuildWorkspace`. This supplies project references, package metadata references, target-framework configuration, generated compile inputs already present in project state, and per-project Roslyn compilations.
+`--project-loading auto` is the default. When the repository contains C# projects and a compatible .NET SDK is available, the adapter loads restored project state through `MSBuildWorkspace`. This supplies project references, package metadata references, target-framework configuration, generated compile inputs, and per-project Roslyn compilations.
 
-The adapter does not invoke `restore`, a normal build, or analyzed application code. Project assets must already exist. Design-time compilations may include generated inputs already exposed by restored project state. If project loading is unavailable or fails completely, `auto` falls back to bounded file compilations grouped by the nearest project directory and capped at 512 files each. If only some source files are absent from loaded projects, only those files use the conservative sharded fallback while project-owned files retain project semantics. This prevents a failed project load from creating one repository-wide Roslyn compilation that retains semantic state for every source file.
+The adapter does not invoke `restore`, a normal build, or analyzed application code. Project assets must already exist. The design-time build reads the existing restore paths and writes standard generated compiler inputs and caches into per-project temporary directories outside the checkout. The adapter sets `CustomBeforeMicrosoftCSharpTargets` to redirect these outputs and imports the SDK's conventional `Custom.Before.Microsoft.CSharp.targets` if present. An explicit project override of `CustomBeforeMicrosoftCSharpTargets` does not run during analysis. Repository-defined MSBuild targets still run as part of design-time evaluation and control their own side effects.
+
+If project loading is unavailable or fails completely, `auto` falls back to bounded file compilations grouped by the nearest project directory and capped at 512 files each. If only some source files are absent from loaded projects, only those files use the conservative sharded fallback while project-owned files retain project semantics. This prevents a failed project load from creating one repository-wide Roslyn compilation that retains semantic state for every source file.
+
+On Windows, the Rust host waits for the C# adapter and closes its worker processes on exit. If local permissions block the Roslyn named pipe, `auto` can return file-based evidence with an MSBuild diagnostic. Use the recorded analysis mode and workspace diagnostics to distinguish this case from a successful project load.
 
 Use `--project-loading msbuild` to require a project graph and fail when none can be loaded. Use `--project-loading files` to force bounded project-directory/file-shard compilation. The repository node records the selected mode, compilation count, loaded-project count, fallback-file count, selected target framework, and bounded workspace diagnostics.
 
@@ -50,7 +54,7 @@ Incremental scope uses repeated `--changed-file` and `--removed-file` arguments 
 | Calls, inheritance, overrides, reads, and writes | `AnalysisRelations.cs`, `AnalysisDataflow.cs` | relation and endpoint assertions |
 | `semantic-facts-v1` protocol nodes | `AnalysisSemanticFacts.cs` | `testdata/semantic/` fixture + `tests/test_adapter.py` |
 | Rust host bridge | `lexicon/src/adapters/csharp/` | `lexicon/tests/csharp_adapter.rs`, `lexicon/tests/doctor_report.rs` |
-| Packaged runtime | `Lexicon.CSharp.csproj`, `tools/package_release.py` | release workflow tests |
+| Packaged runtime | `Lexicon.CSharp.csproj`, `scripts/workflow.py` | release workflow tests |
 
 ## Test
 

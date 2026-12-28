@@ -107,6 +107,7 @@ class PythonAdapterTest(unittest.TestCase):
     ) -> list[dict[str, object]]:
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(ADAPTER_ROOT)
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         result = subprocess.run(
             [
                 sys.executable,
@@ -153,6 +154,7 @@ class PythonAdapterTest(unittest.TestCase):
         expected = self._run(output)
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(ADAPTER_ROOT)
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         result = subprocess.run(
             [
                 sys.executable,

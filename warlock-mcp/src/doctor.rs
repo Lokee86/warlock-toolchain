@@ -7,14 +7,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
 
-const TOOLS: &[&str] = &[
-    "warlock",
-    "lexicon",
-    "arcana",
-    "pitlord",
-    "scribe",
-    "warlock-mcp",
-];
+const TOOLS: &[&str] = &["arcana", "pitlord", "scribe", "warlock-mcp"];
 const RUNTIMES: &[(&str, &str, &[&str])] = &[
     ("go", "version", &["go"]),
     ("dotnet", "--version", &["csharp"]),
@@ -209,30 +202,14 @@ fn runtime_report(name: &str, arg: &str, adapters: &[&str]) -> Value {
     })
 }
 
-fn initialized_lexicon(warlock: &Path) -> bool {
-    let lexicon = warlock.join("lexicon");
-    lexicon.join("current").exists()
-        || lexicon.join("snapshots").is_dir()
-        || lexicon.join("config.json").is_file()
-}
-
-fn initialized_arcana(warlock: &Path) -> bool {
-    warlock
-        .join("arcana")
-        .read_dir()
-        .is_ok_and(|mut entries| entries.next().is_some())
-}
-
 fn next_steps(repo: &Path, report: &Value) -> Vec<String> {
-    let mut steps = Vec::new();
-    let path = repo.display();
-    if !report["lexicon_initialized"].as_bool().unwrap_or(false) {
-        steps.push(format!("lexicon init --repo \"{path}\""));
-    }
-    if !report["arcana_initialized"].as_bool().unwrap_or(false) {
-        steps.push(format!("arcana sync --repo \"{path}\""));
-    }
-    steps
+    let action = match report["analysis"]["freshness"].as_str() {
+        Some("current") => return Vec::new(),
+        Some("stale") => "scan",
+        Some("uninitialized") => "init",
+        _ => "doctor",
+    };
+    vec![format!("arcana {action} --repo \"{}\"", repo.display())]
 }
 
 fn pitlord_policy_present(repo: &Path, warlock: &Path) -> bool {
@@ -254,8 +231,7 @@ fn repo_report(repo: &Path) -> Value {
     let mut report = json!({
         "path": repo.display().to_string(),
         "exists": repo.is_dir(),
-        "lexicon_initialized": initialized_lexicon(&warlock),
-        "arcana_initialized": initialized_arcana(&warlock),
+        "analysis":warlock_operations::analysis_status(repo).unwrap_or_else(|error|error.value()),
         "pitlord_policy_present": pitlord_policy_present(repo, &warlock),
     });
     report["next_steps"] = json!(next_steps(repo, &report));
@@ -334,19 +310,21 @@ fn print_text(report: &Value) {
     }
     if let Some(repo) = report["repo"].as_object() {
         println!("\nRepository state:");
-        for key in [
-            "path",
-            "exists",
-            "lexicon_initialized",
-            "arcana_initialized",
-            "pitlord_policy_present",
-        ] {
+        for key in ["path", "exists", "pitlord_policy_present"] {
             let value = &repo[key];
             let rendered = match value {
                 Value::Bool(value) => value.to_string(),
                 _ => value.as_str().unwrap_or("null").to_owned(),
             };
             println!("  {key:<22} {rendered}");
+        }
+        if let Some(message) = repo["analysis"]["error"]["message"].as_str() {
+            println!("  Arcana error: {message}");
+        } else {
+            println!(
+                "  Arcana: {}",
+                repo["analysis"]["freshness"].as_str().unwrap_or("unknown")
+            );
         }
         for step in repo["next_steps"]
             .as_array()
@@ -386,9 +364,11 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         binary["found"].as_bool().unwrap_or(false)
             && binary["matches_expected"].as_bool().unwrap_or(false)
     });
-    let repo_ok = parsed.repo.as_deref().is_none_or(|repo| repo.is_dir());
+    let repo_ok = repo
+        .as_ref()
+        .is_none_or(|r| r["exists"] == true && r["analysis"]["error"].is_null());
     let report = json!({
-        "schema": "warlock.doctor.v1",
+        "schema": "warlock.doctor.v2",
         "ok": binaries_ok && repo_ok,
         "expected_version": version,
         "binaries": binaries,
@@ -417,7 +397,7 @@ mod tests {
 
     #[test]
     fn parse_version_extracts_trailing_semver_tokens() {
-        assert_eq!(parse_version("lexicon 0.6.0").as_deref(), Some("0.6.0"));
+        assert_eq!(parse_version("arcana 0.6.0").as_deref(), Some("0.6.0"));
         assert_eq!(
             parse_version("go version go1.26.12 windows/amd64").as_deref(),
             Some("1.26.12")

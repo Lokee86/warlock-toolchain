@@ -1,7 +1,15 @@
-//! Reusable library boundary for Arcana.
-//!
-//! Synthetic workloads and future graph-storage implementations are exposed
-//! from this crate rather than coupled to the `arcana` command-line binary.
+//! Arcana owns a single repository publication for an index and its graph.
+
+pub mod commands;
+pub mod managed;
+pub mod publication;
+
+pub use arcana_graph::{
+    Edge, EdgeKind, GraphDataset, NodeId, benchmark, protocol, repository, repository_store,
+    snapshot, storage, synthetic, traversal,
+};
+pub use arcana_index as index;
+pub use managed::*;
 
 mod cli;
 mod cli_commands;
@@ -11,48 +19,19 @@ mod cli_impact;
 mod cli_protocol;
 mod cli_query;
 mod cli_status;
-mod cli_sync;
-mod cli_sync_build;
-mod cli_sync_state;
 mod cli_update;
 mod cli_vectors;
-mod repository_state;
 
 #[cfg(test)]
 mod cli_status_tests;
-#[cfg(test)]
-mod cli_sync_boundary_tests;
-#[cfg(test)]
-mod cli_sync_compact_test_support;
-#[cfg(test)]
-mod cli_sync_compact_tests;
-#[cfg(test)]
-mod cli_sync_differential_tests;
-#[cfg(test)]
-mod cli_sync_metadata_tests;
-#[cfg(test)]
-mod cli_sync_tests;
 #[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
 mod cli_update_tests;
 
-pub mod benchmark;
-pub mod lexicon;
 pub mod operator;
-pub mod protocol;
-pub mod repository;
-pub mod repository_store;
-pub mod snapshot;
-pub mod storage;
-pub mod synthetic;
-pub mod traversal;
+mod projection;
 pub mod vector;
-
-pub use synthetic::{Edge, EdgeKind, GraphDataset, NodeId};
-
-#[cfg(test)]
-mod traversal_tests;
 
 /// Product name presented by the Arcana library and CLI.
 pub const PROJECT_NAME: &str = "Arcana";
@@ -66,7 +45,7 @@ pub const PROJECT_VERSION: &str = match option_env!("ARCANA_RELEASE_VERSION") {
 
 /// Returns the short project description used by integrations.
 pub const fn about() -> &'static str {
-    "independent repository-graph foundation"
+    "repository index and graph"
 }
 
 #[cfg(test)]
@@ -77,6 +56,6 @@ mod tests {
     fn exposes_stable_project_metadata() {
         assert_eq!(PROJECT_NAME, "Arcana");
         assert!(!PROJECT_VERSION.is_empty());
-        assert_eq!(about(), "independent repository-graph foundation");
+        assert_eq!(about(), "repository index and graph");
     }
 }

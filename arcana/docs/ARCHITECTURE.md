@@ -8,63 +8,23 @@ This document defines Arcana's ownership, dependency direction, ingestion, compi
 
 ## Overview
 
-Arcana is a domain-neutral deterministic graph substrate with a bundled repository-analysis domain layer.
-
-The graph substrate owns reusable node/edge primitives, packed forward/reverse storage, immutable snapshots, overlays, compaction, and bounded traversal. It does not require Lexicon or repository semantics. The repository layer maps language-neutral repository facts into that substrate, adds repository metadata and publication contracts, and exposes the current repository-oriented protocol and CLI workflows.
-
-Arcana does not parse source languages or own higher-level repository-discovery, context, or agent workflow policy. Other domains may consume the graph substrate directly and define their own stable identities, node meanings, and relation semantics.
-
-This document describes the architecture implemented by the current Arcana source and covered by its focused tests. It is an ownership and dependency map, not a roadmap or a file-format specification.
-
-Detailed contracts:
-
-- [Lexicon ingestion boundary](LEXICON_CONTRACT.md)
-- [Repository snapshots and incremental updates](repository-snapshots.md)
-- [Semantic graph index](vector-index.md)
-- [Application and operations reference](APPLICATION.md)
-- [Maintainer map](MAINTAINER_MAP.md)
+Arcana is one repository-analysis product with a facade and two lower libraries. The facade is the sole owner of selection and publication. The index engine and graph engine consume explicit inputs. Neither engine depends on its sibling.
 
 ## Scope and dependency direction
 
-Arcana owns two nested boundaries:
-
-1. a reusable graph engine that is independent of repository semantics;
-2. a repository-analysis layer that consumes Lexicon facts and projects them into that graph engine.
-
-It does not parse source languages or run adapters. The bundled repository-analysis data flow is:
-
 ```text
-Lexicon immutable store
-  -> lexicon verification and decoding
-  -> RepositoryFacts
-  -> deterministic repository compilation
-  -> packed graph plus catalogue/unresolved/fact metadata
-  -> graph snapshot
-  -> repository snapshot
-  -> exact JSONL protocol
-       or
-     explicit optional vector index/search
+arcana
+  +-- arcana-index --> lexicon
+  +-- arcana-graph
 ```
 
-The binary command modules orchestrate these library owners; library modules do not depend on the CLI. The main inward dependencies are:
+[Lexicon](../../lexicon/src/lib.rs) exposes adapters, source and language classification, fact validation and stable identities. [arcana-index](../index/src/lib.rs) owns discovery, plans, invalidation, captures, content-addressed objects, verified readers and direct lookup. [arcana-graph](../graph/src/lib.rs) owns compact projection and graph semantics. [arcana](../src/lib.rs) owns the joins between them, managed storage policy, commands and consumer delivery.
 
-| Owner | Owns | Depends on |
-| --- | --- | --- |
-| `lexicon` | Lexicon snapshot/object verification, decoding, identity conversion, compatibility warnings | `repository` fact models and path normalization |
-| `repository` facts/compiler | Stable fact models, dense compilation, catalogue, ownership partitioning, incremental planning | Dense graph primitives; incremental planning emits `snapshot::OverlayChanges` |
-| `storage` | Immutable packed bytes and forward/reverse adjacency readers | Dense graph primitives only |
-| `traversal` | Distances, shortest and simple paths, weakly connected components | Dense graph primitives and caller-supplied neighbors |
-| `snapshot` | Graph manifests, packed-base composition, overlays, visible reads, compaction | `storage` and dense graph primitives |
-| `repository` snapshot | Complete graph-plus-metadata generation publication and validation | `snapshot`, catalogue, facts, and unresolved records |
-| `protocol` | Validated, repeated exact graph queries and JSON response shapes | One opened repository snapshot |
-| `vector` | Optional graph documents, embedding cache, vector index, and semantic search | One opened repository snapshot and an external embedder |
-| CLI orchestration | Import, update, sync, protocol, and vector command lifecycles | The library owners above |
-
-`NodeId`, `EdgeKind`, `Edge`, and `GraphDataset` are defined in `synthetic` for historical reasons and re-exported from the Arcana library root as reusable graph primitives. They are shared by repository compilation, storage, snapshots, traversal, and external non-repository consumers. `traversal` exposes bounded repository-agnostic graph traversal over caller-supplied adjacency. Synthetic generation and benchmarking are not part of the Lexicon-to-query runtime path.
+`NodeId`, `EdgeKind`, `Edge` and `GraphDataset` are defined under `graph/src/synthetic` and exported by the graph crate and facade. Packed traversal has no dependency on a checkout or adapter.
 
 ### Traversal API
 
-The [traversal module](../src/traversal.rs) accepts dense node IDs below `node_count`. Callers provide neighbors and choose which relationships to include. Traversal rejects invalid IDs and returns callback errors to the caller.
+The [traversal module](../graph/src/traversal.rs) accepts dense node IDs below `node_count`. Callers provide neighbors and choose which relationships to include. Traversal rejects invalid IDs and returns callback errors to the caller.
 
 - `bfs_distances` measures minimum hop counts from any starting node, including repeated starts. The depth bound is inclusive. Unreached nodes have no distance.
 - `shortest_path` returns one shortest path. `bounded_simple_paths` enumerates paths in depth-first neighbor order, preserving edge kinds and avoiding repeated nodes within each path. The start and target may coincide. A zero limit skips the search and sets `truncated`. Otherwise the flag indicates that the limit left candidates unexplored. Depth and result limits do not bound the number of dead ends explored.
@@ -91,17 +51,15 @@ The built-in repository layer provides one such adapter through `RepositoryFacts
 
 Reliquary demonstrates the independent-consumer boundary in production code: it depends on the Arcana crate for `NodeId`, `EdgeKind`, `Edge`, `GraphDataset`, `storage::InMemoryGraph`, and generic traversal while retaining its own memory/entity/observation identities and relation semantics.
 
-Evidence: [`lib.rs`](../src/lib.rs), [`repository/mod.rs`](../src/repository/mod.rs), [`storage/mod.rs`](../src/storage/mod.rs), [`snapshot/mod.rs`](../src/snapshot/mod.rs), [`protocol/mod.rs`](../src/protocol/mod.rs), [`vector/mod.rs`](../src/vector/mod.rs), and [`synthetic/mod.rs`](../src/synthetic/mod.rs).
+Evidence: [`lib.rs`](../src/lib.rs), [`repository/mod.rs`](../graph/src/repository/mod.rs), [`storage/mod.rs`](../graph/src/storage/mod.rs), [`snapshot/mod.rs`](../graph/src/snapshot/mod.rs), [`protocol/mod.rs`](../graph/src/protocol/mod.rs), [`vector/mod.rs`](../graph/src/vector/mod.rs), and [`synthetic/mod.rs`](../graph/src/synthetic/mod.rs).
 
 ## Implemented ownership boundaries
 
-### Lexicon ingestion
+### Verified fact input
 
-`lexicon` consumes an immutable Lexicon store. It resolves `CURRENT`, verifies the content-addressed snapshot manifest and every referenced object, checks versions and cross-object metadata, decodes binary v2, binary v1, or legacy canonical JSON objects, normalizes repository paths, and assembles one complete `RepositoryFacts` value. It does not invoke adapters.
+The [index reader](../index/src/reader/mod.rs) opens a named content-addressed manifest. Loading metadata alone does not traverse fact objects. A record visit authenticates each object and checks owner, source, adapter, schema and analysis configuration. The [facade bridge](../src/projection/input.rs) feeds records to the [graph builder](../graph/src/projection/mod.rs). The node pass establishes keys and identities. The second pass handles relationships and unresolved references. The same binary decoder serves lookup and graph projection.
 
-Lexicon SHA-256 node identities remain the external identities recorded in the catalogue. Ingestion compacts them to `NodeKey`, rejects compact-key collisions, and records file/shared object identities for later change detection. A language-level shared-object identity change is distinct from added, changed, and removed file-object paths.
-
-Evidence: [`lexicon/snapshot.rs`](../src/lexicon/snapshot.rs), [`lexicon/records.rs`](../src/lexicon/records.rs), [`lexicon/tests.rs`](../src/lexicon/tests.rs), [`lexicon/binary_tests.rs`](../src/lexicon/binary_tests.rs), and [`cli_sync_tests.rs`](../src/cli_sync_tests.rs). The detailed producer/consumer contract is [LEXICON_CONTRACT.md](LEXICON_CONTRACT.md).
+Source languages are collected during projection. File facts can refine adapter-family labels. A supported delta carries forward unchanged labels. Each generation records the complete map and binds it with a checksum. Graph export leaves unknown or ambiguous paths unlabeled.
 
 ### Repository facts and compilation
 
@@ -109,7 +67,7 @@ Evidence: [`lexicon/snapshot.rs`](../src/lexicon/snapshot.rs), [`lexicon/records
 
 File-scoped update planning partitions facts by owner, replaces only declared file partitions, recompiles the visible fact set, and compares the complete stable-key-to-dense-ID map. It produces edge additions and removals relative to the original packed base only when that map and the packed node count remain unchanged.
 
-Evidence: [`repository/model.rs`](../src/repository/model.rs), [`repository/compiler.rs`](../src/repository/compiler.rs), [`repository/ownership.rs`](../src/repository/ownership.rs), [`repository/incremental.rs`](../src/repository/incremental.rs), and their focused `compiler_catalogue_tests.rs`, `ownership_tests.rs`, and `incremental_tests.rs` files under [`repository/`](../src/repository/).
+Evidence: [`repository/model.rs`](../graph/src/repository/model.rs), [`repository/compiler.rs`](../graph/src/repository/compiler.rs), [`repository/ownership.rs`](../graph/src/repository/ownership.rs), [`repository/incremental.rs`](../graph/src/repository/incremental.rs), and their focused `compiler_catalogue_tests.rs`, `ownership_tests.rs`, and `incremental_tests.rs` files under [`repository/`](../graph/src/repository/).
 
 ### Packed storage
 
@@ -117,7 +75,7 @@ Evidence: [`repository/model.rs`](../src/repository/model.rs), [`repository/comp
 
 Packed storage contains dense graph topology, not durable external identities or source metadata. Those remain in repository artifacts bound by `repository.manifest`.
 
-Evidence: [`storage/writer.rs`](../src/storage/writer.rs), [`storage/reader.rs`](../src/storage/reader.rs), [`storage/tests.rs`](../src/storage/tests.rs), and [`storage/corruption_tests.rs`](../src/storage/corruption_tests.rs).
+Evidence: [`storage/writer.rs`](../graph/src/storage/writer.rs), [`storage/reader.rs`](../graph/src/storage/reader.rs), [`storage/tests.rs`](../graph/src/storage/tests.rs), and [`storage/corruption_tests.rs`](../graph/src/storage/corruption_tests.rs).
 
 ### Immutable graph snapshots and overlays
 
@@ -125,7 +83,7 @@ Evidence: [`storage/writer.rs`](../src/storage/writer.rs), [`storage/reader.rs`]
 
 Without an overlay, visible-neighbor iterators borrow packed adjacency directly. With an overlay, reads merge base neighbors, removals, and additions in either direction. Overlays change edges only; they cannot change the dense node set. Incremental generations therefore keep the original packed base and write one cumulative overlay relative to it.
 
-Evidence: [`snapshot/graph.rs`](../src/snapshot/graph.rs), [`snapshot/overlay.rs`](../src/snapshot/overlay.rs), [`snapshot/overlay_validation.rs`](../src/snapshot/overlay_validation.rs), [`snapshot/graph_tests.rs`](../src/snapshot/graph_tests.rs), [`snapshot/overlay_tests.rs`](../src/snapshot/overlay_tests.rs), and [`cli_update_tests.rs`](../src/cli_update_tests.rs).
+Evidence: [`snapshot/graph.rs`](../graph/src/snapshot/graph.rs), [`snapshot/overlay.rs`](../graph/src/snapshot/overlay.rs), [`snapshot/overlay_validation.rs`](../graph/src/snapshot/overlay_validation.rs), [`snapshot/graph_tests.rs`](../graph/src/snapshot/graph_tests.rs), [`snapshot/overlay_tests.rs`](../graph/src/snapshot/overlay_tests.rs), and [`cli_update_tests.rs`](../src/cli_update_tests.rs).
 
 ### Repository snapshots
 
@@ -133,13 +91,13 @@ A repository snapshot binds `graph.manifest` and the canonical binary `repositor
 
 Full compilation writes a new packed base and base-only graph manifest. Changed-file updates copy the original packed base, optionally write a cumulative overlay, and publish new metadata describing the visible generation. Neither path mutates its source generation.
 
-Evidence: [`repository/repository_snapshot.rs`](../src/repository/repository_snapshot.rs), [`repository/repository_snapshot_validation.rs`](../src/repository/repository_snapshot_validation.rs), [`repository/repository_snapshot_tests.rs`](../src/repository/repository_snapshot_tests.rs), [`cli_commands.rs`](../src/cli_commands.rs), and [`cli_update.rs`](../src/cli_update.rs). Artifact details are in [repository-snapshots.md](repository-snapshots.md).
+Evidence: [`repository/repository_snapshot.rs`](../graph/src/repository/repository_snapshot.rs), [`repository/repository_snapshot_validation.rs`](../graph/src/repository/repository_snapshot_validation.rs), [`repository/repository_snapshot_tests.rs`](../graph/src/repository/repository_snapshot_tests.rs), [`cli_commands.rs`](../src/cli_commands.rs), and [`cli_update.rs`](../src/cli_update.rs). Artifact details are in [repository-snapshots.md](repository-snapshots.md).
 
 ### Compaction
 
 Compaction is a library operation owned by `snapshot::compaction`. It opens a source graph snapshot, materializes its visible forward edges, writes a new immutable packed base, verifies visible edge-count and dataset-checksum equivalence, and publishes a new base-only manifest. It removes incomplete output on verification/publication failure and never modifies the source snapshot. There is no compaction CLI command in the current command surface.
 
-Evidence: [`snapshot/compaction.rs`](../src/snapshot/compaction.rs) and [`snapshot/compaction_tests.rs`](../src/snapshot/compaction_tests.rs).
+Evidence: [`snapshot/compaction.rs`](../graph/src/snapshot/compaction.rs) and [`snapshot/compaction_tests.rs`](../graph/src/snapshot/compaction_tests.rs).
 
 ### Query protocol
 
@@ -147,85 +105,47 @@ Evidence: [`snapshot/compaction.rs`](../src/snapshot/compaction.rs) and [`snapsh
 
 Operations are routed to narrow owners for node lookup, neighbors, unresolved records, bounded traversal/path/analysis, architecture summaries, statistics, snapshot diff, and graph export. They query `GraphSnapshot`, so they see visible overlay state rather than only the packed base.
 
-Evidence: [`protocol/session.rs`](../src/protocol/session.rs), [`protocol/server.rs`](../src/protocol/server.rs), [`protocol/response.rs`](../src/protocol/response.rs), the narrow query modules under [`protocol/`](../src/protocol/), and [`protocol/tests.rs`](../src/protocol/tests.rs).
+Evidence: [`protocol/session.rs`](../graph/src/protocol/session.rs), [`protocol/server.rs`](../graph/src/protocol/server.rs), [`protocol/response.rs`](../graph/src/protocol/response.rs), the narrow query modules under [`protocol/`](../graph/src/protocol/), and [`protocol/tests.rs`](../graph/src/protocol/tests.rs).
 
 ### Graph export
 
 `protocol::graph_export` owns graph export rather than the storage layer. It normalizes an optional path prefix, selects a bounded catalogue page, adds validated pinned nodes without advancing that page, and emits only visible edges whose endpoints are both in the returned node set. Nodes follow catalogue/page order; edges are sorted deterministically. Export uses overlay-aware forward adjacency and caps a page at 100,000 nodes.
 
-Evidence: [`protocol/graph_export.rs`](../src/protocol/graph_export.rs) and the paged, pinned-node, and visible-overlay export cases in [`protocol/tests.rs`](../src/protocol/tests.rs).
+Evidence: [`protocol/graph_export.rs`](../graph/src/protocol/graph_export.rs) and the paged, pinned-node, and visible-overlay export cases in [`protocol/tests.rs`](../graph/src/protocol/tests.rs).
 
 ### Optional vectors
 
-`vector` is an explicit consumer of a validated repository snapshot; it is not in sync, packed storage, snapshot opening, or exact protocol queries. It renders deterministic bounded documents for eligible graph entry points, keys reusable cache objects by document and embedding contract, embeds cache misses through an external `Embedder`, and materializes a snapshot/model/policy-bound index.
-
-Index build validates exact existing indexes before reuse, serializes cache/index publication, writes and verifies a temporary index, and rejects publication if Arcana `CURRENT` changes. Search takes a shared index lock, validates current snapshot/model/policy identity, embeds the query, validates records and finite vector values while scoring, sorts by descending score with node key as the tie-breaker, and rechecks `CURRENT`. Semantic hits are entry points; authoritative relationships remain in the exact graph protocol.
-
-Evidence: [`vector/documents.rs`](../src/vector/documents.rs), [`vector/cache.rs`](../src/vector/cache.rs), [`vector/build.rs`](../src/vector/build.rs), [`vector/index.rs`](../src/vector/index.rs), [`vector/search.rs`](../src/vector/search.rs), [`vector/documents_tests.rs`](../src/vector/documents_tests.rs), and [`vector/index_tests.rs`](../src/vector/index_tests.rs). The storage and embedding contract is described in [vector-index.md](vector-index.md); versioned constants in current source remain authoritative.
+[Vector jobs](../src/vector.rs) retain a reader lease and pass an explicit graph directory, state root and physical ID to [the graph vector library](../graph/src/vector/mod.rs). Model identity and the graph manifest bind each index. Concurrent publication can advance the repository while a job completes against its original generation. The next generation cannot silently reuse that index. Content-keyed embeddings remain reusable.
 
 ## Concurrency and publication
 
-Arcana publishes immutable generations and changes only pointers or replaceable auxiliary indexes:
+The repository lock serializes writers, including watch and reclamation. Under that lock, the coordinator checks `PENDING` and resolves the prior head. The index planner captures source and configuration inputs, preserving the semantic snapshot hash domain. It writes immutable content-addressed data without moving a pointer.
 
-- `sync` takes a non-blocking exclusive `<state>/LOCK`, builds under a temporary snapshot directory, renames the verified directory to its digest path, and atomically replaces `<state>/CURRENT` last.
-- Packed graphs, overlays, graph manifests, and repository manifests use create-new/immutable write paths and refuse in-place replacement.
-- Vector builds take an exclusive cache build lock and an exclusive per-snapshot/per-identity index lock. Semantic search takes the same index lock in shared mode.
-- Vector build and search also compare `CURRENT` at critical boundaries so one operation cannot claim or combine two graph snapshots.
+A unique transaction marker owns a staged directory. The journal records that marker, the previous head, candidate semantic ID and eventually the physical ID. The writer validates the graph and its input binding, synchronizes the files and installs the generation directory. It rechecks cancellation, source and configuration before atomically replacing `CURRENT`. That replacement commits the pair. The history marker and journal retirement follow. A post-commit bookkeeping failure remains a committed publication.
 
-The sync lock and vector locks are separate domains: sync protects managed graph-generation publication; vector locks protect optional cache/index materialization and reading.
+Recovery never sorts directories by time to choose a head. It checks the journal, marker, generation digest and current pointer. It discards provably uncommitted staging, completes bookkeeping for a matching committed generation, or reports an ambiguous transaction without choosing either candidate.
 
-Evidence: [`cli_sync.rs`](../src/cli_sync.rs), [`cli_sync_state.rs`](../src/cli_sync_state.rs), inline lock/atomic-replacement tests in `cli_sync_state.rs`, and the concurrency, reuse, interruption, and rollback cases in [`vector/index_tests.rs`](../src/vector/index_tests.rs).
+A reader takes a shared reclamation lease before selecting a generation. A concurrent scan can publish without invalidating that lease. Consumers receive a pinned pair after the writer unlocks. Collection takes the writer lock and an exclusive reclamation lease. It refuses a stale preview, a live reader or an interrupted publication. A generation contains its own packed base and cumulative overlay, so no base in another generation is needed.
 
 ## Degradation and failure boundaries
 
-Arcana degrades only where the conversion is explicit and recorded:
-
-- An unknown Lexicon node kind becomes `symbol`.
-- An edge or unresolved record with an unknown relation is skipped because Arcana has no safe relation semantics to assign.
-- An unknown unresolved-reason label is preserved verbatim.
-- These compatibility degradations are deduplicated into warnings, printed by `sync`, and persisted in the immutable generation as `compatibility.warnings`.
-
-Malformed required fields, invalid IDs/paths, unsupported storage versions, hash/checksum mismatches, conflicting identities, invalid graph operations, and cross-artifact inconsistencies are hard errors. An invalid repository snapshot prevents protocol startup; an invalid individual request receives an error response while the already-valid session continues.
-
-Incremental inability has command-specific behavior. `update-facts` reports a rebuild-required error when the dense node mapping changes. Managed `sync` falls back to a full rebuild for shared-object changes, unusable prior state, node-set changes, or failed incremental planning. A missing, stale, or corrupt optional vector index affects vector build/search, not deterministic graph synchronization or protocol queries.
-
-Evidence: [`lexicon/records.rs`](../src/lexicon/records.rs), [`repository/incremental.rs`](../src/repository/incremental.rs), [`cli_sync.rs`](../src/cli_sync.rs), [`protocol/session.rs`](../src/protocol/session.rs), storage/snapshot corruption tests, [`cli_sync_tests.rs`](../src/cli_sync_tests.rs), and [`vector/index_tests.rs`](../src/vector/index_tests.rs).
+The [fact contract](LEXICON_CONTRACT.md) specifies compatibility warnings and strict behavior. Unknown labels can degrade with recorded evidence. Storage corruption, identity conflicts, unsafe paths, cancellation and I/O errors stop the attempt. A changed owner set or another classified unsupported delta can select one clean projection from the already prepared facts. The standalone `update-facts` command reports a rebuild requirement when it cannot preserve the mapping.
 
 ## End-to-end data flows
 
-### Full managed synchronization
+### Managed full build
 
-1. `cli_sync` acquires the state lock and asks `lexicon` to resolve and verify Lexicon `CURRENT`.
-2. `lexicon` decodes objects into `RepositoryFacts` plus compatibility warnings.
-3. `repository::compiler` creates the deterministic dense dataset, node mapping, catalogue, and unresolved records.
-4. `storage` writes `graph.arcana`; `snapshot` publishes a base-only `graph.manifest`.
-5. Repository publication writes metadata and publishes `repository.manifest` after validation.
-6. `cli_sync` writes Lexicon sidecars, renames the temporary generation into its immutable digest directory, and atomically replaces Arcana `CURRENT`.
+1. The [managed coordinator](../src/managed/scan.rs) prepares one semantic manifest and selects its exact ID.
+2. The facade streams verified records through the compact graph builder. It writes the canonical repository store and packed adjacency, then validates before publication.
+3. The [publication writer](../src/publication/writer.rs) commits and returns a leased pair. An eligible consumer operates on that pair independently of any later refresh.
 
-### Incremental managed synchronization
+### Managed delta
 
-1. `cli_sync` opens the prior Lexicon and Arcana snapshots and compares shared/file object identities.
-2. With unchanged shared objects, changed file paths drive ownership-based fact replacement.
-3. Incremental planning recompiles the candidate facts and requires the stable-key-to-dense-ID map to match.
-4. Edge differences are computed against the original packed base and written as one cumulative overlay.
-5. New graph and repository manifests bind the base, overlay, and replacement metadata; normal immutable publication then applies.
-6. If the path is not valid for an overlay, managed sync rebuilds instead.
+Compare the prior and candidate manifests. Shared input changes require a clean graph. For a supported delta, authenticate the unchanged objects and decode only changed owners. Resolve untouched targets against the verified base store. Check stable ownership, rewrite affected metadata and compose changes with the previous effective overlay. Removing a prior change can eliminate the overlay completely. Verify the resulting store, graph identity and reverse adjacency through the same publication path.
 
-### Exact query and graph export
+### Lookups and graph export
 
-1. Protocol startup opens `repository.manifest` and validates every bound component.
-2. Each JSONL request is parsed and routed while the same `ProtocolSnapshot` remains pinned.
-3. Query owners combine catalogue metadata with visible graph adjacency.
-4. Graph export pages catalogue nodes and includes only page/pin-internal visible edges.
-5. The server flushes exactly one versioned response for each input line.
-
-### Optional vector build and search
-
-1. Vector build resolves Arcana `CURRENT` and opens its repository snapshot.
-2. Eligible facts become deterministic graph documents; valid content-addressed cache objects are reused and only misses are embedded.
-3. A temporary index is written, validated, and published only while `CURRENT` still names the same graph generation.
-4. Search pins and validates the matching index, embeds the query, scores records deterministically, and rechecks `CURRENT`.
-5. Callers use returned stable node keys as semantic entry points into exact graph operations.
+The index reader selects `S` from a pinned generation. Graph operations use its immutable graph directory. A JSON Lines session holds the pair for its entire lifetime. `export_graph` emits stable page ordering, optional explicit pins, selected language labels and edges between returned nodes. Vector jobs share the same generation binding.
 
 ## Invariants
 
@@ -240,32 +160,23 @@ Evidence: [`lexicon/records.rs`](../src/lexicon/records.rs), [`repository/increm
 
 ## Query ownership
 
-Interactive protocol sessions and in-process Rust consumers (such as `pitlord-arcana`) consume `repository::RepositoryQuerySnapshot` (including typed `architecture_summary` in `src/repository/architecture.rs`) along with public `NodeKind`/`RelationKind` `as_str`/`parse` helpers in `src/repository/model.rs`. This owner binds one validated immutable generation to its visible graph, file-backed metadata, persisted lookup indexes, bounded sequential scans, and source-range unresolved reads. Protocol handlers render individual owned response entries; they do not own a reconstructed `RepositoryCatalogue` or repository-wide unresolved index. Rich `RepositorySnapshot` restoration and semantic compilation remain explicit audit/build responsibilities. See [Repository snapshots](repository-snapshots.md) for integrity, memory, duplicate-record, and query contracts.
+Interactive protocol sessions and in-process Rust consumers (such as `pitlord-arcana`) consume `repository::RepositoryQuerySnapshot` (including typed `architecture_summary` in `graph/src/repository/architecture.rs`) along with public `NodeKind`/`RelationKind` `as_str`/`parse` helpers in `graph/src/repository/model.rs`. This owner binds one validated immutable generation to its visible graph, file-backed metadata, persisted lookup indexes, bounded sequential scans, and source-range unresolved reads. Protocol handlers render individual owned response entries; they do not own a reconstructed `RepositoryCatalogue` or repository-wide unresolved index. Rich `RepositorySnapshot` restoration and semantic compilation remain explicit audit/build responsibilities. See [Repository snapshots](repository-snapshots.md) for integrity, memory, duplicate-record, and query contracts.
 
 ## Code map
 
-| Architecture boundary | Primary implementation | Related tests |
-| --- | --- | --- |
-| Library and executable boundaries | `src/lib.rs`, `src/main.rs`, `src/cli.rs` | CLI tests |
-| Lexicon ingestion | `src/lexicon/` | Lexicon module tests and sync tests |
-| Repository facts and dense compilation | `src/repository/` | repository module tests |
-| Packed graph format and reader/writer | `src/storage/` | storage round-trip and corruption tests |
-| Graph manifests, overlays, and compaction | `src/snapshot/` | graph, overlay, manifest, and compaction tests |
-| Repository snapshot publication | repository snapshot modules under `src/repository/` | repository snapshot tests |
-| Deterministic query protocol | `src/protocol/` | `src/protocol/tests.rs` |
-| Optional vectors | `src/vector/` | vector index and document tests |
-| Synthetic workloads and benchmarks | `src/synthetic/`, `src/benchmark/` | module-local tests |
-
-Arcana does not own language adapters, higher-level evidence/workflow assembly, or the embedding service process.
+- [Configuration and state paths](../src/managed/config/mod.rs), [repository operations](../src/managed/api/mod.rs)
+- [Snapshot comparison and verified streams](../index/src/reader/mod.rs), [projection policy](../src/projection/mod.rs)
+- [Generation manifests](../src/publication/manifest.rs), [transaction recovery](../src/publication/journal.rs), [leases](../src/publication.rs)
+- [Repository graph](../graph/src/repository/mod.rs), [binary store](../graph/src/repository_store/mod.rs), [protocol](../graph/src/protocol/mod.rs)
 
 ## Tests
 
-Architecture invariants are protected by repository compiler and snapshot tests, packed-storage round-trip and corruption tests, overlay and compaction tests, protocol tests, Lexicon ingestion tests, vector tests, and CLI synchronization/update tests.
+[Overlay regressions](../src/publication/overlay_tests.rs) compare incremental results with clean builds. [Recovery tests](../src/publication/recovery_tests.rs) exercise both sides of the commit point, retained readers, corruption and repair. [Wire tests](../src/projection/tests/wire.rs) compare direct decoding and streaming input.
 
 ## Related docs
 
 - [Application and operations](APPLICATION.md)
-- [Lexicon ingestion contract](LEXICON_CONTRACT.md)
+- [Lexicon fact contract](LEXICON_CONTRACT.md)
 - [Repository snapshots](repository-snapshots.md)
 - [Maintainer map](MAINTAINER_MAP.md)
 

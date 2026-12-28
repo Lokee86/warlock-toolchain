@@ -1,9 +1,9 @@
+use crate::IgnorePolicy;
 use crate::adapters::rust::contract::{content_id, stable_id};
 use crate::adapters::rust::model::Context;
 use crate::adapters::rust::paths::{
     comparable_path, is_excluded, normalize_path, relative_path, source_path_for,
 };
-use crate::repository::IgnorePolicy;
 use anyhow::{Context as AnyhowContext, Result, bail};
 use cargo_metadata::{Metadata, MetadataCommand, Package, Target};
 use serde_json::Value;
@@ -18,18 +18,17 @@ pub(crate) type LoadedMetadata = (Vec<Metadata>, Vec<PathBuf>);
 /// load, such as a fixture inside a workspace that does not list it, is
 /// returned as unloadable instead of aborting the scan. A repository-root
 /// manifest failure stays fatal, as does a scan where no manifest loads.
-pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<LoadedMetadata> {
-    let mut manifests = Vec::new();
-    collect_manifests(repo, repo, policy, &mut manifests)?;
-    manifests.sort_by(|left, right| {
-        left.components()
-            .count()
-            .cmp(&right.components().count())
-            .then_with(|| left.cmp(right))
-    });
-    if manifests.is_empty() {
-        bail!("no Cargo.toml found under {}", repo.display());
-    }
+#[cfg(test)]
+fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<LoadedMetadata> {
+    load_metadata_with_cancel(repo, policy, &|| false)
+}
+
+pub(super) fn load_metadata_with_cancel(
+    repo: &Path,
+    policy: &IgnorePolicy,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<LoadedMetadata> {
+    let manifests = metadata_manifests(repo, policy)?;
     let accepted_manifests: BTreeSet<String> = manifests
         .iter()
         .map(|manifest| {
@@ -58,50 +57,10 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
         if batch.is_empty() {
             continue;
         }
-        let batch_results: Vec<Result<Metadata>> = if batch.len() == 1 {
-            vec![exec_cargo_metadata(&batch[0])]
-        } else {
-            let workers = batch
-                .len()
-                .min(
-                    std::thread::available_parallelism()
-                        .map(usize::from)
-                        .unwrap_or(1),
-                )
-                .clamp(1, 8);
-            let mut ordered: Vec<Option<Result<Metadata>>> =
-                (0..batch.len()).map(|_| None).collect();
-            let mut buckets: Vec<Vec<(usize, &Path)>> = (0..workers).map(|_| Vec::new()).collect();
-            for (slot, manifest) in batch.iter().enumerate() {
-                buckets[slot % workers].push((slot, manifest.as_path()));
-            }
-            let completed = std::thread::scope(|scope| {
-                let handles = buckets
-                    .into_iter()
-                    .map(|bucket| {
-                        scope.spawn(move || {
-                            bucket
-                                .into_iter()
-                                .map(|(slot, path)| (slot, exec_cargo_metadata(path)))
-                                .collect::<Vec<_>>()
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let mut results = Vec::new();
-                for handle in handles {
-                    results.extend(
-                        handle
-                            .join()
-                            .map_err(|_| anyhow::anyhow!("cargo metadata worker panicked"))?,
-                    );
-                }
-                Ok::<_, anyhow::Error>(results)
-            })?;
-            for (slot, metadata) in completed {
-                ordered[slot] = Some(metadata);
-            }
-            ordered.into_iter().flatten().collect()
-        };
+        let batch_results = metadata_batch(&batch, cancelled)?;
+        if cancelled() {
+            bail!("cargo metadata cancelled");
+        }
         for (manifest, result) in batch.into_iter().zip(batch_results) {
             let mut metadata = match result {
                 Ok(metadata) => {
@@ -134,6 +93,66 @@ pub(crate) fn load_metadata(repo: &Path, policy: &IgnorePolicy) -> Result<Loaded
         return Err(error);
     }
     Ok((projects, unloadable))
+}
+
+fn metadata_manifests(repo: &Path, policy: &IgnorePolicy) -> Result<Vec<PathBuf>> {
+    let mut manifests = Vec::new();
+    collect_manifests(repo, repo, policy, &mut manifests)?;
+    if manifests.is_empty() {
+        bail!("no Cargo.toml found under {}", repo.display());
+    }
+    manifests.sort_by(|left, right| {
+        left.components()
+            .count()
+            .cmp(&right.components().count())
+            .then_with(|| left.cmp(right))
+    });
+    Ok(manifests)
+}
+
+fn metadata_batch(
+    batch: &[PathBuf],
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Vec<Result<Metadata>>> {
+    if let [manifest] = batch {
+        return Ok(vec![exec_cargo_metadata(manifest, cancelled)]);
+    }
+    let workers = batch
+        .len()
+        .min(
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1),
+        )
+        .clamp(1, 8);
+    let mut ordered: Vec<Option<Result<Metadata>>> = (0..batch.len()).map(|_| None).collect();
+    let mut buckets: Vec<Vec<(usize, &Path)>> = (0..workers).map(|_| Vec::new()).collect();
+    for (slot, manifest) in batch.iter().enumerate() {
+        buckets[slot % workers].push((slot, manifest.as_path()));
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = buckets
+            .into_iter()
+            .map(|bucket| {
+                scope.spawn(move || {
+                    bucket
+                        .into_iter()
+                        .map(|(slot, path)| (slot, exec_cargo_metadata(path, cancelled)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for handle in handles {
+            for (slot, metadata) in handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("cargo metadata worker panicked"))?
+            {
+                ordered[slot] = Some(metadata);
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    })?;
+    Ok(ordered.into_iter().flatten().collect())
 }
 
 fn manifest_key(path: &Path) -> String {
@@ -173,15 +192,36 @@ pub(crate) fn add_unloadable_manifests(context: &mut Context, manifests: &[PathB
     }
 }
 
-fn exec_cargo_metadata(manifest: &Path) -> Result<Metadata> {
+pub(super) fn selected_cargo() -> Option<PathBuf> {
+    let program = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    super::super::fingerprint::find_executable(Path::new(&program))
+}
+
+fn exec_cargo_metadata(manifest: &Path, cancelled: &dyn Fn() -> bool) -> Result<Metadata> {
     #[cfg(windows)]
     let cargo_manifest = cargo_manifest_path(manifest);
     #[cfg(not(windows))]
     let cargo_manifest = manifest;
-    MetadataCommand::new()
-        .manifest_path(cargo_manifest)
-        .no_deps()
-        .exec()
+    let mut command = MetadataCommand::new();
+    if let Some(cargo) = selected_cargo() {
+        command.cargo_path(cargo);
+    }
+    command.manifest_path(cargo_manifest).no_deps();
+    let output = super::super::frontend::process::output(command.cargo_command(), cancelled)
+        .with_context(|| format!("cargo metadata failed for {}", manifest.display()))?;
+    if !output.status.success() {
+        bail!(
+            "cargo metadata failed for {}: {}",
+            manifest.display(),
+            String::from_utf8(output.stderr)?
+        );
+    }
+    let stdout = std::str::from_utf8(&output.stdout)?;
+    let metadata = stdout
+        .lines()
+        .find(|line| line.starts_with('{'))
+        .context("cargo metadata returned no JSON")?;
+    MetadataCommand::parse(metadata)
         .with_context(|| format!("cargo metadata failed for {}", manifest.display()))
 }
 
@@ -489,9 +529,9 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) -> Vec<Pa
 #[cfg(test)]
 mod tests {
     use super::{is_analyzable_target_kind, load_metadata, metadata_packages, repository_identity};
+    use crate::IgnorePolicy;
     use crate::adapters::rust::RustAdapter;
     use crate::adapters::rust::contract::stable_id;
-    use crate::repository::IgnorePolicy;
     use crate::{AdapterMode, AdapterRequest, FactRecord, LanguageAdapter};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;

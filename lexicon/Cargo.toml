@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Deterministic repository semantic-analysis library"
+description = "Language adapters, frontend contracts and normalized semantic facts"
 publish = false
 
 [lib]
@@ -13,12 +13,10 @@ path = "src/lib.rs"
 
 [dependencies]
 anyhow = "1"
-atomicwrites = "0.4"
 base64 = "0.22"
 cargo_metadata = "0.18"
-fs2 = "0.4"
 ignore = "0.4"
-notify = "8"
+process-wrap = { version = "11.1", features = ["std"] }
 regex = "1"
 rustpython-parser = { version = "0.4", default-features = false, features = ["all-nodes-with-ranges", "location", "num-bigint"] }
 serde = { version = "1", features = ["derive"] }

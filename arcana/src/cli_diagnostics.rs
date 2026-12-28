@@ -101,7 +101,7 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     false
 }
 
-fn io_class(error: &std::io::Error) -> ExitClass {
+pub fn io_class(error: &std::io::Error) -> ExitClass {
     if error.to_string().starts_with("Arcana state is busy:") {
         ExitClass::LockConflict
     } else if error.kind() == std::io::ErrorKind::InvalidData {
@@ -130,15 +130,6 @@ pub fn command_class(error: &arcana::operator::CliCommandError) -> ExitClass {
         Error::Io(err) => io_class(err),
         Error::Query(_) | Error::Request(_) => ExitClass::OperationalError,
         Error::Protocol(err) => protocol_class(err),
-        _ => state_or_io(error),
-    }
-}
-
-pub fn sync_class(error: &arcana::operator::SyncError) -> ExitClass {
-    use arcana::operator::SyncError as Error;
-    match error {
-        Error::Io(err) => io_class(err),
-        Error::Command(err) => command_class(err),
         _ => state_or_io(error),
     }
 }
@@ -254,14 +245,14 @@ mod tests {
 
     #[test]
     fn classifies_typed_failures_before_message_text() {
-        use arcana::operator::{CliCommandError, SyncError};
+        use arcana::operator::CliCommandError;
         use arcana::vector::{EmbeddingError, HttpError, VectorIndexError};
         use std::io::{Error, ErrorKind};
         assert_eq!(
-            sync_class(&SyncError::Io(Error::new(
+            io_class(&Error::new(
                 ErrorKind::WouldBlock,
                 "Arcana state is busy: locked"
-            ))),
+            )),
             ExitClass::LockConflict
         );
         assert_eq!(
@@ -271,7 +262,7 @@ mod tests {
             ExitClass::IoError
         );
         assert_eq!(
-            sync_class(&SyncError::InvalidState("expected manifest".into())),
+            io_class(&Error::new(ErrorKind::InvalidData, "expected manifest")),
             ExitClass::StateError
         );
         assert_eq!(

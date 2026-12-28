@@ -6,7 +6,8 @@ use crate::protocol::ProtocolSnapshot;
 use crate::repository::RelationKind;
 
 pub fn run_impact(command: &ImpactCommand) -> Result<String, CliCommandError> {
-    let snapshot = ProtocolSnapshot::open(&command.state)?;
+    let (path, pin) = command.selection.open()?;
+    let snapshot = ProtocolSnapshot::open(&path)?;
     let node_id = match command.node {
         Some(node_id) => node_id,
         None => resolve_node(&snapshot, command)?,
@@ -30,11 +31,22 @@ pub fn run_impact(command: &ImpactCommand) -> Result<String, CliCommandError> {
     if let Some(limit) = command.limit {
         request["limit"] = Value::from(limit);
     }
-    let result = execute(&snapshot, &request)?;
+    let mut result = execute(&snapshot, &request)?;
+    if let Some(lease) = &pin {
+        result["generation"] = Value::String(lease.generation.clone());
+        result["snapshot_id"] = Value::String(lease.snapshot_id.clone());
+    }
     if command.json {
         return Ok(result.to_string());
     }
-    Ok(format_text(&result))
+    let mut text = format_text(&result);
+    if let Some(pin) = &pin {
+        text.push_str(&format!(
+            "generation={} snapshot_id={}\n",
+            pin.generation, pin.snapshot_id
+        ));
+    }
+    Ok(text)
 }
 
 fn resolve_node(

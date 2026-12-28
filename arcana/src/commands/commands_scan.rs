@@ -1,0 +1,226 @@
+use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::managed::{
+    AdapterHost, Arcana, ArcanaError, ScanReport, WatchNotice, WatchOptions, WatchSource,
+    WatchStop, find_adapter_root,
+};
+
+use super::args::{Parser, parse_duration};
+use super::format::{
+    parse_language_selection, parse_optional_languages, write_scan_report, write_watch_notice,
+};
+use super::repository::{init_repository, resolve_repository};
+
+#[derive(Default)]
+struct Options<'a> {
+    repo: Option<&'a str>,
+    state: Option<&'a str>,
+    adapters: Option<&'a str>,
+    languages: Option<&'a str>,
+    strict: bool,
+    json: bool,
+}
+
+fn options<'a>(command: &str, arguments: &'a [String]) -> Result<Options<'a>, String> {
+    let mut parser = Parser::new(arguments);
+    let mut flags = Options::default();
+    while let Some(arg) = parser.next() {
+        flags.set(command, arg, &mut parser)?;
+    }
+    parser.finish()?;
+    flags.state = parser.state;
+    Ok(flags)
+}
+
+impl<'a> Options<'a> {
+    fn set(&mut self, command: &str, arg: &str, parser: &mut Parser<'a>) -> Result<(), String> {
+        match arg {
+            "repo" => self.repo = Some(parser.value("--repo")?),
+            "state" => parser.set_state()?,
+            "adapters" if command == "init" => self.adapters = Some(parser.value("--adapters")?),
+            "languages" if command != "scan" => self.languages = Some(parser.value("--languages")?),
+            "fail-on-warnings" => self.strict = parser.boolean("--fail-on-warnings")?,
+            "json" => self.json = parser.boolean("--json")?,
+            _ => return Err(format!("unknown {command} option {arg:?}")),
+        }
+        Ok(())
+    }
+}
+
+pub fn publish(
+    command: &str,
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<(), String> {
+    let flags = options(command, arguments)?;
+    let report = if command == "init" {
+        initialize(&flags, stdout)?
+    } else {
+        publish_existing(command, &flags, stdout, stderr)?
+    };
+    if flags.json {
+        writeln!(stdout, "{}", publication(&report)).map_err(|e| e.to_string())
+    } else {
+        write_scan_report(stdout, &report)
+    }
+}
+
+fn initialize(flags: &Options<'_>, stdout: &mut dyn Write) -> Result<ScanReport, String> {
+    let (root, state) = init_repository(flags.repo, flags.state)?;
+    let adapter_root = find_adapter_root(&root, flags.adapters.map(Path::new))?;
+    let languages = flags.languages.map(parse_language_selection).transpose()?;
+    let (_, report) = Arcana::initialize_at_with_policy(
+        &root,
+        &state,
+        AdapterHost::new(adapter_root),
+        languages.as_deref(),
+        flags.strict,
+    )
+    .map_err(|e| publication_error(e, flags.json, stdout))?;
+    if !flags.json {
+        writeln!(stdout, "initialized Arcana: {}", root.display()).map_err(|e| e.to_string())?;
+    }
+    Ok(report)
+}
+
+fn publish_existing(
+    command: &str,
+    flags: &Options<'_>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<ScanReport, String> {
+    let (root, state) = resolve_repository(flags.repo, flags.state)?;
+    let arcana = Arcana::open_at(&root, &state, None)
+        .map_err(|e| e.to_string())?
+        .with_warning_policy(flags.strict);
+    let out: &mut dyn Write = if flags.json { stderr } else { &mut *stdout };
+    if command == "rebuild" {
+        arcana.rebuild_with_consumer_output(&parse_optional_languages(flags.languages)?, out)
+    } else {
+        arcana.scan_with_consumer_output(out)
+    }
+    .map_err(|e| publication_error(e, flags.json, stdout))
+}
+
+// A delivery failure after CURRENT changes must not hide a committed pair.
+fn publication_error(error: ArcanaError, json: bool, out: &mut dyn Write) -> String {
+    if json && let Some(report) = error.publication() {
+        let mut result = publication(report);
+        result["delivery_error"] = error.to_string().into();
+        if let Err(write) = writeln!(out, "{result}") {
+            return format!("{error} (writing publication result: {write})");
+        }
+    }
+    error.to_string()
+}
+
+pub fn publication(report: &ScanReport) -> serde_json::Value {
+    serde_json::json!({
+        "schema":"arcana.analysis.v1","generation":report.generation,
+        "snapshot_id": report.snapshot_id, "mode":report.mode, "freshness":"current",
+        "outcome":if report.mode=="existing" {"unchanged"}else{"published"},
+        "changed":report.changed.len(),"languages":report.languages,
+        "warnings":report.warnings,"fallback":report.fallback,"cleanup_pending":report.cleanup_pending
+    })
+}
+
+pub fn watch(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    json_diag: bool,
+) -> Result<(), String> {
+    let WatchFlags {
+        repository,
+        state: state_option,
+        strict,
+        debounce,
+        reconcile,
+    } = watch_options(arguments)?;
+    let (root, state) = resolve_repository(repository.as_deref(), state_option)?;
+    let arcana = Arcana::open_at(&root, &state, None)
+        .map_err(|error| error.to_string())?
+        .with_warning_policy(strict);
+    let stop = WatchStop::default();
+    let signal = stop.clone();
+    ctrlc::set_handler(move || signal.stop())
+        .map_err(|error| format!("install signal handler: {error}"))?;
+    let mut output_error = None;
+    let result = arcana.watch(
+        WatchOptions {
+            debounce,
+            reconcile,
+        },
+        &stop,
+        |notice| {
+            if output_error.is_some() {
+                return;
+            }
+            let ready = if matches!(
+                &notice,
+                WatchNotice::Scan {
+                    source: WatchSource::Startup,
+                    ..
+                }
+            ) {
+                writeln!(stdout, "Arcana watching {}", root.display()).and_then(|()| stdout.flush())
+            } else {
+                Ok(())
+            };
+            let written = ready.and_then(|()| {
+                // A supervisor may stop reading stdout after the startup banner.
+                if !json_diag {
+                    write_watch_notice(stderr, notice)?;
+                    stderr.flush()?;
+                }
+                Ok(())
+            });
+            if let Err(error) = written {
+                output_error = Some(error);
+                stop.stop();
+            }
+        },
+    );
+    if let Some(error) = output_error {
+        return Err(format!("write Arcana watch output: {error}"));
+    }
+    result.map_err(|error| error.to_string())
+}
+
+struct WatchFlags<'a> {
+    repository: Option<String>,
+    state: Option<&'a str>,
+    strict: bool,
+    debounce: Duration,
+    reconcile: Duration,
+}
+
+fn watch_options(arguments: &[String]) -> Result<WatchFlags<'_>, String> {
+    let mut parser = Parser::new(arguments);
+    let mut repository = None::<String>;
+    let mut strict = false;
+    let mut debounce = Duration::from_millis(150);
+    let mut reconcile = Duration::from_secs(30);
+    while let Some(argument) = parser.next() {
+        match argument {
+            "state" => parser.set_state()?,
+            "repo" => repository = Some(parser.value("--repo")?.to_owned()),
+            "fail-on-warnings" => strict = parser.boolean("--fail-on-warnings")?,
+            "debounce" => debounce = parse_duration("--debounce", parser.value("--debounce")?)?,
+            "reconcile" => reconcile = parse_duration("--reconcile", parser.value("--reconcile")?)?,
+            _ => return Err(format!("unknown watch option {argument:?}")),
+        }
+    }
+    parser.finish()?;
+
+    Ok(WatchFlags {
+        repository,
+        state: parser.state,
+        strict,
+        debounce,
+        reconcile,
+    })
+}

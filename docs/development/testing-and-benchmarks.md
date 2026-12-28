@@ -31,7 +31,7 @@ Follow [Contributing](../../CONTRIBUTING.md#verification-before-submitting-a-pul
 Lexicon:
 
 ```bash
-cargo test --locked -p lexicon -p lexicon-cli --all-targets
+cargo test --locked -p lexicon -p arcana --all-targets
 cargo test --locked --manifest-path lexicon/adapters/rust/Cargo.toml --all-targets
 go -C lexicon/adapters/go-semantic test ./...
 ```
@@ -39,7 +39,7 @@ go -C lexicon/adapters/go-semantic test ./...
 Arcana:
 
 ```bash
-cargo test --all-targets --locked --manifest-path arcana/Cargo.toml
+cargo test --all-targets --locked -p arcana-index -p arcana-graph -p arcana
 ```
 
 Component-specific adapter and corpus validation remains documented under the owning component trees.
@@ -59,7 +59,7 @@ No documentation baseline is permitted.
 
 ## Lexicon performance regression
 
-The Lexicon performance-restoration suite is a separate deterministic performance gate rather than part of every root correctness run.
+Run the performance suite separately from the root correctness tests.
 
 Run the fast local tier with:
 
@@ -67,7 +67,7 @@ Run the fast local tier with:
 python scripts/lexicon_perf_regression.py --tier quick
 ```
 
-It exercises three permanent fast gates: production fact-ordering/cardinality scaling, a deterministic nine-language matrix across every adapter currently registered by the Rust host plus generic fallback, and the frozen small Go oracle fixture with `LEXICON_PERF` enabled.
+The quick tier exercises fact ordering and scaling, a frozen multi-language fixture and a small Go oracle.
 
 Run only the registered-host matrix with:
 
@@ -75,7 +75,7 @@ Run only the registered-host matrix with:
 python scripts/lexicon_perf_regression.py --tier multilang
 ```
 
-That tier freezes canonical hashes and fact counts for C-family, Python, GDScript, Go, LotusScript, Kotlin, Rust, Ruby, and generic Lua. Its wall-time ceilings are intentionally loose and exist to catch pathological regressions rather than machine noise. Java, C#, and TypeScript are not registered by the current Rust host and remain covered by their adapter-specific migration suites.
+The frozen matrix tracks canonical hashes and fact counts for selected fixtures. See [Lexicon](../reference/lexicon.md) for current adapter coverage. The fixture matrix is a subset of the supported languages.
 
 Run the real-repository tier when changing scan complexity, semantic cardinality, helper IPC, materialization, canonicalization, or execution planning:
 
@@ -85,15 +85,15 @@ python scripts/lexicon_perf_regression.py --tier repositories
 
 That tier expects sibling Demon Docs and Space Rocks checkouts at their pinned revisions and also scans the current Lexicon checkout. Use `--demon-docs PATH` or `--space-rocks PATH` when the pinned checkouts live elsewhere. `--tier all` runs both tiers.
 
-The thresholds in `scripts/lexicon_perf_baselines.json` intentionally prefer deterministic hashes, exact small-fixture fact counts, and cardinality/lifetime ceilings over tight wall-clock assertions. Rust examples are built and run directly from this repository and the private Go helper is built into a temporary directory; the regression runner does not install Lexicon.
+The thresholds in `scripts/lexicon_perf_baselines.json` intentionally prefer deterministic hashes, exact small-fixture fact counts, and cardinality/lifetime ceilings over tight wall-clock assertions. Rust examples are built and run directly from this repository and the private Go helper is built into a temporary directory; the regression runner uses local builds.
 
 See [Lexicon-wide Performance Restoration](lexicon-wide-performance-restoration.md) for the Rust-wide restoration measurements and Phase 8 regression coverage. The older [Go-path Performance Restoration](lexicon-performance-restoration.md) remains historical evidence for the Go-specific gates.
 
 ## Lexicon scale benchmark
 
-`scripts/benchmark_scale.py` benchmarks the release `lexicon` and `arcana` binaries against a deterministic, git-initialized synthetic corpus generated in a temporary directory. The corpus writes roughly 65-line modules under `Cargo.toml`/`src`, `pyproject.toml`/`pkg`, and `workspace.blood`/`package.blood`/`src` layouts; `--files N` defaults to 300 split across `--languages` (default `rust,python,blood`), `--quick` uses 60 files for smoke runs, and `--scale` uses 1500 files (~100k LOC). Binary paths resolve from `--lexicon`/`--arcana`, `build/bin/`, then `target/release/`.
+`scripts/benchmark_scale.py` runs the packaged Arcana binary against a deterministic synthetic Git repository. By default it generates 300 modules across Rust, Python and Blood. Use `--quick` for a smoke run, `--scale` for a larger corpus or `--files` and `--languages` for a custom case. Specify the binary with `--arcana`.
 
-Each run measures cold `lexicon init` + `lexicon scan`, cold `arcana sync --repo`, then one-file edit (`M`), add (`A`), rename (`R`), and delete (`D`) rounds, each followed by `lexicon scan` + `arcana sync`. It records wall time, LOC/s, and process-tree peak RSS (via `scripts/process_rss.py`), and asserts from `LEXICON_PERF` output that every incremental phase runs `scan.adapter.<lang>.incremental` with zero `scan.adapter.<lang>.full` fallbacks — any fallback fails the run. `--json PATH` writes machine-readable results; `--markdown` prints a results table. `scripts/test_benchmark_scale.py` covers corpus determinism, perf-stage parsing, and a `--quick` end-to-end run when release binaries exist.
+The benchmark measures cold analysis and edit, add, rename and delete rounds. It records wall time, throughput, sampled process-tree RSS and incremental stage evidence. Use `--json PATH` for machine-readable results or `--markdown` to print a table. For pre-cutover comparisons, use the [acceptance benchmark](../../scripts/arcana_acceptance_benchmark.md) with two packaged builds and a pinned Git revision.
 
 ```bash
 python scripts/benchmark_scale.py --quick --markdown

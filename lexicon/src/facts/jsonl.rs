@@ -44,8 +44,10 @@ impl FactStream {
         sort_records_in_place(&mut self.records);
     }
 
-    pub(crate) fn sort_records_for_export(&mut self) -> Result<(), ValidationError> {
-        sort_records(&mut self.records)
+    /// Encode a set of individually verified stored records in canonical order.
+    pub fn sorted_jsonl(mut self) -> Result<Vec<u8>, ValidationError> {
+        sort_records(&mut self.records)?;
+        self.jsonl_unchecked()
     }
 
     pub(crate) fn jsonl_unchecked(&self) -> Result<Vec<u8>, ValidationError> {
@@ -68,10 +70,7 @@ fn parse_record(line: &str, line_number: usize) -> Result<FactRecord, Validation
     record_from_value(value, line_number)
 }
 
-pub(crate) fn record_from_value(
-    value: Value,
-    line_number: usize,
-) -> Result<FactRecord, ValidationError> {
+pub fn record_from_value(value: Value, line_number: usize) -> Result<FactRecord, ValidationError> {
     let kind = value
         .get("record")
         .and_then(Value::as_str)
@@ -97,7 +96,7 @@ fn without_record(mut value: Value) -> Value {
     value
 }
 
-pub(crate) fn tagged_record_value(record: &FactRecord) -> Result<Value, ValidationError> {
+pub fn tagged_record_value(record: &FactRecord) -> Result<Value, ValidationError> {
     match record {
         FactRecord::Node(value) => tagged_value("node", value),
         FactRecord::Edge(value) => tagged_value("edge", value),
@@ -105,7 +104,7 @@ pub(crate) fn tagged_record_value(record: &FactRecord) -> Result<Value, Validati
     }
 }
 
-pub(crate) fn sort_records(records: &mut [FactRecord]) -> Result<(), ValidationError> {
+pub fn sort_records(records: &mut [FactRecord]) -> Result<(), ValidationError> {
     sort_records_in_place(records);
     Ok(())
 }

@@ -80,6 +80,7 @@ fn prepare_inner(root: &Path, bytes: &[u8], launcher: Option<&Path>) -> Result<P
 impl Prepared {
     fn prepare_edits(&mut self) -> Result<()> {
         let edits = self.request.edits();
+        let mut seen = std::collections::BTreeSet::new();
         let mut total = 0;
         for edit in edits {
             let path = edit.path();
@@ -96,6 +97,9 @@ impl Prepared {
                         ));
                     };
                     (None, create.clone())
+                }
+                Some((_, original, _)) if !seen.insert(original.id) => {
+                    return Err(Failure::conflict(path, "Two paths name the same file"));
                 }
                 Some((_, original, text)) => (Some(original), replace(path, &text, &changes)?),
             };

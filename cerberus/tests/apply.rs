@@ -139,6 +139,31 @@ fn declines_paths_and_aliases_including_hard_links() {
 }
 
 #[test]
+fn rejects_competing_unicode_spellings_before_creating_any_parent() {
+    let root = tempdir().unwrap();
+    for (a, b) in [
+        ("caf\u{e9}/item", "cafe\u{301}/other"),
+        ("one/caf\u{e9}", "one/cafe\u{301}"),
+        ("greek/\u{3c3}", "greek/\u{3c2}"),
+    ] {
+        let args = json!({"edits":[
+            {"path":a,"create":"a"},
+            {"path":b,"create":"b"}
+        ],"verify_write":true});
+        assert!(prepare(root.path(), &args).is_err(), "{a} / {b}");
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+
+    // The key only detects competing spellings. It cannot rewrite a lone path.
+    let name = "cafe\u{301}";
+    let args = json!({"edits":[{"path":name,"create":"new"}],"verify_write":true});
+    let plan = prepare(root.path(), &args).unwrap();
+    assert_eq!(plan.review()["edits"][0]["path"], name);
+    plan.execute(|| true, || false).unwrap();
+    assert_eq!(fs::read_to_string(root.path().join(name)).unwrap(), "new");
+}
+
+#[test]
 fn refused_and_stale_reviews_cannot_apply_the_first_file() {
     let root = tempdir().unwrap();
     let path = root.path().join("old");

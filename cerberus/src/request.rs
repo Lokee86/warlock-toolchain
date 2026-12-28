@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::outcome::{Failure, Result};
 
@@ -155,14 +156,14 @@ fn validate_edits(edits: &mut [Edit]) -> Result<()> {
             parents.insert(&path[..at]);
         }
         targets.insert(path.as_str());
-        // Reject competing spellings of the same target on case-insensitive filesystems.
+        // Check parent spellings too, before creating any directories.
         for name in path
             .match_indices('/')
             .map(|(i, _)| &path[..i])
             .chain([path.as_str()])
         {
             if spellings
-                .insert(name.to_lowercase(), name)
+                .insert(spelling_key(name), name)
                 .is_some_and(|old| old != name)
             {
                 return Err(Failure::invalid("Use a single spelling for each path."));
@@ -187,6 +188,15 @@ fn normalize(path: &mut String) -> Result<()> {
     Ok(())
 }
 
+// Compare portable spellings without changing the path sent to the filesystem.
+// Lowercase first to catch capital sharp S, then uppercase to unify both sigmas.
+fn spelling_key(name: &str) -> String {
+    name.nfc()
+        .flat_map(char::to_lowercase)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
 fn unsafe_component(part: &str) -> bool {
     if part.is_empty()
         || part.len() > 255
@@ -196,18 +206,18 @@ fn unsafe_component(part: &str) -> bool {
     {
         return true;
     }
-    let name = part.to_ascii_lowercase();
+    let name = spelling_key(part);
     if matches!(
         name.as_str(),
-        ".git" | ".warlock" | ".arcana" | ".lexicon" | ".archivist"
+        ".GIT" | ".WARLOCK" | ".ARCANA" | ".LEXICON" | ".ARCHIVIST"
     ) {
         return true;
     }
     let base = name.split('.').next().unwrap_or_default().trim_end();
-    matches!(base, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+    matches!(base, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
         || base
-            .strip_prefix("com")
-            .or_else(|| base.strip_prefix("lpt"))
+            .strip_prefix("COM")
+            .or_else(|| base.strip_prefix("LPT"))
             .is_some_and(|s| {
                 s.len() == 1 && s.as_bytes()[0].is_ascii_digit() || matches!(s, "¹" | "²" | "³")
             })

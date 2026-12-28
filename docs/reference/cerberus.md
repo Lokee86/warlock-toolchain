@@ -17,7 +17,7 @@ From a source build, use `cerberus apply --repo .` or `warlock cerberus apply --
 }
 ```
 
-Every replacement matches the original file exactly once. Include enough context to make it unique. An empty `new` removes text. Use `create` for a missing file. Missing parents are created when applying the edit. Pass checkout-relative paths. Cerberus rejects unsafe paths, overlaps and ambiguous matches before writing.
+Every replacement matches the original file exactly once. Include enough context to make it unique. An empty `new` removes text. Use `create` for a missing file. Missing parents are created when applying the edit. Pass checkout-relative paths. Use one spelling for each file and directory throughout a batch. Cerberus checks for case and Unicode normalization variants without changing the paths it writes. Cerberus rejects unsafe paths, overlaps and ambiguous matches before writing.
 
 For a quick check of the bytes written, use this alternative request.
 

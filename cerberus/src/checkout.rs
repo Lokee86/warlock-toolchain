@@ -43,7 +43,7 @@ pub(crate) enum Pass<'a> {
 
 #[derive(PartialEq)]
 pub(crate) struct Original {
-    id: Id,
+    pub id: Id,
     pub hash: String,
 }
 

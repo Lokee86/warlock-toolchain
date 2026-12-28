@@ -25,7 +25,7 @@ For a quick check of the bytes written, use this alternative request.
 {"edits":[{"path":"note.txt","create":"ready\n"}],"verify_write":true}
 ```
 
-Choose exactly one verification mode. `verify_write` works for any file extension and runs no commands. Otherwise `checks` runs in order, stopping at the first failure. Each `argv` contains a program and separate arguments. Optional `cwd` selects a working directory relative to the checkout. Checks see all the edits, receive closed stdin and have five minutes each by default. The CLI accepts up to 128 edits, 32 checks and 8 MiB of request data.
+Choose exactly one verification mode. `verify_write` works for any file extension and runs no commands. Otherwise `checks` runs in order, stopping at the first failure. Each `argv` contains a program and separate arguments. Optional `cwd` selects a working directory relative to the checkout. On Linux, `./check.sh` runs from that pinned directory. Bare command names use `PATH`. Checks see all the edits, receive closed stdin and have five minutes each by default. The CLI accepts up to 128 edits, 32 checks and 8 MiB of request data.
 
 ## Access and approvals
 
@@ -33,7 +33,7 @@ The CLI runs with your existing permissions. Review input before using it. Comma
 
 Native hosts use `warlock_cerberus_apply` through the [Operations library](../../warlock-operations/MANUAL.md). [Warlock MCP](warlock-mcp.md#what-you-authorize) uses the same request. Both disable edits by default. **Only enable Cerberus when the host already enforces the caller's restrictions on the process and its descendants.** A native host sets `Configuration::cerberus_inherit_sandbox`. An MCP host adds `--cerberus-inherit-sandbox` to the server launch arguments. This option attests to confinement. It creates no sandbox and cannot transfer permissions from a remote client.
 
-The host must approve the specific edits, commands and working directories. A declined or stale review leaves the batch unapplied. Use a live checkout grant for revocation. A successful synchronous call needs no follow-up poll.
+The host must approve the specific edits, commands and working directories. A declined or stale review leaves the batch unapplied. Cancelling a pending approval reports `cancelled` with `write: none`. A denial reports `approval_required`. Use a live checkout grant for revocation. A successful synchronous call needs no follow-up poll.
 
 On Linux, checks require an available `/proc/self/fd` to pin their working directory. Windows pins path components through process launch. On macOS, checks use a trusted Cerberus launcher from the host's bundle or executable directory; embedded hosts may supply an absolute trusted launcher path through `Configuration::cerberus_launcher`. The launcher must reside outside the checkout. On other Unix systems, a concurrent directory replacement between validation and launch can redirect a check; use an enclosing sandbox to enforce the caller's filesystem restrictions.
 

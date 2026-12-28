@@ -288,6 +288,18 @@ fn kotlin_dependency_manifests_match_oracle() {
         );
     }
 
+    for coordinate in ["com.commented:commented-out:1.0", "com.cdata:cdata-dep:1.0"] {
+        assert!(
+            !depends.iter().any(|edge| {
+                edge.attributes
+                    .as_ref()
+                    .and_then(|attrs| attrs.get("coordinate"))
+                    == Some(&serde_json::json!(coordinate))
+            }),
+            "non-markup Maven content emitted dependency {coordinate}"
+        );
+    }
+
     for ignored in ["managed-bom", "profile-only", "plugin", "ignored-parent"] {
         assert!(
             !analysis.records.iter().any(|record| matches!(

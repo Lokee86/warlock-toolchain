@@ -91,14 +91,12 @@ fn bundle_bin(bundle: &Path) -> PathBuf {
     }
 }
 
-/// Resolution order: `--bundle/{bin/,}<tool>`, then the current executable's
+/// An explicit bundle is authoritative. Otherwise check the executable's
 /// sibling, then `PATH`.
 fn tool_path(tool: &str, bundle: Option<&Path>) -> Option<PathBuf> {
     if let Some(bundle) = bundle {
         let candidate = bundle_bin(bundle).join(exe_name(tool));
-        if candidate.is_file() {
-            return Some(candidate);
-        }
+        return candidate.is_file().then_some(candidate);
     }
     if let Ok(current) = std::env::current_exe()
         && let Some(dir) = current.parent()
@@ -157,15 +155,8 @@ fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str) -> Value {
             "version": expected, "matches_expected": true,
         });
     }
-    let path = match bundle {
-        // `--bundle` validates the bundled warlock-mcp itself; no fallback.
-        Some(bundle) if tool == "warlock-mcp" => {
-            let candidate = bundle_bin(bundle).join(exe_name(tool));
-            candidate.is_file().then_some(candidate)
-        }
-        _ => tool_path(tool, bundle),
-    };
-    // `lexicon` exposes `version` rather than `--version`; probe both.
+    let path = tool_path(tool, bundle);
+    // Some commands expose `version` as a subcommand.
     let version = path
         .as_deref()
         .and_then(|path| probe_version(path, "--version"))

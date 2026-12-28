@@ -205,26 +205,55 @@ fn doctor_bundle_accepts_the_four_shipped_programs() {
 }
 
 #[test]
-fn doctor_empty_bundle_never_resolves_from_it() {
+fn doctor_explicit_bundle_never_falls_back_to_siblings_or_path() {
     let temp = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir_all(temp.path().join("bin")).unwrap();
-    let output = run(&[
-        "doctor",
-        "--json",
-        "--bundle",
-        temp.path().to_str().unwrap(),
-    ]);
-    // Exit depends on whether the other binaries resolve via sibling/PATH.
-    assert!(matches!(output.status.code(), Some(0) | Some(1)));
+    let bundle = temp.path().join("bundle");
+    let bin = bundle.join("bin");
+    let decoys = temp.path().join("decoys");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&decoys).unwrap();
+    let template = bin.join(format!("warlock-mcp{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_warlock-mcp"), &template).unwrap();
+    for tool in BUNDLE_PROGRAMS
+        .into_iter()
+        .filter(|tool| *tool != "warlock-mcp")
+    {
+        let path = decoys.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+        if std::fs::hard_link(&template, &path).is_err() {
+            std::fs::copy(&template, &path).unwrap();
+        }
+    }
+    let original_path = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(decoys).chain(std::env::split_paths(&original_path)))
+            .unwrap();
+    let output = warlock_mcp()
+        .args(["doctor", "--json", "--bundle"])
+        .arg(&bundle)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
     let report = stdout_json(&output);
     for binary in report["binaries"].as_array().expect("binaries") {
-        if let Some(path) = binary["path"].as_str() {
-            assert!(
-                !Path::new(path).starts_with(temp.path()),
-                "{} resolved from empty bundle",
-                binary["name"]
-            );
+        if binary["name"] == "warlock-mcp" {
+            assert_eq!(binary["matches_expected"], true);
+        } else {
+            assert_eq!(binary["found"], false, "{binary}");
+            assert!(binary["path"].is_null(), "{binary}");
         }
+    }
+    // Without an explicit bundle, the same decoys remain discoverable.
+    let output = warlock_mcp()
+        .args(["doctor", "--json"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    for binary in stdout_json(&output)["binaries"]
+        .as_array()
+        .expect("binaries")
+    {
+        assert_eq!(binary["found"], true, "{binary}");
     }
 }
 

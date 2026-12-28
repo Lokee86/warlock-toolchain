@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use warlock_operations::{TOOLSET_VERSION, catalog};
@@ -204,6 +204,117 @@ fn cerberus_needs_host_support_and_approval_and_retains_failed_edits() {
         b"// failing regression\n"
     );
     assert!(!repo.join(".warlock").exists());
+}
+
+// The test executable doubles as the check, with no shell or external runtime.
+#[test]
+#[ignore = "invoked by the Cerberus cancellation test"]
+fn cerberus_blocking_check() {
+    let lock = fs::File::create("check.lock").unwrap();
+    lock.lock().unwrap();
+    fs::write("check.started", "ready").unwrap();
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+#[ignore = "invoked by the Cerberus cancellation test"]
+fn cerberus_followup_check() {
+    fs::write("followup.started", "unexpected").unwrap();
+}
+
+fn wait_until(description: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !condition() {
+        assert!(
+            Instant::now() < deadline,
+            "Timed out waiting for {description}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn cerberus_cancelled_approval_leaves_checkout_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let data = temp.path().join("data");
+    let bundle = temp.path().join("bundle");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(target_os = "macos")]
+    install_test_launcher(&bundle);
+    let mut wire = Wire::configured(&repo, &data, &bundle, true, &["--cerberus-inherit-sandbox"]);
+    let request = |text| json!({"edits":[{"path":"note.txt","create":text}],"verify_write":true});
+    let id = wire.begin_tool("warlock_cerberus_apply", request("cancelled"));
+    let prompt = wire.confirmation();
+    wire.notify(
+        "notifications/cancelled",
+        json!({"requestId":id,"reason":"test cancellation"}),
+    );
+    wire.answer(&prompt, true);
+    wire.request("ping", json!({}));
+    assert!(!repo.join("note.txt").exists());
+
+    // A subsequent approved create also detects a late write from the cancelled call.
+    let id = wire.begin_tool("warlock_cerberus_apply", request("approved"));
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    let result = operation(wire.result(id), None);
+    assert_eq!(result["verification"], "written");
+    assert_eq!(
+        fs::read_to_string(repo.join("note.txt")).unwrap(),
+        "approved"
+    );
+}
+
+#[test]
+fn cerberus_cancelled_check_stops_child_and_keeps_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let data = temp.path().join("data");
+    let bundle = temp.path().join("bundle");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(target_os = "macos")]
+    install_test_launcher(&bundle);
+    let mut wire = Wire::configured(&repo, &data, &bundle, true, &["--cerberus-inherit-sandbox"]);
+    let executable = std::env::current_exe().unwrap();
+    let check = |name| json!({"argv":[executable, "--exact", name, "--ignored", "--nocapture"]});
+    let id = wire.begin_tool(
+        "warlock_cerberus_apply",
+        json!({
+            "edits":[{"path":"note.txt","create":"applied"}],
+            "checks":[check("cerberus_blocking_check"), check("cerberus_followup_check")]
+        }),
+    );
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    wait_until("check startup", || repo.join("check.started").exists());
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(repo.join("check.lock"))
+        .unwrap();
+    assert!(matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)));
+    assert_eq!(
+        fs::read_to_string(repo.join("note.txt")).unwrap(),
+        "applied"
+    );
+    wire.notify(
+        "notifications/cancelled",
+        json!({"requestId":id,"reason":"test cancellation"}),
+    );
+    wait_until("check termination", || match lock.try_lock() {
+        Ok(()) => true,
+        Err(fs::TryLockError::WouldBlock) => false,
+        Err(error) => panic!("checking child lock: {error}"),
+    });
+    wire.request("ping", json!({}));
+    assert_eq!(
+        fs::read_to_string(repo.join("note.txt")).unwrap(),
+        "applied"
+    );
+    assert!(!repo.join("followup.started").exists());
 }
 
 #[test]

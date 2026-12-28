@@ -136,6 +136,8 @@ When the [Rust adapter](../../lexicon/adapters/rust/README.md) knows a callee in
 
 The [Rust adapter](../../lexicon/adapters/rust/README.md) resolves local Cargo path dependencies to the dependency's importable library target. `depends-on` edges do not claim runtime coupling to that package's helper binaries, tests, examples or benches.
 
+The Kotlin adapter treats XML comments and CDATA sections in `pom.xml` as non-markup content, so dependencies declared inside them are not indexed.
+
 ## Runtime ownership
 
 As of `0.2.0`, the Rust `lexicon` crate and separate `lexicon-cli` crate are the sole Lexicon implementation. The legacy Go engine (`cmd/`, `internal/`, `go.mod`) and legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`) are retired; only `lexicon/adapters/go-semantic/` remains in Go to invoke Go's type checker for Go repositories.

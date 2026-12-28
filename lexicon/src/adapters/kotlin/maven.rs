@@ -11,6 +11,7 @@ pub fn parse(path: &str, content: &[u8]) -> (Vec<DependencyEvidence>, Option<Str
     let Ok(text) = std::str::from_utf8(content) else {
         return (Vec::new(), Some("malformed pom.xml".into()));
     };
+    let masked = mask_xml_trivia(text);
     let mut stack = Vec::<String>::new();
     let mut result = Vec::new();
     let mut dependency_start = None::<usize>;
@@ -19,7 +20,7 @@ pub fn parse(path: &str, content: &[u8]) -> (Vec<DependencyEvidence>, Option<Str
     let mut unsupported = false;
     let mut field = None::<(String, usize)>;
 
-    for capture in TAG.captures_iter(text) {
+    for capture in TAG.captures_iter(&masked) {
         let Some(whole) = capture.get(0) else {
             continue;
         };
@@ -53,7 +54,7 @@ pub fn parse(path: &str, content: &[u8]) -> (Vec<DependencyEvidence>, Option<Str
 
         if let Some((field_name, value_start)) = field.take() {
             if field_name == name && stack.len() == dependency_depth + 1 {
-                let value = text[value_start..whole.start()].trim();
+                let value = masked[value_start..whole.start()].trim();
                 fields.insert(field_name, xml_unescape(value));
             } else {
                 field = Some((field_name, value_start));
@@ -76,6 +77,32 @@ pub fn parse(path: &str, content: &[u8]) -> (Vec<DependencyEvidence>, Option<Str
         return (result, Some("malformed pom.xml".into()));
     }
     (result, None)
+}
+
+fn mask_xml_trivia(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut masked = bytes.to_vec();
+    let mut cursor = 0_usize;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'<' {
+            let (content_start, terminator) = if text[cursor..].starts_with("<!--") {
+                (cursor + 4, "-->")
+            } else if text[cursor..].starts_with("<![CDATA[") {
+                (cursor + 9, "]]>")
+            } else {
+                cursor += 1;
+                continue;
+            };
+            let end = text[content_start..]
+                .find(terminator)
+                .map_or(bytes.len(), |end| content_start + end + terminator.len());
+            masked[cursor..end].fill(b' ');
+            cursor = end;
+        } else {
+            cursor += 1;
+        }
+    }
+    String::from_utf8(masked).expect("masked XML trivia stays UTF-8")
 }
 
 fn evidence(

@@ -25,8 +25,11 @@ pub fn extract_repository(
     shards: usize,
     merge_fan_in: usize,
 ) -> Result<ExtractionMetrics, AdapterError> {
+    let metrics = parallel::extract_repository(repository, facts, workers, shards, merge_fan_in)?;
+    // File extraction references directory IDs by name. Add the directory facts
+    // after reduction so the merged maps can move into place without a second merge.
     add_structure(repository, facts);
-    parallel::extract_repository(repository, facts, workers, shards, merge_fan_in)
+    Ok(metrics)
 }
 
 fn add_structure(repository: &Repository, facts: &mut Facts) {

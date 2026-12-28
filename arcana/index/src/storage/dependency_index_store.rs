@@ -57,6 +57,17 @@ impl Store {
         Ok(root)
     }
 
+    /// Content digests are bound into the root signature, never the topology shards.
+    pub(crate) fn rebind_topology(
+        &self,
+        previous: &LanguageEntry,
+        updated: &LanguageEntry,
+    ) -> Result<String, StorageError> {
+        let mut root = self.validated_index(&previous.dependency_index_id, previous)?;
+        root.language_signature = language_signature(updated)?;
+        self.write_index_object(&root)
+    }
+
     pub(super) fn topology_path(&self, id: &str) -> PathBuf {
         let hex = id.strip_prefix("sha256:").unwrap_or(id);
         self.root()

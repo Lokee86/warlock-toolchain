@@ -25,6 +25,61 @@ pub const ADAPTER_VERSION: &str = "0.5.0";
 #[derive(Debug, Default)]
 pub struct PythonAdapter;
 
+impl PythonAdapter {
+    /// A byte-identical prefix preserves all source slices and line positions
+    /// used by the extractor if both parsed suites (including ranges) match.
+    /// The caller authenticates that prefix against the previous file object.
+    pub fn equivalent_extension(&self, path: &str, bytes: &[u8], old_size: usize) -> bool {
+        use rustpython_parser::{Parse, ast};
+        let Ok(current) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        let Some(old) = current.get(..old_size) else {
+            return false;
+        };
+        // Keep the encoding/shebang lines intact and reject type directives
+        // even on parser builds which discard them.
+        if old.lines().nth(1).is_none()
+            || !old.ends_with('\n')
+            || source::generated(old) != source::generated(current)
+            || current[old_size..].contains("type:")
+        {
+            return false;
+        }
+        let Ok(before) = ast::Suite::parse(old, path) else {
+            return false;
+        };
+        ast::Suite::parse(current, path).is_ok_and(|after| before == after)
+    }
+
+    /// Directory facts also cover folders without Python sources.
+    pub fn structure_matches(
+        &self,
+        root: &std::path::Path,
+        name: &str,
+        shared: &[crate::FactRecord],
+    ) -> Result<bool, AdapterError> {
+        let repo = discover(root)?;
+        let policy = crate::IgnorePolicy::load(root)
+            .map_err(|error| AdapterError::new(error.to_string()))?;
+        let dirs = shared
+            .iter()
+            .filter_map(|record| match record {
+                crate::FactRecord::Node(node) if node.kind == "directory" => {
+                    Some(node.path.as_str())
+                }
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let current = repo
+            .directories
+            .iter()
+            .map(String::as_str)
+            .filter(|p| *p != "." && !policy.ignored(&root.join(p), true));
+        Ok(repo.name == name && current.eq(dirs))
+    }
+}
+
 impl LanguageAdapter for PythonAdapter {
     fn implementation_version(&self) -> &'static str {
         ADAPTER_VERSION

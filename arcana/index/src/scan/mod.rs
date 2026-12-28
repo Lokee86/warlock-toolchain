@@ -10,6 +10,7 @@ mod model;
 mod planner;
 mod planner_changes;
 pub(crate) mod python_config;
+mod python_reuse;
 mod rebuild;
 mod script_scope;
 mod sources;

@@ -128,7 +128,7 @@ impl IndexBuilder<'_> {
         }
         scan.validate_manifests(self.enabled_languages)?;
         let observed = scan.state.state_digest.clone();
-        let (plan, fingerprints) =
+        let (mut plan, fingerprints) =
             self.plan_preparation(manifest, &scan, previous.as_ref(), rebuild)?;
         let language_names = plan.languages();
         let reuse =
@@ -137,6 +137,11 @@ impl IndexBuilder<'_> {
         let snapshot_id = if let Some(id) = reuse {
             id
         } else {
+            if rebuild.is_none()
+                && let Some(base) = previous.as_ref()
+            {
+                self.reuse_python_extraction(&mut plan, &scan, base)?;
+            }
             let Some(id) = self.prepare_candidate(
                 plan,
                 &mut scan,

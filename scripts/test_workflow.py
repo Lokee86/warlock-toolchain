@@ -229,7 +229,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 mock.patch.object(workflow, "run", side_effect=record):
             workflow.test()
 
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 13 if sys.platform == "darwin" else 12)
         self.assertEqual(calls[0][0], ["pitlord", "validate", "--policy", "tools/pitlord/policy.json"])
         self.assertEqual(calls[2][0], [str(workflow.sys.executable), "scripts/check_docs.py"])
         self.assertEqual(calls[3][1], workflow.ROOT / "lexicon" / "adapters" / "go-semantic")
@@ -241,7 +241,9 @@ class WorkflowSmokeTests(unittest.TestCase):
         self.assertIn("lexicon-cli/Cargo.toml", " ".join(calls[8][0]).replace("\\", "/"))
         self.assertIn("arcana/Cargo.toml", " ".join(calls[9][0]).replace("\\", "/"))
         self.assertIn("lexicon/adapters/rust/Cargo.toml", " ".join(calls[10][0]).replace("\\", "/"))
-        self.assertIn("pitlord-cli", " ".join(calls[11][0]))
+        if sys.platform == "darwin":
+            self.assertEqual(calls[11][0], ["cargo", "build", "--jobs", "1", "--locked", "-p", "cerberus", "--bin", "cerberus"])
+        self.assertIn("pitlord-cli", " ".join(calls[-1][0]))
         with mock.patch.object(workflow, "cargo_command", return_value="cargo"), \
                 mock.patch.object(workflow, "pitlord_command", side_effect=AssertionError), \
                 mock.patch.object(workflow.shutil, "which", return_value="npm"), \

@@ -440,6 +440,9 @@ def test(jobs: int = 1, *, components_only: bool = False) -> None:
             "--manifest-path", str(manifest),
             "--", "--test-threads", str(jobs),
         ], ROOT, environment)
+    if sys.platform == "darwin":
+        # Native/MCP parity needs the trusted launcher beside its test binary.
+        run([cargo, "build", "--jobs", str(jobs), "--locked", "-p", "cerberus", "--bin", "cerberus"], ROOT, environment)
     run([
         cargo, "test", "--jobs", str(jobs), "--all-targets", "--locked",
         "-p", "archivist-*",

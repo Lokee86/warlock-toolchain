@@ -4,9 +4,15 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+#[cfg(not(target_os = "macos"))]
 use cerberus::prepare;
 use serde_json::{Value, json};
 use tempfile::tempdir;
+
+#[cfg(target_os = "macos")]
+fn prepare(root: &Path, request: &Value) -> Result<cerberus::Prepared, cerberus::Failure> {
+    cerberus::prepare_with_launcher(root, request, Path::new(env!("CARGO_BIN_EXE_cerberus")))
+}
 
 const LITERAL: &str = "space ' ; & $HOME | & echo injected > hijacked";
 
@@ -46,6 +52,86 @@ fn probe() {
 
 fn scenario(name: &str, mode: &str) -> Value {
     json!({"path":format!("{name}/case"),"create":mode})
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_uses_directory_handle_and_reports_exec_failure() {
+    let root = tempdir().unwrap();
+    let directory = root.path().join("test");
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("case"), "red-green").unwrap();
+    fs::write(root.path().join("implementation.rs"), "ok").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cerberus"))
+        .arg("__cerberus_exec")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "probe",
+            "--ignored",
+            "--nocapture",
+            "--skip",
+            LITERAL,
+        ])
+        .stdin(Stdio::from(fs::File::open(&directory).unwrap()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"cerberus-exec-v1\n");
+    assert!(directory.join("started").exists());
+    let missing = Command::new(env!("CARGO_BIN_EXE_cerberus"))
+        .args(["__cerberus_exec", "cerberus-missing-test-program"])
+        .stdin(Stdio::from(fs::File::open(&directory).unwrap()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(missing.stdout.starts_with(b"cerberus-exec-v1\n"));
+    assert!(missing.stdout.len() > b"cerberus-exec-v1\n".len());
+    let invalid = Command::new(env!("CARGO_BIN_EXE_cerberus"))
+        .args(["__cerberus_exec", "cerberus-missing-test-program"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(!invalid.stdout.starts_with(b"cerberus-exec-v1\n"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn invalid_launcher_handoff_is_never_a_pass() {
+    let root = tempdir().unwrap();
+    let request = json!({"edits":[{"path":"file","create":"x"}],
+        "checks":[{"argv":["true"]}]});
+    let error = cerberus::prepare_with_launcher(root.path(), &request, Path::new("/usr/bin/true"))
+        .unwrap()
+        .execute(|| true, || false)
+        .unwrap_err();
+    assert_eq!(error.code, "launch_error");
+    assert_eq!(error.result["write"], "applied");
+    assert_eq!(error.result["checks_run"], 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn replaced_launcher_is_rejected_before_writes() {
+    let root = tempdir().unwrap();
+    let tools = tempdir().unwrap();
+    let launcher = tools.path().join("cerberus");
+    fs::copy(env!("CARGO_BIN_EXE_cerberus"), &launcher).unwrap();
+    let request = json!({"edits":[{"path":"file","create":"x"}],
+        "checks":[{"argv":["true"]}]});
+    let plan = cerberus::prepare_with_launcher(root.path(), &request, &launcher).unwrap();
+    fs::rename(&launcher, tools.path().join("previous")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_cerberus"), &launcher).unwrap();
+    let error = plan.execute(|| true, || false).unwrap_err();
+    assert_eq!(error.code, "stale_review");
+    assert!(!root.path().join("file").exists());
 }
 
 #[test]

@@ -35,7 +35,9 @@ Native hosts use `warlock_cerberus_apply` through the [Operations library](../..
 
 The host must approve the specific edits, commands and working directories. A declined or stale review leaves the batch unapplied. Use a live checkout grant for revocation. A successful synchronous call needs no follow-up poll.
 
-On Linux, checks require an available `/proc/self/fd` to pin their working directory. Windows pins path components through process launch. On macOS and other non-Linux Unix systems, a concurrent directory replacement between validation and launch can redirect a check; use an enclosing sandbox to enforce the caller's filesystem restrictions.
+On Linux, checks require an available `/proc/self/fd` to pin their working directory. Windows pins path components through process launch. On macOS, checks use a trusted Cerberus launcher from the host's bundle or executable directory; embedded hosts may supply an absolute trusted launcher path through `Configuration::cerberus_launcher`. The launcher must reside outside the checkout. On other Unix systems, a concurrent directory replacement between validation and launch can redirect a check; use an enclosing sandbox to enforce the caller's filesystem restrictions.
+
+For standalone macOS MCP tests, run `cargo build -p cerberus --bin cerberus` before `cargo test -p warlock-mcp --test stdio`. The repository test workflow builds this launcher before the MCP suite.
 
 ## Reading a result
 

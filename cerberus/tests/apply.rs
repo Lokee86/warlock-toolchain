@@ -5,11 +5,17 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+#[cfg(not(target_os = "macos"))]
 use cerberus::prepare;
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_cerberus");
+
+#[cfg(target_os = "macos")]
+fn prepare(root: &Path, request: &Value) -> Result<cerberus::Prepared, cerberus::Failure> {
+    cerberus::prepare_with_launcher(root, request, Path::new(BIN))
+}
 
 fn cli(root: &Path, args: &Value) -> (i32, Value) {
     let mut child = Command::new(BIN)

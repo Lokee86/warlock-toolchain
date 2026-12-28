@@ -23,6 +23,10 @@ pub struct Configuration {
     /// caller's filesystem, process, environment and network restrictions.
     #[serde(skip)]
     pub cerberus_inherit_sandbox: bool,
+    /// Trusted packaged Cerberus executable for embedded macOS hosts whose
+    /// executable does not have a Cerberus sibling. Never set from a request.
+    #[serde(skip)]
+    pub cerberus_launcher: Option<PathBuf>,
 }
 
 pub struct Workspace {
@@ -254,7 +258,25 @@ impl Workspace {
                 "The host must enforce the caller's sandbox for Cerberus and its child processes.",
             ));
         }
-        let edit = cerberus::prepare(&self.root, arguments)?;
+        #[cfg(target_os = "macos")]
+        let bundled_launcher = self
+            .configuration
+            .bundle
+            .as_ref()
+            .map(|bundle| bundle.join("bin/cerberus"))
+            .filter(|path| path.is_file());
+        #[cfg(target_os = "macos")]
+        let launcher = self
+            .configuration
+            .cerberus_launcher
+            .as_ref()
+            .or(bundled_launcher.as_ref());
+        #[cfg(not(target_os = "macos"))]
+        let launcher = self.configuration.cerberus_launcher.as_ref();
+        let edit = match launcher {
+            Some(path) => cerberus::prepare_with_launcher(&self.root, arguments, path)?,
+            None => cerberus::prepare(&self.root, arguments)?,
+        };
         let mut effects = vec![operation.effect.as_deref().expect("Cerberus edit effect")];
         effects.push(if edit.runs_commands() {
             "execute the listed commands, which may run repository code and have side effects"

@@ -406,6 +406,8 @@ fn all_tools_match_across_native_and_stdio() {
     let data = root.join("data");
     let bundle = root.join("bundle");
     fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(target_os = "macos")]
+    super::install_test_launcher(&bundle);
     let presets = root.join("presets.json");
     fs::write(&presets,json!({"probe":{"command":env!("CARGO_BIN_EXE_warlock-mcp"),"args":["--version"],"timeout_seconds":30}}).to_string()).unwrap();
     let endpoint = embeddings::Server::start();
@@ -414,6 +416,7 @@ fn all_tools_match_across_native_and_stdio() {
         consumer_presets: Some(presets.clone()),
         embedding_endpoint: Some(endpoint.url.clone()),
         cerberus_inherit_sandbox: true,
+        ..Default::default()
     };
     let setup = || {
         fs::create_dir(&repo).unwrap();

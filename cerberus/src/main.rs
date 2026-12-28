@@ -13,6 +13,10 @@ static CANCELLED: AtomicBool = AtomicBool::new(false);
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let op = args.next();
+    #[cfg(unix)]
+    if op.as_deref() == Some(std::ffi::OsStr::new("__cerberus_exec")) {
+        return launch_pinned(args);
+    }
     match op.as_deref().and_then(|v| v.to_str()) {
         Some("--version" | "-V" | "version") => {
             println!(
@@ -37,6 +41,44 @@ fn main() -> ExitCode {
     emit(apply(root))
 }
 
+// The launcher receives a directory on stdin, a launch-status pipe on stdout,
+// and the combined check output pipe on stderr. The status descriptor closes
+// on exec; errors are returned before exiting.
+#[cfg(unix)]
+fn launch_pinned(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    use std::io::Write;
+    use std::os::fd::AsFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let stdout = io::stdout();
+    let mut status = match stdout.as_fd().try_clone_to_owned() {
+        Ok(fd) => std::fs::File::from(fd),
+        Err(error) => {
+            let _ = writeln!(stdout.lock(), "{error}");
+            return ExitCode::from(127);
+        }
+    };
+    let result = (|| -> io::Result<()> {
+        let program = args
+            .next()
+            .ok_or_else(|| io::Error::other("Missing check program"))?;
+        rustix::process::fchdir(io::stdin().as_fd())?;
+        let output = io::stderr().as_fd().try_clone_to_owned()?;
+        status.write_all(b"cerberus-exec-v1\n")?;
+        let error = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(std::fs::File::from(output)))
+            .exec();
+        Err(error)
+    })();
+    if let Err(error) = result {
+        let _ = writeln!(status, "{error}");
+    }
+    ExitCode::from(127)
+}
+
 fn apply(root: PathBuf) -> Result<Value, Failure> {
     let mut input = Vec::new();
     io::stdin()
@@ -46,6 +88,13 @@ fn apply(root: PathBuf) -> Result<Value, Failure> {
     if input.len() > MAX_REQUEST_BYTES {
         return Err(Failure::invalid("Request exceeds 8 MiB."));
     }
+    #[cfg(target_os = "macos")]
+    let call = cerberus::prepare_bytes_with_launcher(
+        &root,
+        &input,
+        &env::current_exe().map_err(|_| Failure::invalid("Could not locate Cerberus launcher."))?,
+    )?;
+    #[cfg(not(target_os = "macos"))]
     let call = cerberus::prepare_bytes(&root, &input)?;
     ctrlc::set_handler(|| CANCELLED.store(true, Ordering::SeqCst))
         .map_err(|_| Failure::invalid("Could not install interruption handler."))?;

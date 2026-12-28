@@ -28,6 +28,8 @@ pub struct Prepared {
     checkout: Checkout,
     request: Request,
     targets: Vec<Target>,
+    #[cfg(target_os = "macos")]
+    launcher: Option<checks::Launcher>,
 }
 
 pub fn prepare(root: &Path, request: &Value) -> Result<Prepared> {
@@ -36,18 +38,41 @@ pub fn prepare(root: &Path, request: &Value) -> Result<Prepared> {
 }
 
 pub fn prepare_bytes(root: &Path, bytes: &[u8]) -> Result<Prepared> {
+    prepare_inner(root, bytes, None)
+}
+
+/// Select a trusted launcher for an embedded macOS host. Never derive this
+/// path from an agent request or an untrusted checkout.
+pub fn prepare_with_launcher(root: &Path, request: &Value, launcher: &Path) -> Result<Prepared> {
+    let bytes = serde_json::to_vec(request).map_err(|_| Failure::invalid("Invalid JSON."))?;
+    prepare_inner(root, &bytes, Some(launcher))
+}
+
+pub fn prepare_bytes_with_launcher(root: &Path, bytes: &[u8], launcher: &Path) -> Result<Prepared> {
+    prepare_inner(root, bytes, Some(launcher))
+}
+
+fn prepare_inner(root: &Path, bytes: &[u8], launcher: Option<&Path>) -> Result<Prepared> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = launcher;
     let request = Request::parse(bytes)?;
     let checkout = Checkout::open(root)?;
     let mut call = Prepared {
         checkout,
         request,
         targets: Vec::new(),
+        #[cfg(target_os = "macos")]
+        launcher: None,
     };
     call.prepare_edits()?;
     call.check_directories(Pass::Prepare)?;
     #[cfg(target_os = "linux")]
     if call.runs_commands() {
         call.checkout.pin_cwd(".")?;
+    }
+    #[cfg(target_os = "macos")]
+    if call.runs_commands() {
+        call.launcher = Some(checks::Launcher::new(launcher, &call.checkout.path)?);
     }
     Ok(call)
 }
@@ -171,11 +196,17 @@ impl Prepared {
             &guard,
             timeout,
             receipt(count, checks, "passed"),
+            #[cfg(target_os = "macos")]
+            self.launcher.as_ref().expect("prepared launcher"),
         )
     }
 
     fn validate(&mut self, guard: &dyn Fn() -> Result<()>) -> Result<()> {
         guard()?;
+        #[cfg(target_os = "macos")]
+        if let Some(launcher) = &self.launcher {
+            launcher.verify().map_err(|_| Failure::stale("launcher"))?;
+        }
         self.check_directories(Pass::Validate)?;
         for target in &self.targets {
             target.current(&mut self.checkout)?;

@@ -19,11 +19,19 @@ pub(crate) struct Checkout {
 }
 
 pub(crate) struct PinnedCwd {
+    #[cfg(not(target_os = "macos"))]
     pub path: PathBuf,
     #[cfg(unix)]
     _directory: Dir,
     #[cfg(windows)]
     _handles: Vec<std::fs::File>,
+}
+
+#[cfg(target_os = "macos")]
+impl PinnedCwd {
+    pub fn into_file(self) -> std::fs::File {
+        self._directory.into_std_file()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -167,9 +175,10 @@ impl Checkout {
             let path = PathBuf::from(format!("{prefix}/{}", directory.as_raw_fd()));
             #[cfg(target_os = "linux")]
             std::fs::metadata(&path).map_err(|e| Failure::io(cwd, e))?;
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
             let path = self.path.join(cwd);
             Ok(PinnedCwd {
+                #[cfg(not(target_os = "macos"))]
                 path,
                 _directory: directory,
             })

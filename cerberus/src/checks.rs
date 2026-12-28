@@ -24,21 +24,38 @@ pub(crate) fn run(
     guard: &dyn Fn() -> Result<()>,
     timeout: Duration,
     mut result: Value,
+    #[cfg(target_os = "macos")] launcher: &Launcher,
 ) -> Result<Value> {
     for (index, check) in checks.iter().enumerate() {
         let mut started = false;
         let mut run = || {
             let cwd = checkout.pin_cwd(&check.cwd)?;
             guard()?;
+            let start = Instant::now();
+            #[cfg(not(target_os = "macos"))]
             let (mut child, pipe) = spawn(check, &cwd.path).map_err(|e| {
                 Failure::new(
                     "launch_error",
                     format!("Could not start check {}: {e}", index + 1),
                 )
             })?;
+            #[cfg(not(target_os = "macos"))]
             started = true;
+            #[cfg(not(target_os = "macos"))]
             drop(cwd);
-            collect(&mut *child, pipe, guard, timeout)
+            #[cfg(target_os = "macos")]
+            let (mut child, pipe, status) = spawn_macos(check, cwd, launcher).map_err(|e| {
+                Failure::new(
+                    "launch_error",
+                    format!("Could not start check {}: {e}", index + 1),
+                )
+            })?;
+            #[cfg(target_os = "macos")]
+            {
+                handoff(&mut *child, status, guard, start, timeout)?;
+                started = true;
+            }
+            collect(&mut *child, pipe, guard, timeout, start)
         };
         let outcome = run();
         result["checks_run"] = json!(index + usize::from(started));
@@ -64,6 +81,7 @@ pub(crate) fn run(
     Ok(result)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn spawn(check: &Check, cwd: &Path) -> io::Result<(Box<dyn ChildWrapper>, io::PipeReader)> {
     let (reader, writer) = io::pipe()?;
     let executable = Path::new(&check.argv[0]);
@@ -87,14 +105,136 @@ fn spawn(check: &Check, cwd: &Path) -> io::Result<(Box<dyn ChildWrapper>, io::Pi
     Ok((child, reader))
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) struct Launcher {
+    path: std::path::PathBuf,
+    identity: (u64, u64),
+}
+
+#[cfg(target_os = "macos")]
+impl Launcher {
+    pub fn new(explicit: Option<&Path>, checkout: &Path) -> Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let candidate = match explicit {
+            Some(path) if path.is_absolute() => path.to_owned(),
+            Some(_) => return Err(Failure::invalid("Launcher path must be absolute.")),
+            None => std::env::current_exe()
+                .map_err(|e| Failure::io("launcher", e))?
+                .with_file_name("cerberus"),
+        };
+        let path = candidate
+            .canonicalize()
+            .map_err(|e| Failure::io("launcher", e))?;
+        if path.starts_with(checkout) {
+            return Err(Failure::invalid(
+                "The trusted launcher must be outside the checkout.",
+            ));
+        }
+        let meta = std::fs::metadata(&path).map_err(|e| Failure::io("launcher", e))?;
+        if !meta.is_file() {
+            return Err(Failure::invalid(
+                "The trusted launcher must be a regular file.",
+            ));
+        }
+        Ok(Self {
+            path,
+            identity: (meta.dev(), meta.ino()),
+        })
+    }
+
+    pub(crate) fn verify(&self) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(&self.path)?;
+        if !meta.is_file() || (meta.dev(), meta.ino()) != self.identity {
+            return Err(io::Error::other("Trusted launcher changed"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_macos(
+    check: &Check,
+    cwd: crate::checkout::PinnedCwd,
+    launcher: &Launcher,
+) -> io::Result<(Box<dyn ChildWrapper>, io::PipeReader, io::PipeReader)> {
+    launcher.verify()?;
+    let (output, output_writer) = io::pipe()?;
+    let (status, status_writer) = io::pipe()?;
+    let mut command = Command::new(&launcher.path);
+    command
+        .arg("__cerberus_exec")
+        .args(&check.argv)
+        .stdin(Stdio::from(cwd.into_file()))
+        .stdout(status_writer)
+        .stderr(output_writer);
+    let mut command = CommandWrap::from(command);
+    command.wrap(process_wrap::std::ProcessGroup::leader());
+    let child = command.wrap(KillOnDrop).spawn()?;
+    Ok((child, output, status))
+}
+
+#[cfg(target_os = "macos")]
+fn handoff(
+    child: &mut dyn ChildWrapper,
+    status: io::PipeReader,
+    guard: &dyn Fn() -> Result<()>,
+    start: Instant,
+    timeout: Duration,
+) -> Result<()> {
+    let (send, receive) = mpsc::sync_channel(1);
+    let reader = thread::Builder::new()
+        .name("cerberus-launch".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let result = status.take(4097).read_to_end(&mut bytes).map(|_| bytes);
+            let _ = send.send(result);
+        })
+        .map_err(|e| Failure::io("launcher", e));
+    let outcome = reader.and_then(|_| {
+        loop {
+            guard()?;
+            if start.elapsed() >= timeout {
+                break Err(Failure::new(
+                    "timeout",
+                    "Check timed out during launch.".into(),
+                ));
+            }
+            match receive.recv_timeout(POLL.min(timeout.saturating_sub(start.elapsed()))) {
+                Ok(Ok(bytes)) if bytes == b"cerberus-exec-v1\n" => break Ok(()),
+                Ok(Ok(bytes)) => {
+                    break Err(Failure::new(
+                        "launch_error",
+                        format!("Check launcher failed: {}", String::from_utf8_lossy(&bytes)),
+                    ));
+                }
+                Ok(Err(error)) => break Err(Failure::io("launcher", error)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    break Err(Failure::new(
+                        "launch_error",
+                        "Check launcher disconnected.".into(),
+                    ));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    });
+    outcome.map_err(|mut error| {
+        if !stop(child) {
+            error.result["cleanup_uncertain"] = json!(true);
+        }
+        error
+    })
+}
+
 fn collect(
     child: &mut dyn ChildWrapper,
     pipe: io::PipeReader,
     guard: &dyn Fn() -> Result<()>,
     timeout: Duration,
+    start: Instant,
 ) -> Result<(ExitStatus, Output)> {
     let (send, receive) = mpsc::sync_channel(1);
-    let start = Instant::now();
     let reader = thread::Builder::new()
         .name("cerberus-output".into())
         // On cancellation the caller may already have dropped the receiver.

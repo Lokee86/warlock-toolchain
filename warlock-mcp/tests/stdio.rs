@@ -10,6 +10,14 @@ use warlock_operations::{TOOLSET_VERSION, catalog};
 
 mod parity;
 
+#[cfg(target_os = "macos")]
+fn install_test_launcher(bundle: &Path) {
+    let launcher = Path::new(env!("CARGO_BIN_EXE_warlock-mcp")).with_file_name("cerberus");
+    fs::create_dir_all(bundle.join("bin")).unwrap();
+    fs::copy(launcher, bundle.join("bin/cerberus"))
+        .expect("macOS tests require `cargo build -p cerberus --bin cerberus` first");
+}
+
 struct Wire {
     child: Child,
     input: ChildStdin,
@@ -161,6 +169,8 @@ fn cerberus_needs_host_support_and_approval_and_retains_failed_edits() {
     let bundle = temp.path().join("bundle");
     fs::create_dir(&repo).unwrap();
     fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(target_os = "macos")]
+    install_test_launcher(&bundle);
     let name = "warlock_cerberus_apply";
     let args = json!({
         "edits":[{"path":"src/test.rs","create":"// failing regression\n"}],

@@ -235,7 +235,11 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
             executable = Path(BUNDLE) / "bin" / (indexer + (".exe" if os.name == "nt" else ""))
             preset_file = directory / "presets.json"
             preset_file.write_text(json.dumps({
-                "version-probe": {"command": str(executable.resolve()), "args": ["version"], "timeout_seconds": 60},
+                "version-probe": {
+                    "command": str(executable.resolve()),
+                    "args": ["--version" if RELEASE_UNIFIED else "version"],
+                    "timeout_seconds": 60,
+                },
             }), encoding="utf-8")
             endpoint = ThreadingHTTPServer(("127.0.0.1", 0), LocalEmbeddings)
             endpoint.inputs = []
@@ -498,8 +502,9 @@ try:
     init = namespace + ("warlock_arcana_init" if unified else "warlock_lexicon_init")
     args = {"languages": ["rust"]}
     with bound_form_asker(lambda questions: {"outcome": "cancelled"}):
-        declined = json.loads(registry.dispatch(init, args))
-    assert "approval_required" in json.dumps(declined), declined
+        cancelled = json.loads(registry.dispatch(init, args))
+    code = "cancelled" if unified else "approval_required"
+    assert json.loads(cancelled["error"])["error"]["code"] == code, cancelled
     assert not (repo / ".lexicon").exists()
     assert not (repo / ".warlock" / ("arcana" if unified else "lexicon")).exists()
 

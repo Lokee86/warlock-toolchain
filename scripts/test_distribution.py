@@ -204,15 +204,16 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual((packaging / relative).read_text(encoding="utf-8"), expected, relative)
 
     def test_release_before_unified_cli_has_no_missing_executables(self):
-        entries = sd.manifests("0.7.1", DIGESTS, sd.DEFAULT_REPO)
-        self.assertNotIn('bin/"warlock"', entries["homebrew/warlock-toolchain.rb"])
-        self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
-        self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
-        self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
-        self.assertIn("warlock", sd.bundle_tools("0.7.2"))
+        for version in ("0.7.1", "0.7.2"):
+            entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+            self.assertNotIn('bin/"warlock"', entries["homebrew/warlock-toolchain.rb"])
+            self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
+            self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
+            self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
+        self.assertIn("warlock", sd.bundle_tools("0.7.3"))
 
     def test_prerelease_suffix_does_not_change_tool_selection(self):
-        for version in ("0.7.2.rc1", "0.7.2-rc.1"):
+        for version in ("0.7.3.rc1", "0.7.3-rc.1"):
             entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
             self.assertIn(f"bundle-{version}-", entries["homebrew/warlock-toolchain.rb"])
             self.assertEqual(sd.bundle_tools(version), sd.TOOLS)

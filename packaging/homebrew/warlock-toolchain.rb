@@ -29,7 +29,6 @@ class WarlockToolchain < Formula
     (bin/"pitlord").write_env_script libexec/"bin/pitlord", {}
     (bin/"scribe").write_env_script libexec/"bin/scribe", {}
     (bin/"warlock-mcp").write_env_script libexec/"bin/warlock-mcp", {}
-    (bin/"warlock").write_env_script libexec/"bin/warlock", {}
     man1.install Dir["share/man/man1/*.1"] if File.directory?("share/man/man1")
   end
 

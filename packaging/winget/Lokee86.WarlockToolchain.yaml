@@ -22,8 +22,6 @@ Installers:
         PortableCommandAlias: scribe
       - RelativeFilePath: bin/warlock-mcp.exe
         PortableCommandAlias: warlock-mcp
-      - RelativeFilePath: bin/warlock.exe
-        PortableCommandAlias: warlock
     InstallerUrl: https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-windows-x86_64.zip
     InstallerSha256: 7E7D2904BA5CE0BD05C11F584BE5E87FEAF2C2BB5D57A60A66593BAEFE1F5390
 ManifestType: singleton

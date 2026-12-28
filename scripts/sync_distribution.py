@@ -83,11 +83,11 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
 
 
 def bundle_tools(version: str) -> tuple[str, ...]:
-    """The standalone warlock front door first shipped after the 0.7.1 bundles."""
+    """The standalone warlock front door first shipped after the 0.7.2 bundles."""
     core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
     if not core:
         raise ValueError(f"invalid release version {version!r}")
-    if version_parts(core[1]) <= (0, 7, 1):
+    if version_parts(core[1]) <= (0, 7, 2):
         return tuple(name for name in TOOLS if name != "warlock")
     return TOOLS
 

@@ -14,8 +14,7 @@
     "bin/arcana.exe",
     "bin/pitlord.exe",
     "bin/scribe.exe",
-    "bin/warlock-mcp.exe",
-    "bin/warlock.exe"
+    "bin/warlock-mcp.exe"
   ],
   "checkver": {
     "github": "https://github.com/Lokee86/warlock-toolchain"

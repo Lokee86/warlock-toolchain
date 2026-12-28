@@ -7,7 +7,7 @@ use super::format::{
 };
 use super::record_io::{put_u32, put_u64};
 use super::rewrite::ChangedRecords;
-use super::rewrite_io::{FixedMapFile, FixedSectionReader, RewriteWorkspace, copy_file};
+use super::rewrite_io::{FixedMap, FixedSectionReader, RewriteWorkspace, copy_file};
 use super::rewrite_sort::{read_u32, sort_unique_u32};
 use super::{
     CompactEdgeRecord, CompactNodeRecord, CompactRepositoryDelta, CompactUnresolvedRecord,
@@ -18,7 +18,7 @@ pub(super) struct RewriteStrings {
     index_path: PathBuf,
     blob_path: PathBuf,
     pub(super) count: u64,
-    base_map: FixedMapFile,
+    base_map: FixedMap,
     delta_map: Vec<u32>,
 }
 
@@ -35,8 +35,7 @@ impl RewriteStrings {
         sort_unique_u32(&raw, &used, &work.path("sort"))?;
 
         let base_string_count = base.header.section(SectionKind::Strings).record_count;
-        let mut base_map =
-            FixedMapFile::create(&work.path("base-string-map.bin"), base_string_count, 4)?;
+        let mut base_map = FixedMap::create(work, "base-string-map.bin", base_string_count, 4)?;
         let mut delta_map = vec![u32::MAX; delta.strings().len()];
         let index_path = work.path("strings-index.bin");
         let blob_path = work.path("strings-blob.bin");
@@ -148,6 +147,20 @@ impl RewriteStrings {
             Err(super::StoreFormatError::MissingString) => self.remap_base(base_id),
             Err(error) => Err(error.into()),
         }
+    }
+
+    pub(super) fn matches_base(
+        &self,
+        base: &RepositoryStoreFile,
+    ) -> Result<bool, RepositoryStoreWriteError> {
+        use sha2::{Digest, Sha256};
+        let section = base.header.section(SectionKind::Strings);
+        if section.record_count != self.count {
+            return Ok(false);
+        }
+        let mut hasher = Sha256::new();
+        self.write_to(&mut hasher)?;
+        Ok(<[u8; 32]>::from(hasher.finalize()) == section.checksum)
     }
 
     pub(super) fn write_to(&self, sink: &mut impl Write) -> Result<(), RepositoryStoreWriteError> {

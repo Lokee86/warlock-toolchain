@@ -1,6 +1,6 @@
 use std::fs;
 
-use crate::repository::{NodeKey, NodeKind};
+use crate::repository::{ContentId, NodeKey, NodeKind, RelationKind, RepositoryFacts};
 
 use super::format::node_kind_code;
 use super::rewrite_test_support::{delta, facts, moved_delta, moved_facts};
@@ -105,4 +105,64 @@ fn streaming_rewrite_rejects_changed_owned_node_set() {
         Err(RepositoryStoreWriteError::ReplacementNodeSetMismatch)
     ));
     cleanup(&[&base_path, &output]);
+}
+
+fn check_rewrite(base: RepositoryFacts, disk_only: bool, content_only: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("base");
+    let output = dir.path().join("rewrite");
+    let clean = dir.path().join("clean");
+    write_repository_store(&original, &base).unwrap();
+    let old_bytes = fs::read(&original).unwrap();
+    let mut file = RepositoryStoreFile::open(&original).unwrap();
+    let work = rewrite_io::RewriteWorkspace::new(&output).unwrap();
+    if disk_only {
+        work.force_disk();
+    }
+
+    let rewritten = rewrite::stage_rewrite(
+        &output,
+        &mut file,
+        &["src/a.rs".to_owned()],
+        &delta(),
+        &work,
+    )
+    .unwrap();
+    assert_eq!(work.path("base-string-map.bin").exists(), disk_only);
+    assert_eq!(work.path("name-index.bin").exists(), !content_only);
+    assert_eq!(work.path("edges.bin").exists(), !content_only);
+    assert_eq!(
+        rewritten.write,
+        write_repository_store(&clean, &facts(true)).unwrap()
+    );
+    assert_eq!(fs::read(output).unwrap(), fs::read(clean).unwrap());
+    assert_eq!(fs::read(original).unwrap(), old_bytes);
+}
+
+#[test]
+fn disk_backed_rewrite_matches_clean_store() {
+    check_rewrite(facts(false), true, false);
+}
+
+#[test]
+fn content_update_reuses_only_unchanged_sections() {
+    let mut base = facts(true);
+    base.nodes[1].content_id = Some(ContentId::from_bytes(b"before"));
+    check_rewrite(base, false, true);
+}
+
+#[test]
+fn unchanged_node_ids_do_not_hide_changed_facts() {
+    let mut base = facts(true);
+    base.edges[0].relation = RelationKind::Calls;
+    check_rewrite(base, false, false);
+
+    let mut base = facts(true);
+    base.unresolved[0].span.as_mut().unwrap().end_column += 1;
+    check_rewrite(base, false, false);
+
+    // Same number and ordering of strings, but a different value.
+    let mut base = facts(true);
+    base.nodes[1].name = "a-old".into();
+    check_rewrite(base, false, false);
 }

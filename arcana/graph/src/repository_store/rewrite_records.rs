@@ -9,7 +9,7 @@ use crate::synthetic::NodeId;
 use super::build_indexes::{compare_edges, compare_unresolved};
 use super::format::{EDGE_RECORD_LEN, NODE_RECORD_LEN, SectionKind, UNRESOLVED_RECORD_LEN};
 use super::rewrite::ChangedRecords;
-use super::rewrite_io::{FixedMapFile, FixedSectionReader, RewriteWorkspace};
+use super::rewrite_io::{FixedMap, FixedSectionReader, RewriteWorkspace};
 use super::rewrite_record_remap::{
     next_base_edge, next_base_unresolved, next_delta_edge, next_delta_unresolved, remap_base_node,
     remap_delta_node,
@@ -17,6 +17,7 @@ use super::rewrite_record_remap::{
 use super::rewrite_strings::RewriteStrings;
 use super::{
     CompactNodeRecord, CompactRepositoryDelta, RepositoryStoreFile, RepositoryStoreWriteError,
+    StringId,
 };
 
 pub(super) struct StagedRecords {
@@ -31,12 +32,14 @@ pub(super) struct NodeStage {
     pub(super) node_key_checksum: u64,
     pub(super) repository_key: Option<NodeKey>,
     pub(super) delta_node_ids: Vec<NodeId>,
+    pub(super) index_keys: Option<Vec<[StringId; 2]>>,
+    pub(super) content_only: bool,
 }
 
 pub(super) struct RecordStage {
     pub(super) path: PathBuf,
     pub(super) count: u64,
-    pub(super) base_map: FixedMapFile,
+    pub(super) base_map: FixedMap,
     pub(super) delta_map: Vec<u64>,
 }
 
@@ -51,6 +54,8 @@ pub(super) fn stage_nodes(
     let mut writer = BufWriter::new(File::create(&path)?);
     let mut reader =
         FixedSectionReader::<{ NODE_RECORD_LEN as usize }>::open(base, SectionKind::Nodes)?;
+    let mut index_keys = work.buffer(base.header.section(SectionKind::Nodes).record_count);
+    let mut content_only = true;
     let mut delta_node_ids = vec![NodeId(u32::MAX); delta.nodes().len()];
     let mut hasher = StableHasher::new();
     let repository_kind = super::format::node_kind_code(&NodeKind::Repository);
@@ -73,6 +78,14 @@ pub(super) fn stage_nodes(
         } else {
             remap_base_node(base_record, strings)?
         };
+        if let Some(keys) = &mut index_keys {
+            keys.push([record.name, record.path]);
+        }
+        content_only &= record
+            == CompactNodeRecord {
+                content_id: record.content_id,
+                ..base_record
+            };
         if record.kind_code == repository_kind {
             if repository_key.is_some() {
                 repository_ambiguous = true;
@@ -96,6 +109,8 @@ pub(super) fn stage_nodes(
         node_key_checksum: hasher.finish(),
         repository_key: (!repository_ambiguous).then_some(repository_key).flatten(),
         delta_node_ids,
+        index_keys,
+        content_only,
     })
 }
 
@@ -109,7 +124,7 @@ pub(super) fn stage_edges(
     let path = work.path("edges.bin");
     let mut writer = BufWriter::new(File::create(&path)?);
     let base_count = base.header.section(SectionKind::Edges).record_count;
-    let mut base_map = FixedMapFile::create(&work.path("base-edge-map.bin"), base_count, 8)?;
+    let mut base_map = FixedMap::create(work, "base-edge-map.bin", base_count, 8)?;
     let mut delta_map = vec![0_u64; delta.edges().len()];
     let mut reader =
         FixedSectionReader::<{ EDGE_RECORD_LEN as usize }>::open(base, SectionKind::Edges)?;
@@ -178,7 +193,7 @@ pub(super) fn stage_unresolved(
     let path = work.path("unresolved.bin");
     let mut writer = BufWriter::new(File::create(&path)?);
     let base_count = base.header.section(SectionKind::Unresolved).record_count;
-    let mut base_map = FixedMapFile::create(&work.path("base-unresolved-map.bin"), base_count, 8)?;
+    let mut base_map = FixedMap::create(work, "base-unresolved-map.bin", base_count, 8)?;
     let mut delta_map = vec![0_u64; delta.unresolved().len()];
     let mut reader = FixedSectionReader::<{ UNRESOLVED_RECORD_LEN as usize }>::open(
         base,

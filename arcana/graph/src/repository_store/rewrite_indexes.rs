@@ -95,7 +95,18 @@ fn stage_string_index(
     };
     let mut writer = BufWriter::new(File::create(output)?);
     let mut delta_index = 0_usize;
-    let mut base_next = next_base_string_index(base, changed, strings, &mut reader, &key)?;
+    // Sequential staging already produced these remapped keys in node ID order.
+    // Avoid a random 88-byte store read per node for each of the two indexes.
+    let mut lookup = |id: NodeId| match &nodes.index_keys {
+        Some(keys) => keys
+            .get(id.0 as usize)
+            .map(|pair| pair[usize::from(kind == SectionKind::PathIndex)])
+            .ok_or(RepositoryStoreWriteError::MissingRewriteMapping(
+                "index-key",
+            )),
+        None => strings.remap_base(key(&base.node_record(id.0)?)),
+    };
+    let mut base_next = next_base_string_index(changed, &mut reader, &mut lookup)?;
     let mut written = 0_u64;
 
     while base_next.is_some() || delta_index < delta_entries.len() {
@@ -103,7 +114,7 @@ fn stage_string_index(
         match (base_next, delta_next) {
             (Some(base_entry), Some(delta_entry)) if base_entry <= delta_entry => {
                 write_node_id(&mut writer, base_entry.1)?;
-                base_next = next_base_string_index(base, changed, strings, &mut reader, &key)?;
+                base_next = next_base_string_index(changed, &mut reader, &mut lookup)?;
             }
             (_, Some(delta_entry)) => {
                 write_node_id(&mut writer, delta_entry.1)?;
@@ -111,7 +122,7 @@ fn stage_string_index(
             }
             (Some(base_entry), None) => {
                 write_node_id(&mut writer, base_entry.1)?;
-                base_next = next_base_string_index(base, changed, strings, &mut reader, &key)?;
+                base_next = next_base_string_index(changed, &mut reader, &mut lookup)?;
             }
             (None, None) => break,
         }
@@ -128,19 +139,16 @@ fn stage_string_index(
 }
 
 fn next_base_string_index<const N: usize>(
-    base: &mut RepositoryStoreFile,
     changed: &ChangedRecords,
-    strings: &mut RewriteStrings,
     reader: &mut FixedSectionReader<N>,
-    key: &impl Fn(&super::CompactNodeRecord) -> StringId,
+    key: &mut impl FnMut(NodeId) -> Result<StringId, RepositoryStoreWriteError>,
 ) -> Result<Option<(StringId, NodeId)>, RepositoryStoreWriteError> {
     while let Some((_, bytes)) = reader.next()? {
         let node_id = NodeId(get_u32(&bytes, 0));
         if changed.nodes.contains(&u64::from(node_id.0)) {
             continue;
         }
-        let node = base.node_record(node_id.0)?;
-        return Ok(Some((strings.remap_base(key(&node))?, node_id)));
+        return Ok(Some((key(node_id)?, node_id)));
     }
     Ok(None)
 }

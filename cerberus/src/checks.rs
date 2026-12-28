@@ -32,29 +32,22 @@ pub(crate) fn run(
             let cwd = checkout.pin_cwd(&check.cwd)?;
             guard()?;
             let start = Instant::now();
-            #[cfg(not(target_os = "macos"))]
-            let (mut child, pipe) = spawn(check, &cwd.path).map_err(|e| {
+            let launch_error = |e| {
                 Failure::new(
                     "launch_error",
                     format!("Could not start check {}: {e}", index + 1),
                 )
-            })?;
+            };
             #[cfg(not(target_os = "macos"))]
-            started = true;
+            let (mut child, pipe) = spawn(check, &cwd.path).map_err(launch_error)?;
             #[cfg(not(target_os = "macos"))]
             drop(cwd);
             #[cfg(target_os = "macos")]
-            let (mut child, pipe, status) = spawn_macos(check, cwd, launcher).map_err(|e| {
-                Failure::new(
-                    "launch_error",
-                    format!("Could not start check {}: {e}", index + 1),
-                )
-            })?;
+            let (mut child, pipe, status) =
+                spawn_macos(check, cwd, launcher).map_err(launch_error)?;
             #[cfg(target_os = "macos")]
-            {
-                handoff(&mut *child, status, guard, start, timeout)?;
-                started = true;
-            }
+            handoff(&mut *child, status, guard, start, timeout)?;
+            started = true;
             collect(&mut *child, pipe, guard, timeout, start)
         };
         let outcome = run();

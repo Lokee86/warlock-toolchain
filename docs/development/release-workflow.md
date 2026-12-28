@@ -120,7 +120,7 @@ python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH -
 python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH --component arcana
 ```
 
-The workflow uses the same installer as `python scripts/install.py --source build`. On Unix it installs the selected [manual pages](../reference/installation.md#manual-pages) by default. Use `--man-dir <DIR>` to choose their destination or `--skip-man` to omit them.
+The workflow uses the same installer as `python scripts/install.py --source build`. It installs the selected [manual pages](../reference/installation.md#manual-pages) by default on all platforms. Use `--man-dir <DIR>` to choose their destination or `--skip-man` to omit them.
 
 Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The default install includes `scribe`, `warlock-mcp` and `warlock` when present. Configure the client with the executable path and an authorized checkout. [Warlock MCP setup](../reference/warlock-mcp.md)
 

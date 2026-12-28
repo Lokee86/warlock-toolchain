@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/inst
 irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
 ```
 
-Flags: `--version <VER>` / `-Version` (default `latest`, resolved via the GitHub API), `--bin-dir`, `--adapters-dir`, repeatable `--component`, `--skip-skills`, `--repo <OWNER/REPO>` (default `Lokee86/warlock-toolchain`), `--base-url <URL>` (local mirrors/testing), `--dry-run`, and `--help`. The installers then print the `warlock-mcp doctor` and `warlock-mcp init` next steps.
+Flags: `--version <VER>` / `-Version` (default `latest`, resolved via the GitHub API), `--bin-dir`, `--adapters-dir`, `--man-dir` / `-ManDir`, repeatable `--component`, `--skip-skills`, `--skip-man` / `-SkipMan`, `--repo <OWNER/REPO>` (default `Lokee86/warlock-toolchain`), `--base-url <URL>` (local mirrors/testing), `--dry-run`, and `--help`. The installers then print the `warlock-mcp doctor` and `warlock-mcp init` next steps.
 
 ## Package managers
 
@@ -98,7 +98,7 @@ man warlock
 
 If `man -w` points to an older page in a linked directory, use the printed `man -M` command to read the new copy. To prioritize the default installation, add the parent of `man1` with `export MANPATH="$HOME/.local/share/man:${MANPATH:-}"`. For an uninstalled build, use `man -M "$PWD/build/share/man" arcana`. Preview the optional desktop manual directly with `man ./man/warlock-ui.1`.
 
-The Python installers and `install.sh` accept `--man-dir <DIR>` for the directory containing the `.1` files and `--skip-man` to omit them. Windows requires an explicit `--man-dir`.
+The Python installers, `install.sh`, and `install.ps1` install man pages by default on all platforms. Use `--man-dir <DIR>` (`-ManDir <DIR>`) to override the directory containing the `.1` files and `--skip-man` (`-SkipMan`) to omit them.
 
 ### Upgrade an existing installation
 

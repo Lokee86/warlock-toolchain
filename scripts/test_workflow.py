@@ -105,7 +105,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 (installed / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").is_file()
             )
             self.assertTrue((skills / "lexicon-arcana" / "SKILL.md").is_file())
-            self.assertFalse((installed / "share/man").exists())
+            self.assertTrue((installed / "man" / "man1" / "lexicon.1").is_file())
             self.assertFalse((installed / "grimoire.exe").exists())
 
             workflow.install(build, root / "full", skill_roots=[])
@@ -638,7 +638,14 @@ class WorkflowSmokeTests(unittest.TestCase):
             out = root / "out"
             bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir, skip_man=True)
             self.assertFalse(man_dir.exists())
-            # An explicit --man-dir installs pages even on non-Unix platforms.
+            # Default install publishes pages on all platforms including Windows; --skip-man opts out.
+            with mock.patch("platform.system", return_value="Windows"):
+                (root / "bin" / "arcana.exe").write_bytes(b"arcana")
+                win_out = root / "win-out"
+                bundle_installer.install(root, win_out, ["arcana"], skill_roots=[], skip_man=True)
+                self.assertFalse((win_out / "man").exists())
+                bundle_installer.install(root, win_out, ["arcana"], skill_roots=[])
+                self.assertTrue((win_out / "man" / "man1" / "arcana.1").is_file())
             bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir)
             self.assertTrue((man_dir / "arcana.1").is_file())
 

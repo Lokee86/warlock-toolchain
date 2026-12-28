@@ -299,14 +299,11 @@ class WorkflowSmokeTests(unittest.TestCase):
         sync.assert_called_once_with(protocol.call_args.args[0])
         versions.assert_called_once_with(mock.ANY, "benchmark-test", ["arcana", "pitlord", "warlock-mcp", "scribe"])
         commands = [call.args[0] for call in run.call_args_list]
-        joined = [" ".join(str(part) for part in command) for command in commands]
-        self.assertFalse(any("lexicon-cli" in command and "cargo" in command for command in joined))
-        self.assertTrue(any("archivist-cli" in command for command in joined))
-        for package in ("warlock-cli", "warlock-ui"):
-            self.assertFalse(any(package in command for command in commands))
-        self.assertFalse(any("./cmd/lexicon" in command for command in commands))
-        self.assertFalse(any("./cmd/grimoire" in command for command in commands))
-        self.assertFalse(any(workflow.executable_name("grimoire") in command for command in commands))
+        build = ["cargo", "build", "--jobs", "1", "--release", "--locked"]
+        self.assertEqual(commands, [
+            [*build, "--package=arcana", "--package=warlock-mcp", "--package=archivist-cli"],
+            [*build, "--package=pitlord-cli"],
+        ])
 
     def test_component_tests_are_cpu_bounded_by_default(self) -> None:
         calls: list[tuple[list[str], Path, dict[str, str] | None]] = []

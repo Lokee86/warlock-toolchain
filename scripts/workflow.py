@@ -233,36 +233,23 @@ def _build(version: str, output: Path, jobs: int, components: Sequence[str]) -> 
     release_env["WARLOCK_MCP_VERSION"] = version
     release_env["SCRIBE_VERSION"] = version
 
-    if "arcana" in selected:
-        run(
-            [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "--manifest-path", str(ROOT / "arcana" / "Cargo.toml")],
-            ROOT, release_env,
-        )
-        copy_file(ROOT / "target" / "release" / executable_name("arcana"), bin_dir / executable_name("arcana"))
-        package_lexicon_adapters(output, cargo, jobs, build_env)
-        verify_arcana_protocol(output)
-
+    build = [cargo, "build", "--jobs", str(jobs), "--release", "--locked"]
+    # MCP already links Arcana and Scribe. Share their dependency build.
+    packages = {"arcana": "arcana", "warlock-mcp": "warlock-mcp", "scribe": "archivist-cli"}
+    shared = [f"--package={package}" for name, package in packages.items() if name in selected]
+    if shared:
+        run([*build, *shared], ROOT, release_env)
+    # Pitlord's standalone docs feature must stay out of the MCP build.
     if "pitlord" in selected:
-        run(
-            [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "-p", "pitlord-cli"],
-            ROOT, release_env,
-        )
-        copy_file(ROOT / "target" / "release" / executable_name("pitlord"), bin_dir / executable_name("pitlord"))
+        run([*build, "--package=pitlord-cli"], ROOT, release_env)
 
-    for name, package in (
-        ("warlock-mcp", "warlock-mcp"),
-        ("scribe", "archivist-cli"),
-    ):
-        if name not in selected:
-            continue
-        run(
-            [cargo, "build", "--jobs", str(jobs), "--release", "--locked", "-p", package],
-            ROOT, release_env,
-        )
+    for name in selected:
         binary = executable_name(name)
         copy_file(ROOT / "target" / "release" / binary, bin_dir / binary)
 
     if "arcana" in selected:
+        package_lexicon_adapters(output, cargo, jobs, build_env)
+        verify_arcana_protocol(output)
         verify_arcana_publication(output)
         copy_file(
             ROOT / "skills" / "lexicon-arcana" / "SKILL.md",

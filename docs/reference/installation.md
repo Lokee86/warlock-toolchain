@@ -12,7 +12,7 @@ The [Warlock tools](../../README.md#tools) are separate programs developed in th
 
 | What you install | Commands you get |
 | --- | --- |
-| [Warlock v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
+| [Warlock v0.7.3](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3), [v0.7.2](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2), [v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
 | [Full build from `main`](#recommended-installation) | The same five commands plus [`warlock`](warlock-manual.md#warlock-unified-cli-warlock), which runs the other tools for you |
 | [Optional desktop app](warlock-manual.md#optional-native-gui-warlock-ui) | Build `warlock-ui` separately from the same revision as the command-line tools |
 
@@ -138,7 +138,7 @@ python scripts/install.py --bin-dir /path/on/your/PATH --component arcana
 python scripts/install.py --bin-dir /path/on/your/PATH --component scribe
 ```
 
-If you install only `warlock-mcp`, [`warlock-mcp doctor`](warlock-mcp.md#command-line) still checks the full toolchain for that version. It exits with code `1` if any companion command is missing. To check a separate, complete bundle, run `warlock-mcp doctor --bundle /path/to/bundle`.
+If you install only `warlock-mcp`, [`warlock-mcp doctor`](warlock-mcp.md#command-line) still checks the required toolchain commands for that version. It exits with code `1` if any companion command is missing. To check a separate, complete bundle, run `warlock-mcp doctor --bundle /path/to/bundle`.
 
 ## Verify the installation
 

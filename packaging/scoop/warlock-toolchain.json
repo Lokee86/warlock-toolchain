@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-windows-x86_64.zip",
-      "hash": "b2f3076a358b1c8b96f49bd92c227b23b8e83cec8f91355ca75b0b7c8e1e6858"
+      "hash": "7e7d2904ba5ce0bd05c11f584be5e87feaf2c2bb5d57a60a66593baefe1f5390"
     }
   },
   "bin": [
@@ -14,8 +14,7 @@
     "bin/arcana.exe",
     "bin/pitlord.exe",
     "bin/scribe.exe",
-    "bin/warlock-mcp.exe",
-    "bin/warlock.exe"
+    "bin/warlock-mcp.exe"
   ],
   "checkver": {
     "github": "https://github.com/Lokee86/warlock-toolchain"

@@ -7,14 +7,10 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
 
-const TOOLS: &[&str] = &[
-    "warlock",
-    "lexicon",
-    "arcana",
-    "pitlord",
-    "scribe",
-    "warlock-mcp",
-];
+const REQUIRED_TOOLS: &[&str] = &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"];
+/// Source-build extras outside the released five-program bundle. Absence is
+/// not a failure; a present copy must still match the expected version.
+const OPTIONAL_TOOLS: &[&str] = &["warlock"];
 const RUNTIMES: &[(&str, &str, &[&str])] = &[
     ("go", "version", &["go"]),
     ("dotnet", "--version", &["csharp"]),
@@ -154,13 +150,13 @@ fn probe_version(path: &Path, arg: &str) -> Option<String> {
         .then(|| parse_version(&String::from_utf8_lossy(&output.stdout)))?
 }
 
-fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str) -> Value {
+fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str, required: bool) -> Value {
     if tool == "warlock-mcp" && bundle.is_none() {
         let path = std::env::current_exe()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         return json!({
-            "name": tool, "found": true, "path": path,
+            "name": tool, "required": required, "found": true, "path": path,
             "version": expected, "matches_expected": true,
         });
     }
@@ -182,6 +178,7 @@ fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str) -> Value {
         });
     json!({
         "name": tool,
+        "required": required,
         "found": path.is_some(),
         "path": path.map(|path| path.display().to_string()),
         "version": version,
@@ -276,8 +273,10 @@ fn text_binaries(binaries: &[Value]) -> Vec<String> {
                 "ok"
             } else if binary["found"].as_bool().unwrap_or(false) {
                 "mismatch"
-            } else {
+            } else if binary["required"].as_bool().unwrap_or(true) {
                 "missing"
+            } else {
+                "absent"
             };
             let version = binary["version"].as_str().unwrap_or("-");
             let path = binary["path"].as_str().unwrap_or("-");
@@ -373,9 +372,14 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         "warlock-mcp: running diagnostics…",
         crate::progress::should_enable(parsed.json),
     );
-    let binaries: Vec<Value> = TOOLS
+    let binaries: Vec<Value> = REQUIRED_TOOLS
         .iter()
-        .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version))
+        .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version, true))
+        .chain(
+            OPTIONAL_TOOLS
+                .iter()
+                .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version, false)),
+        )
         .collect();
     let runtimes: Vec<Value> = RUNTIMES
         .iter()
@@ -383,8 +387,10 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         .collect();
     let repo = parsed.repo.as_deref().map(repo_report);
     let binaries_ok = binaries.iter().all(|binary| {
-        binary["found"].as_bool().unwrap_or(false)
-            && binary["matches_expected"].as_bool().unwrap_or(false)
+        let found = binary["found"].as_bool().unwrap_or(false);
+        let matches = binary["matches_expected"].as_bool().unwrap_or(false);
+        let required = binary["required"].as_bool().unwrap_or(true);
+        (found && matches) || (!found && !required)
     });
     let repo_ok = parsed.repo.as_deref().is_none_or(|repo| repo.is_dir());
     let report = json!({

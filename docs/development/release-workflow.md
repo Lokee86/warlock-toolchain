@@ -8,7 +8,7 @@ Define the build, test, packaging, installation, verification, and GitHub releas
 
 ## Overview
 
-The shared workflow builds the five [Warlock v0.7.0 tools](../../README.md#tools): Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`), and Warlock MCP. All five executables report the requested bundle version. The [desktop app](../reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately.
+The shared workflow builds the five [Warlock v0.7.0 tools](../../README.md#tools) plus the unified `warlock` command: Lexicon and its external adapter runtimes (`go-semantic`, `csharp`, `typescript`), Arcana, Pitlord, Archivist (`scribe`), Warlock MCP and the unified `warlock` CLI. All six executables report the requested bundle version. The [desktop app](../reference/warlock-manual.md#optional-native-gui-warlock-ui) builds separately.
 
 Grimoire, its MCP/discovery runtime, its skill, Lodestone, and the retired legacy Go Lexicon engine/adapters are not active release inputs.
 
@@ -49,7 +49,7 @@ python scripts/workflow.py build --version dev --component arcana
 python scripts/workflow.py build --version dev --component lexicon --component arcana
 ```
 
-Select `lexicon`, `arcana`, `pitlord`, `scribe`, or `warlock-mcp`. Omit selectors to build the full bundle.
+Select `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp` or `warlock`. Omit selectors to build the full bundle.
 
 ## Tests
 
@@ -91,6 +91,7 @@ build/
     pitlord(.exe)
     warlock-mcp(.exe)
     scribe(.exe)
+    warlock(.exe)
   share/man/man1/
     <one .1 file per built command>
   adapters/
@@ -121,7 +122,7 @@ python scripts/workflow.py install --source build --bin-dir /path/on/your/PATH -
 
 The workflow uses the same installer as `python scripts/install.py --source build`. On Unix it installs the selected [manual pages](../reference/installation.md#manual-pages) by default. Use `--man-dir <DIR>` to choose their destination or `--skip-man` to omit them.
 
-Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The default install includes `scribe` and `warlock-mcp` when present. Configure the client with the executable path and an authorized checkout. [Warlock MCP setup](../reference/warlock-mcp.md)
+Selecting Lexicon also installs its runtime adapter tree. When Lexicon and Arcana are installed together, the installer writes the production `lexicon-arcana` skill to `~/.agents/skills` and `~/.hermes/skills` by default. Use repeatable `--skills-dir` options to choose other roots or `--skip-skills` to omit it. Installing only one component does not install the combined skill. The default install includes `scribe`, `warlock-mcp` and `warlock` when present. Configure the client with the executable path and an authorized checkout. [Warlock MCP setup](../reference/warlock-mcp.md)
 
 ## Release packaging
 
@@ -175,7 +176,7 @@ python scripts/sync_distribution.py --version 0.7.1 --checksums dist/SHA256SUMS.
 python scripts/sync_distribution.py --version 0.7.1 --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version auto
 ```
 
-It writes `packaging/homebrew/warlock-toolchain.rb` (macOS arm/intel + Linux x86-64, `libexec` layout keeping `bin`/`adapters` co-located), `packaging/scoop/warlock-toolchain.json`, and `packaging/winget/Lokee86.WarlockToolchain.yaml` (manifest 1.6 singleton). `--check` verifies committed manifests without writing and exits 1 on drift. `--sync-hermes` updates `WARLOCK_VERSION` in `integrations/hermes/launch.py` and `tests/test_hermes_warlock.py`, refreshes the pinned `v<version>`/`warlock-mcp <version>` strings in the Hermes README, and optionally bumps the plugin `"version"` in `integrations/hermes/plugin.json` and the README.
+It writes `packaging/homebrew/warlock-toolchain.rb` (macOS arm/intel + Linux x86-64, `libexec` layout keeping `bin`/`adapters` co-located), `packaging/scoop/warlock-toolchain.json`, and `packaging/winget/Lokee86.WarlockToolchain.yaml` (manifest 1.6 singleton). `bundle_tools` selects the executable set declared in those manifests: released bundles ship the five toolchain commands, while the unified `warlock` CLI and `warlock-ui` are source builds that never appear in manifests. The unified 0.8 line carries its own program contract on its release branch. `--check` verifies committed manifests without writing and exits 1 on drift. `--sync-hermes` updates `WARLOCK_VERSION` in `integrations/hermes/launch.py` and `tests/test_hermes_warlock.py`, refreshes the pinned `v<version>`/`warlock-mcp <version>` strings in the Hermes README, and optionally bumps the plugin `"version"` in `integrations/hermes/plugin.json` and the README.
 
 Only `--sync-hermes` updates the [Hermes release file](../../packaging/hermes/release.json), which supplies the pinned version and all four archive digests to CI. Package-only refreshes leave that file and the installed launcher pin alone. Use `--sync-hermes --hermes-plugin-version auto` to increment the plugin patch number once when the stable bundle advances. Repeating a release preserves the plugin version. Automatic sync rejects a downgrade. Pass an exact plugin version instead for a deliberate version choice, or omit the plugin option for a bundle-only edit. Repeat the sync command with `--check` to verify all files without writing.
 

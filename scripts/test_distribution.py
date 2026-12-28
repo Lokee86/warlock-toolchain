@@ -96,7 +96,7 @@ class ManifestTests(unittest.TestCase):
         for target in ("darwin-aarch64", "darwin-x86_64", "linux-x86_64"):
             self.assertIn(DIGESTS[target], text)
             self.assertIn(sd.bundle_url(sd.DEFAULT_REPO, VERSION, target), text)
-        for tool in sd.TOOLS:
+        for tool in sd.bundle_tools(VERSION):
             self.assertIn(f'libexec/"bin/{tool}"', text)
         self.assertIn('libexec.install "bin", "adapters"', text)
 
@@ -111,7 +111,7 @@ class ManifestTests(unittest.TestCase):
             sd.bundle_url(sd.DEFAULT_REPO, VERSION, "windows-x86_64"),
         )
         self.assertEqual(
-            manifest["bin"], [f"bin/{tool}.exe" for tool in sd.TOOLS]
+            manifest["bin"], [f"bin/{tool}.exe" for tool in sd.bundle_tools(VERSION)]
         )
         self.assertIn("checkver", manifest)
         self.assertIn("autoupdate", manifest)
@@ -140,7 +140,7 @@ class ManifestTests(unittest.TestCase):
         )
         self.assertIn("ManifestType: singleton", text)
         self.assertIn("ManifestVersion: 1.6.0", text)
-        for tool in sd.TOOLS:
+        for tool in sd.bundle_tools(VERSION):
             self.assertIn(f"RelativeFilePath: bin/{tool}.exe", text)
 
     def test_committed_manifests_match_renderer(self):
@@ -204,18 +204,22 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual((packaging / relative).read_text(encoding="utf-8"), expected, relative)
 
     def test_release_before_unified_cli_has_no_missing_executables(self):
-        entries = sd.manifests("0.7.1", DIGESTS, sd.DEFAULT_REPO)
-        self.assertNotIn('bin/"warlock"', entries["homebrew/warlock-toolchain.rb"])
-        self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
-        self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
-        self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
-        self.assertIn("warlock", sd.bundle_tools("0.7.2"))
+        for version in ("0.7.1", "0.7.2", "0.7.3", "0.8.0"):
+            entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+            self.assertNotIn('bin/"warlock"', entries["homebrew/warlock-toolchain.rb"])
+            self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
+            self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
+            self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
+        self.assertNotIn("warlock", sd.bundle_tools("0.8.0"))
 
     def test_prerelease_suffix_does_not_change_tool_selection(self):
-        for version in ("0.7.2.rc1", "0.7.2-rc.1"):
+        for version in ("0.7.3.rc1", "0.7.3-rc.1"):
             entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
             self.assertIn(f"bundle-{version}-", entries["homebrew/warlock-toolchain.rb"])
-            self.assertEqual(sd.bundle_tools(version), sd.TOOLS)
+            self.assertEqual(
+                sd.bundle_tools(version),
+                tuple(tool for tool in sd.TOOLS if tool != "warlock"),
+            )
 
 
 class CheckModeTests(unittest.TestCase):

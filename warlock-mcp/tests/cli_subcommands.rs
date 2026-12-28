@@ -16,6 +16,32 @@ fn run(args: &[&str]) -> Output {
         .expect("spawn warlock-mcp")
 }
 
+fn run_with_path(exe: &Path, args: &[&str], path: &Path) -> Output {
+    Command::new(exe)
+        .args(args)
+        .env("PATH", path)
+        .output()
+        .expect("spawn warlock-mcp")
+}
+
+/// Stage a bundle bin/ where each named tool is a copy of the warlock-mcp
+/// binary, so every tool reports the expected version. Returns the staged
+/// warlock-mcp executable; running it keeps sibling resolution inside the
+/// staged bin directory.
+fn stage_bundle(root: &Path, tools: &[&str]) -> PathBuf {
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
+    for tool in tools {
+        std::fs::copy(
+            env!("CARGO_BIN_EXE_warlock-mcp"),
+            bin.join(format!("{tool}{exe_suffix}")),
+        )
+        .unwrap();
+    }
+    bin.join(format!("warlock-mcp{exe_suffix}"))
+}
+
 fn stdout_json(output: &Output) -> Value {
     let stdout = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(&stdout)
@@ -52,17 +78,25 @@ fn doctor_json_reports_six_binaries() {
     assert_eq!(
         names,
         [
-            "warlock",
             "lexicon",
             "arcana",
             "pitlord",
             "scribe",
-            "warlock-mcp"
+            "warlock-mcp",
+            "warlock"
         ]
     );
-    let self_entry = &binaries[5];
+    let self_entry = &binaries[4];
     assert_eq!(self_entry["found"], true);
     assert_eq!(self_entry["matches_expected"], true);
+    for entry in &binaries[..5] {
+        assert_eq!(
+            entry["required"], true,
+            "{} must be required",
+            entry["name"]
+        );
+    }
+    assert_eq!(binaries[5]["required"], false);
     assert!(report["repo"].is_null(), "repo must be null without --repo");
 }
 
@@ -87,7 +121,10 @@ fn doctor_json_reports_repo_health() {
             .as_array()
             .expect("binaries")
             .iter()
-            .all(|binary| binary["found"] == true && binary["matches_expected"] == true)
+            .all(|binary| {
+                (binary["found"] == true && binary["matches_expected"] == true)
+                    || (binary["found"] == false && binary["required"] == false)
+            })
     );
 }
 
@@ -198,6 +235,104 @@ fn doctor_bundle_probes_bundled_warlock_mcp() {
             .as_str()
             .is_some_and(|path| Path::new(path).starts_with(temp.path()))
     );
+}
+
+#[test]
+fn doctor_five_program_bundle_exits_zero() {
+    let bundle = tempfile::tempdir().expect("bundle");
+    let empty_path = tempfile::tempdir().expect("empty path");
+    let staged = stage_bundle(
+        bundle.path(),
+        &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"],
+    );
+    let output = run_with_path(
+        &staged,
+        &[
+            "doctor",
+            "--json",
+            "--bundle",
+            bundle.path().to_str().unwrap(),
+        ],
+        empty_path.path(),
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let report = stdout_json(&output);
+    assert_eq!(report["ok"], true);
+    let binaries = report["binaries"].as_array().expect("binaries");
+    let warlock = binaries
+        .iter()
+        .find(|binary| binary["name"] == "warlock")
+        .expect("warlock entry");
+    assert_eq!(warlock["required"], false);
+    assert_eq!(warlock["found"], false);
+}
+
+#[test]
+fn doctor_missing_required_binary_exits_one() {
+    let bundle = tempfile::tempdir().expect("bundle");
+    let empty_path = tempfile::tempdir().expect("empty path");
+    let staged = stage_bundle(
+        bundle.path(),
+        &["lexicon", "pitlord", "scribe", "warlock-mcp"],
+    );
+    let output = run_with_path(
+        &staged,
+        &[
+            "doctor",
+            "--json",
+            "--bundle",
+            bundle.path().to_str().unwrap(),
+        ],
+        empty_path.path(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report = stdout_json(&output);
+    assert_eq!(report["ok"], false);
+    let arcana = report["binaries"]
+        .as_array()
+        .expect("binaries")
+        .iter()
+        .find(|binary| binary["name"] == "arcana")
+        .expect("arcana entry");
+    assert_eq!(arcana["found"], false);
+    assert_eq!(arcana["required"], true);
+}
+
+#[test]
+fn doctor_mismatched_optional_warlock_exits_one() {
+    let bundle = tempfile::tempdir().expect("bundle");
+    let empty_path = tempfile::tempdir().expect("empty path");
+    let staged = stage_bundle(
+        bundle.path(),
+        &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"],
+    );
+    // A present but non-runnable optional binary reports a version mismatch.
+    let warlock_exe = if cfg!(windows) {
+        "warlock.exe"
+    } else {
+        "warlock"
+    };
+    std::fs::write(bundle.path().join("bin").join(warlock_exe), b"stub").unwrap();
+    let output = run_with_path(
+        &staged,
+        &[
+            "doctor",
+            "--json",
+            "--bundle",
+            bundle.path().to_str().unwrap(),
+        ],
+        empty_path.path(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report = stdout_json(&output);
+    let warlock = report["binaries"]
+        .as_array()
+        .expect("binaries")
+        .iter()
+        .find(|binary| binary["name"] == "warlock")
+        .expect("warlock entry");
+    assert_eq!(warlock["found"], true);
+    assert_eq!(warlock["matches_expected"], false);
 }
 
 #[test]

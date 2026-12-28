@@ -144,9 +144,12 @@ fn add_dependency(
         return;
     }
     let mut attrs = json!({
+        "build": category == "build",
         "constraint": constraint,
         "category": category,
-        "dev": category == "development",
+        "dev": matches!(category, "development" | "test"),
+        "optional": category == "optional",
+        "peer": category == "peer",
         "path": manifest_path,
     });
     if let Some(path) = local_path {
@@ -164,41 +167,98 @@ fn add_dependency(
 
 fn gems(source: &str, path: &str) -> Vec<(String, String, String)> {
     let mut result = Vec::new();
-    let mut in_dev_group = false;
+    let mut group = "runtime";
+    let gemspec = path.ends_with(".gemspec");
     for raw in source.lines() {
-        let line = raw.trim();
-        if line.starts_with("group ") && line.contains("development") {
-            in_dev_group = true;
+        let line = raw.split('#').next().unwrap_or_default().trim();
+        if let Some(category) = group_category(line) {
+            group = category;
             continue;
         }
-        if in_dev_group && line == "end" {
-            in_dev_group = false;
+        if line == "end" {
+            group = "runtime";
             continue;
         }
-        let category = if path.ends_with(".gemspec") && line.contains("add_development_dependency")
-        {
-            "development"
-        } else if line.contains("gem ") || line.contains("add_dependency") {
-            if in_dev_group {
-                "development"
-            } else {
-                "runtime"
+        let (category, rest) = if gemspec {
+            match dependency_call_tail(line) {
+                Some((development, tail)) => (
+                    if development {
+                        "development"
+                    } else {
+                        "runtime"
+                    },
+                    tail,
+                ),
+                None => continue,
             }
         } else {
+            match gem_call_tail(line) {
+                Some(tail) => (group, tail),
+                None => continue,
+            }
+        };
+        let Some((name, tail)) = quoted_token(rest) else {
             continue;
         };
-        let values = line.split('"').collect::<Vec<_>>();
-        if values.len() < 2 {
-            continue;
-        }
-        let name = values[1].to_string();
         if name == "name" {
             continue;
         }
-        let constraint = values.get(3).copied().unwrap_or("").to_string();
+        let constraint = quoted_token(tail).map_or(String::new(), |(value, _)| value);
         result.push((name, constraint, category.into()));
     }
     result
+}
+
+fn group_category(line: &str) -> Option<&'static str> {
+    let rest = line.strip_prefix("group")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let args = rest.trim_start();
+    if args.is_empty() || args.starts_with('{') || (!args.contains('{') && !args.contains("do")) {
+        return None;
+    }
+    ["development", "test", "build", "optional", "peer"]
+        .iter()
+        .filter_map(|name| line.find(&format!(":{name}")).map(|pos| (pos, *name)))
+        .min_by_key(|(pos, _)| *pos)
+        .map(|(_, name)| name)
+}
+
+fn gem_call_tail(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("gem")?;
+    rest.starts_with(char::is_whitespace).then_some(rest)
+}
+
+fn dependency_call_tail(line: &str) -> Option<(bool, &str)> {
+    for (marker, development) in [
+        ("add_development_dependency", true),
+        ("add_runtime_dependency", false),
+        ("add_dependency", false),
+    ] {
+        if let Some(pos) = line.find(marker) {
+            let bounded =
+                pos == 0 || !line[..pos].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+            let rest = &line[pos + marker.len()..];
+            if bounded && rest.starts_with(char::is_whitespace) {
+                return Some((development, rest));
+            }
+        }
+    }
+    None
+}
+
+fn quoted_token(text: &str) -> Option<(String, &str)> {
+    let bytes = text.as_bytes();
+    let start = bytes.iter().position(|b| matches!(b, b'"' | b'\''))?;
+    let quote = bytes[start];
+    let end = text[start + 1..]
+        .find(|c| ['"', '\''].contains(&c))
+        .map(|offset| start + 1 + offset)?;
+    if end == start + 1 || bytes[end] != quote {
+        return None;
+    }
+    Some((text[start + 1..end].to_owned(), &text[end + 1..]))
 }
 
 fn resolve_local(source_path: &str, target: &str) -> Option<String> {

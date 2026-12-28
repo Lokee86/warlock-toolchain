@@ -138,6 +138,8 @@ The [Rust adapter](../../lexicon/adapters/rust/README.md) resolves local Cargo p
 
 The Kotlin adapter treats XML comments and CDATA sections in `pom.xml` as non-markup content, so dependencies declared inside them are not indexed.
 
+The Ruby adapter reads single- or double-quoted `gem` calls in a `Gemfile`, classifies `group :test` entries as `test` dependencies rather than runtime, and ignores `#` comment lines in manifests.
+
 ## Runtime ownership
 
 As of `0.2.0`, the Rust `lexicon` crate and separate `lexicon-cli` crate are the sole Lexicon implementation. The legacy Go engine (`cmd/`, `internal/`, `go.mod`) and legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`) are retired; only `lexicon/adapters/go-semantic/` remains in Go to invoke Go's type checker for Go repositories.

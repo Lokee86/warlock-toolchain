@@ -100,8 +100,9 @@ impl Server {
             true
         };
         if !approved {
-            // Let the same native approval gate report any unapplied edit.
-            return prepared.execute(false).map_err(|error| error.value());
+            return prepared
+                .execute_with_cancel(false, || context.ct.is_cancelled())
+                .map_err(|error| error.value());
         }
         let permit = WORKERS.acquire().await.map_err(worker_error)?;
         let cancellation = context.ct.clone();

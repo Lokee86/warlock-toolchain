@@ -54,13 +54,17 @@ fn approval_cancellation_and_live_checkout_grant_precede_writes() {
     let rejected = prepared().execute(false).unwrap_err();
     assert_eq!(rejected.code, "approval_required");
     assert_eq!(rejected.value()["verification"], "not_run");
-    assert_eq!(
-        prepared()
-            .execute_with_cancel(true, || true)
-            .unwrap_err()
-            .code,
-        "cancelled"
-    );
+    for approved in [false, true] {
+        let error = prepared()
+            .execute_with_cancel(approved, || true)
+            .unwrap_err();
+        assert_eq!(error.code, "cancelled");
+        let receipt = error.value();
+        assert_eq!(receipt["write"], "none");
+        assert_eq!(receipt["files"], 0);
+        assert_eq!(receipt["verification"], "not_run");
+        assert_eq!(receipt["checks_run"], 0);
+    }
     let pending = prepared();
     grant.store(false, Ordering::Release);
     assert_eq!(pending.execute(true).unwrap_err().value()["write"], "none");

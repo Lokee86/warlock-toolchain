@@ -244,7 +244,8 @@ fn cerberus_cancelled_approval_leaves_checkout_unchanged() {
     #[cfg(target_os = "macos")]
     install_test_launcher(&bundle);
     let mut wire = Wire::configured(&repo, &data, &bundle, true, &["--cerberus-inherit-sandbox"]);
-    let request = |text| json!({"edits":[{"path":"note.txt","create":text}],"verify_write":true});
+    let request =
+        |text| json!({"edits":[{"path":"notes/note.txt","create":text}],"verify_write":true});
     let id = wire.begin_tool("warlock_cerberus_apply", request("cancelled"));
     let prompt = wire.confirmation();
     wire.notify(
@@ -252,8 +253,12 @@ fn cerberus_cancelled_approval_leaves_checkout_unchanged() {
         json!({"requestId":id,"reason":"test cancellation"}),
     );
     wire.answer(&prompt, true);
-    wire.request("ping", json!({}));
-    assert!(!repo.join("note.txt").exists());
+    let cancelled = operation(wire.result(id), Some("cancelled"));
+    assert_eq!(cancelled["write"], "none");
+    assert_eq!(cancelled["files"], 0);
+    assert_eq!(cancelled["verification"], "not_run");
+    assert_eq!(cancelled["checks_run"], 0);
+    assert!(!repo.join("notes").exists());
 
     // A subsequent approved create also detects a late write from the cancelled call.
     let id = wire.begin_tool("warlock_cerberus_apply", request("approved"));
@@ -262,7 +267,7 @@ fn cerberus_cancelled_approval_leaves_checkout_unchanged() {
     let result = operation(wire.result(id), None);
     assert_eq!(result["verification"], "written");
     assert_eq!(
-        fs::read_to_string(repo.join("note.txt")).unwrap(),
+        fs::read_to_string(repo.join("notes/note.txt")).unwrap(),
         "approved"
     );
 }
@@ -309,6 +314,13 @@ fn cerberus_cancelled_check_stops_child_and_keeps_edits() {
         Err(fs::TryLockError::WouldBlock) => false,
         Err(error) => panic!("checking child lock: {error}"),
     });
+    let cancelled = operation(wire.result(id), Some("cancelled"));
+    assert_eq!(cancelled["write"], "applied");
+    assert_eq!(cancelled["files"], 1);
+    assert_eq!(cancelled["verification"], "error");
+    assert_eq!(cancelled["check"], 1);
+    assert_eq!(cancelled["checks_run"], 1);
+    assert_eq!(cancelled["checks_total"], 2);
     wire.request("ping", json!({}));
     assert_eq!(
         fs::read_to_string(repo.join("note.txt")).unwrap(),

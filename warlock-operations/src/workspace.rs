@@ -74,12 +74,6 @@ impl PreparedCall {
     }
 
     fn dispatch(self, approved: bool, cancelled: impl Fn() -> bool) -> Result<Value> {
-        if self.approval.is_some() && !approved {
-            return Err(Error::new(
-                "approval_required",
-                "The operation requires approval.",
-            ));
-        }
         let check_cancel = || {
             if cancelled() {
                 Err(Error::new(
@@ -91,6 +85,12 @@ impl PreparedCall {
             }
         };
         check_cancel()?;
+        if self.approval.is_some() && !approved {
+            return Err(Error::new(
+                "approval_required",
+                "The operation requires approval.",
+            ));
+        }
         let workspace = Arc::clone(&self.workspace);
         workspace.check_grant()?;
         if self.operation.handler == Handler::Watch

@@ -23,7 +23,10 @@ SOURCES = ("*.rs", "Cargo.toml", "*/Cargo.toml", "Cargo.lock", "*/Cargo.lock",
 def stage(destination, base=None, *, sources=SOURCES):
     destination.mkdir(parents=True)
     if base:
-        data = subprocess.check_output(["git", "archive", base, "--", *sources], cwd=ROOT)
+        # Keep committed LF bytes when a renamed file moves under eol=lf.
+        data = subprocess.check_output(
+            ["git", "-c", "core.autocrlf=false", "archive", base, "--", *sources], cwd=ROOT,
+        )
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             if any(not (m.isfile() or m.isdir()) for m in archive):
                 raise ValueError("Unexpected link in baseline")
@@ -58,6 +61,28 @@ def packages(root):
     return result
 
 
+def validate_crate(root, crate, paths, allowed, nested):
+    name = crate["name"]
+    path = paths[name]
+    for target in crate["targets"]:
+        src = Path(target["src_path"]).resolve()
+        if not src.is_relative_to(root / path) or any(src.is_relative_to(root / n) for n in nested):
+            raise ValueError(f"{path}/Cargo.toml: target outside its own crate: {src}")
+    for dep in crate["dependencies"]:
+        target = dep["name"]
+        if not dep.get("path") and target not in paths:
+            continue
+        # Pitlord sees normalized fact constructors in fixtures and examples.
+        # Runtime code must still go through arcana-index.
+        if (name, target) == ("arcana", "lexicon") and dep["kind"] != "dev":
+            raise ValueError(f"{path}/Cargo.toml: arcana -> lexicon is restricted to dev-dependencies")
+        # Cargo can drop the Windows extended-path prefix on dependencies.
+        if (target not in allowed[name] or not dep.get("path")
+                or not Path(dep["path"]).samefile(root / paths[target])):
+            raise ValueError(f"{path}/Cargo.toml: forbidden {dep['kind'] or 'normal'} dependency "
+                             f"{name} -> {target} (allowed: {', '.join(allowed[name]) or 'none'})")
+
+
 def import_policy(root, crates, allowed):
     """Use Cargo's real package names even for renamed and inactive dependencies."""
     paths = {c["name"]: Path(c["manifest_path"]).parent.relative_to(root).as_posix() for c in crates}
@@ -79,23 +104,7 @@ def import_policy(root, crates, allowed):
         path = paths[name]
         nested = [p for p in paths.values() if p.startswith(path + "/")]
         areas.append({"id": name, "paths": [path], "exclude_paths": sorted(nested)})
-        for target in crate["targets"]:
-            src = Path(target["src_path"]).resolve()
-            if not src.is_relative_to(root / path) or any(src.is_relative_to(root / n) for n in nested):
-                raise ValueError(f"{path}/Cargo.toml: target outside its own crate: {src}")
-        for dep in crate["dependencies"]:
-            target = dep["name"]
-            if not dep.get("path") and target not in paths:
-                continue
-            # Pitlord sees normalized fact constructors in fixtures and examples.
-            # Runtime code must still go through arcana-index.
-            if (name, target) == ("arcana", "lexicon") and dep["kind"] != "dev":
-                raise ValueError(f"{path}/Cargo.toml: arcana -> lexicon is restricted to dev-dependencies")
-            # Cargo can drop the Windows extended-path prefix on dependencies.
-            if (target not in allowed[name] or not dep.get("path")
-                    or not Path(dep["path"]).samefile(root / paths[target])):
-                raise ValueError(f"{path}/Cargo.toml: forbidden {dep['kind'] or 'normal'} dependency "
-                                 f"{name} -> {target} (allowed: {', '.join(allowed[name]) or 'none'})")
+        validate_crate(root, crate, paths, allowed, nested)
         forbidden = sorted(paths.keys() - {name, *allowed[name]})
         if forbidden:
             rules.append({"id": f"{name}-imports", "type": "forbid_dependency", "from_areas": [name],

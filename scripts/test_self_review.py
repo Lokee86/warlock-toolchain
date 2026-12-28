@@ -24,11 +24,12 @@ class ReviewTests(unittest.TestCase):
             subprocess.run(["git", *args], cwd=repo, check=True, stdout=subprocess.PIPE)
 
         git("init", "-q")
+        git("config", "core.autocrlf", "true")
         (repo / ".gitignore").write_text(".warlock/\n")
-        (repo / "old.go").write_text("package old\n")
+        (repo / "old.go").write_bytes(b"package old\n")
         nested = Path("engine/src/stable.go")
         (repo / nested).parent.mkdir(parents=True)
-        (repo / nested).write_text("package stable\n")
+        (repo / nested).write_bytes(b"package stable\n")
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
             "commit", "-qm", "base")

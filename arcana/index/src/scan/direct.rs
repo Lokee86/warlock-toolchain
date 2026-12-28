@@ -7,8 +7,11 @@ use crate::{
     repository::{SOURCE_STATE_FILE, SourceState, source_state::SourceScan},
 };
 
-use super::engine_support::adapter_fingerprints;
-use super::execute::execute_analysis_plans_with_state;
+use super::engine_support::{
+    AdapterFingerprints, adapter_fingerprints, capture_plan_fingerprints,
+    confirm_adapter_fingerprints,
+};
+use super::execute::{ExecutionInputs, execute_analysis_plans_with_state};
 use super::{PlanningInput, ScanExecutionError, ScanPlan, plan_scan};
 
 /// An immutable manifest and source capture. It cannot advance a repository head.
@@ -21,9 +24,15 @@ pub struct PreparedScan {
     targeted: Option<Vec<PathBuf>>,
     save_stamps: bool,
     rehash_all: bool,
+    fingerprints: AdapterFingerprints,
 }
 
 impl PreparedScan {
+    /// Confirm the adapters used to plan reuse and produce this snapshot.
+    pub fn confirm_frontends(&self, host: &AdapterHost) -> io::Result<()> {
+        confirm_adapter_fingerprints(host, &self.fingerprints).map_err(io::Error::other)
+    }
+
     /// Check the exact captured inputs just before the caller commits the pair.
     /// The stamp cache is disposable and only reusable for a matching source digest.
     pub fn confirm_inputs(&self, repository: &Path, root: &Path) -> io::Result<()> {
@@ -92,7 +101,10 @@ impl IndexBuilder<'_> {
         if scan.state.state_digest != manifest.state_commit {
             return Ok(true);
         }
-        Ok(self.incremental(manifest, &scan)?.needs_work())
+        let fingerprints = adapter_fingerprints(self.host, &manifest)?;
+        Ok(self
+            .incremental(manifest, &scan, fingerprints)?
+            .needs_work())
     }
 
     /// An empty rebuild list forces a full rebuild. None permits incremental reuse.
@@ -116,7 +128,8 @@ impl IndexBuilder<'_> {
         }
         scan.validate_manifests(self.enabled_languages)?;
         let observed = scan.state.state_digest.clone();
-        let plan = self.plan_preparation(manifest, &scan, previous.as_ref(), rebuild)?;
+        let (plan, fingerprints) =
+            self.plan_preparation(manifest, &scan, previous.as_ref(), rebuild)?;
         let language_names = plan.languages();
         let reuse =
             current.filter(|_| previous.is_some() && rebuild.is_none() && can_reuse(&plan, &scan));
@@ -124,8 +137,13 @@ impl IndexBuilder<'_> {
         let snapshot_id = if let Some(id) = reuse {
             id
         } else {
-            let Some(id) =
-                self.prepare_candidate(plan, &mut scan, previous.as_ref().zip(rebuild), cancelled)?
+            let Some(id) = self.prepare_candidate(
+                plan,
+                &mut scan,
+                previous.as_ref().zip(rebuild),
+                &fingerprints,
+                cancelled,
+            )?
             else {
                 return Ok(None);
             };
@@ -142,6 +160,7 @@ impl IndexBuilder<'_> {
                 .map(<[PathBuf]>::to_vec),
             save_stamps,
             rehash_all: rebuild.is_some(),
+            fingerprints,
         }))
     }
 
@@ -164,17 +183,34 @@ impl IndexBuilder<'_> {
         scan: &SourceScan,
         previous: Option<&SourceState>,
         rebuild: Option<&[String]>,
-    ) -> Result<ScanPlan, ScanExecutionError> {
-        if let Some(requested) = rebuild {
-            return self.forced(manifest, scan, previous, requested);
-        }
-        // Without an anchored source inventory no diff can prove reuse.
-        let base = if previous.is_none() {
-            empty_manifest()
+    ) -> Result<(ScanPlan, AdapterFingerprints), ScanExecutionError> {
+        let (plan, mut fingerprints) = if let Some(requested) = rebuild {
+            // A selective rebuild leaves unselected adapters for a future scan.
+            (
+                self.forced(manifest, scan, previous, requested)?,
+                AdapterFingerprints::new(),
+            )
         } else {
-            manifest
+            // Without an anchored source inventory no diff can prove reuse.
+            let base = if previous.is_none() {
+                empty_manifest()
+            } else {
+                manifest
+            };
+            let fingerprints = adapter_fingerprints(self.host, &base)?;
+            (
+                self.incremental(base, scan, fingerprints.clone())?,
+                fingerprints,
+            )
         };
-        self.incremental(base, scan)
+        // Reuse the same observations for planning and execution. Reading a
+        // changed helper again here could make old facts look reusable.
+        fingerprints.retain(|language, _| {
+            plan.manifest.language(language).is_some()
+                || plan.analyses.iter().any(|item| &item.language == language)
+        });
+        capture_plan_fingerprints(self.host, &plan.analyses, &mut fingerprints)?;
+        Ok((plan, fingerprints))
     }
 
     fn prepare_candidate(
@@ -182,6 +218,7 @@ impl IndexBuilder<'_> {
         plan: ScanPlan,
         scan: &mut SourceScan,
         rebuild: Option<(&SourceState, &[String])>,
+        fingerprints: &AdapterFingerprints,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<String>, ScanExecutionError> {
         let temporary = self.store.root().join("tmp");
@@ -193,7 +230,11 @@ impl IndexBuilder<'_> {
             &temporary,
             plan.manifest,
             &plan.analyses,
-            Some((&scan.state, cancelled)),
+            ExecutionInputs {
+                source_state: Some(&scan.state),
+                cancelled: Some(cancelled),
+                fingerprints,
+            },
         )?
         else {
             return Ok(None);
@@ -214,8 +255,8 @@ impl IndexBuilder<'_> {
         &self,
         manifest: SnapshotManifest,
         scan: &SourceScan,
+        fingerprints: AdapterFingerprints,
     ) -> Result<ScanPlan, ScanExecutionError> {
-        let fingerprints = adapter_fingerprints(self.host, &manifest)?;
         let input = PlanningInput {
             changes: scan.changes.clone(),
             present_languages: scan.present_languages.clone(),

@@ -124,6 +124,7 @@ impl ScanEngine {
             || {
                 self.verify_config()?;
                 prepared.confirm_inputs(&self.repository, root)?;
+                prepared.confirm_frontends(&self.host)?;
                 if cancelled() {
                     return Err(io::Error::new(
                         io::ErrorKind::Interrupted,

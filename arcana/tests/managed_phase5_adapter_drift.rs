@@ -2,24 +2,29 @@
 mod support;
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use arcana::managed::Arcana;
 use arcana_index::IndexBuilder;
 use arcana_index::{
-    AdapterError, AdapterHost, AdapterRequest, Analysis, FactHeader, LanguageAdapter,
+    AdapterError, AdapterHost, AdapterRequest, Analysis, FactHeader, LanguageAdapter, content_id,
 };
 
 use support::TestDirectory;
 
 struct FixtureAdapter {
     scoped_requests: Mutex<Vec<bool>>,
+    frontend: Option<PathBuf>,
+    replacement: Mutex<Option<(&'static str, bool)>>,
 }
 
 impl FixtureAdapter {
     fn new() -> Self {
         Self {
             scoped_requests: Mutex::new(Vec::new()),
+            frontend: None,
+            replacement: Mutex::new(None),
         }
     }
 }
@@ -32,10 +37,18 @@ impl LanguageAdapter for FixtureAdapter {
         "fixture".into()
     }
 
+    fn frontend_fingerprint(&self) -> Result<Option<String>, AdapterError> {
+        self.frontend
+            .as_ref()
+            .map(|path| fs::read(path).map(|bytes| content_id(&bytes)))
+            .transpose()
+            .map_err(Into::into)
+    }
+
     fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
         let scoped = !request.changed_files.is_empty();
         self.scoped_requests.lock().unwrap().push(scoped);
-        let header = if scoped {
+        let mut header = if scoped {
             FactHeader {
                 adapter_version: "test".into(),
                 changed_files: Some(request.changed_files.clone()),
@@ -60,6 +73,20 @@ impl LanguageAdapter for FixtureAdapter {
                 shared_complete: None,
             }
         };
+        if let Some(frontend) = &self.frontend {
+            // Read the version in use for this invocation before mimicking an
+            // installation replacing the frontend while the invocation runs.
+            header.adapter_version = fs::read_to_string(frontend)?;
+            if let Some((replacement, fallback)) = self.replacement.lock().unwrap().take() {
+                fs::write(frontend, replacement)?;
+                if fallback {
+                    assert!(scoped);
+                    return Err(
+                        std::io::Error::other("retry fixture against the full repository").into(),
+                    );
+                }
+            }
+        }
         Ok(Analysis::new(header, Vec::new()))
     }
 }
@@ -105,6 +132,60 @@ fn adapter_fingerprint_drift_forces_full_scan_without_source_changes() {
     let python = updated.language("python").unwrap();
     assert_ne!(python.adapter_fingerprint, "sha256:outdated-adapter");
     assert!(!python.dependency_index_id.is_empty());
+}
+
+#[test]
+fn frontend_replaced_during_analysis_cannot_publish_old_facts_with_new_fingerprint() {
+    let root = TestDirectory::new("frontend-replaced-during-analysis");
+    let repository = root.path.join("repository");
+    let adapter_root = root.path.join("adapters");
+    write(&repository, "a.py", "value = 1\n");
+    write(&adapter_root, "frontend", "first");
+    let adapter = Arc::new(FixtureAdapter {
+        frontend: Some(adapter_root.join("frontend")),
+        ..FixtureAdapter::new()
+    });
+    let mut host = AdapterHost::new(&adapter_root);
+    host.register("python", adapter.clone());
+    let (engine, initial) = Arcana::initialize_with_host(&repository, host).unwrap();
+
+    for (expected, force, fallback) in [
+        ("second", false, false),
+        ("third", true, false),
+        ("fourth", false, true),
+    ] {
+        let (previous, _) = engine.store().current().unwrap();
+        write(&repository, "a.py", &format!("value = {expected:?}\n"));
+        *adapter.replacement.lock().unwrap() = Some((expected, fallback));
+        let result = if force {
+            engine.rebuild(&[])
+        } else {
+            engine.scan()
+        };
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("python adapter changed during analysis"),
+            "{error}"
+        );
+        assert_eq!(engine.store().current().unwrap().0, previous);
+        assert!(!engine.state_root().join("PENDING").exists());
+
+        let retried = engine.scan().unwrap();
+        assert_ne!(retried.snapshot_id, previous);
+        let (_, manifest) = engine.store().current().unwrap();
+        assert_eq!(
+            manifest.language("python").unwrap().adapter_version,
+            expected
+        );
+        let unchanged = engine.scan().unwrap();
+        assert_eq!(unchanged.mode, "existing");
+        assert_eq!(unchanged.generation, retried.generation);
+    }
+    assert_ne!(engine.store().current().unwrap().0, initial.snapshot_id);
+    assert_eq!(
+        *adapter.scoped_requests.lock().unwrap(),
+        [false, true, false, false, false, true, false, false]
+    );
 }
 
 fn write(root: &std::path::Path, relative: &str, data: &str) {

@@ -10,6 +10,9 @@ use crate::repository::SourceState;
 use crate::{AdapterHost, Analysis, LanguageEntry, SnapshotManifest, Store, build_analysis_scope};
 
 use super::analysis_run::{request_for_plan, retry_full, run_analysis};
+use super::engine_support::{
+    AdapterFingerprints, capture_plan_fingerprints, confirm_adapter_fingerprints,
+};
 use super::execution::execution_plan_from_counts;
 use super::sources::{language_present, language_sources, selected_sources};
 use super::{
@@ -21,19 +24,26 @@ use super::{
 struct WorkerControl<'a> {
     source_state: Option<&'a SourceState>,
     cancelled: &'a (dyn Fn() -> bool + Sync),
+    fingerprint: &'a str,
 }
 
-pub(crate) fn execute_analysis_plans_with_state(
+pub(super) struct ExecutionInputs<'a> {
+    pub(super) source_state: Option<&'a SourceState>,
+    pub(super) cancelled: Option<&'a dyn Fn() -> bool>,
+    pub(super) fingerprints: &'a AdapterFingerprints,
+}
+
+pub(super) fn execute_analysis_plans_with_state(
     store: &Store,
     host: &AdapterHost,
     source_root: &Path,
     temporary_root: &Path,
     manifest: SnapshotManifest,
     plans: &[AnalysisPlan],
-    capture: Option<(&SourceState, &dyn Fn() -> bool)>,
+    inputs: ExecutionInputs<'_>,
 ) -> Result<Option<(SnapshotManifest, Vec<Analysis>)>, ScanExecutionError> {
     fs::create_dir_all(temporary_root)?;
-    let source_state = capture.map(|(state, _)| state);
+    let source_state = inputs.source_state;
     let prepared = prepare_execution(source_root, plans, source_state)?;
     let capacity = std::thread::available_parallelism()
         .map(usize::from)
@@ -42,15 +52,16 @@ pub(crate) fn execute_analysis_plans_with_state(
 
     let stopped = AtomicBool::new(false);
     let cancelled = || stopped.load(Ordering::Relaxed);
-    let control = WorkerControl {
-        source_state,
-        cancelled: &cancelled,
-    };
     let results = thread::scope(|scope| {
         let mut handles = Vec::with_capacity(prepared.len());
         for (plan, execution) in prepared {
             let previous = &manifest;
             let budget = &budget;
+            let control = WorkerControl {
+                source_state,
+                cancelled: &cancelled,
+                fingerprint: &inputs.fingerprints[&plan.language],
+            };
             handles.push(scope.spawn(move || {
                 let _permit = budget.acquire(execution.reserved_weight);
                 execute_plan(
@@ -65,7 +76,7 @@ pub(crate) fn execute_analysis_plans_with_state(
                 )
             }));
         }
-        if let Some((_, cancelled)) = capture {
+        if let Some(cancelled) = inputs.cancelled {
             wait_for_workers(&handles, cancelled, &stopped);
         }
         handles
@@ -150,6 +161,8 @@ pub fn execute_analysis_plans(
     manifest: SnapshotManifest,
     plans: &[AnalysisPlan],
 ) -> Result<SnapshotManifest, ScanExecutionError> {
+    let mut fingerprints = AdapterFingerprints::new();
+    capture_plan_fingerprints(host, plans, &mut fingerprints)?;
     let Some((manifest, deferred)) = execute_analysis_plans_with_state(
         store,
         host,
@@ -157,12 +170,17 @@ pub fn execute_analysis_plans(
         temporary_root,
         manifest,
         plans,
-        None,
+        ExecutionInputs {
+            source_state: None,
+            cancelled: None,
+            fingerprints: &fingerprints,
+        },
     )?
     else {
         unreachable!("no cancellation callback was supplied");
     };
     drop(deferred);
+    confirm_adapter_fingerprints(host, &fingerprints)?;
     Ok(manifest)
 }
 
@@ -213,7 +231,7 @@ fn execute_plan(
         let analysis = run_analysis(host, &request, control.cancelled)?;
         let entry = apply_full(
             store,
-            host,
+            control.fingerprint,
             source_root,
             &plan.language,
             &analysis,
@@ -274,9 +292,14 @@ fn execute_incremental(
 ) -> Result<(LanguageEntry, Vec<Analysis>), ScanExecutionError> {
     let scoped_error = match run_analysis(host, request, control.cancelled) {
         Ok(analysis) => {
-            if let Some((entry, analysis)) =
-                try_incremental(store, host, source_root, manifest, plan, analysis)?
-            {
+            if let Some((entry, analysis)) = try_incremental(
+                store,
+                control.fingerprint,
+                source_root,
+                manifest,
+                plan,
+                analysis,
+            )? {
                 return Ok((entry, vec![analysis]));
             }
             None
@@ -303,7 +326,7 @@ fn execute_incremental(
     )?;
     let entry = apply_full(
         store,
-        host,
+        control.fingerprint,
         source_root,
         &plan.language,
         &full,
@@ -314,7 +337,7 @@ fn execute_incremental(
 
 fn try_incremental(
     store: &Store,
-    host: &AdapterHost,
+    fingerprint: &str,
     source_root: &Path,
     manifest: &SnapshotManifest,
     plan: &AnalysisPlan,
@@ -334,7 +357,6 @@ fn try_incremental(
     let Some(previous) = manifest.language(&plan.language) else {
         return Ok(None);
     };
-    let fingerprint = host.fingerprint_with_config(&plan.language, crate::CONFIG_VERSION)?;
     let sources = selected_sources(source_root, &effective_changed)?;
     let storage_started = if plan.language == "go" {
         crate::perf::start()
@@ -348,7 +370,7 @@ fn try_incremental(
         &analysis,
         &sources,
         ANALYSIS_CONFIG_ID,
-        &fingerprint,
+        fingerprint,
         &effective_changed,
         &plan.removed_files,
         replace_shared,
@@ -382,13 +404,12 @@ fn try_incremental(
 
 fn apply_full(
     store: &Store,
-    host: &AdapterHost,
+    fingerprint: &str,
     source_root: &Path,
     language: &str,
     analysis: &Analysis,
     source_state: Option<&SourceState>,
 ) -> Result<LanguageEntry, ScanExecutionError> {
-    let fingerprint = host.fingerprint_with_config(language, crate::CONFIG_VERSION)?;
     let storage_started = if language == "go" {
         crate::perf::start()
     } else {
@@ -403,7 +424,7 @@ fn apply_full(
             &hashes,
             language,
             ANALYSIS_CONFIG_ID,
-            &fingerprint,
+            fingerprint,
         );
         if let Some(materialize_started) = materialize_started {
             crate::perf::emit(
@@ -434,7 +455,7 @@ fn apply_full(
             &sources,
             language,
             ANALYSIS_CONFIG_ID,
-            &fingerprint,
+            fingerprint,
         );
         if let Some(materialize_started) = materialize_started {
             crate::perf::emit(

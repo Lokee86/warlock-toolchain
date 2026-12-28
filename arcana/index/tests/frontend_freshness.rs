@@ -57,6 +57,23 @@ fn replaced_frontend_invalidates_semantics_once() {
             .count(),
         2
     );
+
+    let prepared = IndexBuilder {
+        repository: &repository,
+        store: &store,
+        host: &host,
+        enabled_languages: &["csharp".into()],
+    }
+    .prepare(None, None, &|| false)
+    .unwrap()
+    .unwrap();
+    assert_eq!(prepared.snapshot_id, next);
+    write_helper(&adapter_dir, "Charlie");
+    let error = prepared.confirm_frontends(&host).unwrap_err().to_string();
+    assert!(
+        error.contains("csharp adapter changed during analysis"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -130,6 +147,7 @@ fn scan(repository: &Path, store: &Store, host: &AdapterHost) -> String {
     .unwrap();
     assert!(prepared.changed.is_empty(), "source did not change");
     prepared.confirm_inputs(repository, store.root()).unwrap();
+    prepared.confirm_frontends(host).unwrap();
     prepared.snapshot_id
 }
 

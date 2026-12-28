@@ -546,6 +546,70 @@ fn missing_selector_text_cannot_change_exit_class() {
 }
 
 #[test]
+fn pinned_lookup_uses_one_generation_even_when_current_moves() {
+    let fixture = Fixture::new();
+    let root = state_root(&fixture.repository);
+    let repo = fixture.repository.to_str().unwrap();
+    let pin = crate::publication::pin(&root, None).unwrap();
+    let expected = ["find", "show", "refs", "calls"].map(|command| {
+        let (code, text, error) = invoke([
+            command,
+            "pkg.caller",
+            "--repo",
+            repo,
+            "--no-refresh",
+            "--json",
+        ]);
+        assert_eq!(code, 0, "{error}");
+        (command, text)
+    });
+    let (code, filtered, error) = invoke([
+        "find",
+        "target",
+        "--path",
+        "b.py",
+        "--limit",
+        "1",
+        "--repo",
+        repo,
+        "--no-refresh",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "{error}");
+    assert_eq!(
+        serde_json::from_str::<Vec<serde_json::Value>>(&filtered)
+            .unwrap()
+            .len(),
+        1
+    );
+    // A second head selection would now fail. The authenticated objects remain available.
+    fs::rename(root.join("CURRENT"), root.join("previous-head")).unwrap();
+    for (command, text) in expected {
+        let mut result = Vec::new();
+        super::lookup_pinned(&pin, command, "pkg.caller", &[], &mut result).unwrap();
+        assert_eq!(result, text.as_bytes(), "{command}");
+    }
+    let find = |args: &[String]| {
+        let mut result = Vec::new();
+        super::lookup_pinned(&pin, "find", "target", args, &mut result)?;
+        Ok::<_, String>(String::from_utf8(result).unwrap())
+    };
+    let hits = find(&["--path".into(), "b.py".into(), "--limit".into(), "1".into()]).unwrap();
+    assert_eq!(hits, filtered);
+    for option in ["--snapshot", "--repo", "--state"] {
+        assert!(find(&[option.into(), "other".into()]).is_err());
+    }
+    assert!(find(&["--limit=201".into()]).unwrap_err().contains("200"));
+
+    let store = arcana_index::Store::new(&root);
+    let manifest = store.load_snapshot(&fixture.snapshot).unwrap();
+    let languages = manifest.languages.unwrap();
+    let object = &languages[0].files.as_ref().unwrap()[0].object_id;
+    fs::write(store.object_path(object), b"corrupt").unwrap();
+    assert!(find(&[]).is_err());
+}
+
+#[test]
 fn pinned_node_queries_neither_create_nor_consume_mutable_lookup_files() {
     let fixture = Fixture::new();
     let repo = fixture.repository.to_str().unwrap();

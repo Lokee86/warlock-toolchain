@@ -28,7 +28,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | Raw and managed index readers reject malformed snapshot manifests even when the digest matches. | `arcana/index/tests/lookup.rs` |
 | All 17 graph operations match the pre-cutover protocol. The capabilities response reports the version of its own build. | `arcana/graph/src/protocol/tests.rs` with `ARCANA_PARITY_BASELINE` |
 | Acceptance timings exclude temporary checkout cleanup. Windows sharing violations get bounded retries and persistent errors surface. | `scripts/test_arcana_acceptance_benchmark.py` |
-| Arcana lookup, graph queries, and protocol use the selected generation. | `arcana/src/commands/lookup_tests.rs`, `arcana/graph/src/` |
+| Arcana lookup, graph queries, and protocol use the selected generation. MCP symbol requests keep the validated pin across head changes and reject corrupted facts. | `arcana/src/commands/lookup_tests.rs`, `arcana/graph/src/` |
 | A managed handle checks freshness with the adapters used for its scan. A newly opened handle uses its own configured adapters. | `arcana/tests/managed_status_report.rs` and `arcana/tests/managed_semantic_matrix.rs` |
 | Replacing an external helper invalidates reuse once. Cancelling a running helper stops its descendants and preserves the old snapshot. | `arcana/index/tests/frontend_freshness.rs` |
 | Automatic delivery requires a matching committed intent and live registration. Removal prevents stale dispatch. A pending delivery retains its generation until explicit replay or removal. Registration reads reject oversized and special files. | `arcana/tests/consumer_outbox.rs`, `arcana/src/managed/consumer/runner.rs`, `arcana/src/publication/recovery_tests.rs` and `arcana/src/managed/consumer/atomic.rs` |

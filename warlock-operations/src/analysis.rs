@@ -32,18 +32,7 @@ pub(crate) fn lookup(workspace: &Workspace, name: &str, options: &Fields) -> Res
     if let Some(path) = options.word("path") {
         confined(&workspace.root, relative(path)?)?;
     }
-    let mut args = vec![
-        command.into(),
-        selector.into(),
-        "--repo".into(),
-        path_arg(&workspace.root)?,
-        "--state".into(),
-        path_arg(&workspace.arcana_base())?,
-        "--snapshot".into(),
-        pin.snapshot_id.clone(),
-        "--no-refresh".into(),
-        "--json".into(),
-    ];
+    let mut args = Vec::new();
     options.flags(
         &[
             ("limit", "--limit"),
@@ -54,9 +43,11 @@ pub(crate) fn lookup(workspace: &Workspace, name: &str, options: &Fields) -> Res
         ],
         &mut args,
     );
-    let (output, _, _) = cli(args, false)?;
+    let mut output = Capture::default();
+    ::arcana::commands::lookup_pinned(&pin, command, selector, &args, &mut output)
+        .map_err(failure)?;
     Ok(
-        json!({"generation": pin.generation, "snapshot_id": pin.snapshot_id, "result": serde_json::from_str::<Value>(&output)?}),
+        json!({"generation": pin.generation, "snapshot_id": pin.snapshot_id, "result": serde_json::from_str::<Value>(&output.text())?}),
     )
 }
 
@@ -88,7 +79,7 @@ pub(crate) fn run(
                 "--state".into(),
                 path_arg(&workspace.arcana_base())?,
             ]);
-            let (output, warnings, code) = cli(args, true)?;
+            let (output, warnings, code) = cli(args);
             Ok(
                 json!({"passed": code == 0, "summary": if code == 0 { output.trim() } else {warnings.trim()},
                 "warnings": warnings.lines().collect::<Vec<_>>()}),
@@ -1021,15 +1012,11 @@ fn store(workspace: &Workspace) -> Store {
     Store::new(workspace.arcana_root())
 }
 
-fn cli(args: Vec<String>, allow_failure: bool) -> Result<(String, String, i32)> {
+fn cli(args: Vec<String>) -> (String, String, i32) {
     let mut output = Capture::default();
     let mut errors = Capture::default();
     let code = ::arcana::commands::run(args, &mut output, &mut errors);
-    let warnings = errors.text();
-    if code != 0 && !allow_failure {
-        return Err(Error::new("command_failed", warnings.trim()));
-    }
-    Ok((output.text(), warnings, code))
+    (output.text(), errors.text(), code)
 }
 
 fn failure(error: impl std::fmt::Display) -> Error {

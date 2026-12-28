@@ -1,6 +1,8 @@
 use std::io::Write;
 
 use crate::managed::{Arcana, Store};
+use crate::publication::Pin;
+use arcana_index::lookup::IndexSource;
 use arcana_index::{
     DEFAULT_GREP_LIMIT, FindFilter, GrepOptions, LookupDirection, LookupNode, LookupReference,
     MAX_GREP_LIMIT, SnapshotLookup,
@@ -12,9 +14,57 @@ use super::repository::resolve_repository;
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 200;
 
-pub fn find(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
-    let options = parse_options("find", arguments, true, true)?;
-    let nodes = load(&options, false)?.find_filtered(&options.term, &options.filter, options.limit);
+pub(super) fn lookup(
+    command: &str,
+    arguments: &[String],
+    stdout: &mut dyn Write,
+) -> Result<(), String> {
+    let options = parse_options(command, arguments, None)?;
+    let store = prepare_store(&options)?;
+    execute(command, &options, &store, stdout)
+}
+
+/// Run one JSON lookup on an already validated pair. The pin owns selection
+/// and keeps the objects alive. The index still authenticates every object.
+pub fn lookup_pinned(
+    pin: &Pin,
+    command: &str,
+    selector: &str,
+    flags: &[String],
+    stdout: &mut dyn Write,
+) -> Result<(), String> {
+    let mut options = parse_options(command, flags, Some(selector))?;
+    options.snapshot.clone_from(&pin.snapshot_id);
+    options.json = true;
+    let index = arcana_index::Store::new(pin.root());
+    execute(command, &options, &index, stdout)
+}
+
+fn execute(
+    command: &str,
+    options: &LookupOptions,
+    store: &impl IndexSource,
+    stdout: &mut dyn Write,
+) -> Result<(), String> {
+    let lookup = match command {
+        "find" | "show" => SnapshotLookup::load_nodes(store, &options.snapshot),
+        "refs" | "calls" => SnapshotLookup::load(store, &options.snapshot),
+        _ => return Err(format!("unknown lookup {command:?}")),
+    }
+    .map_err(|error| error.to_string())?;
+    match command {
+        "find" => find(&lookup, options, stdout),
+        "show" => show(&lookup, options, stdout),
+        _ => relationships(&lookup, options, stdout, command == "calls"),
+    }
+}
+
+fn find(
+    lookup: &SnapshotLookup,
+    options: &LookupOptions,
+    stdout: &mut dyn Write,
+) -> Result<(), String> {
+    let nodes = lookup.find_filtered(&options.term, &options.filter, options.limit);
     if options.json {
         let items: Vec<_> = nodes.iter().map(node_json).collect();
         let encoded = serde_json::to_string_pretty(&items).map_err(|error| error.to_string())?;
@@ -27,9 +77,11 @@ pub fn find(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
     Ok(())
 }
 
-pub fn show(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
-    let options = parse_options("show", arguments, false, false)?;
-    let lookup = load(&options, false)?;
+fn show(
+    lookup: &SnapshotLookup,
+    options: &LookupOptions,
+    stdout: &mut dyn Write,
+) -> Result<(), String> {
     let node = lookup
         .resolve(&options.term)
         .map_err(|error| error.to_string())?;
@@ -69,14 +121,6 @@ fn write_node_details(stdout: &mut dyn Write, node: &LookupNode) -> Result<(), S
         .map_err(io_error)?;
     }
     Ok(())
-}
-
-pub fn refs(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
-    relationships("refs", arguments, stdout, false)
-}
-
-pub fn calls(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
-    relationships("calls", arguments, stdout, true)
 }
 
 // Paths, symbol names and source previews can all contain terminal controls.
@@ -250,13 +294,11 @@ fn parse_grep_options(arguments: &[String]) -> Result<GrepArguments<'_>, String>
 }
 
 fn relationships(
-    command: &str,
-    arguments: &[String],
+    lookup: &SnapshotLookup,
+    options: &LookupOptions,
     stdout: &mut dyn Write,
     calls_only: bool,
 ) -> Result<(), String> {
-    let options = parse_options(command, arguments, true, false)?;
-    let lookup = load(&options, true)?;
     let references = if calls_only {
         lookup.calls(&options.term, options.limit)
     } else {
@@ -457,15 +499,19 @@ impl LookupFlags {
 fn parse_options(
     command: &str,
     arguments: &[String],
-    allow_limit: bool,
-    allow_filters: bool,
+    selector: Option<&str>,
 ) -> Result<LookupOptions, String> {
     let mut parser = Parser::new(arguments);
     let mut flags = LookupFlags::default();
-    let mut term = None;
+    let mut term = selector.map(str::to_owned);
     while let Some(argument) = parser.next() {
         if parser.is_option() {
-            if !flags.set(argument, &mut parser, allow_limit, allow_filters)? {
+            if selector.is_some()
+                && matches!(argument, "repo" | "state" | "snapshot" | "no-refresh")
+            {
+                return Err(format!("cannot override pinned lookup with {argument:?}"));
+            }
+            if !flags.set(argument, &mut parser, command != "show", command == "find")? {
                 return Err(format!("unknown {command} option {argument:?}"));
             }
         } else if term.is_none() {
@@ -516,16 +562,6 @@ fn prepare_store(options: &LookupOptions) -> Result<Store, String> {
             .map_err(|error| error.to_string())?;
     }
     Ok(Store::new(state))
-}
-
-fn load(options: &LookupOptions, relationships: bool) -> Result<SnapshotLookup, String> {
-    let store = prepare_store(options)?;
-    if relationships {
-        SnapshotLookup::load(&store, &options.snapshot)
-    } else {
-        SnapshotLookup::load_nodes(&store, &options.snapshot)
-    }
-    .map_err(|error| error.to_string())
 }
 
 fn io_error(error: std::io::Error) -> String {

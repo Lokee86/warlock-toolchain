@@ -8,6 +8,7 @@ mod commands_lookup;
 mod commands_scan;
 #[cfg(test)]
 mod lookup_tests;
+pub use commands_lookup::lookup_pinned;
 pub use commands_scan::publication;
 mod commands_storage;
 pub mod diagnostics;
@@ -138,10 +139,7 @@ fn dispatch_query_and_info(
     let result = match command {
         "doctor" => commands_diagnostics::doctor(tail, stdout),
         "inspect" => commands_inspect::inspect(tail, stdout),
-        "find" => commands_lookup::find(tail, stdout),
-        "show" => commands_lookup::show(tail, stdout),
-        "refs" => commands_lookup::refs(tail, stdout),
-        "calls" => commands_lookup::calls(tail, stdout),
+        "find" | "show" | "refs" | "calls" => commands_lookup::lookup(command, tail, stdout),
         "grep" => commands_lookup::grep(tail, stdout),
         "version" => version(stdout),
         _ => return None,

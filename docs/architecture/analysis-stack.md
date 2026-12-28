@@ -31,6 +31,8 @@ Arcana owns incremental planning, source and configuration checks, storage, grap
 
 Pitlord gets indexed paths and content IDs from `Pin::source_digests()`. The pin binds these checks to the generation Pitlord is reading. A managed graph query can reuse its pin’s validated graph for one session. Each new pin validates the graph again.
 
+For MCP `find`, `show`, `refs` and `calls`, Warlock Operations passes the validated generation to Arcana. Arcana reads the exact snapshot named by that pin, verifies its fact objects and uses the CLI's filters and output format. The lookup never reopens `CURRENT`. The request releases its pin when it finishes.
+
 For cleanup, `Store::plan_gc(keep_snapshots)` combines the requested retention count with the snapshots and generations protected by consumers. Arcana rechecks the plan before deleting data. Active readers block reclamation.
 
 The graph includes packed forward/reverse adjacency and repository metadata. Overlays can represent eligible edge changes. Compaction creates a new immutable base.

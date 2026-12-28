@@ -212,7 +212,7 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("cerberus", sd.bundle_tools("0.7.1"))
         self.assertNotIn("cerberus", sd.bundle_tools("0.7.2"))
         self.assertIn("cerberus", sd.bundle_tools("0.8.0"))
-        self.assertIn("warlock", sd.bundle_tools("0.7.2"))
+        self.assertNotIn("warlock", sd.bundle_tools("0.7.2"))
 
     def test_prerelease_suffix_does_not_change_tool_selection(self):
         for version in ("0.7.2.rc1", "0.7.2-rc.1"):

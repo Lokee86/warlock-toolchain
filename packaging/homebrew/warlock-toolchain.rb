@@ -7,18 +7,18 @@ class WarlockToolchain < Formula
   on_macos do
     on_arm do
       url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-darwin-aarch64.zip"
-      sha256 "ba8176c5803e939cfa264b9c16dec798fae8c515a4cc57bc366fce4d3ff7a3e5"
+      sha256 "bdcca7385d76de4fa81f44827da5f8f8829fda310e21257b4e31a47a8fedf31d"
     end
     on_intel do
       url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-darwin-x86_64.zip"
-      sha256 "c83b792417872bdccbba866aad8fd8c8c23792c499514e0d17a1cb20f7b493be"
+      sha256 "fe211e54d5b434e6a64e593050d0716f2936dbb882e4695af440e262baf70ddf"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-linux-x86_64.zip"
-      sha256 "61417ea3fa67e21d83b19a379f606be9e789138a3dca4f7032978a08863ec9c1"
+      sha256 "309db761aae17fff02bf1c2999ba853707cb2f0026e1635104ccdc11d70e780a"
     end
   end
 

@@ -25,6 +25,6 @@ Installers:
       - RelativeFilePath: bin/warlock.exe
         PortableCommandAlias: warlock
     InstallerUrl: https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.2/lexicon-arcana-bundle-0.7.2-windows-x86_64.zip
-    InstallerSha256: B2F3076A358B1C8B96F49BD92C227B23B8E83CEC8F91355CA75B0B7C8E1E6858
+    InstallerSha256: 7E7D2904BA5CE0BD05C11F584BE5E87FEAF2C2BB5D57A60A66593BAEFE1F5390
 ManifestType: singleton
 ManifestVersion: 1.6.0

@@ -83,12 +83,15 @@ def parse_checksums(path: Path, expected_version: str | None = None) -> dict[str
 
 
 def bundle_tools(version: str) -> tuple[str, ...]:
-    """Published 0.7.0 and 0.7.1 bundles predate the unified CLI and Cerberus."""
+    """The Warlock CLI shipped in 0.7.2. Cerberus starts with 0.8.0."""
     core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-.][0-9A-Za-z.-]+)?", version)
     if not core:
         raise ValueError(f"invalid release version {version!r}")
-    if version_parts(core[1]) <= (0, 7, 1):
+    release = version_parts(core[1])
+    if release < (0, 7, 2):
         return tuple(name for name in TOOLS if name not in ("warlock", "cerberus"))
+    if release < (0, 8, 0):
+        return tuple(name for name in TOOLS if name != "cerberus")
     return TOOLS
 
 

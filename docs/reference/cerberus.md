@@ -66,4 +66,4 @@ For test-first work, submit the test and its command. Confirm the expected failu
 
 ## Notes
 
-Source builds include Cerberus. The published v0.7.0 and v0.7.1 bundles predate it.
+Source builds include Cerberus. Published bundles through v0.7.2 predate it.

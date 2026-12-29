@@ -44,7 +44,11 @@ const VALUE_FLAGS: &[&str] = &[
 const TOPICS: &[Topic] = &[
     Topic::new(
         "",
-        "--repo <path> --data-dir <path> [options]",
+        if cfg!(feature = "cerberus") {
+            "--repo <path> --data-dir <path> [options]\n\n--cerberus-inherit-sandbox requires a host-enforced sandbox."
+        } else {
+            "--repo <path> --data-dir <path> [options]"
+        },
         "Serve one trusted checkout over MCP stdio.\n\
          Omit the subcommand to start the server. Clients can read checkout files before indexing.\n\
          Writes require confirmation. Stdout carries only MCP messages while serving.",
@@ -246,6 +250,11 @@ impl Options {
                 .map_err(|_| "Invalid option name.".to_owned())?;
             if !seen.insert(flag.clone()) {
                 return Err(format!("Duplicate option {flag}"));
+            }
+            #[cfg(feature = "cerberus")]
+            if flag == "--cerberus-inherit-sandbox" {
+                options.configuration.cerberus_inherit_sandbox = true;
+                continue;
             }
             let value = args
                 .next()

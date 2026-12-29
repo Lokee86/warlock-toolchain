@@ -1,5 +1,7 @@
 # Planning
 
+- [Cerberus](cerberus.md) — design and verification contract for the source experiment.
+
 - [Lexicon as a library and Arcana as one analysis tool](lexicon-arcana-refactor.md) — target ownership and a single publication for facts and graph.
   - [Refactor audit](lexicon-arcana-audit.md) — source inventory, overlapping language logic, reproduced bugs and regression evidence.
   - [Cutover and acceptance](arcana-migration.md) — client changes, fresh initialization and release gates.

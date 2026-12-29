@@ -18,13 +18,22 @@ fn full_catalog_validates_and_exposes_five_skill_topics() {
         .iter()
         .map(|op| op.name.as_str())
         .collect::<BTreeSet<_>>();
-    assert_eq!(names.len(), 66);
+    assert_eq!(names.len(), 66 + usize::from(cfg!(feature = "cerberus")));
+    assert_eq!(
+        names.contains("warlock_cerberus_apply"),
+        cfg!(feature = "cerberus")
+    );
     assert!(!names.contains("warlock_arcana_sync"));
     assert!(!names.iter().any(|n| n.starts_with("warlock_lexicon_")));
     assert!(!names.contains("warlock_pitlord_docs"));
     assert_eq!(skills().len(), 5);
     let manual = include_str!("../../docs/reference/warlock-manual.md");
     for name in &names {
+        let manual = if *name == "warlock_cerberus_apply" {
+            include_str!("../../docs/reference/cerberus.md")
+        } else {
+            manual
+        };
         assert!(manual.contains(&format!("`{name}`")), "missing {name}");
     }
     for doc in [manual, include_str!("../MANUAL.md")] {

@@ -44,7 +44,12 @@ class WorkflowSmokeTests(unittest.TestCase):
     def test_nix_sources_include_workspace_members(self) -> None:
         manifest = tomllib.loads((workflow.ROOT / "Cargo.toml").read_text(encoding="utf-8"))
         package = (workflow.ROOT / "nix/package.nix").read_text(encoding="utf-8")
-        sources = package.split("fileset = lib.fileset.unions [", 1)[1].split("];", 1)[0].split()
+        block = package.split("fileset = lib.fileset.unions [", 1)[1].split("];", 1)[0]
+        sources = [
+            token
+            for line in block.splitlines()
+            for token in line.split("#", 1)[0].split()
+        ]
         for member in manifest["workspace"]["members"]:
             self.assertIn(f"../{Path(member).parts[0]}", sources)
 
@@ -331,7 +336,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 mock.patch.object(workflow, "run", side_effect=record):
             workflow.test()
 
-        self.assertEqual(len(calls), 13)
+        self.assertEqual(len(calls), 14 + int(sys.platform == "darwin"))
         self.assertEqual(calls[0][0], ["pitlord", "validate", "--policy", "tools/pitlord/policy.json"])
         self.assertEqual(calls[2][0], [str(workflow.sys.executable), "scripts/check_docs.py"])
         self.assertEqual(calls[3][1], workflow.ROOT / "lexicon" / "adapters" / "go-semantic")
@@ -342,8 +347,13 @@ class WorkflowSmokeTests(unittest.TestCase):
         self.assertIn("lexicon/Cargo.toml", " ".join(calls[7][0]).replace("\\", "/"))
         for index, path in enumerate(("arcana/index", "arcana/graph", "arcana", "lexicon/adapters/rust"), 8):
             self.assertIn(f"{path}/Cargo.toml", " ".join(calls[index][0]).replace("\\", "/"))
-        self.assertIn("pitlord-cli", " ".join(calls[-1][0]))
-        self.assertIn("warlock-cli-support", calls[-1][0])
+        self.assertIn("pitlord-cli", calls[12][0])
+        self.assertIn("warlock-cli-support", calls[12][0])
+        self.assertNotIn("warlock-mcp/cerberus", calls[12][0])
+        if sys.platform == "darwin":
+            self.assertEqual(calls[13][0], ["cargo", "build", "--locked", "--jobs", "1", "-p", "cerberus"])
+        self.assertIn("warlock-mcp/cerberus", calls[-1][0])
+        self.assertIn("cerberus", calls[-1][0])
         with mock.patch.object(workflow, "cargo_command", return_value="cargo"), \
                 mock.patch.object(workflow, "pitlord_command", side_effect=AssertionError), \
                 mock.patch.object(workflow.shutil, "which", return_value="npm"), \

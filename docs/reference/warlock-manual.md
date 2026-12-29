@@ -31,7 +31,7 @@ Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never r
 
 ### Installing the toolchain
 
-The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The experimental 0.8 bundle includes four commands, the packaged language adapters and the [optional CLI skill](installation.md#agent-integration). The unified CLI and GUI are separate source builds. The 0.7.2 bundle includes `lexicon` and uses the older workflow.
+The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The experimental 0.8 bundle includes four commands, the packaged language adapters and the [optional CLI skill](installation.md#agent-integration). Cerberus, the unified CLI and the GUI are separate source builds. The 0.7.2 bundle includes `lexicon` and uses the older workflow.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh   # Linux/macOS
@@ -279,7 +279,7 @@ Core commands:
 - `warlock review [--repo <path>] [--json] [--policy <file>]` runs `pitlord check --policy <file>` when a policy exists — an explicit `--policy` argument wins over auto-detected files (`tools/pitlord/policy.{json,toml}`, `.warlock/pitlord/policy.{json,toml}`, `pitlord.{json,toml}`) — `pitlord scan` otherwise, plus `scribe check`, under `warlock.review.v2`. Conflicting `--policy` values are rejected with a usage error.
 - `warlock watch`, `find`, `impact` and `query` forward to the corresponding Arcana commands.
 - `warlock ui` launches the [optional native GUI](#optional-native-gui-warlock-ui) when separately installed alongside `warlock`. It exits `1` with a clear message when the component is missing.
-- The `arcana`, `pitlord`, `scribe` and `mcp` pass-through commands forward arguments and propagate the exit code.
+- The `arcana`, `cerberus`, `pitlord`, `scribe` and `mcp` pass-through commands forward arguments and propagate the exit code.
 
 Unknown commands exit `2`. A bare `warlock` prints help. Use `--version`, `-V` or `version` for the installed version.
 
@@ -304,6 +304,8 @@ Use `-q` or `--quiet` to suppress progress and routine notices. Requested result
 ## Warlock MCP (`warlock-mcp` and `warlock-operations`)
 
 `warlock-mcp` exposes all four engines behind a single stdio JSON-RPC MCP server with explicit checkout authorization and approval gates for mutating actions.
+
+An opt-in [Cerberus source build](cerberus.md) adds an editing and verification tool. The optional unified CLI forwards arguments after `warlock cerberus` unchanged to a separately built `cerberus` executable. Put Warlock output flags before `cerberus`. Run `warlock help cerberus` for wrapper help without installing the executable.
 
 ### Checkout grants and approval model
 

@@ -578,6 +578,14 @@ def test(jobs: int = 1, *, components_only: bool = False) -> None:
         "-p", "warlock-cli", "-p", "warlock-cli-support",
         "--", "--test-threads", str(jobs),
     ], ROOT, environment)
+    # The macOS command checks use the standalone launcher beside the MCP host.
+    if sys.platform == "darwin":
+        run([cargo, "build", "--locked", "--jobs", str(jobs), "-p", "cerberus"], ROOT, environment)
+    run([
+        cargo, "test", "--jobs", str(jobs), "--all-targets", "--locked",
+        "-p", "cerberus", "-p", "warlock-operations", "-p", "warlock-mcp",
+        "--features", "warlock-mcp/cerberus", "--", "--test-threads", str(jobs),
+    ], ROOT, environment)
 
 
 def resolve_install_components(components: Sequence[str]) -> list[str]:

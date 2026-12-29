@@ -183,6 +183,13 @@ pub const TOPICS: &[Topic] = &[
         "warlock arcana scan --help",
     ),
     Topic::new(
+        "cerberus",
+        "<command> [options]",
+        "Forward to a separately built Cerberus executable.",
+        "",
+        "warlock cerberus --help",
+    ),
+    Topic::new(
         "pitlord",
         "<command> [options]",
         "Scan architecture and enforce policies.",

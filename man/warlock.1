@@ -11,6 +11,7 @@ warlock \- unified front-door CLI for the Warlock Toolchain
 composes the standalone Warlock Toolchain binaries
 .RB ( arcana ,
 .BR pitlord ,
+.BR cerberus ,
 .BR scribe ,
 .BR warlock-mcp )
 into single commands and forwards anything else unchanged. Each tool is
@@ -89,8 +90,11 @@ Launch the optional native GUI
 .RB ( warlock-ui )
 when installed; exits 1 with a clear message when the component is missing.
 .TP
-.BR arcana | pitlord | scribe | mcp " [args...]"
-Pass-throughs: forward every argument and the child's exit code unchanged.
+.BR arcana | cerberus | pitlord | scribe | mcp " [args...]"
+Pass through the arguments after the tool name and return the child's exit code.
+For the separately built Cerberus, place Warlock output flags before the tool name.
+.B warlock help cerberus
+works without the executable.
 .SH OPTIONS
 .TP
 .BI \-\-bundle " path"

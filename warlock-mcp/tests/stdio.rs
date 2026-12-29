@@ -10,6 +10,14 @@ use warlock_operations::{TOOLSET_VERSION, catalog};
 
 mod parity;
 
+#[cfg(all(target_os = "macos", feature = "cerberus"))]
+fn install_test_launcher(bundle: &Path) {
+    let launcher = Path::new(env!("CARGO_BIN_EXE_warlock-mcp")).with_file_name("cerberus");
+    fs::create_dir_all(bundle.join("bin")).unwrap();
+    fs::copy(launcher, bundle.join("bin/cerberus"))
+        .expect("macOS tests require `cargo build -p cerberus --bin cerberus` first");
+}
+
 struct Wire {
     child: Child,
     input: ChildStdin,
@@ -151,6 +159,181 @@ fn operation(result: Value, error: Option<&str>) -> Value {
         assert_eq!(machine["error"]["code"], error, "{machine}");
     }
     machine.clone()
+}
+
+#[cfg(feature = "cerberus")]
+#[test]
+fn cerberus_needs_host_support_and_approval_and_retains_failed_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let data = temp.path().join("data");
+    let bundle = temp.path().join("bundle");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(target_os = "macos")]
+    install_test_launcher(&bundle);
+    let name = "warlock_cerberus_apply";
+    let args = json!({
+        "edits":[{"path":"src/test.rs","create":"// failing regression\n"}],
+        "checks":[{"argv":[env!("CARGO_BIN_EXE_warlock-mcp"),"--unknown-test-flag"]},
+                  {"argv":["unreachable"]}]
+    });
+    let mut disabled = Wire::start(&repo, &data, &bundle, true);
+    let id = disabled.begin_tool(name, args.clone());
+    operation(disabled.result(id), Some("sandbox_required"));
+    drop(disabled);
+    let mut wire = Wire::configured(&repo, &data, &bundle, true, &["--cerberus-inherit-sandbox"]);
+    let id = wire.begin_tool(name, args.clone());
+    let prompt = wire.confirmation();
+    let message = prompt["params"]["message"].as_str().unwrap();
+    assert!(message.contains("src/test.rs") && message.contains("--unknown-test-flag"));
+    wire.answer(&prompt, false);
+    let denied = operation(wire.result(id), Some("approval_required"));
+    assert_eq!(denied["write"], "none");
+    assert!(!repo.join("src").exists());
+    let id = wire.begin_tool(name, args);
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    let failed = operation(wire.result(id), None);
+    assert_eq!(failed["verification"], "failed");
+    assert_eq!(failed["write"], "applied");
+    assert_eq!(failed["exit_code"], 2);
+    assert_eq!(failed["checks_run"], 1);
+    assert_eq!(failed["checks_total"], 2);
+    assert_eq!(
+        fs::read(repo.join("src/test.rs")).unwrap(),
+        b"// failing regression\n"
+    );
+    assert!(!repo.join(".warlock").exists());
+}
+
+// The test executable doubles as the check, with no shell or external runtime.
+#[cfg(feature = "cerberus")]
+#[test]
+#[ignore = "invoked by the Cerberus cancellation test"]
+fn cerberus_blocking_check() {
+    let lock = fs::File::create("check.lock").unwrap();
+    lock.lock().unwrap();
+    fs::write("check.started", "ready").unwrap();
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+#[cfg(feature = "cerberus")]
+#[test]
+#[ignore = "invoked by the Cerberus cancellation test"]
+fn cerberus_followup_check() {
+    fs::write("followup.started", "unexpected").unwrap();
+}
+
+#[cfg(feature = "cerberus")]
+fn wait_until(description: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !condition() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Timed out waiting for {description}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(feature = "cerberus")]
+#[test]
+fn cerberus_cancelled_approval_leaves_checkout_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let data = temp.path().join("data");
+    let bundle = temp.path().join("bundle");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(target_os = "macos")]
+    install_test_launcher(&bundle);
+    let mut wire = Wire::configured(&repo, &data, &bundle, true, &["--cerberus-inherit-sandbox"]);
+    let request =
+        |text| json!({"edits":[{"path":"notes/note.txt","create":text}],"verify_write":true});
+    let id = wire.begin_tool("warlock_cerberus_apply", request("dismissed"));
+    let prompt = wire.confirmation();
+    wire.send(json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"action":"cancel"}}));
+    let cancelled = operation(wire.result(id), Some("cancelled"));
+    assert_eq!(cancelled["write"], "none");
+    assert_eq!(cancelled["files"], 0);
+    assert_eq!(cancelled["verification"], "not_run");
+    assert_eq!(cancelled["checks_run"], 0);
+    assert!(!repo.join("notes").exists());
+
+    // rmcp suppresses the reply to notifications/cancelled. Check the
+    // filesystem and continued service after a late approval instead.
+    let id = wire.begin_tool("warlock_cerberus_apply", request("cancelled"));
+    let prompt = wire.confirmation();
+    wire.notify(
+        "notifications/cancelled",
+        json!({"requestId":id,"reason":"test cancellation"}),
+    );
+    wire.answer(&prompt, true);
+    wire.request("ping", json!({}));
+    assert!(!repo.join("notes").exists());
+
+    // A subsequent approved create also detects a late write from the cancelled call.
+    let id = wire.begin_tool("warlock_cerberus_apply", request("approved"));
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    let result = operation(wire.result(id), None);
+    assert_eq!(result["verification"], "written");
+    assert_eq!(
+        fs::read_to_string(repo.join("notes/note.txt")).unwrap(),
+        "approved"
+    );
+}
+
+#[cfg(feature = "cerberus")]
+#[test]
+fn cerberus_cancelled_check_stops_child_and_keeps_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let data = temp.path().join("data");
+    let bundle = temp.path().join("bundle");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(target_os = "macos")]
+    install_test_launcher(&bundle);
+    let mut wire = Wire::configured(&repo, &data, &bundle, true, &["--cerberus-inherit-sandbox"]);
+    let executable = std::env::current_exe().unwrap();
+    let check = |name| json!({"argv":[executable, "--exact", name, "--ignored", "--nocapture"]});
+    let id = wire.begin_tool(
+        "warlock_cerberus_apply",
+        json!({
+            "edits":[{"path":"note.txt","create":"applied"}],
+            "checks":[check("cerberus_blocking_check"), check("cerberus_followup_check")]
+        }),
+    );
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    wait_until("check startup", || repo.join("check.started").exists());
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(repo.join("check.lock"))
+        .unwrap();
+    assert!(matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)));
+    assert_eq!(
+        fs::read_to_string(repo.join("note.txt")).unwrap(),
+        "applied"
+    );
+    wire.notify(
+        "notifications/cancelled",
+        json!({"requestId":id,"reason":"test cancellation"}),
+    );
+    wait_until("check termination", || match lock.try_lock() {
+        Ok(()) => true,
+        Err(fs::TryLockError::WouldBlock) => false,
+        Err(error) => panic!("checking child lock: {error}"),
+    });
+    wire.request("ping", json!({}));
+    assert_eq!(
+        fs::read_to_string(repo.join("note.txt")).unwrap(),
+        "applied"
+    );
+    assert!(!repo.join("followup.started").exists());
 }
 
 #[test]

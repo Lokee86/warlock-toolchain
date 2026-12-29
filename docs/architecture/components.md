@@ -67,6 +67,10 @@ All six executables use [CLI support](../../warlock-cli-support/src/lib.rs) for 
 
 `warlock-cli/` is an optional, separately built executable. It composes component commands (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`), forwards pass-through invocations to the owning tool, and emits `warlock.sync.v2`, `warlock.status.v2`, and `warlock.review.v2` JSON schemas. It holds no repository state of its own.
 
+## Cerberus
+
+[Cerberus](../reference/cerberus.md) applies caller-supplied edits and verifies the result. It has no repository analysis dependency. Only Warlock Operations links it, through an optional Cargo feature. The MCP server forwards that feature. The standalone CLI consumes the same request directly.
+
 ## Optional `warlock-ui` GUI
 
 `warlock-ui/` is the optional native `iced` desktop application. It presents the Arcana 3D architecture map, source reader, decisions browser, territories, symbols, Pitlord findings, Archivist diagnostics, and status surfaces, and refreshes them via component CLIs and read-only snapshot access. It is a presentation consumer only: it does not own persistence, process management, or analysis semantics.
@@ -99,7 +103,7 @@ See [State layout and migration](../reference/state-and-migration.md). Integrati
 
 ## Build and release boundary
 
-The experimental [0.8 combined bundle](../reference/installation.md) ships Arcana and its adapters, Pitlord, Archivist (`scribe`) and Warlock MCP. The unified CLI and `warlock-ui` are separate source builds. Packaging does not create an additional analysis owner.
+The experimental [0.8 combined bundle](../reference/installation.md) ships Arcana and its adapters, Pitlord, Archivist (`scribe`) and Warlock MCP. Cerberus, the unified CLI and `warlock-ui` are separate source builds. Packaging does not create an additional analysis owner.
 
 ## Consumer boundary
 

@@ -7,6 +7,9 @@ repository.workspace = true
 description = "Local stdio MCP server for the Warlock toolchain"
 publish = false
 
+[features]
+cerberus = ["warlock-operations/cerberus"]
+
 [dependencies]
 warlock-cli-support.workspace = true
 rmcp = { version = "=3.13.0", default-features = false, features = ["server", "transport-io", "elicitation"] }

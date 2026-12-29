@@ -36,6 +36,10 @@ fn help_lists_subcommands() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("doctor"), "usage missing doctor: {stdout}");
     assert!(stdout.contains("init"), "usage missing init: {stdout}");
+    assert_eq!(
+        stdout.contains("--cerberus-inherit-sandbox"),
+        cfg!(feature = "cerberus")
+    );
 }
 
 #[test]

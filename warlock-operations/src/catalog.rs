@@ -31,10 +31,22 @@ pub(crate) enum Handler {
     Pitlord,
     Save,
     Archivist,
+    #[cfg(feature = "cerberus")]
+    Cerberus,
 }
 
 static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("catalog.json")).expect("valid bundled Warlock tool catalog")
+    let operations: Vec<Operation> = serde_json::from_str(include_str!("catalog.json"))
+        .expect("valid bundled Warlock tool catalog");
+    #[cfg(feature = "cerberus")]
+    let operations = {
+        let mut tools = operations;
+        tools.push(
+            serde_json::from_str(include_str!("cerberus.json")).expect("valid Cerberus tool"),
+        );
+        tools
+    };
+    operations
 });
 
 pub fn catalog() -> &'static [Operation] {

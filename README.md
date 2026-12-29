@@ -137,6 +137,8 @@ The [0.8 bundle](docs/reference/installation.md#component-selection) ships four 
 
 Build the optional [`warlock` CLI](docs/reference/warlock-manual.md#warlock-unified-cli-warlock) or [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) desktop map separately from the same source revision.
 
+[Build Cerberus from source](docs/reference/cerberus.md) to apply edits and run checks. The 0.8.0 bundle and default MCP server exclude it.
+
 ## Benchmarks
 
 These measurements use the earlier two-command analysis workflow. The timings and command names describe those runs.

@@ -31,6 +31,18 @@ impl Session<'_> {
     fn exercise(mut self) -> Vec<(String, Value)> {
         self.call("status", json!({}));
         self.call("help", json!({"topic":"arcana"}));
+        #[cfg(feature = "cerberus")]
+        {
+            let edit = self.call(
+                "cerberus_apply",
+                json!({
+                    "edits":[{"path":"note.txt","create":"verified\n"}],
+                    "checks":[{"argv":[env!("CARGO_BIN_EXE_warlock-mcp"),"--version"]}]
+                }),
+            );
+            assert_eq!(edit["verification"], "passed");
+            assert_eq!(fs::read(self.repo.join("note.txt")).unwrap(), b"verified\n");
+        }
         let before = self.index();
         self.graph(&before);
         self.policy();
@@ -427,6 +439,8 @@ fn all_tools_match_across_native_and_stdio() {
     let data = root.join("data");
     let bundle = root.join("bundle");
     fs::create_dir_all(bundle.join("adapters")).unwrap();
+    #[cfg(all(feature = "cerberus", target_os = "macos"))]
+    super::install_test_launcher(&bundle);
     let presets = root.join("presets.json");
     fs::write(&presets,json!({"probe":{"command":env!("CARGO_BIN_EXE_warlock-mcp"),"args":["--version"],"timeout_seconds":30}}).to_string()).unwrap();
     let endpoint = embeddings::Server::start();
@@ -434,6 +448,10 @@ fn all_tools_match_across_native_and_stdio() {
         bundle: Some(bundle.clone()),
         consumer_presets: Some(presets.clone()),
         embedding_endpoint: Some(endpoint.url.clone()),
+        #[cfg(feature = "cerberus")]
+        cerberus_inherit_sandbox: true,
+        #[cfg(feature = "cerberus")]
+        cerberus_launcher: None,
     };
     let setup = || {
         fs::create_dir(&repo).unwrap();
@@ -465,6 +483,8 @@ fn all_tools_match_across_native_and_stdio() {
         &bundle,
         true,
         &[
+            #[cfg(feature = "cerberus")]
+            "--cerberus-inherit-sandbox",
             "--consumer-presets",
             presets.to_str().unwrap(),
             "--embedding-endpoint",

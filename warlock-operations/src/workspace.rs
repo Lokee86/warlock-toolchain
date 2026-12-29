@@ -20,6 +20,16 @@ pub struct Configuration {
     pub bundle: Option<PathBuf>,
     pub consumer_presets: Option<PathBuf>,
     pub embedding_endpoint: Option<String>,
+    /// Set only by a host that runs this process and its children inside the
+    /// caller's filesystem, process, environment and network restrictions.
+    #[cfg(feature = "cerberus")]
+    #[serde(skip)]
+    pub cerberus_inherit_sandbox: bool,
+    /// Trusted packaged Cerberus executable for embedded macOS hosts whose
+    /// executable does not have a Cerberus sibling. Never set from a request.
+    #[cfg(feature = "cerberus")]
+    #[serde(skip)]
+    pub cerberus_launcher: Option<PathBuf>,
 }
 
 pub(crate) struct GraphSelection {
@@ -46,6 +56,8 @@ pub struct PreparedCall {
     arguments: Fields,
     approval: Option<Value>,
     save: Option<pitlord::PolicySave>,
+    #[cfg(feature = "cerberus")]
+    edit: Option<cerberus::Prepared>,
     consumer_review: Option<Value>,
     workspace: Arc<Workspace>,
 }
@@ -65,6 +77,16 @@ impl PreparedCall {
         approved: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Value> {
+        #[cfg(feature = "cerberus")]
+        if self.edit.is_some() {
+            return self
+                .dispatch(approved, cancelled)
+                .map_err(Error::before_edit);
+        }
+        self.dispatch(approved, cancelled)
+    }
+
+    fn dispatch(self, approved: bool, cancelled: impl Fn() -> bool) -> Result<Value> {
         let check_cancel = || {
             if cancelled() {
                 Err(Error::new(
@@ -134,10 +156,18 @@ impl PreparedCall {
 
     fn invoke(self, cancelled: impl Fn() -> bool) -> Result<Value> {
         let workspace = &self.workspace;
+        #[cfg(feature = "cerberus")]
+        if let Some(edit) = self.edit {
+            return edit
+                .execute(|| workspace.check_grant().is_ok(), cancelled)
+                .map_err(Into::into);
+        }
         self.validate_consumers()?;
         let name = &self.operation.name;
         let args = &self.arguments;
         match self.operation.handler {
+            #[cfg(feature = "cerberus")]
+            Handler::Cerberus => unreachable!("missing prepared edit"),
             Handler::Status => workspace.status(),
             Handler::Help => help(&Value::Object(args.clone())),
             Handler::Analysis => analysis::run(
@@ -258,6 +288,58 @@ impl Workspace {
             && self.check_identity().is_ok()
     }
 
+    #[cfg(feature = "cerberus")]
+    fn prepare_edit(
+        self: &Arc<Self>,
+        operation: &'static crate::Operation,
+        arguments: &Value,
+    ) -> Result<PreparedCall> {
+        operation.validate(arguments)?;
+        self.check_grant()?;
+        if !self.configuration.cerberus_inherit_sandbox {
+            return Err(Error::new(
+                "sandbox_required",
+                "The host must enforce the caller's sandbox for Cerberus and its child processes.",
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        let bundled_launcher = self
+            .configuration
+            .bundle
+            .as_ref()
+            .map(|bundle| bundle.join("bin/cerberus"))
+            .filter(|path| path.is_file());
+        #[cfg(target_os = "macos")]
+        let launcher = self
+            .configuration
+            .cerberus_launcher
+            .as_ref()
+            .or(bundled_launcher.as_ref());
+        #[cfg(not(target_os = "macos"))]
+        let launcher = self.configuration.cerberus_launcher.as_ref();
+        let edit = match launcher {
+            Some(path) => cerberus::prepare_with_launcher(&self.root, arguments, path)?,
+            None => cerberus::prepare(&self.root, arguments)?,
+        };
+        let mut effects = vec![operation.effect.as_deref().expect("Cerberus edit effect")];
+        effects.push(if edit.runs_commands() {
+            "execute the listed commands, which may run repository code and have side effects"
+        } else {
+            "verify saved bytes without running commands"
+        });
+        let approval =
+            json!({"checkout": self.root, "effects": effects, "arguments": edit.review()});
+        Ok(PreparedCall {
+            operation,
+            arguments: Fields::new(),
+            approval: Some(approval),
+            save: None,
+            edit: Some(edit),
+            consumer_review: None,
+            workspace: Arc::clone(self),
+        })
+    }
+
     fn effects(&self, operation: &crate::Operation, fields: &Fields) -> Result<Vec<String>> {
         let name = operation.name.as_str();
         let mut effects = operation.effect.iter().cloned().collect::<Vec<_>>();
@@ -281,6 +363,12 @@ impl Workspace {
 
     pub fn prepare(self: &Arc<Self>, name: &str, arguments: &Value) -> Result<PreparedCall> {
         let operation = operation(name)?;
+        #[cfg(feature = "cerberus")]
+        if operation.handler == Handler::Cerberus {
+            return self
+                .prepare_edit(operation, arguments)
+                .map_err(Error::before_edit);
+        }
         let name = operation.name.as_str();
         let fields = operation.validate(arguments)?;
         // Joining a watcher needs the original grant, even if its state layout changed.
@@ -320,6 +408,8 @@ impl Workspace {
             arguments: fields,
             approval,
             save,
+            #[cfg(feature = "cerberus")]
+            edit: None,
             consumer_review,
             workspace: Arc::clone(self),
         })
@@ -554,7 +644,7 @@ impl Workspace {
             "staging",
             "vectors",
             "vector-cache",
-            "pending",
+            "PENDING",
             "READERS",
         ] {
             confined(&self.root, &self.arcana_dir.join(name))?;

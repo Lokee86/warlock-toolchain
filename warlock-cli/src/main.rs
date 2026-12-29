@@ -35,6 +35,12 @@ fn main() -> ExitCode {
         args.remove(index);
         return run_passthrough(&resolver, tool, &args);
     }
+    // Cerberus has its own argument grammar. Warlock handles only the prefix
+    // so a literal child argument can never become a wrapper flag.
+    let cerberus_args = args
+        .get(index)
+        .is_some_and(|name| name == "cerberus")
+        .then(|| args.split_off(index + 1));
     if args.is_empty() {
         args.push("--help".into());
     }
@@ -76,6 +82,11 @@ fn main() -> ExitCode {
             };
         }
     };
+    if let Some(child_args) = cerberus_args {
+        let code = run_passthrough(&resolver, "cerberus", &child_args);
+        invocation.output.finish(code == ExitCode::SUCCESS);
+        return code;
+    }
     let Some((command, tail)) = invocation.args.split_first() else {
         return usage_error("missing command. Run warlock --help for available commands.");
     };

@@ -32,6 +32,7 @@ rustPlatform.buildRustPackage {
       ../Cargo.toml
       ../arcana
       ../archivist
+      ../cerberus
       ../lexicon
       ../man
       ../pitlord

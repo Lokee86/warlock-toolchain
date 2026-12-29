@@ -12,6 +12,8 @@ A coding agent can use Warlock to find definitions, trace callers, check archite
 
 This reference describes the 0.8 source build and toolset 0.3.0. The [0.7.3 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3) uses toolset 0.1.0 and separate Lexicon and Arcana commands. Use its [tagged documentation](https://github.com/Lokee86/warlock-toolchain/tree/v0.7.3) and the connected server's live schemas for that bundle.
 
+The default build has 66 tools. Enabling the [optional Cerberus integration](cerberus.md) adds one tool, `warlock_cerberus_apply`. It requires a host-enforced sandbox, the `--cerberus-inherit-sandbox` startup flag and approval for each call. The release server does not accept that flag.
+
 ## What you authorize
 
 **Choose a checkout you trust and are willing to share with the agent.** Starting the server does not index the checkout or start a watcher. It does make reads available immediately. Your client may pass tool results to a remote model or retain them in its history.

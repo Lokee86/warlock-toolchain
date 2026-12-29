@@ -46,8 +46,10 @@
     "pitlord-report",
     "pitlord-scan"
   ],
+  "cerberus": [],
   "warlock-operations": [
     "arcana",
+    "cerberus",
     "archivist-cli",
     "pitlord-cli",
     "pitlord-policy",

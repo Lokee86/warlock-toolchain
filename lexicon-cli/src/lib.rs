@@ -10,10 +10,20 @@ mod format;
 mod repository;
 
 use std::io::Write;
+use warlock_cli_support::Output;
 
 use diagnostics::{ExitClass, classify_error, emit_error, json_diagnostics_enabled};
 
 pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    run_with_output(arguments, stdout, stderr, Output::default())
+}
+
+pub fn run_with_output(
+    arguments: Vec<String>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    output: Output,
+) -> i32 {
     let json_diag = json_diagnostics_enabled(&arguments);
     let Some(command) = arguments.first() else {
         if json_diag {
@@ -27,7 +37,7 @@ pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Writ
         usage(stdout);
         return 0;
     }
-    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag) else {
+    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag, output) else {
         let message = format!("unknown command {command:?}");
         if json_diag {
             let name = (!command.starts_with('-')).then_some(command.as_str());
@@ -52,11 +62,14 @@ fn dispatch_command(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     json_diag: bool,
+    output: Output,
 ) -> Option<Result<(), String>> {
-    if let Some(result) = dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag) {
+    if let Some(result) =
+        dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag, output.clone())
+    {
         return Some(result);
     }
-    dispatch_query_and_info(command, tail, stdout)
+    dispatch_query_and_info(command, tail, stdout, output)
 }
 
 fn dispatch_scan_and_storage(
@@ -65,16 +78,17 @@ fn dispatch_scan_and_storage(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     json_diag: bool,
+    output: Output,
 ) -> Option<Result<(), String>> {
     let result = match command {
-        "init" => commands_scan::init(tail, stdout),
-        "scan" => commands_scan::scan(tail, stdout),
-        "demon" => commands_scan::demon(tail, stdout, stderr, json_diag),
-        "rebuild" => commands_scan::rebuild(tail, stdout),
-        "export" => commands_storage::export(tail, stdout),
-        "gc" => commands_storage::gc(tail, stdout),
-        "languages" => commands_storage::languages(tail, stdout),
-        "consumer" => commands_consumer::consumer(tail, stdout),
+        "init" => commands_scan::init(tail, stdout, output),
+        "scan" => commands_scan::scan(tail, stdout, output),
+        "demon" => commands_scan::demon(tail, stdout, stderr, json_diag, output),
+        "rebuild" => commands_scan::rebuild(tail, stdout, output),
+        "export" => commands_storage::export(tail, stdout, output),
+        "gc" => commands_storage::gc(tail, stdout, output),
+        "languages" => commands_storage::languages(tail, stdout, output),
+        "consumer" => commands_consumer::consumer(tail, stdout, output),
         _ => return None,
     };
     Some(result)
@@ -84,16 +98,17 @@ fn dispatch_query_and_info(
     command: &str,
     tail: &[String],
     stdout: &mut dyn Write,
+    output: Output,
 ) -> Option<Result<(), String>> {
     let result = match command {
-        "status" => commands_diagnostics::status(tail, stdout),
-        "doctor" => commands_diagnostics::doctor(tail, stdout),
-        "inspect" => commands_inspect::inspect(tail, stdout),
-        "find" => commands_lookup::find(tail, stdout),
-        "show" => commands_lookup::show(tail, stdout),
-        "refs" => commands_lookup::refs(tail, stdout),
-        "calls" => commands_lookup::calls(tail, stdout),
-        "grep" => commands_lookup::grep(tail, stdout),
+        "status" => commands_diagnostics::status(tail, stdout, output),
+        "doctor" => commands_diagnostics::doctor(tail, stdout, output),
+        "inspect" => commands_inspect::inspect(tail, stdout, output),
+        "find" => commands_lookup::find(tail, stdout, output),
+        "show" => commands_lookup::show(tail, stdout, output),
+        "refs" => commands_lookup::refs(tail, stdout, output),
+        "calls" => commands_lookup::calls(tail, stdout, output),
+        "grep" => commands_lookup::grep(tail, stdout, output),
         "version" => version(stdout),
         _ => return None,
     };

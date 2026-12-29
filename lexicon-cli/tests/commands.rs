@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lexicon::{
@@ -36,6 +37,71 @@ fn status_languages_and_consumer_registry_match_host_contract() {
     ]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(stdout, "alpha\n");
+}
+
+#[test]
+fn nested_help_does_not_register_a_consumer() {
+    let fixture = Fixture::new("cli-help");
+    let result = Command::new(env!("CARGO_BIN_EXE_lexicon"))
+        .current_dir(&fixture.repository)
+        .args([
+            "consumer",
+            "add",
+            "--repo",
+            ".",
+            "--name",
+            "beta",
+            "--command",
+            "program",
+            "--help",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    let usage = String::from_utf8(result.stdout).unwrap();
+    assert!(usage.contains("Usage: lexicon consumer add"));
+    assert!(usage.contains("--timeout"));
+    assert!(
+        !state_root(&fixture.repository)
+            .join("consumers/beta.json")
+            .exists()
+    );
+}
+
+#[test]
+fn global_flags_preserve_literal_consumer_arguments() {
+    let fixture = Fixture::new("cli-verbosity");
+    let result = Command::new(env!("CARGO_BIN_EXE_lexicon"))
+        .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+        .current_dir(&fixture.repository)
+        .args([
+            "-vv",
+            "consumer",
+            "add",
+            "--repo",
+            ".",
+            "--name",
+            "beta",
+            "--command",
+            "program",
+            "--arg",
+            "--help",
+            "--arg",
+            "-v",
+            "--arg",
+            "sensitive-argument",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let definition =
+        load_consumer_definition(&state_root(&fixture.repository).join("consumers/beta.json"))
+            .unwrap();
+    assert_eq!(definition.args, ["--help", "-v", "sensitive-argument"]);
+    let log = String::from_utf8(result.stderr).unwrap();
+    assert!(log.contains("argument count=3"));
+    assert!(!log.contains("sensitive-argument"));
 }
 
 #[test]

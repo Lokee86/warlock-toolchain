@@ -86,6 +86,8 @@ Archivist never mutates analysis state; codemap verification consumes the Arcana
 
 ## Unified `warlock` CLI
 
+All seven executables use [CLI support](../../warlock-cli-support/src/lib.rs) for help routing, formatting, and per-invocation output settings. Each CLI owns its command descriptions, option values, and diagnostic events. The shared crate uses only the Rust standard library. In-process operations retain their existing output defaults.
+
 `warlock-cli/` is the front-door executable. It composes component commands (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`), forwards pass-through invocations to the owning tool, and emits `warlock.sync.v1`, `warlock.status.v1`, and `warlock.review.v1` JSON schemas. It holds no repository state of its own.
 
 ## Optional `warlock-ui` GUI
@@ -153,6 +155,7 @@ Warlock's linked operations bind a checkout grant and delegate analysis, graph p
 | Archivist documentation engine (`scribe`) | `archivist/archivist-cli/src/`, `archivist/archivist-codemap/src/` | `archivist/archivist-cli/tests/`, `archivist/archivist-codemap/tests/` |
 | Warlock operations library and MCP server | `warlock-operations/src/`, `warlock-mcp/src/` | `warlock-operations/tests/`, `warlock-mcp/tests/` |
 | Unified `warlock` CLI | `warlock-cli/src/` | `warlock-cli/tests/` |
+| Shared help and output controls | `warlock-cli-support/src/` | Shared parser tests and component CLI integration tests |
 | Optional native GUI | `warlock-ui/src/` | `warlock-ui/tests/` |
 | Root toolchain release composition | `scripts/workflow.py`, [.github/workflows/release.yml](../../.github/workflows/release.yml) | `scripts/test_workflow.py` |
 

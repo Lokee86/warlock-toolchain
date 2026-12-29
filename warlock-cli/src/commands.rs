@@ -17,7 +17,6 @@ pub struct RepoFlags {
     pub repo: PathBuf,
     pub bundle: Option<PathBuf>,
     pub json: bool,
-    pub help: bool,
     pub extra: Vec<OsString>,
 }
 
@@ -25,13 +24,11 @@ pub fn parse_repo_flags(args: &[OsString], allow_extra: bool) -> Result<RepoFlag
     let mut repo: Option<PathBuf> = None;
     let mut bundle: Option<PathBuf> = None;
     let mut json_flag = false;
-    let mut help = false;
     let mut extra = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let current = args[index].to_string_lossy();
         match current.as_ref() {
-            "-h" | "--help" => help = true,
             "--json" => json_flag = true,
             "--repo" => {
                 index += 1;
@@ -62,7 +59,6 @@ pub fn parse_repo_flags(args: &[OsString], allow_extra: bool) -> Result<RepoFlag
         repo,
         bundle,
         json: json_flag,
-        help,
         extra,
     })
 }
@@ -81,12 +77,6 @@ pub fn run_doctor(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
 }
 
 pub fn run_init(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!(
-            "Usage: warlock init [--repo <path>] [--bundle <path>] [--json]\n       warlock init --mcp <client> [--repo <path>] [--data-dir <path>] [--write <path>] [--force] [--json]"
-        );
-        return ExitCode::SUCCESS;
-    }
     if let Some(mcp_args) = extract_mcp_init_args(args) {
         return match mcp_args {
             Ok(forwarded) => run_passthrough(resolver, "warlock-mcp", &forwarded),
@@ -104,7 +94,10 @@ pub fn run_init(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         OsString::from("--repo"),
         repo_str.clone(),
     ];
-    let progress = ProgressIndicator::start("[1/3] lexicon init…", should_enable(flags.json));
+    let progress = ProgressIndicator::start(
+        "[1/3] lexicon init…",
+        effective.output.is_normal() && should_enable(flags.json),
+    );
     let step = std::time::Instant::now();
     let init_out = match effective.run_capture("lexicon", &init_args) {
         Ok(out) => out,
@@ -137,14 +130,17 @@ fn maybe_run_scribe_init(resolver: &ToolResolver, repo: &Path, as_json: bool) ->
         || repo.join("archivist.toml").is_file()
         || repo.join("demon-docs.toml").is_file()
     {
+        resolver
+            .output
+            .detail("skipping scribe init (no docs directory or configuration already exists)");
         return None;
     }
     if let Err(message) = resolver.resolve("scribe") {
+        if resolver.output.is_quiet() {
+            return None;
+        }
         if as_json {
-            println!(
-                "{}",
-                json!({ "archivist": { "skipped": true, "reason": message } })
-            );
+            eprintln!("warlock: skipping optional scribe init ({message})");
         } else {
             println!("  archivist: skipped (scribe unavailable: {message})");
         }
@@ -167,12 +163,11 @@ pub fn run_sync(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         Ok(flags) => flags,
         Err(message) => return usage_error(&message),
     };
-    if flags.help {
-        println!("Usage: warlock sync [--repo <path>] [--bundle <path>] [--json]");
-        return ExitCode::SUCCESS;
-    }
     let effective = effective_resolver(resolver, flags.bundle);
-    let progress = ProgressIndicator::start("[1/2] lexicon scan…", should_enable(flags.json));
+    let progress = ProgressIndicator::start(
+        "[1/2] lexicon scan…",
+        effective.output.is_normal() && should_enable(flags.json),
+    );
     run_sync_steps(&effective, &flags.repo, flags.json, progress, 1, 2)
 }
 
@@ -253,7 +248,7 @@ fn run_sync_steps(
             "arcana_sync": stdout_text(&sync_out),
         });
         println!("{payload}");
-    } else {
+    } else if !resolver.output.is_quiet() {
         println!("Synced Lexicon + Arcana for {}", repo.display());
     }
     ExitCode::SUCCESS
@@ -264,12 +259,11 @@ pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         Ok(flags) => flags,
         Err(message) => return usage_error(&message),
     };
-    if flags.help {
-        println!("Usage: warlock status [--repo <path>] [--bundle <path>] [--json]");
-        return ExitCode::SUCCESS;
-    }
     let effective = effective_resolver(resolver, flags.bundle);
-    let progress = ProgressIndicator::start("[1/3] lexicon status…", should_enable(flags.json));
+    let progress = ProgressIndicator::start(
+        "[1/3] lexicon status…",
+        effective.output.is_normal() && should_enable(flags.json),
+    );
     let repo_arg = flags.repo.as_os_str().to_owned();
     let lexicon = probe_step(
         &effective,
@@ -350,12 +344,6 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         Ok(flags) => flags,
         Err(message) => return usage_error(&message),
     };
-    if flags.help {
-        println!(
-            "Usage: warlock review [--repo <path>] [--bundle <path>] [--json] [pitlord args...]"
-        );
-        return ExitCode::SUCCESS;
-    }
     let effective = effective_resolver(resolver, flags.bundle);
     let repo_arg = flags.repo.as_os_str().to_owned();
     let (explicit, extra) = match explicit_policy(&flags.extra) {
@@ -363,6 +351,14 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         Err(message) => return usage_error(&message),
     };
     let policy = explicit.or_else(|| detect_pitlord_policy(&flags.repo));
+    match &policy {
+        Some(path) => effective
+            .output
+            .verbose(format_args!("checking policy {}", path.display())),
+        None => effective
+            .output
+            .verbose("no policy found, running the default architecture scan"),
+    }
     let mut pitlord_args = match &policy {
         Some(path) => vec![
             OsString::from("check"),
@@ -380,7 +376,10 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         ],
     };
     pitlord_args.extend(extra);
-    let progress = ProgressIndicator::start("[1/2] pitlord…", should_enable(flags.json));
+    let progress = ProgressIndicator::start(
+        "[1/2] pitlord…",
+        effective.output.is_normal() && should_enable(flags.json),
+    );
     let pitlord_label = if policy.is_some() {
         "[1/2] pitlord check"
     } else {
@@ -472,12 +471,6 @@ fn explicit_policy(extra: &[OsString]) -> Result<(Option<PathBuf>, Vec<OsString>
 }
 
 pub fn run_ui(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!(
-            "Usage: warlock ui [--repo <path>] [--bundle <path>]\nLaunches the optional `warlock-ui` native GUI when installed."
-        );
-        return ExitCode::SUCCESS;
-    }
     let flags = match parse_repo_flags(args, true) {
         Ok(flags) => flags,
         Err(message) => return usage_error(&message),
@@ -642,7 +635,10 @@ fn report_step_failure(step: &str, output: &std::process::Output, as_json: bool)
 
 fn effective_resolver(base: &ToolResolver, override_bundle: Option<PathBuf>) -> ToolResolver {
     match override_bundle {
-        Some(path) => ToolResolver { bundle: Some(path) },
+        Some(path) => ToolResolver {
+            bundle: Some(path),
+            output: base.output.clone(),
+        },
         None => base.clone(),
     }
 }

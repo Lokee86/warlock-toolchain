@@ -53,6 +53,108 @@ fn stderr_text(output: &Output) -> String {
 }
 
 #[test]
+fn command_help_needs_no_installed_tools_or_repository_state() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in [
+        "init", "sync", "doctor", "review", "status", "find", "impact", "query", "watch", "ui",
+    ] {
+        let mut help = warlock();
+        help.current_dir(temp.path())
+            .env("WARLOCK_BUNDLE", temp.path());
+        let direct = help.args([name, "--help"]).output().unwrap();
+        let topic = warlock().args(["help", name]).output().unwrap();
+        assert!(direct.status.success() && topic.status.success(), "{name}");
+        assert_eq!(direct.stdout, topic.stdout);
+        let text = String::from_utf8_lossy(&direct.stdout);
+        assert!(text.contains(&format!("Usage: warlock {name} ")), "{text}");
+        assert!(
+            text.contains("Example:") && text.contains("--verbose") && text.contains("--quiet")
+        );
+        assert!(direct.stderr.is_empty());
+    }
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn sync_verbosity_preserves_json_and_quiet_preserves_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = make_bundle(temp.path(), &["lexicon", "arcana"]);
+    let run = |args: &[&str]| {
+        warlock()
+            .env("WARLOCK_BUNDLE", &bundle)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let normal = run(&["sync", "--json"]);
+    assert!(normal.status.success());
+    for level in ["-v", "--verbose", "-vv", "--quiet"] {
+        let output = run(&[level, "sync", "--json"]);
+        assert_eq!(stdout_json(&output), stdout_json(&normal));
+        let trace = stderr_text(&output);
+        assert_eq!(trace.contains("running lexicon scan"), level != "--quiet");
+        assert_eq!(trace.contains("running arcana sync"), level != "--quiet");
+        assert_eq!(trace.contains("executable "), level == "-vv");
+    }
+    let quiet = run(&["sync", "--quiet"]);
+    assert!(quiet.status.success() && quiet.stdout.is_empty() && quiet.stderr.is_empty());
+    let failure = warlock()
+        .args(["sync", "-q"])
+        .env("WARLOCK_BUNDLE", bundle)
+        .env("WARLOCK_STUB_EXIT_LEXICON", "3")
+        .env("WARLOCK_STUB_STDERR_LEXICON", "no snapshot")
+        .output()
+        .unwrap();
+    assert_eq!(failure.status.code(), Some(3));
+    assert!(stderr_text(&failure).contains("no snapshot"));
+}
+
+#[test]
+fn verbose_shortcut_keeps_a_failed_childs_json_diagnostic_intact() {
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = make_bundle(temp.path(), &["lexicon"]);
+    let output = warlock()
+        .args(["find", "name", "--json", "-vv"])
+        .env("WARLOCK_BUNDLE", bundle)
+        .env("WARLOCK_STUB_EXIT_LEXICON", "3")
+        .env(
+            "WARLOCK_STUB_STDERR_LEXICON",
+            r#"{"code":"LEXICON_STATE_ERROR"}"#,
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "LEXICON_STATE_ERROR");
+}
+
+#[test]
+fn nested_help_and_literal_verbose_reach_the_owning_component() {
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = make_bundle(temp.path(), &["lexicon"]);
+    let log = temp.path().join("args");
+    for args in [
+        vec!["help", "lexicon", "consumer", "add"],
+        vec!["-vv", "lexicon", "consumer", "add", "--arg", "--verbose"],
+    ] {
+        let output = warlock()
+            .args(args)
+            .env("WARLOCK_BUNDLE", &bundle)
+            .env("WARLOCK_STUB_LOG", &log)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    }
+    assert_eq!(
+        logged(&log),
+        [
+            "lexicon\thelp consumer add",
+            "lexicon\t-vv consumer add --arg --verbose"
+        ]
+    );
+}
+
+#[test]
 fn version_variants_print_warlock_version() {
     let expected = format!("warlock {}", env!("CARGO_PKG_VERSION"));
     for arg in ["--version", "-V", "version"] {
@@ -738,6 +840,27 @@ fn init_runs_scribe_init_when_docs_tree_has_no_archivist_config() {
             format!("arcana\tsync --repo {}", repo.display()),
         ]
     );
+}
+
+#[test]
+fn optional_scribe_skip_keeps_init_json_parseable() {
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = make_bundle(temp.path(), &["lexicon", "arcana"]);
+    fs::create_dir(temp.path().join("docs")).unwrap();
+    for level in ["--verbose", "--quiet"] {
+        let output = warlock()
+            .current_dir(temp.path())
+            .env("WARLOCK_BUNDLE", &bundle)
+            .args(["init", "--json", level])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr_text(&output));
+        assert_eq!(stdout_json(&output)["ok"], true);
+        assert_eq!(
+            stderr_text(&output).contains("skipping optional scribe"),
+            level == "--verbose"
+        );
+    }
 }
 
 #[test]

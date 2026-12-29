@@ -1,11 +1,14 @@
 use std::io::Write;
+use warlock_cli_support::Output;
 
 use crate::args::Parser;
 use crate::format::{display_language_selection, display_list};
 use crate::repository::resolve_repository;
 
-pub fn status(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn status(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let root = repo_only("status", arguments)?;
+    output.verbose(format_args!("Reading repository status for {root:?}"));
+    output.detail(format_args!("state={:?}", lexicon::state_root(&root)));
     let report = lexicon::status(&root).map_err(|error| error.to_string())?;
     writeln!(
         stdout,
@@ -39,7 +42,7 @@ pub fn status(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String
     .map_err(|error| error.to_string())
 }
 
-pub fn doctor(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn doctor(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
     while let Some(argument) = parser.next() {
@@ -57,10 +60,13 @@ pub fn doctor(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String
             return Err(error);
         }
     };
+    output.verbose(format_args!("Checking adapters and consumers for {root:?}"));
+    output.detail(format_args!("state={:?}", lexicon::state_root(&root)));
     let report = lexicon::doctor(&root).map_err(|error| error.to_string())?;
     for check in &report.checks {
         match &check.error {
             Some(error) => writeln!(stdout, "FAIL {}: {error}", check.label),
+            None if output.is_quiet() => continue,
             None => writeln!(stdout, "PASS {}", check.label),
         }
         .map_err(|error| error.to_string())?;

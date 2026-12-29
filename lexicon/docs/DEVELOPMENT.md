@@ -46,6 +46,8 @@ build/bin/lexicon version
 
 ## Focused Rust verification
 
+When adding CLI flags, update [command help and value-taking options](../../lexicon-cli/src/help.rs). The [command tests](../../lexicon-cli/tests/commands.rs) check that help cannot register a consumer and that literal arguments such as `--arg --help` reach the consumer unchanged.
+
 Lexicon library:
 
 ```text

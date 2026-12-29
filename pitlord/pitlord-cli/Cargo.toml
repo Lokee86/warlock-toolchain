@@ -16,6 +16,7 @@ default = ["docs"]
 docs = ["dep:pitlord-docguard"]
 
 [dependencies]
+warlock-cli-support.workspace = true
 pitlord-arcana = { path = "../pitlord-arcana" }
 pitlord-calibrate = { path = "../pitlord-calibrate" }
 pitlord-core = { path = "../pitlord-core" }

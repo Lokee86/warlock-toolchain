@@ -14,6 +14,7 @@ use crate::model::{
 pub struct BackendConfig {
     pub repo: PathBuf,
     pub bundle: Option<PathBuf>,
+    pub output: warlock_cli_support::Output,
 }
 
 fn state_override(repo: &Path, tool: &str) -> Option<PathBuf> {
@@ -131,6 +132,9 @@ fn findings_args<'a>(
 }
 
 pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
+    config
+        .output
+        .verbose("Loading workspace snapshot and diagnostics");
     let mut snapshot = WorkspaceSnapshot {
         needs_init: fresh_checkout(&config.repo),
         adrs: load_adrs(&config.repo),
@@ -207,6 +211,13 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
         Err(err) => snapshot.warnings.push(format!("Doctor: {err}")),
     }
 
+    config.output.detail(format_args!(
+        "Workspace loaded (nodes={}, findings={}, documentation diagnostics={}, warnings={})",
+        snapshot.graph.total_nodes,
+        snapshot.findings.len(),
+        snapshot.docs.len(),
+        snapshot.warnings.len()
+    ));
     snapshot
 }
 
@@ -235,6 +246,9 @@ pub fn run_sync(config: &BackendConfig, initialize: bool) -> Result<WorkspaceSna
     } else {
         "scan"
     };
+    config
+        .output
+        .verbose(format_args!("Running lexicon {action} before arcana sync"));
     run_checked(config, "lexicon", &[action, "--repo", &repo])?;
     let sync = arcana_args(&config.repo, true);
     run_checked(
@@ -637,6 +651,7 @@ mod tests {
         let config = BackendConfig {
             repo: root.clone(),
             bundle: Some(bundle.clone()),
+            output: Default::default(),
         };
         let resolved = config
             .resolve_tool("warlock-ui-fake-tool")

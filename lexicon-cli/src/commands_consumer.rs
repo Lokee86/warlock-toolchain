@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::time::Duration;
+use warlock_cli_support::Output;
 
 use lexicon::{
     CONSUMER_VERSION, ConsumerDefinition, Store, add_consumer_definition, list_consumer_paths,
@@ -10,21 +11,27 @@ use crate::args::{Parser, parse_duration};
 use crate::format::consumer_file_name;
 use crate::repository::resolve_repository;
 
-pub fn consumer(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn consumer(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<(), String> {
     let Some(command) = arguments.first() else {
         return Err("consumer requires list, add, remove, or run".into());
     };
     match command.as_str() {
-        "list" => list(&arguments[1..], stdout),
-        "add" => add(&arguments[1..], stdout),
-        "remove" => remove(&arguments[1..], stdout),
-        "run" => run(&arguments[1..], stdout),
+        "list" => list(&arguments[1..], stdout, output),
+        "add" => add(&arguments[1..], stdout, output),
+        "remove" => remove(&arguments[1..], stdout, output),
+        "run" => run(&arguments[1..], stdout, output),
         _ => Err(format!("unknown consumer command {command:?}")),
     }
 }
 
-fn list(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+fn list(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let root = repo_only("consumer list", arguments)?;
+    output.verbose("Listing saved consumers");
+    output.detail(format_args!("repository={root:?}"));
     for path in list_consumer_paths(&state_root(&root)).map_err(|error| error.to_string())? {
         if let Some(stem) = path.file_stem().and_then(|value| value.to_str()) {
             writeln!(stdout, "{stem}").map_err(|error| error.to_string())?;
@@ -33,7 +40,7 @@ fn list(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     Ok(())
 }
 
-fn add(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+fn add(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
     let mut name = None::<String>;
@@ -62,6 +69,11 @@ fn add(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     let file_name = consumer_file_name(&name)?;
     let timeout_nanos = u64::try_from(timeout.as_nanos())
         .map_err(|_| "consumer timeout is too large".to_owned())?;
+    output.verbose(format_args!("Registering consumer {name:?}"));
+    output.detail(format_args!(
+        "repository={root:?} argument count={}",
+        args.len()
+    ));
     add_consumer_definition(
         &lexicon::config::writable_state_root(&root)?,
         &file_name,
@@ -81,7 +93,7 @@ fn add(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-fn remove(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+fn remove(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
     let mut name = None::<String>;
@@ -98,6 +110,8 @@ fn remove(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
         .ok_or_else(|| "consumer remove requires --name".to_owned())?;
     let root = resolve_repository(repository.as_deref())?;
     let file_name = consumer_file_name(&name)?;
+    output.verbose(format_args!("Removing consumer {name:?}"));
+    output.detail(format_args!("repository={root:?}"));
     remove_consumer_definition(&lexicon::config::writable_state_root(&root)?, &file_name)
         .map_err(|error| error.to_string())?;
     writeln!(
@@ -108,7 +122,7 @@ fn remove(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-fn run(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+fn run(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
     let mut name = None::<String>;
@@ -129,6 +143,8 @@ fn run(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     let state = lexicon::config::writable_state_root(&root)?;
     let store = Store::new(&state);
     let snapshot_id = resolve_snapshot(&store, &snapshot)?;
+    output.verbose(format_args!("Running consumer {name:?}"));
+    output.detail(format_args!("repository={root:?} snapshot={snapshot_id}"));
     let file_name = consumer_file_name(&name)?;
     run_consumer(&root, &state, &file_name, &snapshot_id, Some(stdout))
         .map_err(|error| error.to_string())?;

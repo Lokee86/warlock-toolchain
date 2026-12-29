@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::path::Path;
+use warlock_cli_support::Output;
 
 use lexicon::{GcOptions, Lexicon, Store, state_root};
 
@@ -9,7 +10,11 @@ use crate::format::{
 };
 use crate::repository::resolve_repository;
 
-pub fn export(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn export(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    messages: Output,
+) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
     let mut output = None::<String>;
@@ -30,13 +35,20 @@ pub fn export(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String
         .ok_or_else(|| "export requires --output".to_owned())?;
     let root = resolve_repository(repository.as_deref())?;
     let languages = parse_optional_languages(language_text.as_deref())?;
+    messages.verbose(format_args!(
+        "Exporting snapshot {snapshot:?} to {output:?}"
+    ));
+    messages.detail(format_args!(
+        "repository={root:?} languages={}",
+        display_language_selection(&languages)
+    ));
     Store::new(state_root(&root))
         .export(&snapshot, Path::new(&output), &languages)
         .map_err(|error| error.to_string())?;
     writeln!(stdout, "exported snapshot {snapshot} to {output}").map_err(|error| error.to_string())
 }
 
-pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn gc(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
     let mut retain = 20_usize;
@@ -53,6 +65,10 @@ pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
 
     let root = resolve_repository(repository.as_deref())?;
     let store = Store::new(lexicon::config::writable_state_root(&root)?);
+    output.verbose(format_args!(
+        "Garbage collection dry_run={dry_run} retain={retain}"
+    ));
+    output.detail(format_args!("repository={root:?}"));
     let result = store
         .garbage_collect(
             GcOptions {
@@ -85,9 +101,13 @@ pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
     Ok(())
 }
 
-pub fn languages(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn languages(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<(), String> {
     if arguments.first().is_some_and(|value| value == "set") {
-        return languages_set(&arguments[1..], stdout);
+        return languages_set(&arguments[1..], stdout, output);
     }
     let arguments = if arguments.first().is_some_and(|value| value == "list") {
         &arguments[1..]
@@ -95,6 +115,8 @@ pub fn languages(arguments: &[String], stdout: &mut dyn Write) -> Result<(), Str
         arguments
     };
     let root = repo_only("languages", arguments)?;
+    output.verbose("Reading enabled languages");
+    output.detail(format_args!("repository={root:?}"));
     let config = lexicon::load_config(&root)?;
     writeln!(
         stdout,
@@ -104,7 +126,11 @@ pub fn languages(arguments: &[String], stdout: &mut dyn Write) -> Result<(), Str
     .map_err(|error| error.to_string())
 }
 
-fn languages_set(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+fn languages_set(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<(), String> {
     let mut parser = Parser::new(arguments);
     let mut repository = None::<String>;
     let mut language_text = None::<String>;
@@ -120,6 +146,11 @@ fn languages_set(arguments: &[String], stdout: &mut dyn Write) -> Result<(), Str
         language_text.ok_or_else(|| "languages set requires --languages".to_owned())?;
     let root = resolve_repository(repository.as_deref())?;
     let selection = parse_language_selection(&language_text)?;
+    output.verbose("Saving language selection and rescanning");
+    output.detail(format_args!(
+        "repository={root:?} languages={}",
+        display_language_selection(&selection)
+    ));
     lexicon::update_enabled_languages(&root, &selection)?;
     let lexicon = Lexicon::open(&root).map_err(|error| error.to_string())?;
     let report = lexicon

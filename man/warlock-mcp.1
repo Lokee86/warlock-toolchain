@@ -39,10 +39,11 @@ Serve MCP requests on stdio for the authorized checkout.
 Omit the subcommand to start the server.
 .TP
 .BI doctor " [\-\-repo path] [\-\-bundle path] [\-\-json]"
-Check that all six toolchain binaries resolve (bundle, executable
-directory, or
-.BR PATH )
-and report version parity, probe optional
+Check versions of the five required tools and of
+.B warlock
+when installed. Search the bundle, sibling executables and
+.BR PATH .
+Probe optional
 .BR go / dotnet / node
 adapter runtimes as advisories, and report
 .I .warlock/
@@ -64,6 +65,21 @@ and a data directory defaulting outside the checkout. Clients:
 refuses to overwrite existing files without
 .BR \-\-force .
 .SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show options and examples without serving or writing files. Use
+.B warlock\-mcp help init
+or
+.B warlock\-mcp doctor \-\-help
+for command help.
+.TP
+.BR \-v ", " \-\-verbose
+Report stages and elapsed time on stderr. Use
+.B \-vv
+for setup decisions and tool call timings. The server reserves stdout for MCP.
+.TP
+.B \-\-quiet
+Suppress progress and configuration hints. Keep command output and errors.
 .TP
 .BI \-\-repo " path"
 Authorized repository checkout (required to serve).

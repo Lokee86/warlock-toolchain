@@ -68,11 +68,22 @@ Search the current semantic graph index.
 Compare overlays with packed snapshot rebuilds.
 .TP
 .BR \-h ", " \-\-help
-Print usage.
+Show usage without running a command. For focused help use
+.B arcana help sync
+or
+.BR "arcana sync \-\-help" .
 .TP
 .BR \-V ", " \-\-version
 Print version information.
 .SH OPTIONS
+.TP
+.BR \-v ", " \-\-verbose
+Show stages and elapsed time on stderr. Use
+.B \-vv
+for state paths and command settings. Protocol stdout stays reserved for JSON lines.
+.TP
+.BR \-q ", " \-\-quiet
+Hide progress while retaining results, warnings and errors.
 .TP
 .BI \-\-repo " dir"
 Select a checkout and use its default state directories, ignoring environment

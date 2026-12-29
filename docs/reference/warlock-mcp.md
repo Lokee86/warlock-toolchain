@@ -69,6 +69,10 @@ Select one absolute checkout and a separate absolute data directory with an exis
 
 Without a subcommand, `warlock-mcp` runs the stdio MCP server shown above. Two utility subcommands support onboarding and environment checks.
 
+Run `warlock-mcp --help` for server options. Use `warlock-mcp init --help` or `warlock-mcp help doctor` for command examples. Help exits before opening a checkout or writing configuration.
+
+`-v` or `--verbose` reports stages and elapsed time on stderr. `-vv` adds setup decisions and tool call timings without logging request arguments or results. `--quiet` hides progress and configuration hints while preserving results and errors. For example, `warlock-mcp doctor --repo . --json -vv` still emits a single JSON report on stdout. In server mode, stdout remains reserved for MCP.
+
 `warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` verifies the toolchain. It resolves `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, and `warlock` from `--bundle`, the executable directory, then `PATH`, runs `--version` on each, and reports version parity against the running build. The first five are required — they are the programs shipped in the [release bundles](installation.md#overview), and the check fails when any is missing or mismatched. `warlock` is reported as optional: its absence is not a failure, but a present copy must match, even if you [install only the server](installation.md#component-selection). The optional desktop app is outside this check.
 
 When you pass `--bundle`, it checks the server in that bundle. It also probes the optional `go`, `dotnet`, and `node` helper runtimes used by external adapters — missing runtimes are advisories with degradation hints, not failures. With `--repo`, it reports `.warlock/` component state and next steps. `--json` emits `warlock.doctor.v1`. Exit `0` when every required binary matches and any optional binary present matches too, `1` on missing required binaries, mismatches, or a bad `--repo`, `2` on bad flags.

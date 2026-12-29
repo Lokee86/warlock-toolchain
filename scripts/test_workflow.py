@@ -241,6 +241,7 @@ class WorkflowSmokeTests(unittest.TestCase):
         self.assertIn("arcana/Cargo.toml", " ".join(calls[9][0]).replace("\\", "/"))
         self.assertIn("lexicon/adapters/rust/Cargo.toml", " ".join(calls[10][0]).replace("\\", "/"))
         self.assertIn("pitlord-cli", " ".join(calls[11][0]))
+        self.assertIn("warlock-cli-support", calls[11][0])
         with mock.patch.object(workflow, "cargo_command", return_value="cargo"), \
                 mock.patch.object(workflow, "pitlord_command", side_effect=AssertionError), \
                 mock.patch.object(workflow.shutil, "which", return_value="npm"), \

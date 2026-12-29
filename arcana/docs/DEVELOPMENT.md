@@ -55,6 +55,8 @@ Correctness tests are Rust tests run by `cargo test`. Start with the narrow owne
 
 ### Focused test ownership
 
+Keep [command help and value-taking options](../src/help.rs) synchronized with the parser. The [CLI output tests](../tests/cli_output.rs) cover side-effect-free help, JSON stability and diagnostic output.
+
 Check both the library and CLI before submitting changes. From the Arcana directory, run these commands.
 
 ```bash

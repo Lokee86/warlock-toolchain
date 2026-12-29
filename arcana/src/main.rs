@@ -1,7 +1,9 @@
 mod cli_diagnostics;
+mod help;
 mod progress;
 
 use progress::{ProgressIndicator, should_enable};
+use warlock_cli_support::{Output, prepare};
 
 use std::env;
 use std::fs::{self, File};
@@ -29,9 +31,27 @@ fn progress_label(command: &cli::Command) -> Option<&'static str> {
 }
 
 fn main() -> ExitCode {
-    let raw_args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        args.push("--help".into());
+    }
+    let invocation = match prepare(
+        "arcana",
+        args,
+        help::TOPICS,
+        help::VALUE_FLAGS,
+        cli_diagnostics::json_diagnostics_enabled,
+    ) {
+        Ok(invocation) => invocation,
+        Err(code) => return code.into(),
+    };
+    let code = run(invocation.args, invocation.output.clone());
+    invocation.output.finish(code == ExitCode::SUCCESS);
+    code
+}
+
+fn run(raw_args: Vec<String>, output: Output) -> ExitCode {
     let json_diag = cli_diagnostics::json_diagnostics_enabled(&raw_args);
-    let json_mode = json_diag || raw_args.iter().any(|arg| arg == "--json");
     let mut stderr = std::io::stderr();
     let name = raw_args
         .first()
@@ -41,7 +61,7 @@ fn main() -> ExitCode {
     let label = parsed.as_ref().ok().and_then(progress_label);
     let progress = ProgressIndicator::start(
         label.unwrap_or_default(),
-        label.is_some() && should_enable(json_mode),
+        label.is_some() && output.is_normal() && should_enable(json_diag),
     );
     let result = match parsed {
         Ok(cli::Command::Help) => {
@@ -57,9 +77,12 @@ fn main() -> ExitCode {
         }
         Ok(cli::Command::Benchmark(arguments)) => {
             progress.finish();
-            return run_benchmark_command(arguments, json_diag);
+            return run_benchmark_command(arguments, json_diag, output);
         }
-        Ok(command) => dispatch_command(command),
+        Ok(command) => {
+            describe(&command, output);
+            dispatch_command(command)
+        }
         Err(error) => {
             progress.finish();
             return cli_diagnostics::emit_error(
@@ -81,6 +104,79 @@ fn main() -> ExitCode {
         Err((class, message)) => {
             cli_diagnostics::emit_error(&mut stderr, name, class, &message, None, json_diag)
         }
+    }
+}
+
+fn describe(command: &cli::Command, output: Output) {
+    match command {
+        cli::Command::Sync(c) => {
+            output.verbose(format_args!(
+                "Syncing Lexicon {:?} to Arcana {:?}",
+                c.lexicon, c.state
+            ));
+            output.detail(format_args!(
+                "register={} fail_on_warnings={}",
+                c.register, c.fail_on_warnings
+            ));
+        }
+        cli::Command::Status(c) => {
+            output.verbose(format_args!("Reading Arcana state {:?}", c.state));
+            output.detail(format_args!("Inspecting {:?}", c.state.join("CURRENT")));
+        }
+        cli::Command::Impact(c) => {
+            output.verbose(format_args!("Traversing dependents in {:?}", c.state));
+            output.detail(format_args!(
+                "relation filters={} max_depth={:?} limit={:?}",
+                c.relations.len(),
+                c.max_depth,
+                c.limit
+            ));
+        }
+        cli::Command::Query(c) => {
+            output.verbose(format_args!("Reading packed graph {:?}", c.graph));
+            output.detail(format_args!(
+                "catalogue={:?} reverse={} relation={:?}",
+                c.catalogue, c.reverse, c.relation
+            ));
+        }
+        cli::Command::ImportFacts(c) => {
+            output.verbose(format_args!(
+                "Compiling facts {:?} into {:?}",
+                c.facts, c.output
+            ));
+            output.detail(format_args!(
+                "adapter={:?} version={:?}",
+                c.adapter_name, c.adapter_version
+            ));
+        }
+        cli::Command::UpdateFacts(c) => {
+            output.verbose(format_args!(
+                "Applying {} changed paths to {:?}",
+                c.changed.len(),
+                c.base
+            ));
+            output.detail(format_args!("facts={:?} output={:?}", c.facts, c.output));
+        }
+        cli::Command::Protocol(c) => {
+            output.verbose(format_args!("Opening protocol snapshot {:?}", c.snapshot));
+            output.detail("Serving arcana.query.v1 over JSON lines");
+        }
+        cli::Command::Vectorize(c) => {
+            output.verbose(format_args!("Building semantic index in {:?}", c.state));
+            output.detail(format_args!(
+                "batch_size={} batch_concurrency={}",
+                c.batch_size, c.batch_concurrency
+            ));
+        }
+        cli::Command::SemanticQuery(c) => {
+            output.verbose(format_args!("Searching semantic index in {:?}", c.state));
+            output.detail(format_args!(
+                "limit={} snapshot_pinned={}",
+                c.limit,
+                c.expected_snapshot.is_some()
+            ));
+        }
+        _ => {}
     }
 }
 
@@ -113,12 +209,7 @@ fn dispatch_command(command: cli::Command) -> Result<String, (cli_diagnostics::E
     }
 }
 
-fn run_benchmark_command(arguments: Vec<String>, json_diag: bool) -> ExitCode {
-    if matches!(arguments.as_slice(), [argument] if argument == "-h" || argument == "--help") {
-        println!("{}", benchmark_usage());
-        return ExitCode::SUCCESS;
-    }
-
+fn run_benchmark_command(arguments: Vec<String>, json_diag: bool, output: Output) -> ExitCode {
     let mut stderr = std::io::stderr();
     let command = match BenchmarkCommand::parse(arguments.iter().map(String::as_str)) {
         Ok(command) => command,
@@ -141,7 +232,18 @@ fn run_benchmark_command(arguments: Vec<String>, json_diag: bool) -> ExitCode {
         &command.work_dir,
         command.keep_files,
     );
-    let progress = ProgressIndicator::start("arcana: running benchmark…", should_enable(json_diag));
+    output.verbose(format_args!(
+        "Benchmarking {} queries across {} samples",
+        command.query_count, command.sample_count
+    ));
+    output.detail(format_args!(
+        "work_dir={:?} keep_files={}",
+        command.work_dir, command.keep_files
+    ));
+    let progress = ProgressIndicator::start(
+        "arcana: running benchmark…",
+        output.is_normal() && should_enable(json_diag),
+    );
     let report = match run_mutation_benchmark(&config) {
         Ok(report) => report,
         Err(error) => {

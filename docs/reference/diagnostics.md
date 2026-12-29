@@ -32,6 +32,8 @@ CLI failures produce one JSON object on `stderr` when either condition applies.
 - The invocation passes `--json`, `-json`, `--format json`, or `--format=json`.
 - The environment variable `WARLOCK_DIAGNOSTIC_FORMAT=json` is set.
 
+With a JSON output flag, `-v` and `-vv` hold trace lines until the command succeeds. A failure leaves the diagnostic alone on stderr. Setting `WARLOCK_DIAGNOSTIC_FORMAT=json` suppresses human-readable traces even on success.
+
 Leave `LEXICON_PERF` unset when parsing stderr. Profiling adds timing lines even in JSON mode. In JSON mode, Lexicon suppresses recurring demon notices after startup, including recoverable watcher and scan errors. Silence does not establish snapshot freshness. Run `lexicon scan` and check its result before relying on up-to-date facts, or use human-readable mode for live notices.
 
 Pitlord uses the last `--format` value unless the environment override or a separate `--json` flag selects JSON. Lookup accepts explicit boolean forms such as `--json=true`. Values consumed by options such as `--repo` and `--policy` do not select the diagnostic format.

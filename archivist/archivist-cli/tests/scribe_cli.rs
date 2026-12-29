@@ -3,6 +3,68 @@ use std::path::PathBuf;
 
 use archivist_cli::run;
 
+fn scribe(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_scribe"))
+        .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn nested_help_matches_command_help_without_running_it() {
+    for (group, command) in [
+        ("config", "paths"),
+        ("schema", "init"),
+        ("codemap", "fix"),
+        ("review", "select"),
+        ("demon", "stop"),
+    ] {
+        let long = scribe(&[group, command, "--help", "--repo", "missing-help-fixture"]);
+        assert!(long.status.success());
+        assert!(long.stderr.is_empty());
+        assert_eq!(
+            long.stdout,
+            scribe(&[group, command, "-h", "--repo", "missing-help-fixture"]).stdout
+        );
+        assert_eq!(long.stdout, scribe(&["help", group, command]).stdout);
+        let text = String::from_utf8(long.stdout).unwrap();
+        assert!(text.contains(&format!("Usage: scribe {group} {command}")));
+        assert!(text.contains("--verbose"));
+    }
+}
+
+#[test]
+fn verbosity_preserves_machine_results_and_errors() {
+    let dir = std::env::temp_dir().join(format!("scribe-output-{}", std::process::id()));
+    fs::create_dir_all(dir.join("docs")).unwrap();
+    let repo = dir.to_str().unwrap();
+    let verbose = scribe(&["check", "--repo", repo, "--no-write-cache", "--json", "-vv"]);
+    let quiet = scribe(&[
+        "--quiet",
+        "check",
+        "--repo",
+        repo,
+        "--no-write-cache",
+        "--json",
+    ]);
+    assert!(verbose.status.success() && quiet.status.success());
+    assert_eq!(verbose.stdout, quiet.stdout);
+    assert!(
+        String::from_utf8(verbose.stderr)
+            .unwrap()
+            .contains("write-cache=false")
+    );
+    assert!(quiet.stderr.is_empty());
+    assert!(!dir.join(".warlock").exists());
+    fs::remove_dir_all(dir).unwrap();
+    for level in ["--quiet", "-vv"] {
+        let error = scribe(&["check", level, "--json", "--bogus"]);
+        assert_eq!(error.status.code(), Some(2));
+        assert!(serde_json::from_slice::<serde_json::Value>(&error.stderr).is_ok());
+    }
+}
+
 fn invoke<const N: usize>(args: [&str; N]) -> (i32, String, String) {
     let mut out = Vec::new();
     let mut err = Vec::new();

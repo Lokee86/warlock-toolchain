@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use warlock_cli_support::Output;
 
 use pitlord_arcana::{RepositoryGraphSource, resolve_snapshot};
 use pitlord_calibrate::{
@@ -26,6 +27,7 @@ pub fn run_scan(
     args: &[String],
     stdout: &mut dyn Write,
     version: &str,
+    output: Output,
 ) -> Result<u8, PitlordError> {
     let parsed = ParsedArgs::parse(
         args,
@@ -55,8 +57,19 @@ pub fn run_scan(
 
     let registry = AnalyzerRegistry::built_in();
     let analyzers = resolve_analyzers(&registry, &analyzers_spec)?;
+    output.verbose(format_args!(
+        "running {} analyzers with {jobs} worker(s)",
+        analyzers.len()
+    ));
+    output.detail(format_args!(
+        "repo={repo:?} scope={path_prefix:?} analyzers={analyzers_spec:?} timeout={timeout:?}"
+    ));
     let repo_path = Path::new(&repo);
     let snapshot_path = scan_snapshot(&parsed, repo_path, analyzers_require_graph(&analyzers))?;
+    output.detail(format_args!(
+        "snapshot={snapshot_path:?} verify-current={}",
+        parsed.flag_bool("verify-current")
+    ));
 
     let source = RepositoryGraphSource::new();
     let engine = ScanEngine {
@@ -73,6 +86,13 @@ pub fn run_scan(
     })?;
 
     if let Some(ratchet_path) = ratchet_file {
+        output.verbose(format_args!(
+            "comparing {} findings with the ratchet",
+            result.findings.len()
+        ));
+        output.detail(format_args!(
+            "ratchet={ratchet_path:?} seed={ratchet_seed} tighten={ratchet_tighten}"
+        ));
         let mut ratchet = ScanRatchet::load(&ratchet_path)?;
         let outcome = ratchet.evaluate_and_ratchet_with_knots(
             &result.findings,
@@ -88,11 +108,17 @@ pub fn run_scan(
         result = finalize_scan_result(result);
     }
 
+    output.verbose(format_args!(
+        "{} findings, {} guard failures",
+        result.findings.len(),
+        result.summary.guard
+    ));
     write_scan_report(
         &format,
         stdout,
         &result,
         explicit_analyzers.is_none(),
+        output,
         version,
     )?;
 
@@ -122,12 +148,13 @@ fn write_scan_report(
     stdout: &mut dyn Write,
     result: &pitlord_core::ScanResult,
     default_analyzers: bool,
+    output: Output,
     version: &str,
 ) -> Result<(), PitlordError> {
     match format {
         "text" => {
             pitlord_report::write_scan_text(&mut *stdout, result)?;
-            if default_analyzers {
+            if default_analyzers && !output.is_quiet() {
                 writeln!(
                     stdout,
                     "\nDefault scan skips swallowed-error and unobserved-outcome. Use --analyzers architecture,semantic to include them or --analyzers semantic to run them alone."

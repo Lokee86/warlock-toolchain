@@ -69,11 +69,14 @@ The repository CI checker remains pinned. Adding a detector to this workspace do
 
 | Package | Internal boundary |
 | --- | --- |
-| Lexicon, standalone Rust adapter, Arcana, Pitlord core | No internal dependencies |
-| Lexicon CLI | Lexicon only |
-| Pitlord | Only `pitlord-arcana` may link Arcana. Each Pitlord crate has a separate list of permitted peers. Calibration depends only on core. |
+| CLI support, standalone Rust adapter, tree-sitter-blood | No internal dependencies |
+| Lexicon and Pitlord core | tree-sitter-blood only |
+| Lexicon CLI | Lexicon and CLI support |
+| Arcana, Warlock CLI and desktop launcher | CLI support only |
+| Pitlord | Only `pitlord-arcana` may link Arcana. Each Pitlord crate has a separate list of permitted peers. Only the CLI may use CLI support. |
+| Archivist | Only `archivist-cli` may use CLI support. Each crate has its own permitted peers. |
 | Warlock operations | Integrates the tools and can use their existing CLI library entry points |
-| Warlock MCP | Warlock operations only |
+| Warlock MCP | Warlock operations and CLI support |
 
 Cargo metadata identifies actual package names for renamed, optional, build, development and target-specific declarations. The checker rejects unknown packages, unclassified manifests, targets outside their owning crate, unapproved internal dependencies and cyclic permission lists. Ordinary third-party dependencies remain outside the internal allowlist.
 

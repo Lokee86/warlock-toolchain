@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
+use warlock_cli_support::Output;
 
 const REQUIRED_TOOLS: &[&str] = &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"];
 /// Source-build extras outside the released five-program bundle. Absence is
@@ -358,19 +359,20 @@ fn print_text(report: &Value) {
     println!("\nok: {}", report["ok"].as_bool().unwrap_or(false));
 }
 
-pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
-    let args: Vec<OsString> = args.collect();
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let parsed = match parse(args.into_iter()) {
+pub fn run(args: impl Iterator<Item = OsString>, version: &str, output: Output) -> ExitCode {
+    let parsed = match parse(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
+    output.verbose(format_args!("Checking tool versions against {version}"));
+    output.detail(format_args!(
+        "Bundle supplied={}, repository check requested={}",
+        parsed.bundle.is_some(),
+        parsed.repo.is_some()
+    ));
     let progress = crate::progress::ProgressIndicator::start(
         "warlock-mcp: running diagnostics…",
-        crate::progress::should_enable(parsed.json),
+        output.is_normal() && crate::progress::should_enable(parsed.json),
     );
     let binaries: Vec<Value> = REQUIRED_TOOLS
         .iter()
@@ -381,6 +383,7 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
                 .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version, false)),
         )
         .collect();
+    output.verbose("Probing optional Go, .NET and Node runtimes");
     let runtimes: Vec<Value> = RUNTIMES
         .iter()
         .map(|(name, arg, adapters)| runtime_report(name, arg, adapters))
@@ -393,6 +396,9 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         (found && matches) || (!found && !required)
     });
     let repo_ok = parsed.repo.as_deref().is_none_or(|repo| repo.is_dir());
+    output.detail(format_args!(
+        "Binary checks passed={binaries_ok}, repository valid={repo_ok}"
+    ));
     let report = json!({
         "schema": "warlock.doctor.v1",
         "ok": binaries_ok && repo_ok,

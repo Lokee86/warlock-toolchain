@@ -61,6 +61,10 @@ The `lexicon consumer` commands in `lexicon-cli` and the Rust `consumer` library
 
 ## Commands
 
+`lexicon --help` lists commands. Run `lexicon find --help` or `lexicon help consumer add` for flags, defaults, effects and an example. Help succeeds without opening a checkout or running a consumer.
+
+`-v` or `--verbose` reports stages and elapsed time on stderr. `-vv` adds details such as adapter paths, selected snapshots and skipped file counts. `-q` or `--quiet` hides progress, routine watcher notices, successful doctor checks and unchanged scan notices. Results, failures and warnings remain visible. `--json` results stay on stdout. Set `WARLOCK_DIAGNOSTIC_FORMAT=json` to keep stderr free of verbose text.
+
 ```text
 lexicon init [--repo PATH] [--adapters PATH] [--languages all|LIST]
 lexicon scan [--repo PATH]
@@ -70,6 +74,7 @@ lexicon languages [list] [--repo PATH]
 lexicon languages set [--repo PATH] --languages all|LIST
 lexicon status [--repo PATH]
 lexicon doctor [--repo PATH]
+lexicon inspect --language LANG FILE... [--repo PATH] [--adapters PATH] [--json]
 lexicon export [--repo PATH] --output PATH [--snapshot ID] [--languages LIST]
 lexicon gc [--repo PATH] [--retain 20] [--dry-run]
 lexicon consumer list [--repo PATH]

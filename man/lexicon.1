@@ -87,8 +87,22 @@ Print the
 version.
 .SH OPTIONS
 .TP
+.BR \-h ", " \-\-help
+Show command help without running it. For nested commands use
+.B lexicon help consumer add
+or
+.BR "lexicon consumer add \-\-help" .
+.TP
+.BR \-v ", " \-\-verbose
+Show stages and elapsed time on stderr. Use
+.B \-vv
+for adapter paths, snapshot choices and counts.
+.TP
+.BR \-q ", " \-\-quiet
+Hide progress and routine notices while keeping results and errors.
+.TP
 .BI \-\-repo " path"
-Select the checkout (default: current directory).
+Select the checkout. By default Lexicon discovers it from the current directory.
 .TP
 .B \-\-json
 Emit machine-readable JSON on stdout.

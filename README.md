@@ -86,6 +86,8 @@ in  calls  package_scoped_incremental_matches_full_changed_owner
 
 ### 3. Map your own repository
 
+Use `warlock help init` or `lexicon init --help` to see what changes before running a command. Add `-v` for stages and timing, `-vv` for troubleshooting details, or `--quiet` to hide routine notices. [Command help and output](docs/reference/warlock-manual.md#command-help-and-output)
+
 From a trusted project’s root, run the following commands. For an existing index, replace `lexicon init` with `lexicon scan`.
 
 ```bash

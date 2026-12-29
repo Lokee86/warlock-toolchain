@@ -87,7 +87,8 @@ The matrix protects independently usable component boundaries, immutable publica
 | Exact graph traversal remains independent of optional semantic vectors | protocol/traversal tests and vector-disabled tests |
 | `arcana.query.v1` capabilities required by consumers are negotiated before a combined build is accepted | root workflow protocol verification |
 | Lexicon and Arcana remain independently installable | workflow packaging/install smoke tests |
-| Lexicon and Arcana have no internal dependencies. Crates may use only approved direct dependencies, and crate cycles fail CI | [Import rules and graph checks](architecture-verification.md#rust-imports), `scripts/test_architecture.py` |
+| Only the seven executable packages depend on the standard-library-only CLI support crate. Engine ownership stays separate and crate cycles fail CI. | [Import rules and graph checks](architecture-verification.md#rust-imports), `scripts/test_architecture.py` |
+| Command help exits before work begins. Verbose traces stay on stderr. Quiet mode preserves requested results, diagnostics and exit codes. Literal values and MCP messages remain intact. | [Command help and output](../reference/warlock-manual.md#command-help-and-output), `warlock-cli-support/src/lib.rs`, CLI integration tests and `warlock-mcp/tests/stdio.rs` |
 | CI rejects formatting differences on Linux and Rust warnings on each platform, including the standalone Rust adapter. | [Platform jobs](../../.github/workflows/ci.yml), [verification commands](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) |
 | Combined build fixtures ignore inherited Lexicon and Arcana state overrides | `scripts/test_workflow.py::test_build_fixture_does_not_initialize_live_state` |
 | Checkout and bundle installs preflight runtimes and preserve command links, source trees and unrelated adapter directories | `scripts/test_workflow.py` |

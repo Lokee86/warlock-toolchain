@@ -1,4 +1,5 @@
 use std::io::Write;
+use warlock_cli_support::Output;
 
 use lexicon::{
     DEFAULT_GREP_LIMIT, FindFilter, GrepOptions, Lexicon, LookupDirection, LookupNode,
@@ -11,9 +12,9 @@ use crate::repository::resolve_repository;
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 200;
 
-pub fn find(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn find(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let options = parse_options("find", arguments, true, true)?;
-    let store = prepare_store(&options)?;
+    let store = prepare_store(&options, &output)?;
     let nodes = SnapshotLookup::find_fast(
         &store,
         &options.snapshot,
@@ -22,6 +23,11 @@ pub fn find(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
         options.limit,
     )
     .map_err(|error| error.to_string())?;
+    output.detail(format_args!(
+        "matching declarations={} limit={}",
+        nodes.len(),
+        options.limit
+    ));
     if options.json {
         let items: Vec<_> = nodes.iter().map(node_json).collect();
         let encoded = serde_json::to_string_pretty(&items).map_err(|error| error.to_string())?;
@@ -34,9 +40,9 @@ pub fn find(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
     Ok(())
 }
 
-pub fn show(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn show(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let options = parse_options("show", arguments, false, false)?;
-    let lookup = load(&options, false)?;
+    let lookup = load(&options, false, &output)?;
     let node = lookup
         .resolve(&options.term)
         .map_err(|error| error.to_string())?;
@@ -74,12 +80,12 @@ pub fn show(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
     Ok(())
 }
 
-pub fn refs(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
-    relationships("refs", arguments, stdout, false)
+pub fn refs(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
+    relationships("refs", arguments, stdout, false, output)
 }
 
-pub fn calls(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
-    relationships("calls", arguments, stdout, true)
+pub fn calls(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
+    relationships("calls", arguments, stdout, true, output)
 }
 
 // Paths, symbol names and source previews can all contain terminal controls.
@@ -97,7 +103,7 @@ fn terminal_text(text: &str) -> String {
     safe
 }
 
-pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn grep(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let mut repository = None::<String>;
     let mut snapshot = None::<String>;
     let mut pattern = None::<String>;
@@ -138,6 +144,13 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
     };
     let root = resolve_repository(repository.as_deref())?;
     let store = Store::new(state_root(&root));
+    output.verbose(format_args!(
+        "Searching indexed files in {root:?} without refreshing"
+    ));
+    output.detail(format_args!(
+        "snapshot={:?} fixed={fixed} ignore_case={ignore_case} limit={limit}",
+        snapshot.as_deref().unwrap_or("CURRENT")
+    ));
     let lookup = SnapshotLookup::load(&store, snapshot.as_deref().unwrap_or("CURRENT"))
         .map_err(|error| error.to_string())?;
     let result = lookup.grep(
@@ -150,6 +163,10 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
             max_hits: limit,
         },
     )?;
+    output.detail(format_args!(
+        "searched={} skipped={} hits={}",
+        result.files_searched, result.truncated.files, result.total_hits
+    ));
     if json {
         let encoded = serde_json::to_string_pretty(&result).map_err(|error| error.to_string())?;
         writeln!(stdout, "{encoded}").map_err(io_error)?;
@@ -189,15 +206,21 @@ fn relationships(
     arguments: &[String],
     stdout: &mut dyn Write,
     calls_only: bool,
+    output: Output,
 ) -> Result<(), String> {
     let options = parse_options(command, arguments, true, false)?;
-    let lookup = load(&options, true)?;
+    let lookup = load(&options, true, &output)?;
     let references = if calls_only {
         lookup.calls(&options.term, options.limit)
     } else {
         lookup.refs(&options.term, options.limit)
     }
     .map_err(|error| error.to_string())?;
+    output.detail(format_args!(
+        "matching relationships={} limit={}",
+        references.len(),
+        options.limit
+    ));
     if options.json {
         let items: Vec<_> = references.iter().map(reference_json).collect();
         let encoded = serde_json::to_string_pretty(&items).map_err(|error| error.to_string())?;
@@ -391,23 +414,41 @@ fn parse_options(
     })
 }
 
-fn prepare_store(options: &LookupOptions) -> Result<Store, String> {
+fn prepare_store(options: &LookupOptions, output: &Output) -> Result<Store, String> {
     let root = resolve_repository(options.repository.as_deref())?;
     let state = state_root(&root);
+    output.detail(format_args!(
+        "state={state:?} snapshot={:?}",
+        options.snapshot
+    ));
     if !options.no_refresh
         && options.snapshot.eq_ignore_ascii_case("CURRENT")
         && (state.join("source-state-v1").is_file() || state.join("repo").join(".git").exists())
     {
+        output.verbose("Checking for changes before reading CURRENT");
         let lexicon = Lexicon::open(&root).map_err(|error| error.to_string())?;
-        lexicon
+        let report = lexicon
             .refresh_for_query()
             .map_err(|error| error.to_string())?;
+        output.detail(format_args!(
+            "changed files={} snapshot={}",
+            report.changed.len(),
+            report.snapshot_id
+        ));
+    } else {
+        output.verbose(format_args!(
+            "Reading a published snapshot without refreshing"
+        ));
     }
     Ok(Store::new(state))
 }
 
-fn load(options: &LookupOptions, relationships: bool) -> Result<SnapshotLookup, String> {
-    let store = prepare_store(options)?;
+fn load(
+    options: &LookupOptions,
+    relationships: bool,
+    output: &Output,
+) -> Result<SnapshotLookup, String> {
+    let store = prepare_store(options, output)?;
     if relationships {
         SnapshotLookup::load(&store, &options.snapshot)
     } else {

@@ -34,13 +34,14 @@ Implemented top-level behavior:
 - `arcana` with no arguments prints the product name, description, and top-level usage, then succeeds.
 - Bare `arcana -h` and `arcana --help` print the same help and succeed.
 - Bare `arcana -V` and `arcana --version` print `Arcana <version>` and succeed. The build uses `ARCANA_RELEASE_VERSION` when set, otherwise the Cargo package version.
-- Only `benchmark` has command-specific `-h`/`--help` handling. Other commands treat `--help` as an unknown command flag.
+- Every command accepts `-h` and `--help`. For example, `arcana help sync` and `arcana sync --help` show the same options, effects and example without opening state.
+- `-v` or `--verbose` reports stages and timing on stderr. `-vv` adds details such as paths, registration decisions and embedding batch sizes. `-q` or `--quiet` suppresses progress while keeping command results, warnings and errors. JSON and protocol output stay on stdout. Set `WARLOCK_DIAGNOSTIC_FORMAT=json` to suppress verbose text on stderr.
 - CLI parse errors print `arcana: <error>`, followed by top-level usage, to stderr and return exit status 2.
 - Benchmark parse errors print `arcana benchmark: <error>`, followed by benchmark usage, and also return exit status 2.
 - Runtime command failures print `arcana <command>: <error>` to stderr and return a failure status.
 - Successful command summaries and query results are written to stdout. `protocol` reserves stdout for JSONL responses.
 
-The parser accepts both `--option value` and `--option=value`. Duplicate single-value options are rejected. The boolean flags implemented by the general parser are `--reverse`, `--register`, and `--json`.
+The parser accepts both `--option value` and `--option=value`. Duplicate single-value options are rejected. The boolean flags implemented by the general parser are `--reverse`, `--register`, `--fail-on-warnings` and `--json`.
 
 Rust hosts can call the shared [operator module](../src/operator.rs) in process. They supply explicit state and input paths and choose the Arcana executable when registering a Lexicon consumer.
 

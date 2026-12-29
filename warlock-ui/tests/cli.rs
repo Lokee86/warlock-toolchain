@@ -24,11 +24,27 @@ fn version_variants_print_version() {
 
 #[test]
 fn help_variants_print_usage() {
-    for args in [["--help"], ["-h"]] {
+    for args in [["--help"], ["-h"], ["help"]] {
         let (code, stdout, stderr) = run(&args);
         assert_eq!(code, Some(0), "{args:?}: {stderr}");
         assert!(stdout.contains("--repo"), "{args:?}: {stdout}");
         assert!(stdout.contains("--bundle"), "{args:?}: {stdout}");
+        assert!(stdout.contains("--verbose"), "{args:?}: {stdout}");
+        assert!(stdout.contains("--quiet"), "{args:?}: {stdout}");
+        assert!(stdout.contains("warlock-ui --repo ."), "{args:?}: {stdout}");
+        assert!(stdout.contains("Sync repository"), "{args:?}: {stdout}");
+    }
+}
+
+#[test]
+fn verbosity_does_not_hide_usage_errors_or_change_version_stdout() {
+    for level in ["-v", "--verbose", "-vv", "--quiet"] {
+        let (code, stdout, stderr) = run(&[level, "--version"]);
+        assert_eq!(code, Some(0), "{level}: {stderr}");
+        assert_eq!(stdout, run(&["--version"]).1);
+        let (code, _, stderr) = run(&[level, "--repo"]);
+        assert_eq!(code, Some(2), "{level}: {stderr}");
+        assert!(stderr.contains("missing value"), "{level}: {stderr}");
     }
 }
 

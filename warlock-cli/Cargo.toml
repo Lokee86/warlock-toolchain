@@ -12,6 +12,7 @@ name = "warlock"
 path = "src/main.rs"
 
 [dependencies]
+warlock-cli-support.workspace = true
 serde_json = "1"
 
 [dev-dependencies]

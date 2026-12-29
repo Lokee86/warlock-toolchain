@@ -77,12 +77,16 @@ class Imports(unittest.TestCase):
     def test_tool_boundaries(self):
         allowed = json.loads((gate.POLICIES / "imports.json").read_text())
         self.assertEqual(allowed["tree-sitter-blood"], [])
-        for leaf in ("arcana", "lexicon-rust-adapter"):
+        for leaf in ("warlock-cli-support", "lexicon-rust-adapter"):
             self.assertEqual(allowed[leaf], [])
+        self.assertEqual({name for name, deps in allowed.items() if "warlock-cli-support" in deps}, {
+            "arcana", "lexicon-cli", "pitlord-cli", "archivist-cli", "warlock-cli", "warlock-ui", "warlock-mcp",
+        })
+        self.assertEqual(allowed["arcana"], ["warlock-cli-support"])
         self.assertEqual(allowed["lexicon"], ["tree-sitter-blood"])
         self.assertEqual(allowed["pitlord-core"], ["tree-sitter-blood"])
-        self.assertEqual(allowed["lexicon-cli"], ["lexicon"])
-        self.assertEqual(allowed["warlock-mcp"], ["warlock-operations"])
+        self.assertEqual(allowed["lexicon-cli"], ["lexicon", "warlock-cli-support"])
+        self.assertEqual(allowed["warlock-mcp"], ["warlock-operations", "warlock-cli-support"])
         for name, targets in allowed.items():
             if name.startswith("pitlord-"):
                 external = [t for t in targets if not t.startswith("pitlord-")]
@@ -91,6 +95,8 @@ class Imports(unittest.TestCase):
                     if name == "pitlord-arcana"
                     else ["tree-sitter-blood"]
                     if name == "pitlord-core"
+                    else ["warlock-cli-support"]
+                    if name == "pitlord-cli"
                     else []
                 )
                 self.assertEqual(external, expected)

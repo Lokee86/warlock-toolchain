@@ -7,6 +7,7 @@ members = [
     "arcana",
     "warlock-operations",
     "warlock-cli",
+    "warlock-cli-support",
     "warlock-mcp",
     "warlock-ui",
     "pitlord/pitlord-core",
@@ -38,3 +39,6 @@ repository = "https://github.com/Lokee86/warlock-toolchain"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[workspace.dependencies]
+warlock-cli-support = { path = "warlock-cli-support" }

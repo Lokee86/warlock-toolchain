@@ -41,6 +41,21 @@ pub fn display_language_selection(values: &[String]) -> String {
     }
 }
 
+pub fn write_init_report(
+    output: &mut dyn Write,
+    root: &std::path::Path,
+    report: &ScanReport,
+    quiet: bool,
+) -> std::io::Result<()> {
+    if !quiet {
+        writeln!(output, "initialized Lexicon: {}", root.display())?;
+        if !report.languages.is_empty() {
+            writeln!(output, "libraries: {}", report.languages.join(", "))?;
+        }
+    }
+    writeln!(output, "snapshot: {}", report.snapshot_id)
+}
+
 pub fn write_scan_report(output: &mut dyn Write, report: &ScanReport) -> Result<(), String> {
     if report.changed.is_empty() {
         if report.languages.is_empty() {
@@ -65,9 +80,9 @@ pub fn write_scan_report(output: &mut dyn Write, report: &ScanReport) -> Result<
     Ok(())
 }
 
-pub fn write_watch_notice(output: &mut dyn Write, notice: WatchNotice) {
+pub fn write_watch_notice(output: &mut dyn Write, notice: WatchNotice, quiet: bool) {
     match notice {
-        WatchNotice::Scan { source, report } if !report.changed.is_empty() => {
+        WatchNotice::Scan { source, report } if !quiet && !report.changed.is_empty() => {
             let source = match source {
                 WatchSource::Startup => "startup",
                 WatchSource::Watch => "watch",

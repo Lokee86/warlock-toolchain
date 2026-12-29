@@ -239,34 +239,33 @@ fn collect(
         .spawn(move || send.send(capture(pipe)))
         .map_err(|e| Failure::io("check output", e));
     // Poll the direct check, not its whole process group or Windows job.
-    let status = match reader.and_then(|_| {
-        wait(child.inner_mut().inner_mut(), start, guard, timeout)
-    }) {
-        Ok(status) => status,
-        Err(mut e) => {
-            if !stop(&mut *child) {
-                e.result["cleanup_uncertain"] = json!(true);
-                // KillOnDrop::drop can wait indefinitely on a wedged child, so
-                // hand it to a detached reaper thread instead of blocking here.
-                let (send, receive) = mpsc::sync_channel::<Box<dyn ChildWrapper>>(1);
-                if std::thread::Builder::new()
-                    .name("cerberus-reaper".into())
-                    .spawn(move || {
-                        if let Ok(child) = receive.recv() {
-                            drop(child);
-                        }
-                    })
-                    .is_err()
-                {
-                    // Leak rather than risk an unbounded drop on this thread.
-                    std::mem::forget(child);
-                } else if let Err(mpsc::SendError(child)) = send.send(child) {
-                    std::mem::forget(child);
+    let status =
+        match reader.and_then(|_| wait(child.inner_mut().inner_mut(), start, guard, timeout)) {
+            Ok(status) => status,
+            Err(mut e) => {
+                if !stop(&mut *child) {
+                    e.result["cleanup_uncertain"] = json!(true);
+                    // KillOnDrop::drop can wait indefinitely on a wedged child, so
+                    // hand it to a detached reaper thread instead of blocking here.
+                    let (send, receive) = mpsc::sync_channel::<Box<dyn ChildWrapper>>(1);
+                    if std::thread::Builder::new()
+                        .name("cerberus-reaper".into())
+                        .spawn(move || {
+                            if let Ok(child) = receive.recv() {
+                                drop(child);
+                            }
+                        })
+                        .is_err()
+                    {
+                        // Leak rather than risk an unbounded drop on this thread.
+                        std::mem::forget(child);
+                    } else if let Err(mpsc::SendError(child)) = send.send(child) {
+                        std::mem::forget(child);
+                    }
                 }
+                return Err(e);
             }
-            return Err(e);
-        }
-    };
+        };
     // KillOnDrop closes helpers that inherited the pipe before waiting for EOF.
     drop(child);
     let output = drain_output(&receive, guard, timeout, start).map_err(|mut e| {

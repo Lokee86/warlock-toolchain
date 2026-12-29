@@ -644,7 +644,7 @@ impl Workspace {
             "staging",
             "vectors",
             "vector-cache",
-            "pending",
+            "PENDING",
             "READERS",
         ] {
             confined(&self.root, &self.arcana_dir.join(name))?;

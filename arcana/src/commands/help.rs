@@ -203,7 +203,7 @@ pub const TOPICS: &[Topic] = &[
 --arg <value>     One literal argument (repeatable)
 --timeout <time>  Execution timeout (default: 30m)
 --repo <path>     Select a checkout",
-        "arcana consumer add --name arcana --command /opt/warlock/bin/arcana --arg sync",
+        "arcana consumer add --name search --command /opt/tools/update-search",
     ),
     Topic::new(
         "consumer remove",

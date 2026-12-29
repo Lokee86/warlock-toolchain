@@ -49,7 +49,7 @@ pub const TOPICS: &[Topic] = &[
         "init",
         "[--repo <path>] [--bundle <path>] [--json]\n       warlock init --mcp <client> [options]",
         "Index a trusted checkout and build its dependency graph.\n\
-         Writes Lexicon and Arcana state under .warlock/. May initialize Archivist when docs/ exists.\n\
+         Writes the index and graph under .warlock/arcana/. May initialize Archivist when docs/ exists.\n\
          With --mcp, render client configuration instead of indexing. Use warlock mcp init --help for all clients.",
         "--repo <path>    Target checkout (default: current directory)\n\
          --bundle <path>  Use this tool bundle\n\

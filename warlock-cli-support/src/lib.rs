@@ -422,7 +422,7 @@ mod tests {
         ] {
             assert_eq!(
                 prepare("tool", args, TOPICS, &[], &[], |rest| {
-                    rest.iter().any(|a| *a == "--json")
+                    rest.contains(&"--json")
                 })
                 .unwrap_err(),
                 PrepareExit::UnknownTopic {

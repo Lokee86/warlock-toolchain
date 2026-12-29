@@ -40,6 +40,8 @@ cargo clippy --locked -p arcana -p arcana-index -p arcana-graph --all-targets --
 
 ### Focused test ownership
 
+Keep [command help and value-taking options](../src/commands/help.rs) synchronized with the parser. The [CLI output tests](../tests/cli_output.rs) cover side-effect-free help, JSON stability and diagnostic output.
+
 | Change | Verification |
 | --- | --- |
 | Input identities and direct decoding | Index storage and reader tests, facade `projection::tests` |

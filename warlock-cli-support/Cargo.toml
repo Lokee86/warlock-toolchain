@@ -1,0 +1,11 @@
+[package]
+name = "warlock-cli-support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Help and output controls for Warlock command-line programs"
+publish = false
+
+[lints]
+workspace = true

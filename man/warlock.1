@@ -90,7 +90,7 @@ Launch the optional native GUI
 .RB ( warlock-ui )
 when installed; exits 1 with a clear message when the component is missing.
 .TP
-.BR arcana | pitlord | scribe | mcp " [args...]"
+.BR arcana | cerberus | pitlord | scribe | mcp " [args...]"
 Pass-throughs: forward every argument and the child's exit code unchanged.
 .SH OPTIONS
 .TP
@@ -101,9 +101,23 @@ Resolve toolchain binaries strictly from
 .BR WARLOCK_BUNDLE ).
 .TP
 .BR \-h ", " \-\-help ", " help
-Print usage. A bare
+Show usage, effects, options and examples without running the operation.
+Use
+.B warlock help sync
+or
+.BR "warlock sync \-\-help" .
+A bare
 .B warlock
 also prints usage.
+.TP
+.BR \-v ", " \-\-verbose
+Write stages and elapsed time to stderr. Use
+.B \-vv
+to include executable paths and troubleshooting details.
+.TP
+.BR \-q ", " \-\-quiet
+Hide progress and routine notices. Keep results, errors and exit codes.
+Quiet takes precedence over verbosity.
 .TP
 .BR \-V ", " \-\-version ", " version
 Print the version.

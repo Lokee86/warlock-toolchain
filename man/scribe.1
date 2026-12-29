@@ -69,6 +69,21 @@ Check or stop the watcher.
 Print the version or usage.
 .SH OPTIONS
 .TP
+.BR \-h ", " \-\-help
+Show command help without reading or editing the checkout. For example,
+.B scribe help codemap fix
+and
+.B scribe codemap fix \-\-help
+display the same options.
+.TP
+.BR \-v ", " \-\-verbose
+Report stages and elapsed time on stderr.
+.B \-vv
+adds details such as selectors, snapshot path and cache writes.
+.TP
+.BR \-q ", " \-\-quiet
+Suppress progress and routine notices. Keep diagnostics and JSON output.
+.TP
 .BI \-\-repo " path"
 Select the checkout (default: current directory).
 .TP

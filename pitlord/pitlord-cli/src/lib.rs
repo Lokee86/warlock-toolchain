@@ -6,6 +6,7 @@ mod scan_cmds;
 use std::io::{self, Write};
 
 use pitlord_core::PitlordError;
+use warlock_cli_support::Output;
 
 const VERSION: &str = match option_env!("PITLORD_VERSION") {
     Some(v) => v,
@@ -17,38 +18,59 @@ pub fn run_with_writers(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<u8, PitlordError> {
-    let Some(cmd) = args.first().map(String::as_str) else {
-        if diagnostics::json_diagnostics_enabled(args) {
-            return Err(PitlordError::invalid("missing command"));
-        }
-        write_usage(stderr)?;
-        return Ok(2);
+    run_with_output(args, stdout, stderr, Output::default())
+}
+
+pub fn run_with_output(
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    output: Output,
+) -> Result<u8, PitlordError> {
+    let Some((cmd, rest)) = args.split_first() else {
+        return dispatch_meta(args, stdout, stderr);
     };
-    let rest = &args[1..];
-    match cmd {
-        "version" | "--version" | "-version" => {
-            writeln!(stdout, "pitlord {VERSION}")?;
-            stdout.flush()?;
-            Ok(0)
-        }
-        "help" | "-h" | "--help" => {
-            write_usage(stdout)?;
-            Ok(0)
-        }
-        "validate" => policy_cmds::run_validate(rest, stdout),
-        "schema" => policy_cmds::run_schema(rest, stdout),
-        "check" => policy_cmds::run_check(rest, stdout, VERSION),
+    match cmd.as_str() {
+        "validate" => policy_cmds::run_validate(rest, stdout, output),
+        "schema" => policy_cmds::run_schema(rest, stdout, output),
+        "check" => policy_cmds::run_check(rest, stdout, VERSION, output),
         "baseline" => policy_cmds::run_baseline(rest, stdout),
         "diff" => policy_cmds::run_diff(rest, stdout, VERSION),
         "analyze" => policy_cmds::run_analyze(rest, stdout),
         "generate" => policy_cmds::run_generate(rest, stdout),
-        "scan" => scan_cmds::run_scan(rest, stdout, VERSION),
+        "scan" => scan_cmds::run_scan(rest, stdout, VERSION, output),
         "inspect" => scan_cmds::run_inspect(rest, stdout),
         #[cfg(feature = "docs")]
         "docs" => scan_cmds::run_docs(rest, stdout),
         "calibrate" => scan_cmds::run_calibrate(rest, stdout),
         "verify-mutation" => scan_cmds::run_verify_mutation(rest, stdout),
-        other => {
+        _ => dispatch_meta(args, stdout, stderr),
+    }
+}
+
+fn dispatch_meta(
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<u8, PitlordError> {
+    match args.first().map(String::as_str) {
+        None => {
+            if diagnostics::json_diagnostics_enabled(args) {
+                return Err(PitlordError::invalid("missing command"));
+            }
+            write_usage(stderr)?;
+            Ok(2)
+        }
+        Some("version" | "--version" | "-version") => {
+            writeln!(stdout, "pitlord {VERSION}")?;
+            stdout.flush()?;
+            Ok(0)
+        }
+        Some("help" | "-h" | "--help") => {
+            write_usage(stdout)?;
+            Ok(0)
+        }
+        Some(other) => {
             if !diagnostics::json_diagnostics_enabled(args) {
                 write_usage(stderr)?;
             }

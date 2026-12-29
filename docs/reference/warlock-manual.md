@@ -279,9 +279,27 @@ Core commands:
 - `warlock review [--repo <path>] [--json] [--policy <file>]` runs `pitlord check --policy <file>` when a policy exists — an explicit `--policy` argument wins over auto-detected files (`tools/pitlord/policy.{json,toml}`, `.warlock/pitlord/policy.{json,toml}`, `pitlord.{json,toml}`) — `pitlord scan` otherwise, plus `scribe check`, under `warlock.review.v2`. Conflicting `--policy` values are rejected with a usage error.
 - `warlock watch`, `find`, `impact` and `query` forward to the corresponding Arcana commands.
 - `warlock ui` launches the [optional native GUI](#optional-native-gui-warlock-ui) when separately installed alongside `warlock`. It exits `1` with a clear message when the component is missing.
-- The `arcana`, `pitlord`, `scribe` and `mcp` pass-through commands forward arguments and propagate the exit code.
+- The `arcana`, `cerberus`, `pitlord`, `scribe` and `mcp` pass-through commands forward arguments and propagate the exit code.
 
-Unknown commands exit `2`; `--help`/`-h`/`help` and a bare `warlock` print usage; `--version`/`-V`/`version` prints `warlock <version>`.
+Unknown commands exit `2`. A bare `warlock` prints help. Use `--version`, `-V` or `version` for the installed version.
+
+### Command help and output
+
+Use `-h` or `--help` at any command level to see usage, effects, options and examples. `help <command>` works too. Help exits successfully without running the requested operation, opening the desktop app or starting an MCP session.
+
+```bash
+warlock help sync
+warlock find --help
+arcana consumer add -h
+warlock scribe help codemap verify
+warlock sync --verbose --json > sync.json
+```
+
+Use `-v` or `--verbose` for stages and elapsed time. Use `-vv` or repeat `-v` for troubleshooting details such as resolved executables, adapter paths and snapshot choices. Traces go to stderr and can include local paths. Results and protocol traffic stay on stdout.
+
+Commands with [structured errors](diagnostics.md) defer traces until success in JSON mode so failures still produce one parseable diagnostic. Set `WARLOCK_DIAGNOSTIC_FORMAT=json` to suppress human-readable traces even on success.
+
+Use `-q` or `--quiet` to suppress progress and routine notices. Requested results, errors and exit codes remain available. A quiet scan still returns requested JSON, and a quiet watcher still signals readiness on stdout. Quiet takes precedence over verbosity. The common parser leaves option values and arguments following a literal `--` for the owning command.
 
 ## Warlock MCP (`warlock-mcp` and `warlock-operations`)
 

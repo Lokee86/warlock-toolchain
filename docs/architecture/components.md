@@ -63,6 +63,8 @@ Archivist never mutates analysis state; codemap verification consumes the Arcana
 
 ## Unified `warlock` CLI
 
+All six executables use [CLI support](../../warlock-cli-support/src/lib.rs) for help routing, formatting, and per-invocation output settings. Each CLI owns its command descriptions, option values, and diagnostic events. The shared crate uses only the Rust standard library. In-process operations retain their existing output defaults.
+
 `warlock-cli/` is an optional, separately built executable. It composes component commands (`init`, `sync`, `status`, `doctor`, `review`, `watch`, `find`, `impact`, `query`, `ui`), forwards pass-through invocations to the owning tool, and emits `warlock.sync.v2`, `warlock.status.v2`, and `warlock.review.v2` JSON schemas. It holds no repository state of its own.
 
 ## Cerberus
@@ -125,6 +127,7 @@ consumer
 | Archivist | `archivist/` | `archivist/archivist-codemap/tests/` |
 | Warlock operations and MCP | `warlock-operations/src/`, `warlock-mcp/src/` | respective `tests/` directories |
 | CLI and GUI | `warlock-cli/src/`, `warlock-ui/src/` | respective `tests/` directories |
+| Shared help and output controls | `warlock-cli-support/src/` | Shared parser tests and component CLI integration tests |
 | Release composition | `scripts/workflow.py`, [release workflow](../../.github/workflows/release.yml) | `scripts/test_workflow.py` |
 
 ## Tests

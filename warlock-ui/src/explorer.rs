@@ -1097,6 +1097,7 @@ mod tests {
         let (mut app, _) = App::boot(crate::backend::BackendConfig {
             repo: Default::default(),
             bundle: None,
+            output: Default::default(),
         });
         app.explorer.request = 2;
         app.explorer.hovered = Some(1);

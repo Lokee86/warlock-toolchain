@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use warlock_cli_support::Output;
 
 use pitlord_arcana::{RepositoryGraphSource, resolve_snapshot};
 use pitlord_core::{GraphSource, LoadOptions, PitlordError};
@@ -11,7 +12,11 @@ use crate::args::{
     ParsedArgs, parse_go_duration, resolve_format, split_comma_list, validate_format,
 };
 
-pub fn run_validate(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
+pub fn run_validate(
+    args: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<u8, PitlordError> {
     let parsed = ParsedArgs::parse(args, &["json"])?;
     let policy = parsed.opt_non_empty("policy");
     let baseline = parsed.opt_non_empty("baseline");
@@ -28,6 +33,16 @@ pub fn run_validate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlo
         ));
     }
     let json = resolve_format(&parsed)? == "json";
+    output.detail(format_args!(
+        "input={:?}",
+        policy.or(baseline).or(manifest).or(mutation)
+    ));
+    let mut sink = std::io::sink();
+    let stdout: &mut dyn Write = if output.is_quiet() && !json {
+        &mut sink
+    } else {
+        stdout
+    };
 
     if let Some(path) = policy {
         validate_policy(path, json, stdout)?;
@@ -150,10 +165,18 @@ fn validate_homunculus_mutation(
     Ok(())
 }
 
-pub fn run_schema(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
+pub fn run_schema(
+    args: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<u8, PitlordError> {
     let parsed = ParsedArgs::parse(args, &["json"])?;
     let kind = parsed.get_or("kind", "policy");
     let bytes = pitlord_policy::schema_bytes(&kind)?;
+    output.detail(format_args!(
+        "embedded {kind} schema, {} bytes",
+        bytes.len()
+    ));
     stdout.write_all(bytes)?;
     if bytes.last() != Some(&b'\n') {
         stdout.write_all(b"\n")?;
@@ -166,6 +189,7 @@ pub fn run_check(
     args: &[String],
     stdout: &mut dyn Write,
     version: &str,
+    output: Output,
 ) -> Result<u8, PitlordError> {
     let parsed = ParsedArgs::parse(args, &["json", "no-tighten", "ratchet"])?;
     let repo = parsed.get_or("repo", ".");
@@ -186,6 +210,13 @@ pub fn run_check(
         ));
     }
 
+    let tighten = !parsed.flag_bool("no-tighten");
+    output.verbose(format_args!(
+        "evaluating rules with policy tightening={tighten}"
+    ));
+    output.detail(format_args!(
+        "repo={repo:?} policy={policy:?} manifest={manifest:?} snapshot={snapshot:?}"
+    ));
     let source = RepositoryGraphSource::new();
     let mut result = pitlord_policy::checker::run_with_tightening(
         &CheckRequest {
@@ -195,10 +226,18 @@ pub fn run_check(
             homunculus_manifest: manifest,
         },
         &source,
-        !parsed.flag_bool("no-tighten"),
+        tighten,
     )?;
 
     if let Some(baseline_path) = baseline {
+        output.verbose(format_args!(
+            "applying baseline to {} findings",
+            result.report.diagnostics.len()
+        ));
+        output.detail(format_args!(
+            "baseline={baseline_path:?} ratchet={}",
+            parsed.flag_bool("ratchet")
+        ));
         let mut baseline_doc = pitlord_policy::baseline::load(&baseline_path)?;
         let raw_diagnostics = result.report.diagnostics.clone();
         let (filtered, suppressed) =
@@ -224,6 +263,10 @@ pub fn run_check(
         }
     }
 
+    output.verbose(format_args!(
+        "{} remaining findings",
+        result.report.diagnostics.len()
+    ));
     write_check_report(&format, stdout, &result.report, version)?;
 
     let blocked = !result.report.diagnostics.is_empty()

@@ -343,6 +343,7 @@ class WorkflowSmokeTests(unittest.TestCase):
         for index, path in enumerate(("arcana/index", "arcana/graph", "arcana", "lexicon/adapters/rust"), 8):
             self.assertIn(f"{path}/Cargo.toml", " ".join(calls[index][0]).replace("\\", "/"))
         self.assertIn("pitlord-cli", calls[12][0])
+        self.assertIn("warlock-cli-support", calls[12][0])
         self.assertNotIn("warlock-mcp/cerberus", calls[12][0])
         if sys.platform == "darwin":
             self.assertEqual(calls[13][0], ["cargo", "build", "--locked", "--jobs", "1", "-p", "cerberus"])

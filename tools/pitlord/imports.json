@@ -7,7 +7,8 @@
   "arcana": [
     "arcana-graph",
     "arcana-index",
-    "lexicon"
+    "lexicon",
+    "warlock-cli-support"
   ],
   "pitlord-core": [
     "lexicon",
@@ -36,6 +37,7 @@
     "pitlord-policy"
   ],
   "pitlord-cli": [
+    "warlock-cli-support",
     "pitlord-arcana",
     "pitlord-calibrate",
     "pitlord-core",
@@ -54,7 +56,8 @@
     "pitlord-scan"
   ],
   "warlock-mcp": [
-    "warlock-operations"
+    "warlock-operations",
+    "warlock-cli-support"
   ],
   "archivist-core": [],
   "archivist-policy": [
@@ -76,6 +79,7 @@
     "archivist-search"
   ],
   "archivist-cli": [
+    "warlock-cli-support",
     "archivist-codemap",
     "archivist-core",
     "archivist-links",
@@ -83,11 +87,14 @@
     "archivist-search",
     "archivist-watch"
   ],
+  "warlock-cli-support": [],
   "warlock-cli": [
-    "arcana"
+    "arcana",
+    "warlock-cli-support"
   ],
   "warlock-ui": [
-    "arcana"
+    "arcana",
+    "warlock-cli-support"
   ],
   "arcana-graph": [],
   "arcana-index": [

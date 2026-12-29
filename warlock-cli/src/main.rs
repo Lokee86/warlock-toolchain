@@ -4,81 +4,143 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod commands;
+mod help;
 mod progress;
 mod resolve;
 
 use crate::commands::{
-    run_doctor, run_init, run_passthrough, run_review, run_shortcut, run_status, run_sync, run_ui,
-    usage_error,
+    diagnostic_usage_error, run_doctor, run_init, run_passthrough, run_review, run_shortcut,
+    run_status, run_sync, run_ui, usage_error,
 };
 use crate::resolve::ToolResolver;
+use warlock_cli_support::PrepareExit;
 
 const VERSION: &str = match option_env!("WARLOCK_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
 
-const USAGE: &str = "\
-Warlock Toolchain unified CLI
-
-Usage:
-  warlock [--bundle <path>] <command> [args...]
-
-Core commands:
-  init       Initialize .warlock/ (or pass `--mcp <client>` for MCP config)
-  status     Unified repository status across Arcana, Pitlord, and Archivist
-  doctor     Verify toolchain binaries, version parity, runtimes, and .warlock/ health
-  sync       Publish one incremental Arcana analysis
-  watch      Watch repository changes and publish each change batch through Arcana
-  review     Run Pitlord policy/scan and Archivist documentation checks
-  find       Search symbols via Arcana
-  impact     Inspect blast radius via Arcana
-  query      Run structured Arcana graph queries
-  ui         Launch the optional native GUI (`warlock-ui` when installed)
-
-Tool pass-throughs:
-  arcana     Forward all arguments directly to `arcana`
-  cerberus   Forward all arguments directly to `cerberus`
-  pitlord    Forward all arguments directly to `pitlord`
-  scribe     Forward all arguments directly to `scribe`
-  mcp        Forward all arguments directly to `warlock-mcp`
-
-Options:
-  --bundle <path>   Resolve toolchain binaries strictly from `<path>/bin` (or WARLOCK_BUNDLE)
-  -h, --help        Show this help message
-  -V, --version     Print version";
-
 fn main() -> ExitCode {
-    let raw: Vec<OsString> = env::args_os().skip(1).collect();
-    let (bundle, rest) = match extract_leading_bundle(&raw) {
-        Ok(parsed) => parsed,
+    let mut args: Vec<OsString> = env::args_os().skip(1).collect();
+    let bundle = match extract_leading_bundle(&mut args) {
+        Ok(path) => path,
         Err(message) => return usage_error(&message),
     };
-    let Some((first, tail)) = rest.split_first() else {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
+    let mut resolver = ToolResolver::new(bundle);
+
+    // A component knows which of its arguments are literal values. Forward
+    // those untouched, including help topics and output flags before its name.
+    let index = command_index(&args);
+    if let Some(tool) = args.get(index).and_then(|a| passthrough(a.to_str()?)) {
+        args.remove(index);
+        return run_passthrough(&resolver, tool, &args);
+    }
+    if args.is_empty() {
+        args.push("--help".into());
+    }
+    // `warlock review` maps to `pitlord scan` without a policy where
+    // `--ratchet` names a file; `pitlord check` keeps it as a switch.
+    let literal_flags: &[&str] = if first_command(&args).as_deref() == Some("review")
+        && !crate::commands::review_is_check_mode(&args)
+    {
+        &["--path-prefix", "--ratchet"]
+    } else {
+        &["--path-prefix"]
     };
-    let command = first.to_string_lossy();
-    let resolver = ToolResolver::new(bundle);
-    dispatch(&resolver, command.as_ref(), tail)
+    let invocation = match warlock_cli_support::prepare(
+        "warlock",
+        args,
+        help::TOPICS,
+        help::VALUE_FLAGS,
+        literal_flags,
+        |args| {
+            args.iter().any(|arg| {
+                matches!(
+                    arg.to_str(),
+                    Some("--json" | "-json" | "--json=true" | "-json=true")
+                )
+            })
+        },
+    ) {
+        Ok(invocation) => invocation,
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics,
+        }) => {
+            let message = message.strip_prefix("warlock: ").unwrap_or(&message);
+            return if json_diagnostics {
+                diagnostic_usage_error(message)
+            } else {
+                usage_error(message)
+            };
+        }
+    };
+    let Some((command, tail)) = invocation.args.split_first() else {
+        return usage_error("missing command. Run warlock --help for available commands.");
+    };
+    resolver.output = invocation.output;
+    let code = dispatch(&resolver, &command.to_string_lossy(), tail);
+    resolver.output.finish(code == ExitCode::SUCCESS);
+    code
 }
 
-fn extract_leading_bundle(args: &[OsString]) -> Result<(Option<PathBuf>, &[OsString]), String> {
-    if args.first().is_some_and(|arg| arg == "--bundle") {
-        let path = args
-            .get(1)
-            .ok_or_else(|| "missing value for `--bundle`".to_owned())?;
-        return Ok((Some(PathBuf::from(path)), &args[2..]));
+fn first_command(args: &[OsString]) -> Option<String> {
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].to_string_lossy();
+        if word == "help" || warlock_cli_support::is_output_or_help_flag(&word) {
+            index += 1;
+            continue;
+        }
+        if word.starts_with('-') {
+            if help::VALUE_FLAGS.contains(&word.as_ref()) {
+                index += 1;
+            }
+            index += 1;
+            continue;
+        }
+        return Some(word.into_owned());
     }
-    Ok((None, args))
+    None
+}
+
+fn command_index(args: &[OsString]) -> usize {
+    args.iter()
+        .take_while(|a| {
+            a.to_str().is_some_and(|word| {
+                word == "help" || warlock_cli_support::is_output_or_help_flag(word)
+            })
+        })
+        .count()
+}
+
+fn extract_leading_bundle(args: &mut Vec<OsString>) -> Result<Option<PathBuf>, String> {
+    let index = command_index(args);
+    if args.get(index).is_none_or(|arg| arg != "--bundle") {
+        return Ok(None);
+    }
+    let path = args
+        .get(index + 1)
+        .ok_or("missing value for `--bundle`")?
+        .into();
+    args.drain(index..=index + 1);
+    Ok(Some(path))
+}
+
+fn passthrough(name: &str) -> Option<&'static str> {
+    match name {
+        "arcana" => Some("arcana"),
+        "cerberus" => Some("cerberus"),
+        "pitlord" => Some("pitlord"),
+        "scribe" => Some("scribe"),
+        "mcp" => Some("warlock-mcp"),
+        _ => None,
+    }
 }
 
 fn dispatch(resolver: &ToolResolver, command: &str, tail: &[OsString]) -> ExitCode {
     match command {
-        "-h" | "--help" | "help" => {
-            println!("{USAGE}");
-            ExitCode::SUCCESS
-        }
         "-V" | "--version" | "version" => {
             println!("warlock {VERSION}");
             ExitCode::SUCCESS
@@ -89,7 +151,7 @@ fn dispatch(resolver: &ToolResolver, command: &str, tail: &[OsString]) -> ExitCo
         "status" => run_status(resolver, tail),
         "review" => run_review(resolver, tail),
         "ui" => run_ui(resolver, tail),
-        other => dispatch_shortcut_or_passthrough(resolver, other, tail).unwrap_or_else(|| {
+        other => dispatch_shortcut(resolver, other, tail).unwrap_or_else(|| {
             usage_error(&format!(
                 "unknown command `{other}`; run `warlock --help` for available commands"
             ))
@@ -97,7 +159,7 @@ fn dispatch(resolver: &ToolResolver, command: &str, tail: &[OsString]) -> ExitCo
     }
 }
 
-fn dispatch_shortcut_or_passthrough(
+fn dispatch_shortcut(
     resolver: &ToolResolver,
     command: &str,
     tail: &[OsString],

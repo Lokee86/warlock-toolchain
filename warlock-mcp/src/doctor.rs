@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
+use warlock_cli_support::Output;
 
 const TOOLS: &[&str] = &["arcana", "pitlord", "scribe", "warlock-mcp"];
 const RUNTIMES: &[(&str, &str, &[&str])] = &[
@@ -328,24 +329,26 @@ fn print_text(report: &Value) {
     println!("\nok: {}", report["ok"].as_bool().unwrap_or(false));
 }
 
-pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
-    let args: Vec<OsString> = args.collect();
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let parsed = match parse(args.into_iter()) {
+pub fn run(args: impl Iterator<Item = OsString>, version: &str, output: Output) -> ExitCode {
+    let parsed = match parse(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
+    output.verbose(format_args!("Checking tool versions against {version}"));
+    output.detail(format_args!(
+        "Bundle supplied={}, repository check requested={}",
+        parsed.bundle.is_some(),
+        parsed.repo.is_some()
+    ));
     let progress = crate::progress::ProgressIndicator::start(
         "warlock-mcp: running diagnostics…",
-        crate::progress::should_enable(parsed.json),
+        output.is_normal() && crate::progress::should_enable(parsed.json),
     );
     let binaries: Vec<Value> = TOOLS
         .iter()
         .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version))
         .collect();
+    output.verbose("Probing optional Go, .NET and Node runtimes");
     let runtimes: Vec<Value> = RUNTIMES
         .iter()
         .map(|(name, arg, adapters)| runtime_report(name, arg, adapters))
@@ -358,6 +361,9 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
     let repo_ok = repo
         .as_ref()
         .is_none_or(|r| r["exists"] == true && r["analysis"]["error"].is_null());
+    output.detail(format_args!(
+        "Binary checks passed={binaries_ok}, repository valid={repo_ok}"
+    ));
     let report = json!({
         "schema": "warlock.doctor.v2",
         "ok": binaries_ok && repo_ok,

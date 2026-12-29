@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
+use warlock_cli_support::Output;
 
 const CLIENTS: &[&str] = &[
     "claude-code",
@@ -391,19 +392,18 @@ fn write_rendered(path: &Path, rendered: &str, force: bool) -> Result<(), String
     write_body(path, &format!("{rendered}\n"), force)
 }
 
-pub fn run(args: impl Iterator<Item = OsString>, _version: &str) -> ExitCode {
-    let args: Vec<OsString> = args.collect();
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let parsed = match parse(args.into_iter()) {
+pub fn run(args: impl Iterator<Item = OsString>, output: Output) -> ExitCode {
+    let parsed = match parse(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
+    output.verbose(format_args!(
+        "Rendering configuration for {}",
+        parsed.client
+    ));
     let progress = crate::progress::ProgressIndicator::start(
         "warlock-mcp: preparing client config…",
-        crate::progress::should_enable(parsed.json),
+        output.is_normal() && crate::progress::should_enable(parsed.json),
     );
     let mut args = vec![
         "--repo".to_owned(),
@@ -416,6 +416,12 @@ pub fn run(args: impl Iterator<Item = OsString>, _version: &str) -> ExitCode {
         args.push(displayable(bundle));
     }
     let rendered = render(&parsed, &displayable(&parsed.command), &args);
+    output.detail(format_args!(
+        "Format={}, bundle included={}, file write requested={}",
+        rendered.format,
+        parsed.bundle.is_some(),
+        parsed.write.is_some()
+    ));
     let mut written_to: Option<String> = None;
     if let Some(target) = &parsed.write {
         match write_rendered(target, &rendered.rendered, parsed.force) {
@@ -444,9 +450,11 @@ pub fn run(args: impl Iterator<Item = OsString>, _version: &str) -> ExitCode {
         );
     } else {
         println!("{}", rendered.rendered);
-        match &written_to {
-            Some(path) => eprintln!("# Wrote {path}"),
-            None => eprintln!("# Target: {}", rendered.target_hint),
+        if !output.is_quiet() {
+            match &written_to {
+                Some(path) => eprintln!("# Wrote {path}"),
+                None => eprintln!("# Target: {}", rendered.target_hint),
+            }
         }
     }
     ExitCode::SUCCESS

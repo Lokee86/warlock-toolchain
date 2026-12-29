@@ -38,6 +38,7 @@ rustPlatform.buildRustPackage {
       ../pitlord
       ../skills
       ../warlock-cli
+      ../warlock-cli-support
       ../warlock-mcp
       ../warlock-operations
       ../warlock-ui

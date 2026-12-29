@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -7,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use iced::keyboard::{Key, key::Named};
 use iced::widget::canvas::Cache;
 use iced::{Element, Size, Subscription, Task, Theme, Vector};
+use warlock_cli_support::{Output, PrepareExit, Topic, prepare};
 
 mod art;
 mod atlas;
@@ -43,17 +45,18 @@ const VERSION: &str = match option_env!("WARLOCK_UI_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-const USAGE: &str = "\
-Warlock Toolchain native GUI (iced)
-
-Usage:
-  warlock-ui [--repo <path>] [--bundle <path>]
-
-Options:
-  --repo <path>     Repository to inspect (defaults to current working directory)
-  --bundle <path>   Resolve Warlock binaries strictly from `<path>/bin` (or WARLOCK_BUNDLE)
-  -h, --help        Show this help message
-  -V, --version     Print version";
+const TOPICS: &[Topic] = &[Topic::new(
+    "",
+    "[--repo <path>] [--bundle <path>]",
+    "Open the native desktop map to explore code, dependencies and findings.\n\
+     Browsing reads the current snapshot. Choose Initialize & sync or Sync repository\n\
+     in the window to update the checkout's Lexicon and Arcana state.",
+    "--repo <path>    Checkout to inspect (default: current directory)\n\
+     --bundle <path>  Use only <path>/bin for tools (default: WARLOCK_BUNDLE,\n\
+                      then sibling executables and PATH if no bundle is set)\n\
+     -V, --version    Print the desktop app version",
+    "warlock-ui --repo . --bundle ./build",
+)];
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -793,18 +796,16 @@ fn graph_key_message(key: &Key) -> Option<Message> {
     Some(Message::Graph(event))
 }
 
-fn parse_cli() -> Result<Option<BackendConfig>, String> {
+fn parse_cli(
+    mut args: impl Iterator<Item = OsString>,
+    output: Output,
+) -> Result<Option<BackendConfig>, String> {
     let mut repo: Option<PathBuf> = None;
     let mut bundle: Option<PathBuf> = env::var_os("WARLOCK_BUNDLE")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_string_lossy().as_ref() {
-            "-h" | "--help" => {
-                println!("{USAGE}");
-                return Ok(None);
-            }
             "-V" | "--version" => {
                 println!("warlock-ui {VERSION}");
                 return Ok(None);
@@ -824,11 +825,35 @@ fn parse_cli() -> Result<Option<BackendConfig>, String> {
         Some(path) => path,
         None => env::current_dir().map_err(|e| format!("failed to read current dir: {e}"))?,
     };
-    Ok(Some(BackendConfig { repo, bundle }))
+    Ok(Some(BackendConfig {
+        repo,
+        bundle,
+        output,
+    }))
 }
 
 fn main() -> ExitCode {
-    let config = match parse_cli() {
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
+    let invocation = match prepare(
+        "warlock-ui",
+        args,
+        TOPICS,
+        &["--repo", "--bundle"],
+        &[],
+        |_| false,
+    ) {
+        Ok(invocation) => invocation,
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics: _,
+        }) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
+    let output = invocation.output;
+    let config = match parse_cli(invocation.args.into_iter(), output.clone()) {
         Ok(Some(cfg)) => cfg,
         Ok(None) => return ExitCode::SUCCESS,
         Err(msg) => {
@@ -836,6 +861,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    output.verbose("Opening the desktop map");
+    output.detail(format_args!(
+        "Tool lookup uses {}",
+        if config.bundle.is_some() {
+            "the selected bundle only"
+        } else {
+            "sibling executables, then PATH"
+        }
+    ));
     let result = iced::application("Warlock Toolchain", App::update, App::view)
         .antialiasing(true)
         .subscription(App::subscription)
@@ -847,6 +881,7 @@ fn main() -> ExitCode {
             ..Default::default()
         })
         .run_with(move || App::boot(config));
+    output.finish(result.is_ok());
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -864,6 +899,7 @@ mod tests {
         App::boot(BackendConfig {
             repo: PathBuf::new(),
             bundle: None,
+            output: Output::default(),
         })
         .0
     }

@@ -20,6 +20,8 @@ Archivist is structured as seven workspace crates with strict acyclic dependency
 
 ## Running scribe
 
+Run `scribe check --help` or `scribe help codemap fix` to see a command's options and an example without touching the checkout. `-v` or `--verbose` reports stages and elapsed time on stderr. `-vv` adds details such as active selectors and cache writes. `-q` or `--quiet` suppresses progress and routine notices while retaining findings, errors and JSON results.
+
 Build with `cargo build --locked -p archivist-cli`. From a checkout with a `docs/` tree, preview edits before writing.
 
 ```sh

@@ -337,6 +337,22 @@ fn cerberus_cancelled_check_stops_child_and_keeps_edits() {
 }
 
 #[test]
+fn detailed_output_keeps_stdout_protocol_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let checkout = temp.path().join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    let mut wire = Wire::configured(
+        &checkout,
+        &temp.path().join("data"),
+        &temp.path().join("bundle"),
+        false,
+        &["-vv"],
+    );
+    let page = wire.request("tools/list", json!({}));
+    assert_eq!(page["tools"].as_array().unwrap().len(), catalog().len());
+}
+
+#[test]
 fn catalog_and_approvals_use_the_native_operation_contract() {
     let temp = tempfile::tempdir().unwrap();
     let checkout = temp.path().join("checkout");

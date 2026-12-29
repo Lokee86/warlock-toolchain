@@ -16,6 +16,7 @@ The adapter host takes an explicit helper directory. Build an `AdapterRequest` w
 
 Use [Arcana](../../arcana/docs/APPLICATION.md) for repository setup, scan, lookup, export and lifecycle commands.
 
+
 ## Transaction and recovery
 
 [Arcana architecture](../../arcana/docs/ARCHITECTURE.md) describes how the repository coordinator validates and publishes one fact and graph generation.

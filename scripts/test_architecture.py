@@ -120,19 +120,22 @@ class Imports(unittest.TestCase):
     def test_tool_boundaries(self):
         allowed = json.loads((gate.POLICIES / "imports.json").read_text())
         self.assertEqual(allowed["tree-sitter-blood"], [])
-        for leaf in ("arcana-graph", "lexicon-rust-adapter"):
+        for leaf in ("arcana-graph", "lexicon-rust-adapter", "warlock-cli-support"):
             self.assertEqual(allowed[leaf], [])
+        self.assertEqual({name for name, deps in allowed.items() if "warlock-cli-support" in deps}, {
+            "arcana", "pitlord-cli", "archivist-cli", "warlock-cli", "warlock-ui", "warlock-mcp",
+        })
+        self.assertEqual(allowed["arcana"], ["arcana-graph", "arcana-index", "lexicon", "warlock-cli-support"])
         self.assertEqual(allowed["lexicon"], ["tree-sitter-blood"])
         self.assertEqual(allowed["pitlord-core"], ["lexicon", "tree-sitter-blood"])
         self.assertNotIn("lexicon-cli", allowed)
         self.assertEqual(allowed["cerberus"], [])
         self.assertEqual([name for name, deps in allowed.items() if "cerberus" in deps], ["warlock-operations"])
         self.assertEqual(allowed["arcana-index"], ["lexicon"])
-        self.assertEqual(allowed["arcana"], ["arcana-graph", "arcana-index", "lexicon"])
-        self.assertEqual(allowed["warlock-ui"], ["arcana"])
-        self.assertEqual(allowed["warlock-cli"], ["arcana"])
+        self.assertEqual(allowed["warlock-ui"], ["arcana", "warlock-cli-support"])
+        self.assertEqual(allowed["warlock-cli"], ["arcana", "warlock-cli-support"])
         self.assertNotIn("lexicon", allowed["warlock-operations"])
-        self.assertEqual(allowed["warlock-mcp"], ["warlock-operations"])
+        self.assertEqual(allowed["warlock-mcp"], ["warlock-operations", "warlock-cli-support"])
         for name, targets in allowed.items():
             if name.startswith("pitlord-"):
                 external = [t for t in targets if not t.startswith("pitlord-")]
@@ -141,6 +144,8 @@ class Imports(unittest.TestCase):
                     if name == "pitlord-arcana"
                     else ["lexicon", "tree-sitter-blood"]
                     if name == "pitlord-core"
+                    else ["warlock-cli-support"]
+                    if name == "pitlord-cli"
                     else []
                 )
                 self.assertEqual(external, expected)

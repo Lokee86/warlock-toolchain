@@ -12,6 +12,8 @@ Use the workspace Rust toolchain and a local checkout. Go typed analysis needs a
 
 ## Focused Rust verification
 
+When adapter changes affect CLI flags, keep [Arcana command help](../../arcana/src/commands/help.rs) synchronized. The Arcana command tests check that help cannot register a consumer and that literal arguments such as `--arg --help` reach the consumer unchanged.
+
 ```sh
 cargo test --locked -p lexicon
 cargo test --locked -p lexicon --test ruby_adapter

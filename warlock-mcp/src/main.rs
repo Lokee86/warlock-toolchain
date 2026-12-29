@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ElicitRequestParams,
@@ -15,6 +15,7 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
+use warlock_cli_support::{Output, PrepareExit, Topic, prepare};
 use warlock_operations::{
     Configuration, TOOLSET_VERSION, Workspace, approval_message, bounded_result, catalog, help,
 };
@@ -29,14 +30,69 @@ const VERSION: &str = match option_env!("WARLOCK_MCP_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
-const USAGE: &str = "Usage: warlock-mcp --repo <path> --data-dir <path> [--bundle <path>] \\
-       [--consumer-presets <path>] [--embedding-endpoint <url>]\n       warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]\n       warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] \\
-       [--bundle <path>] [--command <path>] [--server-name <name>] \\
-       [--write <path>] [--force] [--json]";
+const VALUE_FLAGS: &[&str] = &[
+    "--repo",
+    "--data-dir",
+    "--bundle",
+    "--consumer-presets",
+    "--embedding-endpoint",
+    "--client",
+    "--command",
+    "--server-name",
+    "--write",
+];
+const TOPICS: &[Topic] = &[
+    Topic::new(
+        "",
+        if cfg!(feature = "cerberus") {
+            "--repo <path> --data-dir <path> [options]\n\n--cerberus-inherit-sandbox requires a host-enforced sandbox."
+        } else {
+            "--repo <path> --data-dir <path> [options]"
+        },
+        "Serve one trusted checkout over MCP stdio.\n\
+         Omit the subcommand to start the server. Clients can read checkout files before indexing.\n\
+         Writes require confirmation. Stdout carries only MCP messages while serving.",
+        "--repo <path>             Checkout root to authorize\n\
+         --data-dir <path>         Separate artifact directory with an existing parent\n\
+         --bundle <path>           Tool bundle for adapters and Arcana\n\
+         --consumer-presets <path> Consumer definitions for this server\n\
+         --embedding-endpoint <url> Endpoint for semantic vector operations\n\
+         -V, --version             Print the server version",
+        "warlock-mcp --repo . --data-dir ~/warlock-data",
+    ),
+    Topic::new(
+        "doctor",
+        "[--repo <path>] [--bundle <path>] [--json]",
+        "Check binary versions, optional runtimes and repository state without indexing.\n\
+         Five tools are required. The optional warlock executable must match if present.\n\
+         Missing runtimes are advisory. Exit 1 signals missing or mismatched tools or an invalid checkout.",
+        "--repo <path>    Inspect this checkout's state and suggest next steps\n\
+         --bundle <path>  Probe a bundle first, then sibling executables and PATH\n\
+         --json           Print the warlock.doctor.v2 report",
+        "warlock-mcp doctor --repo . --json",
+    ),
+    Topic::new(
+        "init",
+        "--repo <path> [options]",
+        "Render an MCP client configuration without starting the server or indexing.\n\
+         Print JSON or Codex TOML. Only --write creates a file and any missing parent directories.",
+        "--repo <path>         Checkout root to authorize\n\
+         --client <name>       claude-code, cursor, codex, devin, hermes or generic (default)\n\
+         --data-dir <path>     Artifact directory (default: per-checkout state outside the repo)\n\
+         --bundle <path>       Tool bundle (inferred from this executable when possible)\n\
+         --command <path>      Server executable (default: this program)\n\
+         --server-name <name>  Server entry name (default: warlock)\n\
+         --write <path>        Also write the configuration to a file\n\
+         --force               Allow --write to overwrite an existing file\n\
+         --json                Print a warlock.mcp-init.v1 report containing the configuration",
+        "warlock-mcp init --repo . --client codex",
+    ),
+];
 static WORKERS: Semaphore = Semaphore::const_new(4);
 
 struct Server {
     workspace: Result<Arc<Workspace>, warlock_operations::Error>,
+    output: Output,
 }
 
 impl Server {
@@ -158,7 +214,14 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        Ok(match self.run(request, context).await {
+        let started = Instant::now();
+        let result = self.run(request, context).await;
+        self.output.detail(format_args!(
+            "MCP tool call completed in {} ms (ok={})",
+            started.elapsed().as_millis(),
+            result.is_ok()
+        ));
+        Ok(match result {
             Ok(value) => CallToolResult::structured(bounded_result(value, INLINE_BYTES)),
             Err(error) => CallToolResult::structured_error(bounded_result(error, INLINE_BYTES)),
         }
@@ -218,29 +281,48 @@ impl Options {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1).peekable();
-    match args.peek().and_then(|arg| arg.to_str()) {
-        Some("--help" | "-h") => {
-            println!("{USAGE}");
-            #[cfg(feature = "cerberus")]
-            println!("--cerberus-inherit-sandbox requires a host-enforced sandbox.");
-            return ExitCode::SUCCESS;
-        }
-        Some("--version" | "-V") => {
-            println!("warlock-mcp {VERSION}");
-            return ExitCode::SUCCESS;
-        }
-        Some("doctor") => return doctor::run(args.skip(1), VERSION),
-        Some("init") => return init::run(args.skip(1), VERSION),
-        _ => {}
-    }
-    let options = match Options::parse(args) {
-        Ok(options) => options,
-        Err(error) => {
-            eprintln!("warlock-mcp: {error}\n{USAGE}");
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let invocation = match prepare("warlock-mcp", args, TOPICS, VALUE_FLAGS, &[], |_| false) {
+        Ok(invocation) => invocation,
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics: _,
+        }) => {
+            eprintln!("{message}");
             return ExitCode::from(2);
         }
     };
+    let output = invocation.output;
+    let mut args = invocation.args.into_iter().peekable();
+    let code = match args.peek().and_then(|arg| arg.to_str()) {
+        Some("--version" | "-V") => {
+            println!("warlock-mcp {VERSION}");
+            ExitCode::SUCCESS
+        }
+        Some("doctor") => doctor::run(args.skip(1), VERSION, output.clone()),
+        Some("init") => init::run(args.skip(1), output.clone()),
+        _ => serve(args, output.clone()).await,
+    };
+    output.finish(code == ExitCode::SUCCESS);
+    code
+}
+
+async fn serve(args: impl Iterator<Item = OsString>, output: Output) -> ExitCode {
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("warlock-mcp: {error}\nTry 'warlock-mcp --help'.");
+            return ExitCode::from(2);
+        }
+    };
+    output.verbose("Opening the MCP workspace");
+    output.detail(format_args!(
+        "Bundle supplied={}, consumer presets supplied={}, embedding endpoint supplied={}",
+        options.configuration.bundle.is_some(),
+        options.configuration.consumer_presets.is_some(),
+        options.configuration.embedding_endpoint.is_some()
+    ));
     let connection = CancellationToken::new();
     let active = connection.clone();
     let workspace = Workspace::open_at(
@@ -249,7 +331,14 @@ async fn main() -> ExitCode {
         options.configuration,
         move || !active.is_cancelled(),
     );
-    let result = match (Server { workspace }).serve(rmcp::transport::stdio()).await {
+    output.verbose(format_args!(
+        "MCP stdio starting (workspace configured={})",
+        workspace.is_ok()
+    ));
+    let result = match (Server { workspace, output })
+        .serve(rmcp::transport::stdio())
+        .await
+    {
         Ok(running) => running
             .waiting()
             .await

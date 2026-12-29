@@ -6,6 +6,7 @@ use std::process::{Command, Output, Stdio};
 #[derive(Debug, Clone, Default)]
 pub struct ToolResolver {
     pub bundle: Option<PathBuf>,
+    pub output: warlock_cli_support::Output,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +22,10 @@ impl ToolResolver {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         });
-        Self { bundle }
+        Self {
+            bundle,
+            ..Self::default()
+        }
     }
 
     pub fn resolve(&self, tool: &'static str) -> Result<ResolvedTool, String> {
@@ -67,7 +71,10 @@ impl ToolResolver {
 
     pub fn run_inherit(&self, tool: &'static str, args: &[OsString]) -> Result<i32, String> {
         let resolved = self.resolve(tool)?;
+        self.output
+            .detail(format_args!("launching {}", resolved.path.display()));
         let status = Command::new(&resolved.path)
+            .args(self.output.flag())
             .args(args)
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
@@ -79,13 +86,30 @@ impl ToolResolver {
 
     pub fn run_capture(&self, tool: &'static str, args: &[OsString]) -> Result<Output, String> {
         let resolved = self.resolve(tool)?;
-        Command::new(&resolved.path)
+        // Captured arguments are constructed locally with a fixed subcommand.
+        // Never print the remaining arguments or captured stream contents.
+        let command = args
+            .first()
+            .and_then(|arg| arg.to_str())
+            .unwrap_or_default();
+        self.output
+            .verbose(format_args!("running {tool} {command}"));
+        self.output
+            .detail(format_args!("executable {}", resolved.path.display()));
+        let start = std::time::Instant::now();
+        let result = Command::new(&resolved.path)
             .args(args)
             // Captured children must not draw their own progress: `warlock`
             // renders step progress on stderr for captured subprocesses.
             .env("WARLOCK_NO_PROGRESS", "1")
             .output()
-            .map_err(|err| format!("failed to launch `{}`: {err}", resolved.path.display()))
+            .map_err(|err| format!("failed to launch {}: {err}", resolved.path.display()))?;
+        self.output.verbose(format_args!(
+            "{tool} {command} finished in {} ms ({})",
+            start.elapsed().as_millis(),
+            result.status
+        ));
+        Ok(result)
     }
 }
 

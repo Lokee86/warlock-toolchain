@@ -26,7 +26,7 @@ Implemented top-level behavior:
 - `arcana` with no arguments prints the product name, description, and top-level usage, then succeeds.
 - Bare `arcana -h` and `arcana --help` print the same help and succeed.
 - Bare `arcana -V` and `arcana --version` print `Arcana <version>` and succeed. The build uses `ARCANA_RELEASE_VERSION` when set, otherwise the Cargo package version.
-- Every command accepts `-h` and `--help`. For example, `arcana help sync` and `arcana sync --help` show the same options, effects and example without opening state.
+- Every command accepts `-h` and `--help`. For example, `arcana help scan` and `arcana scan --help` show the same options, effects and example without opening state.
 - `-v` or `--verbose` reports stages and timing on stderr. `-vv` adds details such as paths, registration decisions and embedding batch sizes. `-q` or `--quiet` suppresses progress while keeping command results, warnings and errors. JSON and protocol output stay on stdout. Set `WARLOCK_DIAGNOSTIC_FORMAT=json` to suppress verbose text on stderr.
 - CLI parse errors print `arcana: <error>`, followed by top-level usage, to stderr and return exit status 2.
 - Benchmark parse errors print `arcana benchmark: <error>`, followed by benchmark usage, and also return exit status 2.

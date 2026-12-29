@@ -12,6 +12,7 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--policy",
     "--baseline",
     "--snapshot",
+    "--generation",
     "--format",
     "--analyzers",
     "--kind",
@@ -127,31 +128,36 @@ pub const TOPICS: &[Topic] = &[
     ),
     Topic::new(
         "impact",
-        "(--name <symbol> | --node <id>) --state <snapshot> [options]",
-        "Trace dependents of a symbol in an Arcana snapshot.\n\
-         Pass the snapshot directory reported by warlock arcana status. Reads the graph without updating it.",
-        "--name <symbol>   Find the starting node by name\n\
-         --node <id>       Use an ID from this snapshot\n\
-         --state <dir>     Directory containing repository.manifest\n\
-         --kind <kind>     Disambiguate a name by kind\n\
-         --path <path>     Disambiguate a name by source path\n\
-         --relation <rel>  Restrict traversed relationships (repeatable)\n\
-         --max-depth <n>   Limit traversal depth\n\
-         --limit <n>       Limit results\n\
-         --json            Print results as JSON",
-        "warlock impact --name parse_config --state \"$snapshot\" --max-depth 2",
+        "(--name <symbol> | --node <id> (--generation <id> | --snapshot <dir>)) [options]",
+        "Trace dependents without updating the graph. A numeric node ID belongs to one generation.",
+        "--name <symbol>    Resolve a starting node by name
+--node <id>        Start from a numeric node ID
+--generation <id>  Pin a managed generation (required with --node unless using --snapshot)
+--repo <dir>       Select a checkout (default: current directory)
+--state <dir>      Override the managed state directory
+--snapshot <dir>   Read a standalone artifact instead of managed state
+--kind <kind>      Disambiguate a name by kind
+--path <path>      Disambiguate a name by source path
+--relation <rel>   Restrict traversed relationships (repeatable)
+--max-depth <n>    Limit traversal depth
+--limit <n>        Limit results
+--json             Print results as JSON",
+        "warlock impact --name parse_config --max-depth 2",
     ),
     Topic::new(
         "query",
-        "--graph <file> --catalogue <file> --name <name> [options]",
-        "Read exact-name neighbors from a packed Arcana graph.\n\
-         Requires a matching debug TSV catalogue. For a managed snapshot use warlock arcana protocol.",
-        "--graph <file>      Packed graph.arcana base file\n\
-         --catalogue <file>  TSV catalogue exported for this graph\n\
-         --name <name>       Exact symbol name\n\
-         --reverse           Follow incoming edges\n\
-         --relation <rel>    Filter relationships",
-        "warlock query --graph graph.arcana --catalogue debug-catalogue.tsv --name parse_config",
+        "--name <name> [options]",
+        "Inspect neighbors by exact name. The default source is the current managed graph.\nFor a packed graph, provide both --graph and --catalogue without other graph selectors.",
+        "--name <name>       Exact symbol name
+--repo <dir>        Select a checkout (default: current directory)
+--state <dir>       Override the managed state directory
+--generation <id>   Select a managed generation
+--snapshot <dir>    Read a standalone artifact instead of managed state
+--graph <file>      Packed graph.arcana file
+--catalogue <file>  Matching TSV catalogue
+--reverse           Show incoming edges
+--relation <rel>    Filter edges by kind",
+        "warlock query --name parse_config\nwarlock query --graph graph.arcana --catalogue debug.tsv --name parse_config",
     ),
     Topic::new(
         "ui",

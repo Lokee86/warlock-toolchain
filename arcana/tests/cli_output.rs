@@ -21,6 +21,26 @@ fn leading_state_keeps_the_command_help_topic() {
 }
 
 #[test]
+fn help_describes_current_consumer_and_query_selectors() {
+    let consumer = arcana(&["consumer", "run", "--help"]);
+    assert!(consumer.status.success());
+    let help = String::from_utf8(consumer.stdout).unwrap();
+    assert!(help.contains("--generation") && !help.contains("--snapshot"));
+    let query = arcana(&["help", "query"]);
+    assert!(query.status.success());
+    let help = String::from_utf8(query.stdout).unwrap();
+    for flag in [
+        "--repo",
+        "--generation",
+        "--snapshot",
+        "--graph",
+        "--catalogue",
+    ] {
+        assert!(help.contains(flag), "{flag}");
+    }
+}
+
+#[test]
 fn scan_help_precedes_state_creation_and_option_validation() {
     let scratch = tempfile::tempdir().unwrap();
     let state = scratch.path().join("graph");

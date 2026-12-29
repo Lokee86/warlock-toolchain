@@ -68,10 +68,8 @@ pub fn publish(
     };
     if flags.json {
         writeln!(stdout, "{}", publication(&report)).map_err(|e| e.to_string())
-    } else if output.is_quiet() && report.changed.is_empty() && report.languages.is_empty() {
-        Ok(())
     } else {
-        write_scan_report(stdout, &report)
+        write_scan_report(stdout, &report, output.is_quiet())
     }
 }
 
@@ -222,7 +220,7 @@ pub fn watch(
                         && let WatchNotice::Scan { report, .. } = &notice
                         && report.mode != "existing"
                     {
-                        write_scan_report(stderr, report).map_err(std::io::Error::other)?;
+                        write_scan_report(stderr, report, false).map_err(std::io::Error::other)?;
                     } else {
                         write_watch_notice(stderr, notice, output.is_quiet())?;
                     }

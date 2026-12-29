@@ -53,10 +53,10 @@ pub const TOPICS: &[Topic] = &[
     ),
     Topic::new(
         "impact",
-        "(--node <id> --generation <g> | --name <name>) [options]",
+        "(--name <name> | --node <id> (--generation <id> | --snapshot <dir>)) [options]",
         "Find dependents of a graph node without changing the graph.\nWith a name, the managed graph in the checkout is selected by default.",
         "--node <id>       Target a numeric node ID
---generation <g>  Select an immutable graph generation with --node
+--generation <g>  Pin a managed generation (required with --node unless using --snapshot)
 --name <name>     Resolve the first exact match, optionally narrowed by --path or --kind
 --repo <dir>      Select the checkout's default Arcana directory
 --state <dir>     Override the managed state directory
@@ -80,14 +80,18 @@ pub const TOPICS: &[Topic] = &[
     ),
     Topic::new(
         "query",
-        "--graph <file> --catalogue <file> --name <name> [options]",
-        "Inspect neighbors of an exact name in a packed base graph.\nRequires a separate TSV catalogue. Use protocol for managed snapshots with overlays.",
-        "--graph <file>      Packed graph.arcana file
---catalogue <file>  Matching debug catalogue in TSV format
---name <name>       Exact symbol name
---reverse           Show incoming edges instead of outgoing edges
---relation <rel>    Filter edges by kind, for example calls",
-        "arcana query --graph graph.arcana --catalogue debug.tsv --name parse_config",
+        "--name <name> [options]",
+        "Inspect neighbors by exact name. The default source is the current managed graph.\nFor a packed graph, provide both --graph and --catalogue without other graph selectors.",
+        "--name <name>       Exact symbol name
+--repo <dir>        Select a checkout (default: current directory)
+--state <dir>       Override the managed state directory
+--generation <id>   Select a managed generation
+--snapshot <dir>    Read a standalone artifact instead of managed state
+--graph <file>      Packed graph.arcana file
+--catalogue <file>  Matching TSV catalogue
+--reverse           Show incoming edges
+--relation <rel>    Filter edges by kind",
+        "arcana query --name parse_config\narcana query --graph graph.arcana --catalogue debug.tsv --name parse_config",
     ),
     Topic::new(
         "import-facts",

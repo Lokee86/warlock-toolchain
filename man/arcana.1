@@ -116,10 +116,11 @@ for state paths and command settings. Protocol stdout stays reserved for JSON li
 Hide progress while retaining results, warnings and errors.
 .TP
 .BI \-\-repo " dir"
-Select a checkout and use its default state directories, ignoring environment
-overrides. Explicit
+Select a checkout. For managed state, an explicit
 .B \-\-state
-paths take precedence.
+takes precedence over
+.BR ARCANA_STATE_DIR ,
+which overrides the checkout default.
 .TP
 .BI \-\-state " dir"
 Arcana state directory (default:

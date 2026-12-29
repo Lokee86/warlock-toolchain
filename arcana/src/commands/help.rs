@@ -211,22 +211,16 @@ pub const TOPICS: &[Topic] = &[
         "Remove a consumer registration and keep its executable.",
         "--name <name>  Consumer to unregister
 --repo <path>  Select a checkout",
-        "arcana consumer remove --name arcana",
+        "arcana consumer remove --name search",
     ),
     Topic::new(
         "consumer run",
-        "--name <name> [--snapshot <id>] [--repo <path>]",
+        "--name <name> [--generation <id>] [--repo <path>]",
         "Execute a registered consumer now. It may write its own state.",
-        "--name <name>    Consumer to run
---snapshot <id>  Published snapshot to process (default: CURRENT)
---repo <path>    Select a checkout",
-        "arcana consumer run --name arcana",
-    ),
-    Topic::new(
-        "version",
-        "",
-        "Print the installed Arcana version.",
-        "",
-        "arcana version",
+        "--name <name>      Consumer to run
+--generation <id>  Published generation to process (default: CURRENT)
+--repo <path>      Select a checkout
+--state <dir>      Override the managed state directory",
+        "arcana consumer run --name search",
     ),
 ];

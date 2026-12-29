@@ -64,7 +64,7 @@ const TOPICS: &[Topic] = &[
          Missing runtimes are advisory. Exit 1 signals missing or mismatched tools or an invalid checkout.",
         "--repo <path>    Inspect this checkout's state and suggest next steps\n\
          --bundle <path>  Probe a bundle first, then sibling executables and PATH\n\
-         --json           Print the warlock.doctor.v1 report",
+         --json           Print the warlock.doctor.v2 report",
         "warlock-mcp doctor --repo . --json",
     ),
     Topic::new(

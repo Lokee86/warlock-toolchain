@@ -319,3 +319,23 @@ impl Drop for TestDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+#[test]
+fn quiet_unchanged_scans_keep_diagnostics_without_a_summary() {
+    let report = crate::managed::ScanReport {
+        changed: vec![],
+        languages: vec![],
+        snapshot_id: "snapshot".into(),
+        generation: "generation".into(),
+        mode: "existing".into(),
+        warnings: vec!["stored warning".into()],
+        fallback: Some("reason".into()),
+        cleanup_pending: true,
+    };
+    let mut stdout = Vec::new();
+    super::format::write_scan_report(&mut stdout, &report, true).unwrap();
+    assert_eq!(
+        stdout,
+        b"warning: stored warning\nfallback: reason\ncleanup pending\n"
+    );
+}

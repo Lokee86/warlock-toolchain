@@ -39,7 +39,7 @@ pub(crate) fn run(
                 )
             };
             #[cfg(not(target_os = "macos"))]
-            let (mut child, pipe) = spawn(check, &cwd.path).map_err(launch_error)?;
+            let (child, pipe) = spawn(check, &cwd.path).map_err(launch_error)?;
             #[cfg(not(target_os = "macos"))]
             drop(cwd);
             #[cfg(target_os = "macos")]
@@ -48,7 +48,7 @@ pub(crate) fn run(
             #[cfg(target_os = "macos")]
             handoff(&mut *child, status, guard, start, timeout)?;
             started = true;
-            collect(&mut *child, pipe, guard, timeout, start)
+            collect(child, pipe, guard, timeout, start)
         };
         let outcome = run();
         result["checks_run"] = json!(index + usize::from(started));
@@ -226,7 +226,7 @@ fn handoff(
 }
 
 fn collect(
-    child: &mut dyn ChildWrapper,
+    mut child: Box<dyn ChildWrapper>,
     pipe: io::PipeReader,
     guard: &dyn Fn() -> Result<()>,
     timeout: Duration,
@@ -238,22 +238,43 @@ fn collect(
         // On cancellation the caller may already have dropped the receiver.
         .spawn(move || send.send(capture(pipe)))
         .map_err(|e| Failure::io("check output", e));
-    let mut draining = false;
-    let finished = reader
-        .and_then(|_| wait(child, start, guard, timeout))
-        .and_then(|status| {
-            draining = true;
-            let output = drain_output(&receive, guard, timeout, start)?;
-            draining = false;
-            guard()?;
-            Ok((status, output))
-        });
-    finished.map_err(|mut e| {
-        if !stop(child) || draining {
-            e.result["cleanup_uncertain"] = json!(true);
+    // Poll the direct check, not its whole process group or Windows job.
+    let status = match reader.and_then(|_| {
+        wait(child.inner_mut().inner_mut(), start, guard, timeout)
+    }) {
+        Ok(status) => status,
+        Err(mut e) => {
+            if !stop(&mut *child) {
+                e.result["cleanup_uncertain"] = json!(true);
+                // KillOnDrop::drop can wait indefinitely on a wedged child, so
+                // hand it to a detached reaper thread instead of blocking here.
+                let (send, receive) = mpsc::sync_channel::<Box<dyn ChildWrapper>>(1);
+                if std::thread::Builder::new()
+                    .name("cerberus-reaper".into())
+                    .spawn(move || {
+                        if let Ok(child) = receive.recv() {
+                            drop(child);
+                        }
+                    })
+                    .is_err()
+                {
+                    // Leak rather than risk an unbounded drop on this thread.
+                    std::mem::forget(child);
+                } else if let Err(mpsc::SendError(child)) = send.send(child) {
+                    std::mem::forget(child);
+                }
+            }
+            return Err(e);
         }
+    };
+    // KillOnDrop closes helpers that inherited the pipe before waiting for EOF.
+    drop(child);
+    let output = drain_output(&receive, guard, timeout, start).map_err(|mut e| {
+        e.result["cleanup_uncertain"] = json!(true);
         e
-    })
+    })?;
+    guard()?;
+    Ok((status, output))
 }
 
 fn drain_output(

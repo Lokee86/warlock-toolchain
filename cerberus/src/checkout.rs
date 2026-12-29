@@ -39,6 +39,7 @@ pub(crate) enum Pass<'a> {
     Prepare,
     Validate,
     Apply(&'a dyn Fn() -> Result<()>),
+    Replace(&'a dyn Fn() -> Result<()>),
 }
 
 #[derive(PartialEq)]
@@ -239,9 +240,24 @@ impl Checkout {
         }
         let mut opts = OpenOptions::new();
         opts.read(true).write(true).follow(FollowSymlinks::No);
+        if let Pass::Replace(guard) = pass {
+            // Run host code before the final read of the approved bytes.
+            guard()?;
+            #[cfg(windows)]
+            {
+                use cap_std::fs::OpenOptionsExt;
+                opts.share_mode(1); // FILE_SHARE_READ, excluding saves and renames.
+            }
+        }
         let mut file = dir
             .open_with(name, &opts)
             .map_err(|e| Failure::io(path, e))?;
+        #[cfg(unix)]
+        if matches!(pass, Pass::Replace(_)) {
+            let locked = file.into_std();
+            locked.try_lock().map_err(|e| Failure::io(path, e.into()))?;
+            file = File::from_std(locked);
+        }
         let meta = checked_info(path, &file)?;
         let text = read_text(path, &mut file)?;
         let original = Original {

@@ -45,6 +45,15 @@ fn probe() {
             std::process::exit(9);
         }
         "red-green" => assert!(Path::new("../implementation.rs").exists()),
+        "linger" => {
+            // Leave a helper holding the check's output pipe after the leader exits.
+            drop(
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "hold_output", "--ignored"])
+                    .spawn()
+                    .unwrap(),
+            );
+        }
         "block" => std::thread::sleep(Duration::from_secs(20)),
         _ => panic!("unknown mode"),
     }
@@ -212,6 +221,24 @@ fn failed_check_bounds_logs_skips_other_checks_and_returns_normal_cli_failure() 
     let text = result["diagnostic"].as_str().unwrap();
     assert!(text.contains("src/lib.rs:46: expected 42") && text.contains("one failing test"));
     assert!(!root.path().join("next/started").exists());
+}
+
+#[test]
+#[ignore = "background process for the lingering-output test"]
+fn hold_output() {
+    std::thread::sleep(Duration::from_secs(10));
+}
+
+#[test]
+fn lingering_helper_does_not_mask_the_check_result() {
+    let root = tempdir().unwrap();
+    let args = json!({"edits":[scenario("one","linger")],"checks":[check("one")]});
+    let result = prepare(root.path(), &args)
+        .unwrap()
+        .execute_with_timeout(|| true, || false, Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(result["verification"], "passed");
+    assert_eq!(result["checks_run"], 1);
 }
 
 #[test]

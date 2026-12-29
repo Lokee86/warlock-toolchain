@@ -189,6 +189,31 @@ fn refused_and_stale_reviews_cannot_apply_the_first_file() {
 }
 
 #[test]
+fn final_grant_callback_cannot_clobber_an_intervening_save() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("old");
+    fs::write(&path, "a").unwrap();
+    let args = json!({"edits":[{"path":"old","old":"a","new":"b"}],"verify_write":true});
+    let calls = std::cell::Cell::new(0);
+    let error = prepare(root.path(), &args)
+        .unwrap()
+        .execute(
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 3 {
+                    fs::write(&path, "editor save").unwrap();
+                }
+                true
+            },
+            || false,
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "stale_review");
+    assert_eq!(error.result["write"], "none");
+    assert_eq!(fs::read_to_string(path).unwrap(), "editor save");
+}
+
+#[test]
 fn revoked_grant_between_inspection_and_write_keeps_the_original_file() {
     let root = tempdir().unwrap();
     let old = root.path().join("old");

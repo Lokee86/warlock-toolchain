@@ -191,11 +191,6 @@ impl Prepared {
             let created = target.original.is_none();
             checkout::prepare_write(&target.path, &mut file)
                 .map_err(|e| self.write_failure(e, idx, created, "apply"))?;
-            // An existing target has not changed during inspection. For a new
-            // target, create_new already crossed the authorized write boundary.
-            if !created {
-                guard().map_err(|e| self.write_failure(e, idx, false, "apply"))?;
-            }
             checkout::write(&target.path, file, &target.text)
                 .map_err(|e| self.write_failure(e, idx, true, "apply"))?;
         }
@@ -221,7 +216,7 @@ impl Prepared {
         }
         self.check_directories(Pass::Validate)?;
         for target in &self.targets {
-            target.current(&mut self.checkout)?;
+            target.current(&mut self.checkout, Pass::Validate)?;
         }
         Ok(())
     }
@@ -278,8 +273,12 @@ impl Prepared {
 }
 
 impl Target {
-    fn current(&self, checkout: &mut Checkout) -> Result<Option<cap_std::fs::File>> {
-        let current = checkout.inspect(&self.path, Pass::Validate)?;
+    fn current(
+        &self,
+        checkout: &mut Checkout,
+        pass: Pass<'_>,
+    ) -> Result<Option<cap_std::fs::File>> {
+        let current = checkout.inspect(&self.path, pass)?;
         if current.as_ref().map(|(_, original, _)| original) != self.original.as_ref() {
             return Err(Failure::stale(&self.path));
         }
@@ -293,7 +292,7 @@ impl Target {
     ) -> Result<cap_std::fs::File> {
         match &self.original {
             Some(_) => self
-                .current(checkout)?
+                .current(checkout, Pass::Replace(guard))?
                 .ok_or_else(|| Failure::stale(&self.path)),
             None => checkout.create(&self.path, guard),
         }

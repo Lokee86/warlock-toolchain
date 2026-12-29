@@ -8,6 +8,8 @@ Make Lexicon the reusable language adapter crate. Move the rest of today's Lexic
 
 ## Overview
 
+[ADR 0008](../decisions/0008-unified-arcana.md) records the decision. For operator instructions see [installation](../reference/installation.md) and [migration](../reference/state-and-migration.md).
+
 This is a target design. The product boundary, removal of the second command and clean pre-1.0 cutover are decided. Ship one catalog and initialize new state from source. Crate layout, command spellings and on-disk names below are design proposals. Current releases still follow the [existing analysis stack](../architecture/analysis-stack.md).
 
 For a developer editing a Rust function, the entire workflow becomes
@@ -67,7 +69,7 @@ Keep `languages`, `adapters`, `facts`, `identity` and inspection together. Reuse
 
 Pitlord can reuse routing and grammar selection without inheriting index state. Pitlord keeps scoring, policy, baselines and diagnostics. Archivist keeps document obligations and coverage decisions. UI keeps rendering, syntax highlighting and filtering. Pass selected language through the graph/catalog path. If absent, label the result as inferred or unknown.
 
-[Cerberus](cerberus.md) takes edits and verification instructions from its caller. An agent can consult Lexicon or Arcana when choosing checks. Cerberus itself needs neither. A future Homunculus can consult Lexicon for layout and dialect, then use its own recipes and emitters. This refactor adds no runner, generator, recipes, translation layer or agent orchestration.
+A future Homunculus can consult Lexicon for layout and dialect, then use its own recipes and emitters. This refactor adds no runner, generator, recipes, translation layer or agent orchestration.
 
 ## One publication per repository
 

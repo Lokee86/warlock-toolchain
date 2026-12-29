@@ -419,6 +419,7 @@ mod tests {
             sources,
             outgoing: BTreeMap::new(),
             relationships: 0,
+            source_languages: Default::default(),
         };
         add_namespace(&mut graph, 50_001, "ui", &paths[..4]);
         add_namespace(&mut graph, 50_002, "service", &paths[4..5]);

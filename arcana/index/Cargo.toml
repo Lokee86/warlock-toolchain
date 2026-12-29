@@ -1,0 +1,19 @@
+[package]
+name = "arcana-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Repository indexing, immutable facts and verified lookups for Arcana"
+publish = false
+
+[dependencies]
+lexicon = { path = "../../lexicon" }
+atomicwrites = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints]
+workspace = true

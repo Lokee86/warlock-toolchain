@@ -71,12 +71,14 @@ fn parse_relation_mask(filter: &[String]) -> Option<u32> {
     Some(mask)
 }
 
-fn build_dense_outgoing(
+type Outgoing = (u32, Vec<Relationship>, usize);
+
+fn build_outgoing<'a>(
     ids: &[u32],
-    dense: &[Node],
+    target: impl Fn(u32) -> Option<&'a Node>,
     graph: &arcana::snapshot::GraphSnapshot,
     relation_mask: Option<u32>,
-) -> Result<Vec<(u32, Vec<Relationship>, usize)>, PitlordError> {
+) -> Result<Vec<Outgoing>, PitlordError> {
     let mut out = Vec::with_capacity(ids.len());
     for &src_id in ids {
         let iter = graph
@@ -95,7 +97,7 @@ fn build_dense_outgoing(
                 continue;
             }
             let dst_id = neighbor.node.0;
-            let dst_node = dense.get(dst_id as usize).cloned().ok_or_else(|| {
+            let dst_node = target(dst_id).cloned().ok_or_else(|| {
                 PitlordError::arcana(format!("catalogue is missing graph node {dst_id}"))
             })?;
             rels.push(Relationship {
@@ -106,6 +108,113 @@ fn build_dense_outgoing(
         out.push((src_id, rels, count));
     }
     Ok(out)
+}
+
+fn load_sources(
+    snap: &RepositoryQuerySnapshot,
+    prefixes: &[String],
+    full_repo: bool,
+) -> Result<Vec<Node>, PitlordError> {
+    let entries = if full_repo {
+        snap.load_all_entries()
+    } else {
+        let mut unique_ids = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        for prefix in prefixes {
+            let ids = snap
+                .node_ids_by_path_prefix(prefix)
+                .map_err(|e| PitlordError::arcana(format!("list Arcana nodes: {e}")))?;
+            for id in ids {
+                if seen.insert(id.0) {
+                    unique_ids.push(id);
+                }
+            }
+        }
+
+        snap.load_entries(&unique_ids)
+    }
+    .map_err(|e| PitlordError::arcana(format!("read Arcana nodes: {e}")))?;
+    Ok(entries.iter().map(catalogue_entry_to_node).collect())
+}
+
+fn dense_outgoing(
+    matching_ids: &[u32],
+    dense: &[Node],
+    graph: &arcana::snapshot::GraphSnapshot,
+    relation_mask: Option<u32>,
+) -> Result<Vec<Outgoing>, PitlordError> {
+    let lookup = |id: u32| dense.get(id as usize);
+    let workers = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .clamp(1, 8);
+
+    if workers <= 1 || matching_ids.len() < 16_384 {
+        build_outgoing(matching_ids, lookup, graph, relation_mask)
+    } else {
+        let chunk_size = matching_ids.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let handles = matching_ids
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || build_outgoing(chunk, lookup, graph, relation_mask))
+                })
+                .collect::<Vec<_>>();
+            let mut combined = Vec::with_capacity(matching_ids.len());
+            for handle in handles {
+                let part = handle
+                    .join()
+                    .map_err(|_| PitlordError::arcana("outgoing edge loader worker panicked"))??;
+                combined.extend(part);
+            }
+            Ok::<_, PitlordError>(combined)
+        })
+    }
+}
+
+fn sparse_outgoing(
+    ids: &[u32],
+    sources: &[Node],
+    snap: &RepositoryQuerySnapshot,
+    relation_mask: Option<u32>,
+) -> Result<Vec<Outgoing>, PitlordError> {
+    let graph = snap.graph();
+    let mut target_cache: FxHashMap<_, _> = sources.iter().map(|src| (src.node_id, src)).collect();
+    let mut missing_targets = Vec::new();
+    let mut missing_seen = rustc_hash::FxHashSet::default();
+    for &id in ids {
+        let iter = graph
+            .forward_neighbors_iter(NodeId(id))
+            .map_err(|e| PitlordError::arcana(format!("read Arcana neighbors: {e}")))?;
+        for neighbor in iter {
+            if let Some(mask) = relation_mask
+                && (mask & (1u32 << (neighbor.kind.0 - 1))) == 0
+            {
+                continue;
+            }
+            let dst_id = neighbor.node.0;
+            if !target_cache.contains_key(&dst_id) && missing_seen.insert(dst_id) {
+                missing_targets.push(neighbor.node);
+            }
+        }
+    }
+
+    let targets = if missing_targets.is_empty() {
+        Vec::new()
+    } else {
+        snap.load_entries(&missing_targets)
+            .map_err(|e| PitlordError::arcana(format!("read Arcana targets: {e}")))?
+            .iter()
+            .map(catalogue_entry_to_node)
+            .collect()
+    };
+    target_cache.extend(targets.iter().map(|node| (node.node_id, node)));
+    build_outgoing(
+        ids,
+        |id| target_cache.get(&id).copied(),
+        graph,
+        relation_mask,
+    )
 }
 
 impl GraphSource for RepositoryGraphSource {
@@ -123,176 +232,51 @@ impl GraphSource for RepositoryGraphSource {
             ));
         }
 
+        let pin = arcana::publication::pin_graph_path(snapshot)
+            .map_err(|e| PitlordError::arcana(format!("pin Arcana graph: {e}")))?;
+        let source_languages = pin
+            .as_ref()
+            .map(|pin| pin.source_languages())
+            .transpose()
+            .map_err(|e| PitlordError::arcana(format!("read Arcana source languages: {e}")))?
+            .unwrap_or_default();
         let snap = open_query_snapshot(snapshot)?;
         let full_repo = options
             .source_prefixes
             .iter()
             .any(|prefix| prefix.is_empty() || prefix == ".");
 
-        let (mut sources, dense_nodes, sparse_nodes) = if full_repo {
-            let entries = snap
-                .load_all_entries()
-                .map_err(|e| PitlordError::arcana(format!("read Arcana nodes: {e}")))?;
-            let dense: Vec<Node> = entries.iter().map(catalogue_entry_to_node).collect();
-            let sources = dense.clone();
-            (sources, Some(dense), FxHashMap::default())
-        } else {
-            let mut unique_ids = Vec::new();
-            let mut seen = rustc_hash::FxHashSet::default();
-            for prefix in &options.source_prefixes {
-                let ids = snap
-                    .node_ids_by_path_prefix(prefix)
-                    .map_err(|e| PitlordError::arcana(format!("list Arcana nodes: {e}")))?;
-                for id in ids {
-                    if seen.insert(id.0) {
-                        unique_ids.push(id);
-                    }
-                }
-            }
-            let entries = snap
-                .load_entries(&unique_ids)
-                .map_err(|e| PitlordError::arcana(format!("read Arcana nodes: {e}")))?;
-            let mut by_id = FxHashMap::default();
-            by_id.reserve(entries.len());
-            let mut sources = Vec::with_capacity(entries.len());
-            for entry in &entries {
-                let node = catalogue_entry_to_node(entry);
-                by_id.insert(node.node_id, node.clone());
-                sources.push(node);
-            }
-            (sources, None, by_id)
-        };
-
-        sort_nodes_canonically(&mut sources);
-
-        let mut outgoing: BTreeMap<u32, Vec<Relationship>> = BTreeMap::new();
+        let mut sources = load_sources(&snap, &options.source_prefixes, full_repo)?;
+        let mut outgoing = BTreeMap::new();
         let mut total_relationships = 0usize;
-
         if !options.outgoing_prefixes.is_empty() {
             let relation_mask = parse_relation_mask(&options.relation_filter);
-            let graph = snap.graph();
             let outgoing_all = options
                 .outgoing_prefixes
                 .iter()
-                .any(|prefix| prefix.is_empty() || prefix == ".");
-
-            if let Some(dense) = dense_nodes.as_ref() {
-                let matching_ids: Vec<u32> = if outgoing_all {
-                    (0..dense.len() as u32).collect()
-                } else {
-                    dense
-                        .iter()
-                        .filter(|src| matches_path_prefixes(&src.path, &options.outgoing_prefixes))
-                        .map(|src| src.node_id)
-                        .collect()
-                };
-                let workers = std::thread::available_parallelism()
-                    .map(usize::from)
-                    .unwrap_or(1)
-                    .clamp(1, 8);
-                let pairs: Vec<(u32, Vec<Relationship>, usize)> =
-                    if workers <= 1 || matching_ids.len() < 16_384 {
-                        build_dense_outgoing(&matching_ids, dense, graph, relation_mask)?
-                    } else {
-                        let chunk_size = matching_ids.len().div_ceil(workers);
-                        std::thread::scope(|scope| {
-                            let handles = matching_ids
-                                .chunks(chunk_size)
-                                .map(|chunk| {
-                                    scope.spawn(move || {
-                                        build_dense_outgoing(chunk, dense, graph, relation_mask)
-                                    })
-                                })
-                                .collect::<Vec<_>>();
-                            let mut combined = Vec::with_capacity(matching_ids.len());
-                            for handle in handles {
-                                let part = handle.join().map_err(|_| {
-                                    PitlordError::arcana("outgoing edge loader worker panicked")
-                                })??;
-                                combined.extend(part);
-                            }
-                            Ok::<_, PitlordError>(combined)
-                        })?
-                    };
-                for (src_id, rels, count) in pairs {
-                    total_relationships += count;
-                    outgoing.insert(src_id, rels);
-                }
+                .any(|p| p.is_empty() || p == ".");
+            let ids: Vec<_> = sources
+                .iter()
+                .filter(|src| {
+                    outgoing_all || matches_path_prefixes(&src.path, &options.outgoing_prefixes)
+                })
+                .map(|src| src.node_id)
+                .collect();
+            let pairs = if full_repo {
+                dense_outgoing(&ids, &sources, snap.graph(), relation_mask)?
             } else {
-                let mut target_cache: FxHashMap<u32, Node> = sparse_nodes;
-                let mut missing_targets = Vec::new();
-                let mut missing_seen = rustc_hash::FxHashSet::default();
-                for src in &sources {
-                    if !outgoing_all
-                        && !matches_path_prefixes(&src.path, &options.outgoing_prefixes)
-                    {
-                        continue;
-                    }
-                    let iter = graph
-                        .forward_neighbors_iter(NodeId(src.node_id))
-                        .map_err(|e| PitlordError::arcana(format!("read Arcana neighbors: {e}")))?;
-                    for neighbor in iter {
-                        if let Some(mask) = relation_mask
-                            && (mask & (1u32 << (neighbor.kind.0 - 1))) == 0
-                        {
-                            continue;
-                        }
-                        let dst_id = neighbor.node.0;
-                        if !target_cache.contains_key(&dst_id) && missing_seen.insert(dst_id) {
-                            missing_targets.push(neighbor.node);
-                        }
-                    }
-                }
-                if !missing_targets.is_empty() {
-                    let fetched = snap
-                        .load_entries(&missing_targets)
-                        .map_err(|e| PitlordError::arcana(format!("read Arcana targets: {e}")))?;
-                    for entry in &fetched {
-                        let node = catalogue_entry_to_node(entry);
-                        target_cache.insert(node.node_id, node);
-                    }
-                }
-
-                for src in &sources {
-                    if !outgoing_all
-                        && !matches_path_prefixes(&src.path, &options.outgoing_prefixes)
-                    {
-                        continue;
-                    }
-                    let iter = graph
-                        .forward_neighbors_iter(NodeId(src.node_id))
-                        .map_err(|e| PitlordError::arcana(format!("read Arcana neighbors: {e}")))?;
-                    let mut rels = Vec::new();
-                    for neighbor in iter {
-                        let relation = edge_kind_to_relation(neighbor.kind).ok_or_else(|| {
-                            PitlordError::arcana(format!(
-                                "unknown Arcana edge kind {}",
-                                neighbor.kind.0
-                            ))
-                        })?;
-                        total_relationships += 1;
-                        if let Some(mask) = relation_mask
-                            && (mask & (1u32 << (neighbor.kind.0 - 1))) == 0
-                        {
-                            continue;
-                        }
-                        let dst_id = neighbor.node.0;
-                        let dst_node = target_cache.get(&dst_id).cloned().ok_or_else(|| {
-                            PitlordError::arcana(format!(
-                                "catalogue is missing graph node {dst_id}"
-                            ))
-                        })?;
-                        rels.push(Relationship {
-                            relation: relation.as_str().to_owned(),
-                            node: dst_node,
-                        });
-                    }
-                    outgoing.insert(src.node_id, rels);
-                }
+                sparse_outgoing(&ids, &sources, &snap, relation_mask)?
+            };
+            for (src_id, rels, count) in pairs {
+                total_relationships += count;
+                outgoing.insert(src_id, rels);
             }
         }
+        // Keep dense nodes in catalogue order until all target IDs are resolved.
+        sort_nodes_canonically(&mut sources);
 
         Ok(Graph {
+            source_languages,
             sources,
             outgoing,
             relationships: total_relationships,
@@ -458,7 +442,7 @@ impl GraphSource for RepositoryGraphSource {
     }
 
     fn matches_file_digest(&self, expected: u64, bytes: &[u8]) -> bool {
-        // Arcana stores the identity of Lexicon's canonical SHA-256 string.
+        // The graph stores the identity of the canonical index digest.
         let id = format!("sha256:{}", pitlord_core::sha256_hex(bytes));
         arcana::repository::ContentId::from_bytes(id.as_bytes()).as_u64() == expected
     }
@@ -665,6 +649,37 @@ mod tests {
             .flat_map(|rels| rels.iter().map(|r| r.relation.as_str()))
             .collect();
         assert_eq!(kept_relations, vec!["calls", "calls"]);
+    }
+
+    #[test]
+    fn sparse_sources_match_dense_edges_even_when_targets_are_outside_the_prefix() {
+        let temp = TempDir::new();
+        publish_test_snapshot(&temp.0, &sample_facts());
+        let load = |prefixes: &[&str]| {
+            RepositoryGraphSource::new()
+                .load_graph_with_options(
+                    &temp.0,
+                    &LoadOptions {
+                        source_prefixes: prefixes.iter().map(|p| p.to_string()).collect(),
+                        outgoing_prefixes: vec!["src/api".into()],
+                        relation_filter: vec!["calls".into()],
+                    },
+                )
+                .unwrap()
+        };
+        let dense = load(&["."]);
+        let sparse = load(&["src/api", "src/api/handler.rs"]);
+        assert_eq!(sparse.sources.len(), 2);
+        assert_eq!(sparse.relationships, 3);
+        assert_eq!(sparse.relationships, dense.relationships);
+        assert_eq!(sparse.outgoing, dense.outgoing);
+        let targets: Vec<_> = sparse
+            .outgoing
+            .values()
+            .flatten()
+            .map(|r| r.node.name.as_str())
+            .collect();
+        assert_eq!(targets, ["run"]);
     }
 
     #[test]

@@ -5,15 +5,24 @@ use archivist_core::diagnostics::{ArchivistError, Diagnostic};
 
 use crate::codemap::{CodeTarget, CodemapEntry};
 
+fn open_graph(
+    directory: &Path,
+) -> Result<(Option<arcana::publication::Pin>, RepositoryQuerySnapshot), ArchivistError> {
+    let pin = arcana::publication::pin_graph_path(directory)
+        .map_err(|err| ArchivistError::InvalidConfig(format!("pin Arcana graph: {err}")))?;
+    let path = pin.as_ref().map_or(directory, |pin| pin.graph.as_path());
+    let query = RepositoryQuerySnapshot::open(path.join("repository.manifest"))
+        .map_err(|err| ArchivistError::InvalidConfig(format!("open Arcana snapshot: {err}")))?;
+    Ok((pin, query))
+}
+
 /// Verifies authored codemap entries directly in-process against a compiled
 /// Arcana snapshot directory (no subprocess spawning).
 pub fn verify_against_arcana(
     arcana_snapshot_dir: &Path,
     entries: &[CodemapEntry],
 ) -> Result<Vec<Diagnostic>, ArchivistError> {
-    let manifest_path = arcana_snapshot_dir.join("repository.manifest");
-    let query = RepositoryQuerySnapshot::open(&manifest_path)
-        .map_err(|err| ArchivistError::InvalidConfig(format!("open Arcana snapshot: {err}")))?;
+    let (_pin, query) = open_graph(arcana_snapshot_dir)?;
 
     let lookup_error = |err| ArchivistError::InvalidConfig(format!("query Arcana snapshot: {err}"));
     let mut diagnostics = Vec::new();
@@ -73,9 +82,7 @@ pub fn recommend_codemap_targets(
     if max_results == 0 {
         return Ok(Vec::new());
     }
-    let manifest_path = arcana_snapshot_dir.join("repository.manifest");
-    let query = RepositoryQuerySnapshot::open(&manifest_path)
-        .map_err(|err| ArchivistError::InvalidConfig(format!("open Arcana snapshot: {err}")))?;
+    let (_pin, query) = open_graph(arcana_snapshot_dir)?;
 
     let mut terms: Vec<String> = doc_text
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))

@@ -26,18 +26,17 @@ Usage:
 
 Core commands:
   init       Initialize .warlock/ (or pass `--mcp <client>` for MCP config)
-  status     Unified repository status across Lexicon, Arcana, Pitlord, and Archivist
+  status     Unified repository status across Arcana, Pitlord, and Archivist
   doctor     Verify toolchain binaries, version parity, runtimes, and .warlock/ health
-  sync       Run Lexicon scan followed by Arcana graph sync
-  watch      Watch repository changes and keep Lexicon incremental state current
+  sync       Publish one incremental Arcana analysis
+  watch      Watch repository changes and publish each change batch through Arcana
   review     Run Pitlord policy/scan and Archivist documentation checks
-  find       Search symbols via Lexicon
+  find       Search symbols via Arcana
   impact     Inspect blast radius via Arcana
   query      Run structured Arcana graph queries
   ui         Launch the optional native GUI (`warlock-ui` when installed)
 
 Tool pass-throughs:
-  lexicon    Forward all arguments directly to `lexicon`
   arcana     Forward all arguments directly to `arcana`
   cerberus   Forward all arguments directly to `cerberus`
   pitlord    Forward all arguments directly to `pitlord`
@@ -104,11 +103,10 @@ fn dispatch_shortcut_or_passthrough(
     tail: &[OsString],
 ) -> Option<ExitCode> {
     let code = match command {
-        "watch" => run_shortcut(resolver, "lexicon", "demon", tail),
-        "find" => run_shortcut(resolver, "lexicon", "find", tail),
+        "watch" => run_shortcut(resolver, "arcana", "watch", tail),
+        "find" => run_shortcut(resolver, "arcana", "find", tail),
         "impact" => run_shortcut(resolver, "arcana", "impact", tail),
         "query" => run_shortcut(resolver, "arcana", "query", tail),
-        "lexicon" => run_passthrough(resolver, "lexicon", tail),
         "arcana" => run_passthrough(resolver, "arcana", tail),
         "cerberus" => run_passthrough(resolver, "cerberus", tail),
         "pitlord" => run_passthrough(resolver, "pitlord", tail),

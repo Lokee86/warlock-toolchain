@@ -31,7 +31,7 @@ function parseFacts(stdout) {
     .map((line) => JSON.parse(line));
 }
 
-test("excludes toolchain state dirs and versioned Go pkg/mod caches without pruning normal pkg/mod", () => {
+test("excludes toolchain state and versioned Go caches without pruning source named by old state overrides", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lexicon-ts-ignore-"));
   try {
     const deepExpr = "var x = 1" + "+1".repeat(60000) + ";\n";
@@ -45,7 +45,7 @@ test("excludes toolchain state dirs and versioned Go pkg/mod caches without prun
       "custom/pkg/mod/example.com/lib@v1.2.3/vendor.ts": "export const versionedMod = 1;\n",
     });
 
-    const result = runCli(root);
+    const result = runCli(root, { LEXICON_STATE_DIR: "src" });
     assert.equal(result.status, 0, result.stderr);
     const facts = parseFacts(result.stdout);
     const filePaths = facts

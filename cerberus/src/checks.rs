@@ -213,7 +213,7 @@ fn handoff(
                         "Check launcher disconnected.".into(),
                     ));
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
             }
         }
     });
@@ -283,7 +283,7 @@ fn drain_output(
                 }
                 return output.map_err(|e| Failure::io("check output", e));
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(Failure::new(
                     "cleanup_error",

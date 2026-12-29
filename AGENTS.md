@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Warlock includes Lexicon, Arcana, Pitlord, Archivist and the Warlock MCP server. Grimoire's former discovery runtime, MCP surface, repository state, and installed skill are retired under ADR 0006.
+Warlock includes Arcana, the Lexicon language library, Pitlord, Archivist and the Warlock MCP server. Grimoire’s discovery runtime remains retired.
 
 ## Read first
 
@@ -22,14 +22,14 @@ For component work:
 
 ## Review changes with Warlock
 
-- Before editing, use Lexicon to find the owner. Resolve the symbol in Arcana and inspect impact, including callers and tests. Check unresolved edges against the source. Re-resolve node IDs after a snapshot change.
+- Before editing, use Arcana to find the owner, resolve the symbol and inspect impact, including callers and tests. Check unresolved edges against the source. Re-resolve node IDs when the generation changes.
 - Follow [Warlock self-review](docs/development/warlock-self-review.md) to build the bundle and refresh the graph. When using MCP, check `warlock_status` before querying.
 - Before submitting, run `python scripts/self_review.py --base origin/main` with a current build. Inspect the report, update affected docs and run focused tests. Report evidence, remaining advisories and any checks you could not run. Keep generated graphs, tools and reports out of Git.
 
 ## Ownership rules
 
-- Lexicon owns language adapters, normalized semantic facts, immutable analysis objects, snapshots, and publication lifecycle.
-- Arcana owns verified Lexicon ingestion, repository/call graph storage, traversal, impact, paths, overlays, compaction, and `arcana.query.v1`.
+- Lexicon owns language detection, adapters, frontend protocols and language-specific evidence. Keep repository state and publication out of the library.
+- Arcana owns fact normalization, index and graph storage, traversal, impact, overlays, compaction, watch, recovery and consumer delivery. A single managed writer publishes one generation.
 - Pitlord owns architecture checks, complexity, semantic findings and regression comparisons.
 - Archivist owns Markdown governance and graph-backed code maps.
 - Warlock Operations and the MCP server expose the tools to clients. Keep orchestration outside individual analyzers.

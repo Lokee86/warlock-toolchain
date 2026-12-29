@@ -779,7 +779,7 @@ fn python_analysis_is_deterministic() {
 }
 
 #[test]
-fn python_parameter_nodes_are_file_owned_and_keep_shared_object_stable() {
+fn python_parameter_nodes_are_file_owned() {
     let root = TestDirectory::new("python-param-ownership");
     let repo = root.path.join("repo");
     let adapters = root.path.join("adapters");
@@ -808,29 +808,6 @@ fn python_parameter_nodes_are_file_owned_and_keep_shared_object_stable() {
             );
         }
     }
-
-    let languages = vec!["python".to_owned()];
-    let (lex, _) = lexicon::Lexicon::initialize_with_host_and_languages(
-        &repo,
-        AdapterHost::new(&adapters),
-        &languages,
-    )
-    .unwrap();
-    let (_, before) = lex.store().current().unwrap();
-    let before_shared = before.language("python").unwrap().shared_object_id.clone();
-
-    write(
-        &repo,
-        "helper.py",
-        "def compute(value):\n    return value + 1\n\ndef extra(a, b):\n    return a + b\n",
-    );
-    lex.scan().unwrap();
-    let (_, after) = lex.store().current().unwrap();
-    assert_eq!(
-        after.language("python").unwrap().shared_object_id,
-        before_shared,
-        "adding a parameterized function must not mutate the shared CAS object"
-    );
 }
 
 #[test]

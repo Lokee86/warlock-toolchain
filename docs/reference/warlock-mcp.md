@@ -8,7 +8,11 @@ A coding agent can use Warlock to find definitions, trace callers, check archite
 
 ## Overview
 
-`warlock-mcp` is a local process. Your client starts it and exchanges tool requests and results over standard input and output. It shares a catalog of 68 operations with native Warlock hosts. Call `warlock_help` for the manual, six workflow guides or an exact tool schema. [Operator manual](../../warlock-operations/MANUAL.md) · [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+`warlock-mcp` is a local process. Your client starts it and exchanges tool requests and results over standard input and output. It shares a catalog of 66 operations with native Warlock hosts. Call `warlock_help` for the manual, five workflow guides or an exact tool schema. [Operator manual](../../warlock-operations/MANUAL.md) · [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+This reference describes the 0.8 source build and toolset 0.3.0. The [0.7.3 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3) uses toolset 0.1.0 and separate Lexicon and Arcana commands. Use its [tagged documentation](https://github.com/Lokee86/warlock-toolchain/tree/v0.7.3) and the connected server's live schemas for that bundle.
+
+The default build has 66 tools. The [experimental Cerberus build](cerberus.md) adds one tool, `warlock_cerberus_apply`. It requires a host-enforced sandbox, the `--cerberus-inherit-sandbox` startup flag and approval for each call. The release server does not accept that flag.
 
 ## What you authorize
 
@@ -18,13 +22,12 @@ A coding agent can use Warlock to find definitions, trace callers, check archite
 | --- | --- | --- |
 | Check status, search docs or read file lines | Without a Warlock prompt, even before indexing | The client can receive paths and file contents. `warlock_archivist_get` can read text outside Markdown files. Index exclusions such as `.lexiconignore` and `.docignore` do not prevent direct reads. |
 | Find definitions, callers and downstream dependencies | Without a Warlock prompt once indexed | The agent gets names, locations and relationships from a saved snapshot. Unscanned edits can be missing. |
-| Initialize, scan, rebuild or sync | After approval | Warlock can run language helpers, write indexes under `.warlock/` and add an ignore rule to `.gitignore`. Scans can run approved programs registered to receive new snapshots. |
+| Initialize, scan or rebuild | After approval | Arcana runs selected helpers and writes one analysis under `.warlock/arcana/v2/`. Scans can execute approved consumer commands. |
 | Save, edit or clean up | After approval | Exports and saved reports go to the data directory. Other operations can write policy or baseline files, move or edit Markdown, rewrite links, clear a review queue or prune old snapshots. |
-| Apply source edits and run caller-selected commands with [Cerberus](cerberus.md) | Only when the host starts the server with `--cerberus-inherit-sandbox` and approves the request | Commands can run arbitrary code with the server’s access. Failed checks leave edits in place. |
 | Run Clippy, manage registered programs or start a watcher | After approval | Clippy can fetch dependencies and execute build scripts. A watcher can keep rescanning and running approved programs until stopped or disconnected. |
 | Build or search an optional embedding index | After approval with an endpoint configured | Vector indexing sends text derived from the code graph to the configured service. Semantic search sends the query. Ordinary caller and dependency lookups need no embedding service. |
 
-Enable Cerberus only if the host already confines the server and its children to the caller’s permissions. The flag creates no sandbox. Its approval checks apply only to requests through this server. A [CLI skill](installation.md#agent-integration) gives instructions to an agent that can already run commands. Its shell, file and Git tools follow the permissions you set in the client.
+A [CLI skill](installation.md#agent-integration) gives instructions to an agent that can already run commands. Its shell, file and Git tools follow the permissions you set in the client.
 
 ## Try it on one checkout
 
@@ -37,9 +40,9 @@ Extract a [verified release bundle](installation.md#combined-bundle) and keep `b
 This prints client configuration. It does not connect the client or index the repository. Choose another [client format](#command-line) if needed. Check the command, repository and data paths, then add the printed configuration to your client and reconnect.
 
 1. Ask the agent to call only `warlock_status`. Check `repo` and `adapters_present`. On a fresh checkout, both snapshot IDs in `state` are empty. You can stop here without creating an index.
-2. To try the [README example](../../README.md#what-can-an-agent-do), ask for `warlock_lexicon_init` with `{"languages":["rust"]}`. Review the checkout and effects before accepting. This indexes Rust and builds the graph. Omit the language filter for automatic detection in your own project.
-3. Check `warlock_status` for `state.graph_matches_lexicon: true`. Ask for `warlock_lexicon_calls` with `{"selector":"build_analysis_scope"}`. The incoming calls include `execute_plan` and a [Go adapter test](../../lexicon/src/adapters/go/incremental_tests.rs#L121-L132). Check the reported locations against the source.
-4. If you edit code, approve `warlock_lexicon_scan` before asking about the edits. Matching snapshot IDs mean the index and graph agree with each other. They can both be older than your files.
+2. To try the [README example](../../README.md#what-can-an-agent-do), ask for `warlock_arcana_init` with `{"languages":["rust"]}`. Review the checkout and effects before accepting. This indexes Rust and builds the graph. Omit the language filter for automatic detection in your own project.
+3. Read `analysis.generation`, `analysis.snapshot_id` and `analysis.freshness` from `warlock_status`. Use `warlock_arcana_calls` with `{"selector":"respond"}` to inspect direct calls.
+4. After edits, approve `warlock_arcana_scan` once and use the generation it returns. Lookups never start scans.
 
 If your client cannot display approval forms, calls that require approval return `approval_required`. You can query an existing index or [prepare it yourself with the CLI](../../README.md#3-map-your-own-repository) before connecting. To end the trial, disconnect and remove the server entry from the client. Generated files and any `.gitignore` change remain in the checkout.
 
@@ -70,9 +73,9 @@ Select one absolute checkout and a separate absolute data directory with an exis
 
 Without a subcommand, `warlock-mcp` runs the stdio MCP server shown above. Two utility subcommands support onboarding and environment checks.
 
-`warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` verifies the toolchain. It resolves `lexicon`, `arcana`, `pitlord`, `scribe`, `warlock-mcp`, and `warlock` from `--bundle`, the executable directory, then `PATH`, runs `--version` on each, and reports version parity against the running build. The [release servers](installation.md#overview) for v0.7.0 and v0.7.1 check the five tools shipped in those bundles. A server built from `main` checks those five plus `warlock`, even if you [install only the server](installation.md#component-selection). The optional desktop app is outside this check.
+`warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` checks version parity for the bundled `arcana`, `pitlord`, `scribe` and `warlock-mcp`. The `warlock.doctor.v2` result includes `repo.analysis` for an explicitly selected checkout. A directory left by an older installation does not count as an initialized repository.
 
-When you pass `--bundle`, it checks the server in that bundle. It also probes the optional `go`, `dotnet`, and `node` helper runtimes used by external adapters — missing runtimes are advisories with degradation hints, not failures. With `--repo`, it reports `.warlock/` component state and next steps. `--json` emits `warlock.doctor.v1`. Exit `0` when all expected binary versions match, `1` on missing binaries, mismatches, or a bad `--repo`, `2` on bad flags.
+When you pass `--bundle`, all four commands must be in that bundle. Doctor ignores the optional source-built `warlock` CLI. Without it, doctor checks the server and resolves companion commands beside it or on `PATH`. Doctor also probes the optional `go`, `dotnet`, and `node` helper runtimes used by external adapters. Missing runtimes are advisories with degradation hints, not failures. With `--repo`, it reports `.warlock/` component state and next steps. `--json` emits `warlock.doctor.v2`. Exit `0` when all expected binary versions match, `1` on missing binaries, mismatches, or a bad `--repo`, `2` on bad flags.
 
 `warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] [--bundle <path>] [--command <path>] [--server-name <name>] [--write <path>] [--force] [--json]` renders a ready-to-paste client configuration. `--client` accepts `claude-code`, `cursor`, `codex`, `devin`, `hermes`, or `generic` (default). JSON clients emit `mcpServers` (`mcp_servers` for Hermes); `codex` emits TOML. `--data-dir` defaults to a per-checkout directory under the platform state directory, outside the repository. `--bundle` is inferred when the executable sits in a bundle `bin/`. `--write` creates parent directories and refuses to overwrite without `--force`. `--json` emits `warlock.mcp-init.v1` including the rendered text and a per-client target hint.
 
@@ -82,9 +85,9 @@ For [operations that need approval](#what-you-authorize), the server sends the c
 
 Tool results carry structured JSON and an equivalent text block. When an operation returns a list, read it from `result` in the response object. For example, `warlock_archivist_search` returns `{"result":[]}` for no hits. A Pitlord evaluation can return `passed: false` with findings. Execution failures carry `isError: true` and a stable error code. For large results, use paging or a saved report. Artifact handles resolve under the selected data directory.
 
-A running `warlock_lexicon_scan` checks for cancellation after source discovery and after analysis. A cancellation can report a snapshot recovered from an earlier scan. Once finalization starts, Lexicon finishes publication. Warlock checks for cancellation before consumers run and again before graph sync. After cancellation or a `sync_error`, call `warlock_status`. If the Lexicon snapshot advanced while Arcana stayed behind, queries of the current graph return `needs_sync`. Approve `warlock_arcana_sync` to build the graph from the published facts. A later scan can pick up subsequent edits.
+Cancellation before publication leaves the last complete generation available. After commit, check `analysis.generation` and any delivery or cleanup error. Consumer failure does not roll back the index or graph.
 
-If cancellation interrupts `warlock_lexicon_set_languages` after it saves the new selection, approve `warlock_lexicon_scan` to apply the selection. Matching snapshot IDs only confirm agreement on the last published facts.
+If cancellation interrupts `warlock_arcana_set_languages` after the selection is saved, approve `warlock_arcana_scan` to publish it. Refresh a client’s cached catalog and tool allowlist when upgrading to toolset `0.3.0`.
 
 ## Code map
 

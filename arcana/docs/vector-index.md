@@ -19,23 +19,23 @@ Arcana can build an optional semantic index over the current immutable repositor
 - Arcana requests embeddings from that endpoint; it does not install or load a second model.
 - Lexicon remains the authority for language facts and source identities.
 
-The ordinary `arcana sync`, graph protocol, and packed snapshots remain embedding-free. A missing embedding server or vector index does not affect deterministic graph construction or graph queries.
+The ordinary `arcana scan`, graph protocol, and packed snapshots remain embedding-free. A missing embedding server or vector index does not affect deterministic graph construction or graph queries.
 
 ## Build the index
 
-Start an OpenAI-compatible embedding service, synchronize Arcana, then build the semantic graph index explicitly:
+Start an OpenAI-compatible embedding service, publish an Arcana generation, then build the semantic graph index explicitly:
 
 ```text
 # start an OpenAI-compatible embedding service separately
-arcana sync
-arcana vectorize
+arcana scan --repo .
+arcana vectorize --repo .
 ```
 
 Options:
 
 ```text
 arcana vectorize \
-  [--state <DIRECTORY>] \
+  [--repo <CHECKOUT>] [--state <BASE>] \
   [--endpoint <URL>] \
   [--batch-size <N>] \
   [--batch-concurrency <N>]
@@ -43,7 +43,7 @@ arcana vectorize \
 
 Defaults:
 
-- state: `.arcana`
+- default store under `.warlock/arcana/v2`
 - endpoint: `http://127.0.0.1:9876/v1`
 - batch size: `32`
 - batch concurrency: `1`
@@ -56,7 +56,7 @@ Build output reports indexed-document and unique-vector counts, embedded and reu
 
 Arcana waits for every worker in a batch wave before returning the first error in submission order. A worker panic counts as a build error. A failed wave stops the build before index publication. Completed cache entries remain available for a retry.
 
-Build validation covers the manifest, semantic-eligibility policy, fixed data filenames, vector byte length, finite values, indexed-document record count and identities, and data checksums. Incomplete, corrupt, or policy-incompatible snapshots are rebuilt. Publication is serialized per snapshot and embedding identity, preserves the prior index if replacement fails, and aborts with a retry message rather than publishing under the wrong snapshot if `.arcana/CURRENT` changes during embedding.
+Build validation covers the manifest, semantic-eligibility policy, fixed data filenames, vector byte length, finite values, indexed-document record count and identities, and data checksums. Incomplete, corrupt, or policy-incompatible snapshots are rebuilt. Publication is serialized per generation and embedding identity. The prior index is preserved if replacement fails. A reader lease protects the selected graph throughout the job, even if a new scan advances the current generation.
 
 ## Indexed objects
 
@@ -77,17 +77,17 @@ The embedding finds a relevant graph neighborhood. Arcana's exact graph protocol
 
 ## Storage
 
-Reusable vector objects are stored independently from indexes, which remain keyed by Arcana snapshot and model identity:
+Reusable vector objects are stored independently from indexes, which remain keyed by physical Arcana generation and model identity:
 
 ```text
-.arcana/
+.warlock/arcana/v2/
   vector-cache/
     qwen3-embedding-0.6b-q8_0-512d/
       objects/
         <digest-prefix>/
           <document-and-embedding-digest>.avec
   vectors/
-    <arcana-snapshot-digest>/
+    <generation-digest>/
       qwen3-embedding-0.6b-q8_0-512d/
         manifest.json
         nodes.jsonl
@@ -157,19 +157,19 @@ Semantic query performs cheap manifest and file-size checks when opening the pin
 
 ## Process integration
 
-Process integrations can pass `--expected-snapshot sha256:<digest>` to `semantic-query`. Arcana then rejects the query if `.arcana/CURRENT` no longer matches the graph snapshot that the caller already resolved. This prevents semantic seeds from one graph snapshot being expanded through another.
+Pass `--expected-generation sha256:<digest>` to `semantic-query` when results must match a previously observed physical generation. The selection is checked before calling the embedding service. An in-process caller with an existing lease can use `operator::run_vectorize_pinned` or `operator::run_semantic_query_pinned` to use that exact pair. The pinned calls also verify repository and state ownership.
 
-Higher-level consumers do not automatically gain or require Arcana semantic-vector behavior merely because an index exists. The semantic index remains an explicit Arcana surface for standalone CLI use and paired graph-retrieval evaluation; deterministic Lexicon facts and Arcana graph operations remain independently available.
+The deterministic graph and direct symbol lookup remain available without vector data or an embedding service.
 
 ## Code map
 
 | Vector concern | Primary implementation | Related tests |
 | --- | --- | --- |
-| Eligible graph documents and policy identity | `src/vector/documents.rs` | `src/vector/documents_tests.rs` |
-| Embedding client and transport | `src/vector/client.rs`, `http.rs` | inline/client tests |
-| Content-addressed cache | `src/vector/cache.rs` | cache and index tests |
-| Build, reuse, and publication | `src/vector/build.rs`, `index.rs` | `src/vector/index_tests.rs` |
-| Query scoring | `src/vector/search.rs` | vector index/search tests |
+| Eligible graph documents and policy identity | `graph/src/vector/documents.rs` | `graph/src/vector/documents_tests.rs` |
+| Embedding client and transport | `graph/src/vector/client.rs`, `http.rs` | inline/client tests |
+| Content-addressed cache | `graph/src/vector/cache.rs` | cache and index tests |
+| Build, reuse, and publication | `graph/src/vector/build.rs`, `index.rs` | `graph/src/vector/index_tests.rs` |
+| Query scoring | `graph/src/vector/search.rs` | vector index/search tests |
 | CLI integration | `src/cli_vectors.rs` | CLI tests |
 
 The vector index is optional and supplies semantic entry points. Exact graph traversal and snapshot validity remain independent and authoritative.

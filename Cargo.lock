@@ -115,9 +115,30 @@ dependencies = [
 
 [[package]]
 name = "arcana"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
+ "arcana-graph",
+ "arcana-index",
  "atomicwrites",
+ "ctrlc",
+ "fs2",
+ "humantime",
+ "lexicon",
+ "nix 0.32.0",
+ "notify",
+ "process-wrap",
+ "regex",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "arcana-graph"
+version = "0.8.0"
+dependencies = [
  "fs2",
  "serde",
  "serde_json",
@@ -126,8 +147,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "arcana-index"
+version = "0.8.0"
+dependencies = [
+ "atomicwrites",
+ "lexicon",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "archivist-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "archivist-codemap",
  "archivist-core",
@@ -143,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "archivist-codemap"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arcana",
  "archivist-core",
@@ -154,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "archivist-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "atomicwrites",
  "fs2",
@@ -169,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "archivist-links"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "archivist-core",
  "serde",
@@ -177,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "archivist-policy"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "archivist-core",
  "globset",
@@ -191,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "archivist-search"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "archivist-core",
  "serde",
@@ -199,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "archivist-watch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "archivist-core",
  "archivist-links",
@@ -679,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "cerberus"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -2401,15 +2434,13 @@ checksum = "507460a910eb7b32ee961886ff48539633b788a36b65692b95f225b844c82553"
 
 [[package]]
 name = "lexicon"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
- "atomicwrites",
  "base64",
  "cargo_metadata",
- "fs2",
  "ignore",
- "notify",
+ "process-wrap",
  "regex",
  "rustpython-parser",
  "serde",
@@ -2422,16 +2453,6 @@ dependencies = [
  "tree-sitter-cpp",
  "tree-sitter-ruby",
  "tree-sitter-rust",
-]
-
-[[package]]
-name = "lexicon-cli"
-version = "0.7.0"
-dependencies = [
- "ctrlc",
- "humantime",
- "lexicon",
- "serde_json",
 ]
 
 [[package]]
@@ -3389,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "pitlord-arcana"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arcana",
  "pitlord-core",
@@ -3397,11 +3418,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
 name = "pitlord-calibrate"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pitlord-core",
  "serde",
@@ -3411,7 +3433,7 @@ dependencies = [
 
 [[package]]
 name = "pitlord-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pitlord-arcana",
  "pitlord-calibrate",
@@ -3425,9 +3447,10 @@ dependencies = [
 
 [[package]]
 name = "pitlord-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "atomicwrites",
+ "lexicon",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3441,7 +3464,6 @@ dependencies = [
  "tree-sitter-java",
  "tree-sitter-javascript",
  "tree-sitter-kotlin-ng",
- "tree-sitter-language",
  "tree-sitter-python",
  "tree-sitter-ruby",
  "tree-sitter-rust",
@@ -3450,7 +3472,7 @@ dependencies = [
 
 [[package]]
 name = "pitlord-docguard"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pitlord-core",
  "serde",
@@ -3459,7 +3481,7 @@ dependencies = [
 
 [[package]]
 name = "pitlord-policy"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pitlord-arcana",
  "pitlord-core",
@@ -3471,7 +3493,7 @@ dependencies = [
 
 [[package]]
 name = "pitlord-report"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pitlord-core",
  "pitlord-docguard",
@@ -3482,7 +3504,7 @@ dependencies = [
 
 [[package]]
 name = "pitlord-scan"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pitlord-core",
  "rustc-hash 1.1.0",
@@ -5221,15 +5243,16 @@ dependencies = [
 
 [[package]]
 name = "warlock-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
+ "arcana",
  "serde_json",
  "tempfile",
 ]
 
 [[package]]
 name = "warlock-mcp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "rmcp",
  "serde_json",
@@ -5241,13 +5264,11 @@ dependencies = [
 
 [[package]]
 name = "warlock-operations"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arcana",
  "archivist-cli",
  "cerberus",
- "lexicon",
- "lexicon-cli",
  "pitlord-cli",
  "pitlord-policy",
  "pitlord-scan",
@@ -5262,8 +5283,9 @@ dependencies = [
 
 [[package]]
 name = "warlock-ui"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
+ "arcana",
  "iced",
  "iced_tiny_skia",
  "image",

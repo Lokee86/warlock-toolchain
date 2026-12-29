@@ -11,33 +11,34 @@ Use Warlock to select tests before editing and to review the finished change. Th
 Install the [build prerequisites](release-workflow.md#requirements). Run from the repository root. Building replaces the generated `build/` directory. Rebuild when changing the tools or adapters.
 
 ```bash
-python scripts/workflow.py build --jobs 4
+python scripts/workflow.py build --version 0.8.0 --jobs 2
 python scripts/self_review.py --base origin/main
 ```
 
 Supply a different base commit with `--base` or an existing bundle root with `--bundle`. Use a build containing the discovery and strict-sync fixes below. The released v0.5.4 binaries predate them. The command makes a private copy of the binaries and adapters, checks its digest against the source and records `bundle_sha256` in `summary.json`. A rebuild during copying can abort the run. After copying, later builds cannot replace the tools used by either side. The command compares that base against the files in your checkout, including uncommitted edits and untracked files visible to Git. It stages two temporary trees with the same name because Go can use that name as repository identity. Only the base seeds the comparison. Temporary trees start without your registered consumers.
 
+The base revision alone sets the ratchet. A tracked rename can give an unchanged function a new finding ID. The review records the full comparison in `raw-regressions.json` and lists exact matches in `moved-complexity.json` with both findings and the file hash. Only an advisory complexity finding with a unique match on both sides of a Git rename can be listed as a move. The entire file must be byte-identical in the two staged trees. The function name, line range, file extension, severity and measurement evidence must also match. Pitlord checks the candidate again with a copy of the original ceilings under their new IDs. The review fails if that changes any unrelated result. Changed bodies, copies, ambiguous matches and other detectors stay in the regression check. The full advisory count includes moves.
+
 Every run prints a fresh directory under `.warlock/self-review/`. Read `report.md` inside it. Use `--output PATH` to choose a new directory. Existing destinations are refused so parallel reviews keep separate evidence. CI publishes the summary and a `warlock-self-review` artifact. Use `summary.json` for revisions, graph IDs and totals, `impact.json` for dependents, `scan.json` for all findings, `regressions.json` for the new or worsened findings and `docs.json` for documentation diagnostics. The area report, generated policy and SARIF cover the dependency checks. Keep reports local until you have checked the source paths and symbol names they disclose.
 
 ## Before editing
 
-For ongoing work, keep a graph in your checkout too. On a fresh clone, after the build, use these commands from the root. If an index already exists, run `build/bin/lexicon scan` and check its state before reconfiguring adapters or consumers.
+For ongoing work, keep a current analysis in your checkout. On a fresh clone, after the build, use these commands from the root. For an initialized checkout use `build/bin/arcana scan --repo . --fail-on-warnings`.
 
 ```bash
-build/bin/lexicon init --repo . --adapters build/adapters
-build/bin/arcana sync --register --fail-on-warnings
-build/bin/lexicon doctor
-build/bin/lexicon find build_analysis_scope --repo .
-build/bin/lexicon refs build_analysis_scope --repo .
+build/bin/arcana init --repo . --adapters build/adapters --fail-on-warnings
+build/bin/arcana doctor --repo .
+build/bin/arcana find build_analysis_scope --repo . --no-refresh
+build/bin/arcana refs build_analysis_scope --repo . --no-refresh
 ```
 
-With [Warlock MCP](../../warlock-operations/MANUAL.md), check `warlock_status`, then call `warlock_arcana_resolve_symbol` for `build_analysis_scope`. Pass the returned `snapshot` and `node_id` to `warlock_arcana_impact`. The [Arcana protocol](../reference/arcana.md#query-protocol) exposes the same operations as `resolve_symbol` and `impact`. Refresh with `lexicon scan` after edits and resolve again. IDs belong to one snapshot.
+With [Warlock MCP](../../warlock-operations/MANUAL.md), check `warlock_status`, then call `warlock_arcana_resolve_symbol` for `build_analysis_scope`. Pass the returned `snapshot` and `node_id` to `warlock_arcana_impact`. The [Arcana protocol](../reference/arcana.md#query-protocol) exposes the same operations as `resolve_symbol` and `impact`. Refresh with `arcana scan` after edits and resolve again. Pin the returned generation for related reads.
 
-For [PR #39](https://github.com/Lokee86/warlock-toolchain/pull/39), that query connects the [scope builder](../../lexicon/src/scope.rs) to [execute_plan](../../lexicon/src/scan/execute.rs) and the [Go incremental test](../../lexicon/src/adapters/go/incremental_tests.rs). A Rust change can affect which Go files reach analysis. Run `cargo test -p lexicon --lib package_scoped_incremental_matches_full_changed_owner` alongside `cargo test -p lexicon --test scope_execution`. Check unresolved references and inspect the source before concluding that a caller is unaffected.
+The [scope builder](../../arcana/index/src/scope.rs) connects to [execute_plan](../../arcana/index/src/scan/execute.rs) and the [Go incremental test](../../arcana/tests/managed_go.rs). A Rust change can affect which Go files reach analysis. Run `cargo test -p arcana --test managed_go package_scoped_incremental_matches_full_changed_owner` alongside `cargo test -p arcana --test managed_scope_execution`. Check unresolved references and inspect source before concluding that a caller is unaffected.
 
 ## What the review checks
 
-- Lexicon indexes both trees. Arcana registers as a consumer and syncs with warnings treated as errors. Lexicon doctor and a repeat scan must preserve matching snapshot IDs. The review checks MCP tool availability and the snapshot reported by `warlock_status`.
+- Arcana initializes both staged trees with strict warning handling. A doctor check and a repeat scan must preserve each tree’s generation and semantic snapshot ID. The review checks the managed head and graph, the MCP catalog and the analysis reported by `warlock_status`. Set `WARLOCK_INDEX_TIMEOUT` to a positive number of seconds for unusually slow cold initializations. The default is 300 seconds.
 - Arcana resolves each changed file independently on both sides. This keeps deletions and former callers visible. Impact includes up to 25 dependents per file within three steps. Inspect `truncated` before relying on a short list. Unindexed files have no graph result.
 - Pitlord runs the repository policy and checks Cargo imports, graph coverage and cycles. Its native ratchet blocks new cyclic edges, new or worse complexity findings, swallowed errors and unobserved outcomes. Other findings remain visible. The [separate pinned checker](architecture-verification.md#workflow-integration) retains its own rules.
 - Archivist checks the shared `docs/` tree against the current graph, including active code maps. [Historical maps](../documentation-procedure.md#code-maps-and-historical-pages) retain retired paths. The repository link check and all three documentation policies still run separately.
@@ -61,8 +62,8 @@ This workflow also caught a regression in its own implementation. Adding the two
 | Responsibility | Implementation and evidence |
 | --- | --- |
 | Review, staging and comparison | `scripts/self_review.py`, `scripts/check_architecture.py`, `scripts/test_self_review.py` |
-| Discovery and ignored directories | `lexicon/adapters/csharp/Discovery.cs`, `lexicon/src/adapters/go/discovery.rs`, `lexicon/src/adapters/host.rs`, `lexicon/src/storage/analysis.rs`, [repository exclusions](../../.lexiconignore) |
-| Reason labels and persisted codes | `arcana/src/repository/unresolved.rs`, `arcana/src/repository_store/format_tests.rs` |
+| Discovery and ignored directories | `lexicon/adapters/csharp/Discovery.cs`, `lexicon/src/adapters/go/discovery.rs`, `lexicon/src/adapters/host.rs`, `arcana/index/src/storage/analysis.rs`, [repository exclusions](../../.lexiconignore) |
+| Reason labels and persisted codes | `arcana/graph/src/repository/unresolved.rs`, `arcana/graph/src/repository_store/format_tests.rs` |
 | Handler identity and intentional cleanup | `lexicon/src/adapters/rust/semantic_facts.rs`, `lexicon/tests/rust_adapter.rs` |
 
 ## Related docs

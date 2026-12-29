@@ -64,7 +64,7 @@ pub fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a,
                 text(&node.name).size(16),
                 text(&node.path).size(12).style(theme::muted),
                 row![
-                    text(&node.language).size(12).style(|t| text::Style {
+                    text(node.language_label()).size(12).style(|t| text::Style {
                         color: Some(theme::language_ink(&node.language, t))
                     }),
                     Space::with_width(Length::Fixed(10.0)),
@@ -732,11 +732,14 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
             column![
                 text(format!("Repository: {}", app.config.repo.display())).size(13),
                 text(format!(
-                    "Snapshot: {}",
-                    app.snapshot
-                        .snapshot_id
-                        .as_deref()
-                        .unwrap_or("not synced yet")
+                    "Semantic snapshot: {}",
+                    app.snapshot.publication.as_ref().map_or("not available",|p| p.snapshot_id.as_str())
+                ))
+                .size(13)
+                .style(theme::muted),
+                text(format!(
+                    "Generation: {}",
+                    app.snapshot.publication.as_ref().map_or("not available",|p| p.generation.as_str())
                 ))
                 .size(13)
                 .style(theme::muted),
@@ -773,7 +776,7 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
                         })
                         .padding([4, 10])
                         .on_press(Message::ToggleLiveWatch),
-                            "Check for a newly published snapshot every two seconds. Reloading clears map selections and filters. Sync to index source edits."),
+                            "Check for a newly published snapshot every two seconds. Reloading clears map selections and filters. Scan to index source edits."),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -942,7 +945,7 @@ fn render_territories_view(app: &App) -> Element<'_, Message> {
     let mut grid = Column::new().spacing(10);
     if app.snapshot.graph.territories.is_empty() {
         grid = grid.push(
-            text("No territory clusters yet - sync a repository snapshot first.")
+            text("No territory clusters yet - scan the repository first.")
                 .size(13)
                 .style(theme::muted),
         );
@@ -1011,7 +1014,7 @@ fn symbol_row<'a>(index: usize, graph: &'a GraphData) -> Element<'a, Message> {
                     .size(12)
                     .style(theme::accent)
                     .width(Length::Fixed(70.0)),
-                text(&node.language)
+                text(node.language_label())
                     .size(12)
                     .style(|t| text::Style {
                         color: Some(theme::language_ink(&node.language, t))

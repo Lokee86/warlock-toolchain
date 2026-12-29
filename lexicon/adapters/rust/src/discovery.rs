@@ -2,7 +2,7 @@ use crate::contract::{content_id, stable_id};
 use crate::model::Context;
 use crate::paths::{comparable_path, is_excluded, normalize_path, relative_path, source_path_for};
 use anyhow::{bail, Context as AnyhowContext, Result};
-use cargo_metadata::{Metadata, MetadataCommand, Package};
+use cargo_metadata::{Metadata, MetadataCommand, Package, Target};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -90,6 +90,17 @@ fn is_analyzable_target_kind(kind: &str) -> bool {
             | "bench"
             | "custom-build"
     )
+}
+
+fn fallback_rank(target: &Target) -> u8 {
+    let library = |kind: &String| matches!(kind.as_str(), "lib" | "rlib" | "dylib" | "proc-macro");
+    if target.kind.iter().any(library) && target.crate_types.iter().any(library) {
+        0
+    } else if target.is_bin() {
+        1
+    } else {
+        2
+    }
 }
 
 pub(crate) fn repository_identity(repo: &Path, metadata: &[Metadata]) -> String {
@@ -250,6 +261,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
                 node_id,
                 root,
                 package_root: package_root.clone(),
+                fallback_rank: fallback_rank(&target),
                 external_crates,
             });
         }

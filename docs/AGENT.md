@@ -10,7 +10,7 @@ When someone asks “What does this tool do, would you use it, and why?”, help
 
 Warlock gives you a local map of a codebase. You can start at a function, find its callers, then follow those callers to other parts of the project. You still need to read the source and run tests. A stale or incomplete map can miss a dependency.
 
-Lexicon indexes definitions and calls. Arcana follows dependencies across files. Pitlord checks architecture and error handling. Archivist checks Markdown and repairs links. You can use the commands directly or connect through Warlock MCP. People can explore the same map in the desktop app.
+In the 0.8 source build, Arcana indexes definitions and calls and follows dependencies across files. Lexicon supplies the language adapters. The published 0.7.2 bundle uses a separate Lexicon command. Pitlord checks architecture and error handling. Archivist checks Markdown and repairs links. You can use the commands directly or connect through Warlock MCP. People can explore the same map in the desktop app.
 
 ## How to answer
 

@@ -8,6 +8,18 @@ Apply a batch of text edits and run the check you would otherwise run next. Each
 
 ## Overview
 
+Cerberus is experimental. The standard release bundle and default MCP server exclude it. From the repository root, build the standalone CLI with `cargo build --locked -p cerberus`. Run `target/debug/cerberus` directly or put its directory on `PATH`.
+
+On Windows, run Cerberus from a separate target directory when editing Cerberus itself. For example, build it with `cargo build --locked --target-dir target/dogfood -p cerberus` so `cargo test` can replace the regular debug executable.
+
+For an experimental MCP host, build both binaries together in a separate output directory. This keeps the default server intact and places the macOS launcher beside the experimental server.
+
+```sh
+cargo build --locked --target-dir target/experimental -p cerberus -p warlock-mcp --features warlock-mcp/cerberus
+```
+
+Configure the sandboxed host to launch `target/experimental/debug/warlock-mcp` with the usual repository and data directory arguments plus `--cerberus-inherit-sandbox`. Native integrations enable the `cerberus` feature on `warlock-operations`.
+
 From a source build, use `cerberus apply --repo .` or `warlock cerberus apply --repo .`. Both read a single UTF-8 JSON request from stdin. For example, inside a scratch checkout with an existing `src/range.rs`, save the following request outside the checkout and pass it with `cerberus apply --repo . < request.json`.
 
 ```json
@@ -37,7 +49,7 @@ The host must approve the specific edits, commands and working directories. A de
 
 On Linux, checks require an available `/proc/self/fd` to pin their working directory. Windows pins path components through process launch. On macOS, checks use a trusted Cerberus launcher from the host's bundle or executable directory; embedded hosts may supply an absolute trusted launcher path through `Configuration::cerberus_launcher`. The launcher must reside outside the checkout. On other Unix systems, a concurrent directory replacement between validation and launch can redirect a check; use an enclosing sandbox to enforce the caller's filesystem restrictions.
 
-For standalone macOS MCP tests, run `cargo build -p cerberus --bin cerberus` before `cargo test -p warlock-mcp --test stdio`. The repository test workflow builds this launcher before the MCP suite.
+For standalone macOS MCP tests, run `cargo build -p cerberus --bin cerberus` before `cargo test -p warlock-mcp --features cerberus --test stdio`. The repository test workflow builds this launcher before the MCP suite.
 
 ## Reading a result
 
@@ -66,4 +78,4 @@ For test-first work, submit the test and its command. Confirm the expected failu
 
 ## Notes
 
-Source builds include Cerberus. Published bundles through v0.7.2 predate it.
+The experimental source build is outside the stable release scope through 1.0.

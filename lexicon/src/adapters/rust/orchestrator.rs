@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::repository::IgnorePolicy;
+use crate::IgnorePolicy;
 use crate::{AdapterMode, AdapterRequest, Analysis, FACT_SCHEMA_VERSION, FactHeader};
 
 use super::contract::Facts;
@@ -12,10 +12,15 @@ use super::{
     dataflow, dependencies, discovery, extractor, parser, semantic_facts, semantic_outcomes,
 };
 
-pub(crate) fn analyze(repo: &Path, request: &AdapterRequest) -> Result<Analysis> {
+pub(crate) fn analyze(
+    repo: &Path,
+    request: &AdapterRequest,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Analysis> {
     let policy = IgnorePolicy::load(repo)?;
     let phase = crate::perf::start();
-    let (metadata, unloadable_manifests) = discovery::load_metadata(repo, &policy)?;
+    let (metadata, unloadable_manifests) =
+        discovery::load_metadata_with_cancel(repo, &policy, cancelled)?;
     // A scoped mirror can omit implicit targets (e.g. src/bin/tool.rs).
     // Ask the scan engine to retry on the full tree before recording failures.
     if request.mode == AdapterMode::Incremental && !unloadable_manifests.is_empty() {

@@ -1,3 +1,8 @@
+---
+name: archivist
+description: Search repository documentation with BM25, validate links and policies, verify codemaps against Arcana, and safely reconcile docs with Archivist (scribe).
+---
+
 # Archivist (`scribe`) Workflow Skill
 
 Use Archivist to search repository documentation, enforce frontmatter and structural policies, reconcile `INDEX.md` files without overwriting hand-written prose, verify authored code maps against Arcana snapshots, and move documents while rewriting links.
@@ -13,4 +18,5 @@ Use Archivist to search repository documentation, enforce frontmatter and struct
 
 - Preview changes first with `warlock_archivist_sync` (`{"dry_run": true}`), then run without `dry_run` (optionally with `fix_frontmatter: true`) to update marker-bounded `INDEX.md` blocks, repair uniquely relocated links, and refresh the BM25 index.
 - Use `warlock_archivist_mv` (`{"from": "...", "to": "..."}`) instead of raw file renames so inbound and outbound relative Markdown links stay intact.
-- Use `warlock_archivist_undo` to roll back the most recent transaction; undo is hash-guarded and refuses if files were edited externally since the recorded receipt.
+- Use `warlock_archivist_undo` to roll back the latest recorded change. It refuses if file hashes have changed.
+- After an interrupted move or undo, inspect both paths, links and the working diff before retrying. The next document writer checks the ledger and rolls back unfinished changes. If external edits block recovery, preserve the log and report the conflict.

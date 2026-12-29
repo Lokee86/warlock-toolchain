@@ -126,7 +126,7 @@ fn walk_directory(
             walk_directory(root, &path, snapshot)?;
             continue;
         }
-        let manifest = manifest_kind(&file_name);
+        let manifest = crate::adapters::jvm_manifest(&file_name);
         let is_java = Path::new(&file_name)
             .extension()
             .and_then(|ext| ext.to_str())
@@ -159,15 +159,6 @@ fn walk_directory(
 fn is_excluded_directory(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     EXCLUDED_DIRECTORIES.contains(&lower.as_str())
-}
-
-fn manifest_kind(name: &str) -> Option<&'static str> {
-    match name {
-        "pom.xml" => Some("maven"),
-        "build.gradle" => Some("gradle-groovy"),
-        "build.gradle.kts" => Some("gradle-kotlin"),
-        _ => None,
-    }
 }
 
 fn normalized_relative(root: &Path, absolute: &Path) -> Result<String, AdapterError> {

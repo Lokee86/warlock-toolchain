@@ -2,14 +2,15 @@
   "lexicon": [
     "tree-sitter-blood"
   ],
-  "lexicon-cli": [
-    "lexicon"
-  ],
   "lexicon-rust-adapter": [],
   "tree-sitter-blood": [],
-  "arcana": [],
-  "cerberus": [],
+  "arcana": [
+    "arcana-graph",
+    "arcana-index",
+    "lexicon"
+  ],
   "pitlord-core": [
+    "lexicon",
     "tree-sitter-blood"
   ],
   "pitlord-arcana": [
@@ -43,12 +44,11 @@
     "pitlord-report",
     "pitlord-scan"
   ],
+  "cerberus": [],
   "warlock-operations": [
     "arcana",
-    "archivist-cli",
     "cerberus",
-    "lexicon",
-    "lexicon-cli",
+    "archivist-cli",
     "pitlord-cli",
     "pitlord-policy",
     "pitlord-scan"
@@ -83,6 +83,14 @@
     "archivist-search",
     "archivist-watch"
   ],
-  "warlock-cli": [],
-  "warlock-ui": []
+  "warlock-cli": [
+    "arcana"
+  ],
+  "warlock-ui": [
+    "arcana"
+  ],
+  "arcana-graph": [],
+  "arcana-index": [
+    "lexicon"
+  ]
 }

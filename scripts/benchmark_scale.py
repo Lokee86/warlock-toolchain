@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible scale benchmark for Lexicon + Arcana release binaries.
+"""Reproducible scale benchmark for the unified Arcana release binary.
 
 Generates a deterministic git-initialized multi-language corpus in a temporary
 directory and measures cold initialization plus incremental edit/add/rename/
@@ -285,6 +285,7 @@ def run_timed(
                 wall_ms = (time.perf_counter() - started) * 1000.0
             finally:
                 peak_rss, complete = sampler.stop()
+        stdout_text = stdout_path.read_text(encoding="utf-8")
         stderr_text = stderr_path.read_text(encoding="utf-8")
     if return_code != 0:
         raise RuntimeError(
@@ -295,6 +296,8 @@ def run_timed(
         "peak_rss_mb": round((peak_rss or 0) / (1024 * 1024), 1),
         "rss_complete": complete,
         "stderr": stderr_text,
+        "stdout": stdout_text,
+        "peak_rss_bytes": peak_rss,
     }
 
 
@@ -345,7 +348,7 @@ def resolve_binary(name: str, explicit: str | None) -> Path:
     )
 
 
-def lexicon_env() -> dict[str, str]:
+def arcana_env() -> dict[str, str]:
     env = os.environ.copy()
     for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR", "WARLOCK_STATE_DIR"):
         env.pop(key, None)
@@ -380,108 +383,92 @@ def edit_source(root: Path, language: str) -> None:
     target.write_text(f"{content}\n{comment}\n", encoding="utf-8", newline="\n")
 
 
-def scan_and_sync(
+def publication_report(stdout: str) -> dict:
+    report = json.loads(stdout)
+    if not isinstance(report, dict) or report.get("schema") != "arcana.analysis.v1":
+        raise ValueError("expected an arcana.analysis.v1 publication report")
+    for field in ("generation", "snapshot_id"):
+        value = report.get(field)
+        if not isinstance(value, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", value):
+            raise ValueError(f"invalid publication {field}")
+    return report
+
+
+def measure_publication(
     corpus: Path,
-    lexicon: Path,
     arcana: Path,
     languages: list[str],
     label: str,
+    *,
+    cold_loc: int | None = None,
 ) -> dict[str, object]:
-    env = lexicon_env()
-    lexicon_run = run_timed([str(lexicon), "scan", "--repo", str(corpus)], env)
-    modes = adapter_modes(str(lexicon_run["stderr"]))
-    violations = incremental_violations(modes, languages)
-    if violations:
-        raise RuntimeError(f"{label}: incremental violations: {'; '.join(violations)}")
-    arcana_run = run_timed([str(arcana), "sync", "--repo", str(corpus)], env)
-    return {
+    verb = "init" if cold_loc is not None else "scan"
+    command = [str(arcana), verb, "--repo", str(corpus)]
+    if cold_loc is not None:
+        command.extend(["--languages", ",".join(languages)])
+    measured = run_timed([*command, "--json"], arcana_env())
+    report = publication_report(str(measured["stdout"]))
+    modes = adapter_modes(str(measured["stderr"]))
+    if cold_loc is None:
+        violations = incremental_violations(modes, languages)
+        if violations:
+            raise RuntimeError(f"{label}: incremental violations: {'; '.join(violations)}")
+    elapsed = float(measured["wall_ms"])
+    phase = {
         "phase": label,
-        "lexicon_ms": round(float(lexicon_run["wall_ms"]), 1),
-        "lexicon_rss_mb": lexicon_run["peak_rss_mb"],
-        "lexicon_modes": {language: sorted(modes.get(language, ())) for language in languages},
-        "arcana_ms": round(float(arcana_run["wall_ms"]), 1),
-        "arcana_rss_mb": arcana_run["peak_rss_mb"],
+        "arcana_ms": round(elapsed, 1),
+        "arcana_rss_mb": measured["peak_rss_mb"],
+        "rss_complete": measured["rss_complete"],
+        "adapter_modes": {language: sorted(modes.get(language, ())) for language in languages},
+        "generation": report["generation"],
+        "snapshot_id": report["snapshot_id"],
+        "mode": report["mode"],
+        "warnings": report["warnings"],
+        "fallback": report["fallback"],
     }
+    if cold_loc is not None:
+        phase["loc_per_s"] = round(cold_loc * 1000.0 / elapsed)
+    return phase
 
 
 def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
     languages = args.languages
     files = args.files
-    lexicon = resolve_binary("lexicon", args.lexicon)
     arcana = resolve_binary("arcana", args.arcana)
-    env = lexicon_env()
 
-    with tempfile.TemporaryDirectory(prefix="lexicon-scale-") as raw:
+    with tempfile.TemporaryDirectory(prefix="arcana-scale-") as raw:
         corpus = Path(raw) / "corpus"
         corpus.mkdir(parents=True)
         loc = generate_corpus(corpus, files, languages)
         total_loc = sum(loc.values())
         git_init(corpus)
 
-        phases: list[dict[str, object]] = []
-
-        init_run = run_timed(
-            [
-                str(lexicon),
-                "init",
-                "--repo",
-                str(corpus),
-                "--languages",
-                ",".join(languages),
-            ],
-            env,
-        )
-        scan_run = run_timed([str(lexicon), "scan", "--repo", str(corpus)], env)
-        cold_ms = float(init_run["wall_ms"]) + float(scan_run["wall_ms"])
-        phases.append(
-            {
-                "phase": "cold init+scan",
-                "lexicon_ms": round(cold_ms, 1),
-                "lexicon_rss_mb": max(
-                    float(init_run["peak_rss_mb"]), float(scan_run["peak_rss_mb"])
-                ),
-                "lexicon_modes": {
-                    language: sorted(adapter_modes(str(init_run["stderr"])).get(language, ()))
-                    for language in languages
-                },
-                "loc_per_s": round(total_loc / (cold_ms / 1000.0)),
-            }
-        )
-
-        sync_run = run_timed([str(arcana), "sync", "--repo", str(corpus)], env)
-        phases.append(
-            {
-                "phase": "cold arcana sync",
-                "arcana_ms": round(float(sync_run["wall_ms"]), 1),
-                "arcana_rss_mb": sync_run["peak_rss_mb"],
-            }
-        )
+        phases = [measure_publication(corpus, arcana, languages, "cold init", cold_loc=total_loc)]
 
         for language in languages:
             edit_source(corpus, language)
-        phases.append(scan_and_sync(corpus, lexicon, arcana, languages, "edit (M)"))
+        phases.append(measure_publication(corpus, arcana, languages, "edit (M)"))
 
-        added = {}
         for language in languages:
             added_path, _ = mutation_files(language)
-            added[language] = write_source(corpus, added_path, added_source(language))
-        phases.append(scan_and_sync(corpus, lexicon, arcana, languages, "add (A)"))
+            write_source(corpus, added_path, added_source(language))
+        phases.append(measure_publication(corpus, arcana, languages, "add (A)"))
 
         for language in languages:
             added_path, renamed_path = mutation_files(language)
             corpus.joinpath(*added_path.split("/")).rename(corpus.joinpath(*renamed_path.split("/")))
-        phases.append(scan_and_sync(corpus, lexicon, arcana, languages, "rename (R)"))
+        phases.append(measure_publication(corpus, arcana, languages, "rename (R)"))
 
         for language in languages:
             _added_path, renamed_path = mutation_files(language)
             corpus.joinpath(*renamed_path.split("/")).unlink()
-        phases.append(scan_and_sync(corpus, lexicon, arcana, languages, "delete (D)"))
+        phases.append(measure_publication(corpus, arcana, languages, "delete (D)"))
 
     return {
         "files": files,
         "languages": languages,
         "loc": total_loc,
-        "lexicon": str(lexicon),
+        "schema": "arcana.scale.v2",
         "arcana": str(arcana),
         "phases": phases,
     }
@@ -494,19 +481,13 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
 
 def markdown_table(result: dict[str, object]) -> str:
     lines = [
-        "| Phase | Lexicon ms | LOC/s | Lexicon peak RSS MB | Arcana ms | Arcana peak RSS MB |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "| Phase | Arcana ms | LOC/s | Peak RSS MB | Graph mode |",
+        "| --- | ---: | ---: | ---: | --- |",
     ]
     for phase in result["phases"]:  # type: ignore[index]
         lines.append(
-            "| {phase} | {lexicon_ms} | {loc} | {lexicon_rss} | {arcana_ms} | {arcana_rss} |".format(
-                phase=phase["phase"],
-                lexicon_ms=phase.get("lexicon_ms", "—"),
-                loc=phase.get("loc_per_s", "—"),
-                lexicon_rss=phase.get("lexicon_rss_mb", "—"),
-                arcana_ms=phase.get("arcana_ms", "—"),
-                arcana_rss=phase.get("arcana_rss_mb", "—"),
-            )
+            f"| {phase['phase']} | {phase['arcana_ms']} | {phase.get('loc_per_s', '-')} "
+            f"| {phase['arcana_rss_mb']} | {phase['mode']} |"
         )
     return "\n".join(lines)
 
@@ -517,7 +498,6 @@ def main() -> int:
     parser.add_argument("--quick", action="store_true", help=f"preset: {PRESETS['quick']} files")
     parser.add_argument("--scale", action="store_true", help=f"preset: {PRESETS['scale']} files")
     parser.add_argument("--languages", type=str, default=",".join(SUPPORTED_LANGUAGES))
-    parser.add_argument("--lexicon", type=str, default=None)
     parser.add_argument("--arcana", type=str, default=None)
     parser.add_argument("--json", type=Path, default=None)
     parser.add_argument("--markdown", action="store_true")

@@ -4,21 +4,13 @@ Parent index: [Arcana Documentation](README.md)
 
 ## Purpose
 
-This document defines Arcana's executable commands, managed state, locking, publication, diagnostics, exit behavior, and operator-facing workflows.
+Run repository analysis, direct lookup and graph queries through one executable.
 
 ## Overview
 
-Arcana imports or synchronizes normalized facts, publishes immutable graph generations, serves deterministic queries, optionally builds semantic graph vectors, and runs graph-storage benchmarks.
+A successful initialization or scan publishes a complete index and graph together. The semantic fact snapshot `S` has a stable content address. The physical generation `G` identifies one verified publication. They may differ across rebuilds of the same facts. The optional vector index is independent and generation-specific.
 
-This document describes the current `arcana` executable and its on-disk operating model. It is grounded in `arcana/src/main.rs`, `arcana/src/cli.rs`, the command-specific CLI modules, the library modules they call, and their focused tests.
-
-Use the narrower documents for detailed contracts:
-
-- [MAINTAINER_MAP.md](MAINTAINER_MAP.md) routes unfamiliar changes to the owning document and implementation boundary.
-- [LEXICON_CONTRACT.md](LEXICON_CONTRACT.md) defines the Lexicon ingestion and incremental synchronization boundary.
-- [repository-snapshots.md](repository-snapshots.md) defines standalone repository snapshot artifacts and changed-file updates.
-- [vector-index.md](vector-index.md) describes semantic document, cache, and index behavior.
-- [../README.md](../README.md) gives the product boundary, graph format overview, and benchmark rationale.
+Use `--repo DIRECTORY` to select a checkout. Without it Arcana can locate a configured ancestor, and rejects ambiguous repository roots. When supplying a state base explicitly, pass `--repo` from nested working directories. `--state BASE` overrides `ARCANA_STATE_DIR` and the checkout default. Relative paths resolve from the working directory. Arcana adds the `v2` directory. The default base is `.warlock/arcana`. An override must be outside the source tree unless it selects that default.
 
 ## Invocation, help, version, and exit behavior
 
@@ -40,23 +32,22 @@ Implemented top-level behavior:
 - Runtime command failures print `arcana <command>: <error>` to stderr and return a failure status.
 - Successful command summaries and query results are written to stdout. `protocol` reserves stdout for JSONL responses.
 
-The parser accepts both `--option value` and `--option=value`. Duplicate single-value options are rejected. The boolean flags implemented by the general parser are `--reverse`, `--register`, and `--json`.
-
-Rust hosts can call the shared [operator module](../src/operator.rs) in process. They supply explicit state and input paths and choose the Arcana executable when registering a Lexicon consumer.
+Graph commands accept `--option value` and `--option=value`. The [Rust operator module](../src/operator.rs) exposes native graph command handlers. The [repository handlers](../src/commands/mod.rs) accept arguments and output streams. For read-only access hold a [publication pin](../src/publication.rs) for the entire operation.
 
 ## Command summary
 
-| Command | Input boundary | Output/state boundary | Key distinction |
-| --- | --- | --- | --- |
-| `import-facts` | One complete canonical TSV fact file | One new standalone repository snapshot directory | Full compilation; no `CURRENT` management. |
-| `update-facts` | A verified base `repository.manifest`, a complete replacement fact file, and changed paths | One new standalone repository snapshot directory | File-scoped replacement and cumulative edge overlay; node identities must remain unchanged. |
-| `sync` | Lexicon’s immutable snapshot store | Managed `.warlock/arcana` state and atomic `CURRENT` | Chooses existing, overlay, or rebuild mode internally. |
-| `query` | Explicit packed graph and catalogue files | Human-readable stdout | Direct packed-base lookup; does not open `repository.manifest` or apply an overlay. |
-| `impact` | Managed Arcana `CURRENT` (overridable via `--state`/`--repo`) | Human or JSON stdout | One-shot blast-radius query; issues `resolve_symbol`/`impact` ops on the same overlay-aware snapshot `protocol` serves. |
-| `protocol` | One repository snapshot directory plus JSONL stdin | JSONL stdout | Long-lived stdin/stdout session over one validated, overlay-aware snapshot. |
-| `vectorize` | Managed Arcana `CURRENT` plus an embedding endpoint | Cache and index under the Arcana state root | Explicit optional build; ordinary sync and graph queries remain embedding-free. |
-| `semantic-query` | Managed Arcana `CURRENT`, existing vector index, and embedding endpoint | Human or JSON stdout | Semantic entry-point retrieval, not authoritative graph traversal. |
-| `benchmark` | Synthetic graph options | Human report, optional CSV, temporary work files | Benchmarks generated datasets, not the current repository state. |
+| Commands | Behavior |
+| --- | --- |
+| `init`, `scan`, `rebuild` | Configure and publish, incrementally refresh, or force a clean projection. |
+| `watch` | Coalesce filesystem changes and invoke the same writer. |
+| `status`, `doctor`, `languages` | Check freshness and publication identity, diagnose configuration or manage language selection. |
+| `find`, `show`, `refs`, `calls`, `grep` | Query indexed symbols and source evidence. |
+| `inspect`, `export` | Analyze a loose artifact or export selected facts. |
+| `consumer`, `gc` | Manage post-publication delivery and retained history. |
+| `query`, `impact`, `protocol` | Inspect the effective graph in a pinned generation or standalone directory. |
+| `import-facts`, `update-facts` | Produce standalone repository artifacts. |
+| `vectorize`, `semantic-query` | Build or search an optional generation-specific embedding index. |
+| `benchmark` | Exercise deterministic graph workloads. |
 
 ## `import-facts`
 
@@ -108,120 +99,67 @@ If writing the new generation fails after its directory is created, `update-fact
 
 See [repository-snapshots.md](repository-snapshots.md) for ownership, cumulative-overlay, and rebuild boundaries.
 
-## `sync`
+## Repository lifecycle
 
-The state argument selects the storage root, including an explicit location such as `--state ../state`. Sync checks the actual lock, snapshot directory, `CURRENT`, managed ignore file and registration destination for symlinks, Windows reparse points and non-directory parents before writing. On macOS the system aliases `/var` and `/tmp` are allowed as ancestors only when they resolve to `/private/var` and `/private/tmp` respectively. A missing directory followed by `..` is rejected. Sync checks the registration destination before publishing. A redirected previous generation is ineligible for reuse and sync can rebuild into a safe new destination. Use ordinary directories and inspect any rejected path before retrying. These checks assume stable paths during sync. The writer lock coordinates participating writers and cannot prevent concurrent filesystem changes.
-
-```text
-arcana sync \
-  [--lexicon <DIRECTORY>] \
-  [--state <DIRECTORY>] \
-  [--register] \
-  [--fail-on-warnings]
+```sh
+arcana init --repo . --languages rust,python --json
+arcana scan --repo . --json
+arcana status --repo . --json
+arcana watch --repo . --debounce 250ms
+arcana rebuild --repo . --json
 ```
 
-Defaults:
+`init` accepts `--adapters DIRECTORY` for an explicit helper root. `init` and `rebuild` accept `--languages`. `scan` consumes the configured selection. `watch` also accepts a reconciliation interval with `--reconcile`. Stop the watcher before running an independent refresh. `--fail-on-warnings` applies to all four write paths.
 
-- Lexicon reads `.warlock/lexicon` by default and falls back to an existing `.lexicon` if the new directory is absent.
-- Arcana writes `.warlock/arcana` by default and independently falls back to an existing `.arcana` if the new directory is absent.
-- Registration is disabled.
-- Sync publishes graphs with compatibility warnings by default. If an edge endpoint or unresolved reference source is missing, sync skips that record and reports the file, line when available, and relation. Use `--fail-on-warnings` to stop publication on any compatibility warning.
+An invalid `.lexiconignore` at startup prevents watch from starting. If a later edit leaves the file unreadable, watch reports the error and keeps the last publication. Repair the file to resume scanning without restarting the watcher.
 
-Explicit `--lexicon` and `--state` paths take priority over `LEXICON_STATE_DIR` and `ARCANA_STATE_DIR`, which take priority over defaults. Resolve relative paths from the working directory. Arcana treats a path ending in `.warlock/lexicon` or `.lexicon`, or containing both `CURRENT` and a `snapshots` directory, as a Lexicon store. For a repository root with one Lexicon layout, it pins that store during argument parsing. If both exist, the sync CLI requires `--lexicon` or `LEXICON_STATE_DIR` pointing at the specific trusted input store before publication or registration. Arcana uses the selected graph directory directly. See [state layout and migration](../../docs/reference/state-and-migration.md).
+A successful publication reports identifiers, mode, warnings and any fallback. `existing` rechecks the immutable pair. `overlay` applies a supported delta against the effective prior graph. `rebuild` projects the prepared facts from scratch. User-defined consumers run after publication. Their failure can be reported separately from the committed result.
 
-Sync is the managed publication command. It reads and verifies Lexicon’s `CURRENT`, content-addressed snapshot manifest, and referenced fact objects before publishing Arcana state. Its success summary includes the Lexicon snapshot ID, selected mode, registration flag, and compatibility-warning count.
+Arcana includes the selected external language helpers in its freshness check. In Rust, `Arcana::status()` uses the adapters registered on that handle. A standalone status request uses the saved adapter root and the current environment. Replacing a helper can trigger analysis even when the source files have not changed. Cancelling a scan stops its external frontend processes and leaves the last committed generation available.
 
-The implemented modes are:
+Consumer definitions must be regular JSON files no larger than 1 MiB. Arcana records pending deliveries before it changes `CURRENT` and runs registered consumers against the pinned generation after publication. A stopped watcher cancels a running consumer and its child processes. Arcana drains combined stdout and stderr, retains the first 64 KiB and marks truncated output. A failed or interrupted delivery keeps its generation available for [explicit retry](../../docs/reference/state-and-migration.md).
 
-- `existing`: the target digest directory already has a matching `lexicon.snapshot` sidecar and a repository snapshot that opens successfully.
-- `overlay`: a usable prior Lexicon/Arcana pair exists, no language-level shared object changed, changed file objects are known, and file-scoped planning preserves the node-ID mapping.
-- `rebuild`: the first sync, a shared-object change, missing/unusable prior state, node-set change, failed incremental planning, or any path that does not qualify for the overlay fast path.
+```sh
+arcana find --repo . --no-refresh --json main
+arcana show --repo . --no-refresh main
+arcana refs --repo . --no-refresh main
+arcana calls --repo . --no-refresh main
+arcana export --repo . --snapshot CURRENT --output facts.jsonl
+arcana gc --repo . --dry-run
+```
 
-The mode is diagnostic output, not a user-selected option. All modes publish the same repository snapshot interface.
+`--no-refresh` keeps direct lookups on published facts. A named semantic `--snapshot S` selects retained index history where supported. Graph commands instead use `--generation G` for physical history and `--snapshot DIRECTORY` for explicit artifact paths. Status is read-only. Its `arcana.status.v2` JSON includes `initialized`, `stale`, `generation`, `snapshot_id`, the graph directory in `snapshot`, warnings, language selection and registered consumers.
 
-### Synchronization and publication lifecycle
-
-For one invocation, Arcana:
-
-1. Creates the state root if necessary and takes the exclusive state lock at `<state>/LOCK`.
-2. Opens and verifies Lexicon `CURRENT` and prints any compatibility degradations to stderr.
-3. Resolves the target as `<state>/snapshots/<lexicon-digest>`; the directory name omits the `sha256:` prefix.
-4. Reuses a complete target or removes an incomplete target at that exact digest.
-5. Builds a new generation under `<state>/snapshots/.<digest>.tmp-<pid>` when needed.
-6. Writes `lexicon.snapshot` and optional `compatibility.warnings`, then renames the temporary directory to the immutable target path.
-7. With `--fail-on-warnings`, rejects a new or reused generation with warnings before changing `CURRENT` or registration. The generation directory and warning file remain available for inspection. Otherwise, atomically replaces `<state>/CURRENT` with the full `sha256:<digest>` Lexicon snapshot ID.
-8. If requested, writes the Lexicon consumer registration.
-9. Releases the lock when the command returns.
-
-The strict flag applies to the current invocation. A registered consumer runs with the default warning policy. Run an explicit strict sync for a CI gate. A subsequent generation rebuilds from a base with warnings so that unchanged omissions remain visible and repaired edges can return.
-
-Component writers refuse in-place replacement, and repository readers revalidate manifests and component checksums. The managed `CURRENT` pointer is not changed before the target directory is assembled. Graph/repository build failures remove the temporary directory on the guarded build path.
-
-One ordering detail matters operationally: consumer registration occurs after Arcana `CURRENT` publication. If registration itself fails, the command reports failure even though the new Arcana snapshot may already be current.
-
-### Lexicon consumer registration
-
-`arcana sync --register` writes `<lexicon-store>/consumers/arcana.json` with:
-
-- registration version `1`;
-- the absolute path of the currently running Arcana executable; and
-- a one-shot `sync --lexicon <absolute-store> --state <absolute-state>` argument list.
-
-The registered argument list does not include `--register`, so later Lexicon-triggered invocations synchronize without rewriting the registration on every scan. Registration uses the same synchronized atomic file-replacement helper as Arcana `CURRENT`.
-
-Registration is a trigger path, not state transfer. Explicit `arcana sync` remains valid because immutable Lexicon snapshots are the durable handoff. See [LEXICON_CONTRACT.md](LEXICON_CONTRACT.md) for the producer/consumer contract and compatibility-warning policy.
+Managed `find` and `show` read packed symbols from the selected generation and verify the original fact objects for the returned nodes. Use `arcana doctor` to verify all referenced fact objects in the current generation. If an earlier 0.8 build published the generation, run `arcana rebuild --repo .` to publish the lookup artifact. See [managed symbol lookups](repository-snapshots.md#managed-symbol-lookups).
 
 ## `query`
 
-```text
-arcana query \
-  --graph <graph.arcana> \
-  --catalogue <debug-catalogue.tsv> \
-  --name <EXACT-NAME> \
-  [--reverse] \
-  [--relation <RELATION>]
+```sh
+arcana query --repo . --name main --reverse --relation calls
+arcana query --snapshot artifact --name main
+arcana query --graph graph.arcana --catalogue debug.tsv --name main
 ```
 
-This is a small human-readable inspection command. It opens the packed graph and an explicitly supplied TSV catalogue directly, looks up every exact name match, and prints each matching node followed by forward neighbors or, with `--reverse`, reverse neighbors. `--relation` filters the displayed adjacency. Published snapshots no longer contain a catalogue TSV; this command is retained for standalone/debug exports. Use `protocol` for canonical `repository.arcana` snapshots.
-
-The CLI parser currently accepts these relation filters:
-
-```text
-contains, defines, references, imports, calls, possible-calls, passes-to,
-converts-to, implements, uses-trait, overrides, reads, writes, annotates,
-extends, includes, depends-on, tests, documents, generates
-```
-
-Without a filter, the renderer can print any relation code known by the current repository model. An unknown filter is a parse error. No exact-name match is a successful result with a `no exact-name matches` message.
-
-Important distinction: `query` does not open `graph.manifest` or `repository.manifest`. Passing `graph.arcana` from an overlaid generation queries only that packed base. Use `protocol` for validated, overlay-aware repository queries.
+Managed and standalone repository queries read the verified graph, including its overlay and binary metadata store. They return every exact name match and the requested adjacency. `--reverse` follows incoming edges. `--relation` filters the displayed neighbors. Explicit `--graph` and `--catalogue` form a separate packed-base inspection mode. Both paths are required and cannot be combined with managed selectors.
 
 ## `impact`
 
 ```text
-arcana impact \
-  (--node <ID> | --name <NAME>) \
-  [--repo <DIRECTORY>] \
-  [--state <DIRECTORY>] \
-  [--kind <KIND>] \
-  [--path <PATH>] \
-  [--relation <RELATION>]... \
-  [--max-depth <N>] \
-  [--limit <N>] \
-  [--json]
+arcana impact --repo . --name main [--kind function] [--path src/main.rs]
+arcana impact --repo . --generation G --node ID
+arcana impact --snapshot DIRECTORY --node ID
 ```
 
-This is the human/CLI counterpart to the `arcana.query.v1` `impact` operation. It opens the managed Arcana snapshot — the same overlay-aware repository `protocol` serves — and runs a single blast-radius query without requiring a JSONL session. `--node` targets a graph node ID directly; `--name` resolves the target through `resolve_symbol` first (the first exact-name match wins when several nodes share a name, and `--kind`/`--path` narrow the candidate set). Exactly one of `--node` or `--name` is required.
-
-`--relation` repeats to restrict traversed edge kinds (same filter names as `query`), `--max-depth` bounds traversal depth, `--limit` caps returned dependents, and `--json` prints the raw protocol result object (`node_id`, `seed_count`, `count`, `dependents`, `truncated`). The default text output prints one `depth N: <kind> <qualified-name> (<path>)` line per impacted node. Unknown node IDs and unmatched names fail with an operational error; an empty impacted set is a successful result.
+Use `--relation LABEL` repeatedly to restrict traversal. `--max-depth N` and `--limit N` bound results. `--json` returns the protocol impact result with the selected identities for a managed graph. A name resolves inside the same opened graph. Disambiguate matches with kind and path. A numeric ID requires an explicit generation or artifact directory.
 
 ## `protocol`
 
 ```text
+arcana protocol --repo <CHECKOUT> [--generation G]
 arcana protocol --snapshot <REPOSITORY-SNAPSHOT-DIRECTORY>
 ```
 
-The argument is the directory containing `repository.manifest`. Arcana validates the complete repository snapshot once at startup, including the graph manifest, packed base, optional overlay, catalogue, facts, and unresolved store. Startup failure terminates the command with an `arcana protocol:` error.
+A managed session pins one generation until EOF. The artifact form names the directory containing `repository.manifest`. Arcana validates the complete repository snapshot at startup, including the graph manifest, packed base, optional overlay, catalogue, facts, and unresolved store. Startup failure terminates the command with an `arcana protocol:` error.
 
 After startup, the command reads JSON Lines from stdin until EOF and writes and flushes one JSON response per input line. Every response carries protocol ID `arcana.query.v1`, echoes the request `id` when parseable, and has either `ok: true` with `result` or `ok: false` with a structured error code/message. Invalid JSON receives an `invalid_json` response with a null ID. Per-request errors do not stop the server; this continuation behavior is covered by the protocol tests.
 
@@ -245,47 +183,19 @@ Impact traverses incoming relationships. A file with a nonempty path seeds the f
 
 ## `vectorize`
 
-```text
-arcana vectorize \
-  [--state <DIRECTORY>] \
-  [--endpoint <URL>] \
-  [--batch-size <N>] \
-  [--batch-concurrency <N>]
+```sh
+arcana vectorize --repo . --endpoint http://127.0.0.1:9876/v1 --batch-size 32 --batch-concurrency 1
 ```
 
-State selection follows `sync`. Defaults are endpoint `http://127.0.0.1:9876/v1`, batch size `32`, and batch concurrency `1`. Batch values must be positive. The CLI uses the fixed current embedding model/identity/dimension constants; there are no CLI flags for replacing them.
-
-The endpoint must use plain `http://`; the current client does not implement HTTPS. Arcana appends `/embeddings` unless the supplied endpoint already ends with that path.
-
-The command resolves `<state>/CURRENT`, opens its verified repository snapshot, renders eligible graph documents, reuses valid content-addressed cache objects, embeds only missing objects, and materializes a snapshot-specific index. A valid exact index returns `mode=existing` without an embedding request. Incomplete, corrupt, stale, or policy-incompatible indexes are rebuilt.
-
-Builds take an exclusive cache build lock and an exclusive per-snapshot/per-identity index lock. Successful batches persist cache objects immediately, so a retry can reuse work completed before a later batch failed. Publication uses a temporary index and rollback path; tests cover exact reuse, cross-snapshot reuse, interrupted-build resume, bounded concurrency, oversized-batch splitting, corrupt-object repair, and restoration of the previous index on publication failure.
-
-Arcana checks `CURRENT` before publishing and again after replacement. If the graph changes during the build, the command fails with a retry diagnostic rather than claiming the index belongs to the new snapshot.
-
-Success output reports mode, document and unique-vector counts, dimensions, embedded/reused vectors, exact-snapshot reuse, request count, index bytes, elapsed milliseconds, and output directory.
-
-See [vector-index.md](vector-index.md) for the document/cache/index contract. Version-sensitive implementation constants live in `arcana/src/vector/`; in particular, current source uses semantic eligibility policy version 6 even though the focused document still describes version 5.
+Build or reuse the optional vector index for one pinned generation. The directory is derived from its physical identity and the validated model identity. Reuse of cached document embeddings across generations is separate from reuse of a complete vector index.
 
 ## `semantic-query`
 
-```text
-arcana semantic-query \
-  --query <TEXT> \
-  [--state <DIRECTORY>] \
-  [--expected-snapshot <sha256:ID>] \
-  [--endpoint <URL>] \
-  [--limit <N>] \
-  [--json]
+```sh
+arcana semantic-query --repo . --query "request authorization" --limit 10 --json
 ```
 
-`--query` is required. State selection follows `sync`. Defaults are the same plain-HTTP embedding endpoint as `vectorize`, limit `10`, and human-readable output. `--limit` must be positive.
-
-The command requires an existing index matching Arcana `CURRENT`, the repository/graph snapshot IDs, embedding model identity, policy version, and dimensions. `--expected-snapshot` additionally requires `CURRENT` to equal that full `sha256:<digest>` value before the query proceeds.
-
-Search takes a shared index lock, embeds the query, validates records and vector values during the scoring pass, sorts by descending score with node key as the deterministic tie-breaker, and checks `CURRENT` during and after the operation. A concurrent sync that changes `CURRENT` causes failure rather than mixed-snapshot results.
-
-Human output starts with `semantic matches: <count>` and prints score, key, kind, path, and name per hit. `--json` emits one object with a `matches` array. Matches are graph entry points only; use exact protocol operations for relationships, paths, and impact.
+Pass `--expected-generation G` to require the current physical generation to match the graph that supplied the query context. If the index is absent, stale or corrupt the query reports an error. No automatic embedding or repository refresh takes place. See [vector indexing](vector-index.md).
 
 ## `benchmark`
 
@@ -303,7 +213,7 @@ arcana benchmark \
 
 `arcana benchmark --help` prints this command’s focused usage. Defaults are tier `small`, topology `modular`, 1,000 queries, 3 samples, seed 0, work directory `target/arcana-benchmark`, no CSV, and temporary-file cleanup enabled. Zero query or sample counts parse as numbers but fail runtime configuration validation.
 
-The benchmark generates one deterministic synthetic base, creates the standard mutation plans, and compares an overlay path with a rebuilt packed graph. It alternates measurement order by sample, validates visible dataset checksums, performs validated reopen measurements, and runs shared random, sequential, and hot-node forward/reverse query workloads. It does not read `.arcana/CURRENT` or benchmark a live repository.
+The benchmark generates one deterministic synthetic base, creates the standard mutation plans, and compares an overlay path with a rebuilt packed graph. It alternates measurement order by sample, validates visible dataset checksums, performs validated reopen measurements, and runs shared random, sequential, and hot-node forward/reverse query workloads. It does not read `.warlock/arcana/v2/CURRENT` or benchmark a live repository.
 
 Generated packed, overlay, and manifest files are removed when the run object is dropped unless `--keep-files` is set; the work directory itself remains. Human output reports medians, speedups, throughput, and file sizes. `--csv` creates parent directories as needed, writes raw samples including fingerprints with replacement semantics, and prints `raw samples: <path>` after success.
 
@@ -311,111 +221,60 @@ The benchmark tests cover option parsing and all tier/topology presets, plus che
 
 ## Managed repository state layout
 
-A sync-managed state root has this shape; optional files/directories are marked:
-
 ```text
-.warlock/arcana/
+<base>/v2/
+  config.json
   CURRENT
-  LOCK
-  snapshots/
-    <lexicon-snapshot-digest>/
-      graph.arcana
-      overlay.arcana              # optional
-      graph.manifest
-      repository.arcana
+  PENDING                    # outstanding transaction only
+  READERS                    # cross-process reader and reclamation coordination
+  snapshots/<S>.json         # content-addressed immutable fact manifest
+  objects/                   # immutable language facts
+  generations/<G>/
+    manifest.json            # semantic ID, graph and language digests, epoch, warnings
+    index/languages.json     # recorded file language labels
+    index/lookup.bin         # packed node rows to source fact objects
+    graph/
+      lexicon.snapshot       # exact S consumed by this graph
       repository.manifest
-      lexicon.snapshot
-      compatibility.warnings      # optional
-  vector-cache/                   # created by vectorize
-    <embedding-identity>/
-      .build.lock
-      objects/
-        <digest-prefix>/
-          <object-digest>.avec
-  vectors/                        # created by vectorize; read by semantic-query
-    <lexicon-snapshot-digest>/
-      .<embedding-identity>.lock
-      <embedding-identity>/
-        manifest.json
-        nodes.jsonl
-        vectors.f32
+      repository.arcana
+      graph.manifest
+      graph.arcana
+      overlay.arcana         # only when needed
+  history/                   # committed generations eligible for historical reads
+  vectors/                   # optional generation-specific indexes
+  vector-cache/              # optional shared embedding objects
 ```
 
-`CURRENT` contains the full Lexicon `sha256:` snapshot ID; snapshot and vector directory names use only its 64-character digest. `LOCK` and vector lock files are coordination files and may remain present when unlocked. Snapshot directories and cache/index objects are content- or identity-bound and are not mutable working copies.
-
-Standalone `import-facts` and `update-facts` outputs have the inner repository artifacts but do not automatically gain `CURRENT`, `LOCK`, `lexicon.snapshot`, vector storage, or managed snapshot placement.
+Directory names use the hexadecimal body of each SHA-256 ID. `CURRENT` is the only live pointer. Standalone outputs and previous state layouts do not participate in selection.
 
 ## Locking and concurrency
 
-- Sync uses a non-blocking exclusive lock on `<state>/LOCK`. A concurrent writer receives an `Arcana state is busy` error rather than waiting.
-- `CURRENT` and Lexicon consumer registration are replaced through synchronized temporary files and atomic replacement.
-- Packed graphs, overlays, graph manifests, and repository manifests refuse in-place replacement at their immutable publication paths.
-- Vector builds serialize cache mutation with `.build.lock` and serialize index publication with an exclusive per-identity lock.
-- Semantic queries take the same index lock in shared mode, allowing readers while excluding an index replacement.
-- Vector build/query operations also compare `CURRENT` at critical points to detect cross-snapshot races.
-
-These lock domains are separate: `.arcana/LOCK` protects synchronization/publication, while vector locks protect cache/index materialization and reading.
+One repository writer coordinates source capture, candidate construction, installation, pointer replacement and recovery. It pins the generation for post-publication work before releasing the writer lock. A shared reader lease protects all artifacts in use. Reclamation requires an exclusive lease and revalidates the preview before deleting files. It refuses to run while readers, consumers or a pending publication hold state.
 
 ## Failure behavior and operational diagnostics
 
-Arcana has no general log file. Operational evidence is command output, stderr, immutable manifests, and optional warning/index files.
+Before `CURRENT` changes, a failed build, strict warning, input race or cancellation leaves the prior pair selected. After replacement, a cleanup failure leaves a committed pair with outstanding bookkeeping. Recovery verifies the journal against the pointer and candidate identity. Ambiguity stops recovery. Preserve damaged state for diagnosis. A forced rebuild can repair a broken graph if the head and fact manifest still authenticate.
 
-Useful success diagnostics:
-
-- `import-facts`: graph counts and byte totals.
-- `update-facts`: changed-file and edge-delta counts plus overlay presence.
-- `sync`: consumed Lexicon ID, `existing|overlay|rebuild` mode, registration state, and warning count.
-- `query`: exact-match count and node/neighbor metadata.
-- `protocol`: structured success/error response per request.
-- `vectorize`: reuse/build mode, cache effectiveness, embedding request count, size, duration, and directory.
-- `semantic-query`: bounded scored matches in human or JSON form.
-- `benchmark`: mutation/reopen/query comparisons and optional raw CSV location.
-
-Compatibility degradations are emitted as `arcana sync WARNING: ...` and persisted in the published snapshot’s `compatibility.warnings`. Hard Lexicon corruption or malformed required fields fail sync instead of becoming warnings.
-
-For state diagnosis:
-
-1. Locate the graph store selected by `--state`, `ARCANA_STATE_DIR` or the [default layout](../../docs/reference/state-and-migration.md), in that order. Read its `CURRENT` and verify that `snapshots/<digest>/lexicon.snapshot` contains the same full ID.
-2. Open or inspect `repository.manifest` only as the publication root; its component checksums and cross-artifact validation are authoritative.
-3. Check `compatibility.warnings` when the sync summary reports a nonzero warning count.
-4. Use the sync mode to distinguish reuse, incremental overlay, and full rebuild.
-5. Use `protocol` rather than direct `query` when overlay visibility matters.
-6. Use `vectorize` output to distinguish exact-index reuse from cache-assisted rebuild, and treat stale/current-change errors as retry signals.
+Structured diagnostics use `warlock.diagnostic.v1`. Keep stdout reserved for results, especially when serving JSON Lines. `ARCANA_GRAPH_PROFILE` enables graph-build timing on stderr. Historical reads never substitute another generation when the requested one has expired.
 
 ## Test evidence
 
-The operational behavior above is covered by focused tests rather than inferred from intended design alone:
-
-- `arcana/src/cli_tests.rs`: argument parsing/defaults, errors, import output, refusal to replace, exact query results, and missing-name behavior.
-- `arcana/src/cli_update_tests.rs`: verified cumulative overlay publication and adapter metadata retention.
-- `arcana/src/cli_sync_tests.rs`: direct managed Lexicon roots, rebuild/existing modes, registration shape, `CURRENT`, sidecar publication, and persisted compatibility warnings.
-- Inline tests in `arcana/src/cli_sync_state.rs`: exclusive writer serialization and atomic replacement.
-- `arcana/src/protocol/tests.rs`: snapshot/diff operations, graph export, visible overlays, request-error continuation, bounded analysis/traversal, and runtime/architecture evidence.
-- `arcana/src/vector/index_tests.rs`: build/reuse/search, cache reuse and repair, resumability, concurrency bounds, batch splitting, and publication rollback.
-- `arcana/src/benchmark/cli_tests.rs` and `arcana/src/benchmark/mutation_runner_tests.rs`: command options, valid presets, backend equivalence, and cleanup.
+The publication suite exercises cancellation, crash recovery, strict warnings, digest corruption, pinned history, reclamation, successive disjoint overlays and clean-rebuild equivalence. CLI and managed tests exercise command selection, state paths, source changes, watch and consumer delivery.
 
 ## Code map
 
-| Command surface | Primary implementation | Related tests |
-| --- | --- | --- |
-| Parsing and dispatch | `src/cli.rs`, `src/main.rs` | `src/cli_tests.rs` |
-| `import-facts` | `src/cli_commands.rs`, repository compiler and storage writer | repository and storage tests |
-| `update-facts` | `src/cli_update.rs` | `src/cli_update_tests.rs` |
-| `sync` and managed state | `src/cli_sync.rs`, `src/cli_sync_state.rs`, `src/lexicon/` | `src/cli_sync_tests.rs`, Lexicon module tests |
-| Direct `query` | `src/cli_query.rs` | CLI and storage tests |
-| JSONL protocol | `src/cli_protocol.rs`, `src/protocol/` | `src/protocol/tests.rs` |
-| Vector commands | `src/cli_vectors.rs`, `src/vector/` | vector module tests |
-| Benchmark command | `src/benchmark/`, `src/synthetic/` | benchmark and synthetic tests |
-
-The direct `query` command is not the overlay-aware repository protocol. Language parsing remains outside Arcana.
+- [Dispatch and selectors](../src/cli.rs), [main](../src/main.rs) and [repository handlers](../src/commands/mod.rs)
+- [Managed repository coordinator](../src/managed/scan.rs) and [publication](../src/publication.rs)
+- [Graph projection](../src/projection/mod.rs), [queries](../src/cli_query.rs) and [protocol](../graph/src/protocol/mod.rs)
+- [Recovery tests](../src/publication/recovery_tests.rs) and [overlay tests](../src/publication/overlay_tests.rs)
 
 ## Related docs
 
 - [Arcana architecture](ARCHITECTURE.md)
-- [Lexicon ingestion contract](LEXICON_CONTRACT.md)
+- [Lexicon fact contract](LEXICON_CONTRACT.md)
 - [Repository snapshots](repository-snapshots.md)
 - [Vector index](vector-index.md)
 
 ## Notes
 
-Direct commands are Arcana's normal specialist surface. Higher-level consumers such as Warlock may coordinate synchronization and protocol sessions, but Arcana does not require a Grimoire wrapper.
+Ordinary scans may reuse source digests for files whose size and modification time match the prior inventory. Use `arcana rebuild --repo .` after a tool changes content while preserving both values. A rebuild rehashes source contents during capture and again before publication. A language-specific rebuild keeps edits to skipped languages pending for a later scan.

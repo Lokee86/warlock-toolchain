@@ -64,7 +64,7 @@ The repeatable real-repository implementation of these gates lives under `evalua
 | Dispatch and call resolution | owning adapter resolver/call modules | semantic and calibration tests |
 | Dependency evidence | adapter dependency modules and `DEPENDENCY_SEMANTICS.md` | adapter and incremental-planning tests |
 | Runtime evidence contract | `spec/` and adapter emitters | contract validators and fixtures |
-| Cross-language integration | `src/interstack/`, Arcana ingestion | interstack tests, Arcana sync/protocol tests |
+| Cross-language integration | `arcana/index/src/interstack/`, Arcana ingestion | interstack, Arcana publication and protocol tests |
 
 The acceptance document does not own language parsers or downstream graph semantics.
 

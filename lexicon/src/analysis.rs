@@ -1,0 +1,217 @@
+use crate::fast_hash::FastHashMap;
+use crate::{FactHeader, FactRecord, FactStream, ValidationError};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Analysis {
+    pub header: FactHeader,
+    pub records: Vec<FactRecord>,
+}
+
+impl Analysis {
+    pub fn new(header: FactHeader, records: Vec<FactRecord>) -> Self {
+        Self { header, records }
+    }
+
+    pub fn parse(input: &str) -> Result<Self, ValidationError> {
+        let stream = FactStream::parse(input)?;
+        Ok(Self {
+            header: stream.header,
+            records: stream.records,
+        })
+    }
+
+    pub(crate) fn parse_unvalidated(input: &str) -> Result<Self, ValidationError> {
+        let stream = FactStream::parse_unvalidated(input)?;
+        Ok(Self {
+            header: stream.header,
+            records: stream.records,
+        })
+    }
+
+    pub fn restrict_incremental_ownership(&mut self) {
+        if !self.is_incremental() {
+            return;
+        }
+        let removed = self
+            .header
+            .removed_files
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|path| normalize_owner(path))
+            .collect::<BTreeSet<_>>();
+        let mut allowed = self
+            .header
+            .changed_files
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|path| normalize_owner(path))
+            .collect::<BTreeSet<_>>();
+        let owners = node_owners(&self.records);
+        // Close `allowed` over source-node owners of retained relationships so
+        // cross-file source ownership (e.g. Rust `mod` declarations or impls)
+        // preserves facts-v1 source-node validity without dropping edges.
+        loop {
+            let mut added = Vec::new();
+            for record in &self.records {
+                let source = match record {
+                    FactRecord::Edge(edge) => Some(edge.source.as_str()),
+                    FactRecord::Unresolved(value) => Some(value.source.as_str()),
+                    FactRecord::Node(_) => None,
+                };
+                let Some(source) = source else {
+                    continue;
+                };
+                let is_retained = record_owner(record, &owners)
+                    .as_deref()
+                    .is_none_or(|owner| allowed.contains(owner));
+                if is_retained
+                    && let Some(source_owner) = owners.get(source)
+                    && !allowed.contains(source_owner.as_ref())
+                    && !removed.contains(source_owner.as_ref())
+                {
+                    added.push(source_owner.to_string());
+                }
+            }
+            if added.is_empty() {
+                break;
+            }
+            allowed.extend(added);
+        }
+        if let Some(changed) = self.header.changed_files.as_mut()
+            && allowed.len() > changed.len()
+        {
+            *changed = allowed.iter().cloned().collect();
+        }
+        let retained = self
+            .records
+            .iter()
+            .map(|record| {
+                record_owner(record, &owners)
+                    .as_deref()
+                    .is_none_or(|owner| allowed.contains(owner))
+            })
+            .collect::<Vec<_>>();
+        drop(owners);
+        let mut index = 0;
+        self.records.retain(|_| {
+            let keep = retained[index];
+            index += 1;
+            keep
+        });
+    }
+
+    pub(crate) fn exclude_directories(&mut self, ignored: impl Fn(&str) -> bool) {
+        let mut excluded = BTreeSet::new();
+        for record in &self.records {
+            if let FactRecord::Node(node) = record
+                && node.kind == "directory"
+                && ignored(&node.path)
+            {
+                excluded.insert(node.id.clone());
+            }
+        }
+        if !excluded.is_empty() {
+            self.records.retain(|record| match record {
+                FactRecord::Node(node) => !excluded.contains(&node.id),
+                FactRecord::Edge(edge) => {
+                    !excluded.contains(&edge.source) && !excluded.contains(&edge.target)
+                }
+                FactRecord::Unresolved(record) => !excluded.contains(&record.source),
+            });
+        }
+    }
+
+    pub fn canonicalize(&mut self) -> Result<(), ValidationError> {
+        crate::facts::sort_records(&mut self.records)
+    }
+
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        crate::facts::validate_parts(&self.header, &self.records)
+    }
+
+    pub fn is_incremental(&self) -> bool {
+        self.header.mode.as_deref() == Some("incremental")
+    }
+
+    /// Resolve an owner for each record, including edges owned by their source node.
+    pub fn owned_records(&self) -> impl Iterator<Item = (&FactRecord, Option<Cow<'_, str>>)> {
+        let owners = node_owners(&self.records);
+        self.records
+            .iter()
+            .map(move |record| (record, record_owner(record, &owners)))
+    }
+}
+
+fn node_owners<'a>(records: &'a [FactRecord]) -> FastHashMap<&'a str, Cow<'a, str>> {
+    let node_count = records
+        .iter()
+        .filter(|record| matches!(record, FactRecord::Node(_)))
+        .count();
+    let mut map = FastHashMap::with_capacity_and_hasher(node_count, Default::default());
+    for record in records {
+        if let FactRecord::Node(node) = record
+            && let Some(owner) = direct_owner(record)
+        {
+            map.insert(node.id.as_str(), owner);
+        }
+    }
+    map
+}
+
+fn record_owner<'a>(
+    record: &'a FactRecord,
+    node_owners: &FastHashMap<&'a str, Cow<'a, str>>,
+) -> Option<Cow<'a, str>> {
+    direct_owner(record).or_else(|| match record {
+        FactRecord::Edge(edge) => node_owners.get(edge.source.as_str()).cloned(),
+        FactRecord::Unresolved(value) => node_owners.get(value.source.as_str()).cloned(),
+        FactRecord::Node(_) => None,
+    })
+}
+
+fn direct_owner(record: &FactRecord) -> Option<Cow<'_, str>> {
+    record
+        .owner()
+        .and_then(normalize_owner_cow)
+        .or_else(|| {
+            record
+                .span()
+                .and_then(|span| normalize_owner_cow(&span.path))
+        })
+        .or_else(|| match record {
+            FactRecord::Node(node) if node.kind == "file" => normalize_owner_cow(&node.path),
+            _ => None,
+        })
+}
+
+fn normalize_owner(path: &str) -> Option<String> {
+    normalize_owner_cow(path).map(Cow::into_owned)
+}
+
+pub fn normalize_owner_cow(path: &str) -> Option<Cow<'_, str>> {
+    if path.is_empty() || path.starts_with('/') || path.as_bytes().get(1) == Some(&b':') {
+        return None;
+    }
+
+    let mut needs_normalization = path.contains('\\');
+    for part in path.split(['/', '\\']) {
+        match part {
+            ".." => return None,
+            "" | "." => needs_normalization = true,
+            _ => {}
+        }
+    }
+    if !needs_normalization {
+        return Some(Cow::Borrowed(path));
+    }
+
+    let parts = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| Cow::Owned(parts.join("/")))
+}

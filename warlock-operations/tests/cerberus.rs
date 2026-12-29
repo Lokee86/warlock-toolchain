@@ -1,3 +1,5 @@
+#![cfg(feature = "cerberus")]
+
 use std::fs;
 use std::sync::{
     Arc,

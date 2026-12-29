@@ -38,31 +38,40 @@ def save(path, data):
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def run(repo, *args, data=None):
-    return subprocess.check_output(args, cwd=repo, input=data, timeout=300)
+def run(repo, *args, data=None, timeout=300):
+    return subprocess.check_output(args, cwd=repo, input=data, timeout=timeout)
 
 
-def snapshot(repo):
-    state = repo / ".warlock"
-    lex = (state / "lexicon/CURRENT").read_text().strip()
-    graph = (state / "arcana/CURRENT").read_text().strip()
-    if lex != graph or not re.fullmatch(r"sha256:[0-9a-f]{64}", lex):
-        raise ValueError("Lexicon and Arcana must publish the same valid snapshot")
-    return state / "arcana/snapshots" / lex[7:]
+def snapshot(repo, arcana):
+    status = json.loads(run(repo, arcana, "status", "--repo", repo, "--json"))
+    if not status["initialized"] or status["stale"] or status["recovery_pending"]:
+        raise ValueError("Arcana did not publish a complete, current analysis")
+    for key in ("generation", "snapshot_id"):
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", status[key]):
+            raise ValueError(f"Invalid Arcana {key}")
+    head = (repo / ".warlock/arcana/v2/CURRENT").read_text().strip()
+    if status["generation"] != head or not (Path(status["snapshot"]) / "repository.manifest").is_file():
+        raise ValueError("The published Arcana head and graph disagree")
+    return status
 
 
 def index(repo, bundle):
     if any((repo / folder).exists() for folder in STATE_DIRS):
         raise ValueError("Refusing to use pre-existing state or consumer hooks in staged sources")
-    lex = bundle / "bin" / executable_name("lexicon")
     arc = bundle / "bin" / executable_name("arcana")
-    run(repo, lex, "init", "--adapters", bundle / "adapters")
-    run(repo, arc, "sync", "--fail-on-warnings", "--register")
-    current = snapshot(repo)
-    run(repo, lex, "doctor")
-    run(repo, lex, "scan")
-    if snapshot(repo) != current:
-        raise ValueError("A no-op scan changed the snapshot")
+    # Debug builds on large Windows checkouts can exceed five minutes on a cold index.
+    timeout = int(os.environ.get("WARLOCK_INDEX_TIMEOUT", "300"))
+    if timeout <= 0:
+        raise ValueError("WARLOCK_INDEX_TIMEOUT must be a positive number of seconds")
+    first = json.loads(run(repo, arc, "init", "--repo", repo, "--adapters", bundle / "adapters",
+                           "--fail-on-warnings", "--json", timeout=timeout))
+    run(repo, arc, "doctor", "--repo", repo)
+    again = json.loads(run(repo, arc, "scan", "--repo", repo, "--fail-on-warnings", "--json"))
+    current = snapshot(repo, arc)
+    if again["outcome"] != "unchanged" or any(
+        not first[key] == again[key] == current[key] for key in ("generation", "snapshot_id")
+    ):
+        raise ValueError("A no-op scan changed the Arcana analysis")
     return current
 
 
@@ -117,6 +126,76 @@ def regressions(base, current, pitlord, ratchet):
     return scan(current, pitlord, RATCHET, *args)["findings"]
 
 
+def renamed_files(base):
+    fields = git("diff", "--name-status", "--find-renames=100%", "--diff-filter=R", "-z", base, "--")
+    # Git supplies a score, old name and new name for each tracked rename.
+    names = os.fsdecode(fields).split("\0")
+    return {new: old for new, old in zip(names[2::3], names[1::3], strict=True)
+            if Path(old).suffix == Path(new).suffix}
+
+
+def complexity_spans(root, findings, old_names):
+    spans = {}
+    counts = Counter(f["id"] for f in findings)
+    for finding in findings:
+        if finding["detector"] != "cyclomatic-complexity" or finding["disposition"] != "advisory":
+            continue
+        where, scope = finding["location"], finding["scope"]
+        path = where["path"]
+        if path not in old_names or scope["path"] != path or scope["kind"] != "function":
+            continue
+        file = root / path
+        if counts[finding["id"]] != 1 or file.is_symlink() or not file.is_file():
+            continue
+        # Matching the entire file and range preserves the declaring class or impl,
+        # even when the graph's qualified identity changes with the source path.
+        key = (old_names[path], scope["name"], where["start_line"], where["end_line"],
+               finding["severity"], json.dumps(finding["evidence"], sort_keys=True),
+               hashlib.sha256(file.read_bytes()).hexdigest())
+        spans.setdefault(key, []).append(finding)
+    return spans
+
+
+def moved_complexity(previous, current, pitlord, renames, findings):
+    """Match advisory functions before the ratchet promotes new IDs to guards."""
+    if not any(f["detector"] == "cyclomatic-complexity" and f["scope"]["path"] in renames
+               for f in findings):
+        return []
+    old = scan(previous, pitlord, "cyclomatic-complexity")["findings"]
+    before = complexity_spans(previous, old, {path: path for path in renames.values()})
+    after = complexity_spans(current, findings, renames)
+    moves = []
+    for key, candidates in after.items():
+        originals = before.get(key, [])
+        if len(candidates) == len(originals) == 1:
+            moves.append({"base": originals[0], "current": candidates[0], "file_sha256": key[-1]})
+    return moves
+
+
+def recheck_moves(repo, pitlord, ratchet, raw, moves):
+    if not moves:
+        return raw
+    # Copy only the trusted base ceilings. Pitlord still evaluates every guard.
+    document = json.loads(ratchet.read_bytes())
+    entries = document["entries"]
+    for move in moves:
+        old, new = move["base"], move["current"]
+        entry = entries.pop(old["id"])
+        if (new["id"] in entries or entry["detector"] != "cyclomatic-complexity"
+                or entry["path"] != old["scope"]["path"] or entry["symbol"] != old["scope"]["name"]
+                or not isinstance(entry.get("metric"), int)):
+            raise ValueError("Invalid complexity relocation")
+        entries[new["id"]] = dict(entry, path=new["scope"]["path"])
+    mapped = ratchet.with_name("moved-ratchet.json")
+    save(mapped, document)
+    checked = scan(repo, pitlord, RATCHET, "--ratchet", mapped)["findings"]
+    expected = Counter(f["id"] for f in raw)
+    expected.subtract(m["current"]["id"] for m in moves)
+    if expected != Counter(f["id"] for f in checked):
+        raise ValueError("Relocation changed an unrelated ratchet result")
+    return checked
+
+
 def mcp_status(repo, bundle):
     # Verify the MCP client sees the snapshot used by the CLI.
     command = [bundle / "bin" / executable_name("warlock-mcp"), "--repo", repo,
@@ -141,16 +220,21 @@ def mcp_status(repo, bundle):
                                     clientInfo=dict(name="warlock-self-review", version="1")), 1)
             send("notifications/initialized", {})
             catalog = send("tools/list", {}, 2)["tools"]
-            required = {"warlock_status", "warlock_lexicon_doctor", "warlock_arcana_impact",
+            required = {"warlock_status", "warlock_arcana_doctor", "warlock_arcana_impact",
                         "warlock_pitlord_scan", "warlock_archivist_check"}
             missing = required.difference(tool["name"] for tool in catalog)
             if missing:
                 raise ValueError(f"Missing MCP tools: {sorted(missing)}")
             status = send("tools/call", dict(name="warlock_status", arguments={}), 3)
-            state = status["structuredContent"]["state"]
-            if status.get("isError") or not state["graph_matches_lexicon"] or (
-                    state["arcana"] != "sha256:" + snapshot(repo).name):
-                raise ValueError("Warlock MCP reported a different snapshot")
+            state = status["structuredContent"]["analysis"]
+            current = snapshot(repo, bundle / "bin" / executable_name("arcana"))
+            obsolete = {t["name"] for t in catalog if t["name"].startswith("warlock_lexicon_") or t["name"] == "warlock_arcana_sync"}
+            if obsolete or len(catalog) != 66:
+                raise ValueError(f"Unexpected Warlock catalog ({len(catalog)} tools, obsolete {obsolete})")
+            if status.get("isError") or state["freshness"] != "current" or any(
+                state[k] != current[k] for k in ("generation", "snapshot_id")
+            ):
+                raise ValueError("Warlock MCP reported a different analysis")
             return len(catalog)
         finally:
             server.stdin.close()
@@ -165,11 +249,13 @@ def markdown(report, affected, delta):
     lines = ["## Warlock self-review", "",
              f"Compared `{report['base'][:12]}` with the working tree at `{report['head'][:12]}`.",
              f"Warlock {safe(report['version'])} listed {report['tools']} MCP tools. "
-             f"Lexicon and Arcana agree on a graph of {report['nodes']:,} nodes and {report['edges']:,} edges.",
+             f"Arcana published one index and a graph of {report['nodes']:,} nodes and {report['edges']:,} edges.",
              f"Pitlord found {report['cycles']} dependency cycles across {report['areas']} areas.",
              f"Archivist reported {report['docs']} documentation findings.",
              "", "### Pitlord", "",
              f"{report['advisories']} findings overall. **{report['regressions']} ratchet regressions.**",
+             f"{report['raw_regressions']} raw findings include {report['moved_complexity']} "
+             "unchanged function moves. See raw-regressions.json and moved-complexity.json.",
              "", "| Detector | Findings |", "| --- | ---: |"]
     for kind, count in sorted(report["counts"].items()):
         lines.append(f"| {kind} | {count} |")
@@ -239,8 +325,9 @@ def review(source, base, output, temporary):
     paths = changed_files(base)
     previous, repo = stage_revisions(temporary, base)
     print(f"Indexing base {base} and candidate with Warlock {version}", flush=True)
-    old = index(previous, bundle)
-    current = index(repo, bundle)
+    base_status = index(previous, bundle)
+    new_status = index(repo, bundle)
+    old, current = Path(base_status["snapshot"]), Path(new_status["snapshot"])
     tools = mcp_status(repo, bundle)
     stats, hidden = query(repo, arcana, current, [
         dict(op="stats"), dict(op="architecture_summary", path_prefix=".warlock/", limit=1),
@@ -257,7 +344,14 @@ def review(source, base, output, temporary):
 
     findings = scan(repo, pitlord, "architecture,semantic")
     save(output / "scan.json", findings)
-    delta = regressions(previous, repo, pitlord, temporary / "base-ratchet.json")
+    ratchet = temporary / "base-ratchet.json"
+    raw = regressions(previous, repo, pitlord, ratchet)
+    save(output / "raw-regressions.json", raw)
+    candidates = {f["id"] for f in raw if f["detector"] == "cyclomatic-complexity"}
+    moves = moved_complexity(previous, repo, pitlord, renamed_files(base),
+                             [f for f in findings["findings"] if f["id"] in candidates])
+    save(output / "moved-complexity.json", moves)
+    delta = recheck_moves(repo, pitlord, ratchet, raw, moves)
     save(output / "regressions.json", delta)
     affected = {"base": impact(previous, arcana, old, paths),
                 "current": impact(repo, arcana, current, paths)}
@@ -270,8 +364,10 @@ def review(source, base, output, temporary):
     if check.returncode not in (0, 1) or "count" not in docs:
         raise ValueError("Archivist could not finish documentation checks")
     report = dict(base=base, head=revision("HEAD"), version=version, bundle_sha256=bundle_sha256, tools=tools,
-                  snapshots={"base": old.name, "current": current.name},
+                  snapshots={"base": base_status["snapshot_id"], "current": new_status["snapshot_id"]},
+                  generations={"base": base_status["generation"], "current": new_status["generation"]},
                   nodes=stats["node_count"], edges=stats["edge_count"], regressions=len(delta),
+                  raw_regressions=len(raw), moved_complexity=len(moves),
                   areas=areas["area_count"], cycles=areas["cycle_count"], changed=len(paths),
                   docs=docs["count"], advisories=len(findings["findings"]),
                   counts=Counter(f["detector"] for f in findings["findings"]))
@@ -294,6 +390,15 @@ def prepare_output(output=None):
     return Path(tempfile.mkdtemp(dir=parent, prefix="run-"))
 
 
+def review_directory():
+    # Keep the extended Windows spelling for staging AND TemporaryDirectory cleanup.
+    # Tracked benchmark fixtures can exceed MAX_PATH under the default %TEMP%.
+    parent = str(Path(tempfile.gettempdir()).resolve())
+    if os.name == "nt" and not parent.startswith("\\\\?\\"):
+        parent = "\\\\?\\UNC\\" + parent[2:] if parent.startswith("\\\\") else "\\\\?\\" + parent
+    return tempfile.TemporaryDirectory(prefix="warlock-review-", dir=parent)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUILD)
@@ -305,7 +410,7 @@ def main():
     base = revision(args.base)
     output = prepare_output(args.output)
     print(f"Review directory {output}", flush=True)
-    with tempfile.TemporaryDirectory(prefix="warlock-review-") as temporary:
+    with review_directory() as temporary:
         return review(args.bundle.resolve(), base, output, Path(temporary).resolve())
 
 

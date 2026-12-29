@@ -108,13 +108,13 @@ fn unknown_command_exits_two() {
 fn bundle_resolves_strictly_and_fails_cleanly() {
     let temp = tempfile::tempdir().expect("tempdir");
     let log = temp.path().join("invocations.log");
-    let bundle = make_bundle(&temp.path().join("bundle"), &["lexicon"]);
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana"]);
 
     let output = warlock()
         .args([
             "--bundle",
             bundle.to_str().unwrap(),
-            "lexicon",
+            "arcana",
             "scan",
             "--repo",
             "x",
@@ -123,16 +123,16 @@ fn bundle_resolves_strictly_and_fails_cleanly() {
         .output()
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
-    assert_eq!(logged(&log), ["lexicon\tscan --repo x"]);
+    assert_eq!(logged(&log), ["arcana\tscan --repo x"]);
 
     // A tool missing under the bundle fails cleanly even if it exists on PATH.
     let output = warlock()
-        .args(["--bundle", bundle.to_str().unwrap(), "arcana", "sync"])
+        .args(["--bundle", bundle.to_str().unwrap(), "pitlord", "scan"])
         .output()
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr_text(&output).contains("missing bundled `arcana`"),
+        stderr_text(&output).contains("missing bundled `pitlord`"),
         "stderr: {}",
         stderr_text(&output)
     );
@@ -141,11 +141,11 @@ fn bundle_resolves_strictly_and_fails_cleanly() {
     let empty = temp.path().join("empty");
     fs::create_dir_all(&empty).unwrap();
     let output = warlock()
-        .args(["--bundle", empty.to_str().unwrap(), "lexicon", "version"])
+        .args(["--bundle", empty.to_str().unwrap(), "arcana", "version"])
         .output()
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr_text(&output).contains("missing bundled `lexicon`"));
+    assert!(stderr_text(&output).contains("missing bundled `arcana`"));
 }
 
 #[test]
@@ -170,12 +170,12 @@ fn doctor_forwards_to_warlock_mcp() {
 }
 
 #[test]
-fn init_runs_lexicon_then_arcana_in_order() {
+fn init_publishes_once() {
     let temp = tempfile::tempdir().expect("tempdir");
     let log = temp.path().join("invocations.log");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let bundle = make_bundle(&temp.path().join("bundle"), &["lexicon", "arcana"]);
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana"]);
 
     let output = warlock()
         .args([
@@ -192,14 +192,11 @@ fn init_runs_lexicon_then_arcana_in_order() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
     assert_eq!(
         logged(&log),
-        [
-            format!("lexicon\tinit --repo {}", repo.display()),
-            format!("lexicon\tscan --repo {}", repo.display()),
-            format!("arcana\tsync --repo {}", repo.display()),
-        ]
+        [format!("arcana\tinit --repo {} --json", repo.display()),]
     );
     let payload = stdout_json(&output);
-    assert_eq!(payload["schema"], "warlock.sync.v1");
+    assert_eq!(payload["schema"], "warlock.sync.v2");
+    assert_eq!(payload["analysis"]["generation"], "mock-generation");
     assert_eq!(payload["ok"], true);
 }
 
@@ -241,12 +238,12 @@ fn init_mcp_forwards_to_warlock_mcp_init() {
 }
 
 #[test]
-fn sync_runs_scan_then_arcana_sync() {
+fn sync_only_runs_one_scan() {
     let temp = tempfile::tempdir().expect("tempdir");
     let log = temp.path().join("invocations.log");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let bundle = make_bundle(&temp.path().join("bundle"), &["lexicon", "arcana"]);
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana"]);
 
     let output = warlock()
         .args([
@@ -263,13 +260,11 @@ fn sync_runs_scan_then_arcana_sync() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
     assert_eq!(
         logged(&log),
-        [
-            format!("lexicon\tscan --repo {}", repo.display()),
-            format!("arcana\tsync --repo {}", repo.display()),
-        ]
+        [format!("arcana\tscan --repo {} --json", repo.display())]
     );
     let payload = stdout_json(&output);
-    assert_eq!(payload["schema"], "warlock.sync.v1");
+    assert_eq!(payload["schema"], "warlock.sync.v2");
+    assert_eq!(payload["analysis"]["generation"], "mock-generation");
     assert_eq!(payload["ok"], true);
 }
 
@@ -279,7 +274,7 @@ fn sync_reports_failed_step_when_scan_fails() {
     let log = temp.path().join("invocations.log");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let bundle = make_bundle(&temp.path().join("bundle"), &["lexicon", "arcana"]);
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana"]);
 
     let output = warlock()
         .args([
@@ -291,18 +286,18 @@ fn sync_reports_failed_step_when_scan_fails() {
             "--json",
         ])
         .env("WARLOCK_STUB_LOG", &log)
-        .env("WARLOCK_STUB_EXIT_LEXICON", "5")
+        .env("WARLOCK_STUB_EXIT_ARCANA", "5")
         .output()
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(5));
     let payload = stdout_json(&output);
-    assert_eq!(payload["schema"], "warlock.sync.v1");
+    assert_eq!(payload["schema"], "warlock.sync.v2");
     assert_eq!(payload["ok"], false);
-    assert_eq!(payload["failed_step"], "lexicon scan");
-    // arcana must never run after a failed lexicon scan.
+    assert_eq!(payload["failed_step"], "arcana scan");
+    // A failed publication must not trigger another writer.
     assert_eq!(
         logged(&log),
-        [format!("lexicon\tscan --repo {}", repo.display())]
+        [format!("arcana\tscan --repo {} --json", repo.display())]
     );
 }
 
@@ -312,10 +307,7 @@ fn status_aggregates_components() {
     let log = temp.path().join("invocations.log");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let bundle = make_bundle(
-        &temp.path().join("bundle"),
-        &["lexicon", "arcana", "scribe"],
-    );
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana", "scribe"]);
 
     let output = warlock()
         .args([
@@ -329,24 +321,22 @@ fn status_aggregates_components() {
         .env("WARLOCK_STUB_LOG", &log)
         .env(
             "WARLOCK_STUB_STDOUT_ARCANA",
-            "{\"schema\":\"arcana.status.v1\"}",
+            "{\"schema\":\"arcana.status.v2\"}",
         )
         .output()
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
     let payload = stdout_json(&output);
-    assert_eq!(payload["schema"], "warlock.status.v1");
+    assert_eq!(payload["schema"], "warlock.status.v2");
     assert_eq!(payload["ok"], true);
-    assert_eq!(payload["lexicon"]["ok"], true);
-    assert_eq!(payload["arcana"]["ok"], true);
-    assert_eq!(payload["arcana"]["output"]["schema"], "arcana.status.v1");
+    assert_eq!(payload["analysis"]["ok"], true);
+    assert_eq!(payload["analysis"]["ok"], true);
+    assert_eq!(payload["analysis"]["output"]["schema"], "arcana.status.v2");
     assert_eq!(payload["archivist"]["ok"], true);
     assert!(payload["pitlord_policy"].is_null());
     let entries = logged(&log);
     assert!(
-        entries
-            .iter()
-            .any(|entry| entry.starts_with("lexicon\tstatus")),
+        entries.iter().all(|entry| !entry.starts_with("lexicon\t")),
         "entries: {entries:?}"
     );
     assert!(
@@ -368,10 +358,7 @@ fn status_exits_one_when_component_fails() {
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let bundle = make_bundle(
-        &temp.path().join("bundle"),
-        &["lexicon", "arcana", "scribe"],
-    );
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana", "scribe"]);
 
     let output = warlock()
         .args([
@@ -387,9 +374,9 @@ fn status_exits_one_when_component_fails() {
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(1));
     let payload = stdout_json(&output);
-    assert_eq!(payload["schema"], "warlock.status.v1");
+    assert_eq!(payload["schema"], "warlock.status.v2");
     assert_eq!(payload["ok"], false);
-    assert_eq!(payload["lexicon"]["ok"], true);
+    assert_eq!(payload["analysis"]["ok"], true);
     assert_eq!(payload["archivist"]["ok"], false);
     assert_eq!(payload["archivist"]["exit_code"], 3);
 }
@@ -416,7 +403,7 @@ fn review_scans_without_policy_and_checks_with_policy() {
         .expect("spawn warlock");
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
     let payload = stdout_json(&output);
-    assert_eq!(payload["schema"], "warlock.review.v1");
+    assert_eq!(payload["schema"], "warlock.review.v2");
     assert_eq!(payload["ok"], true);
     assert_eq!(payload["pitlord_mode"], "scan");
     assert!(
@@ -534,12 +521,7 @@ fn sync_and_status_forward_state_dir_env_overrides() {
     let log = temp.path().join("invocations.log");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let bundle = make_bundle(
-        &temp.path().join("bundle"),
-        &["lexicon", "arcana", "scribe"],
-    );
-    let lexicon_dir = repo.join("lex-state").display().to_string();
-    let arcana_dir = repo.join("arc-state").display().to_string();
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana", "scribe"]);
 
     let output = warlock()
         .args([
@@ -558,13 +540,10 @@ fn sync_and_status_forward_state_dir_env_overrides() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
     assert_eq!(
         logged(&log),
-        [
-            format!("lexicon\tscan --repo {}", repo.display()),
-            format!(
-                "arcana\tsync --repo {} --lexicon {lexicon_dir} --state {arcana_dir}",
-                repo.display()
-            ),
-        ]
+        [format!(
+            "arcana\tscan --repo {} --state arc-state --json",
+            repo.display()
+        ),]
     );
 
     fs::remove_file(&log).unwrap();
@@ -587,7 +566,7 @@ fn sync_and_status_forward_state_dir_env_overrides() {
     assert!(
         entries.iter().any(|entry| entry
             == &format!(
-                "arcana\tstatus --repo {} --state {arcana_dir} --json",
+                "arcana\tstatus --repo {} --state arc-state --json",
                 repo.display()
             )),
         "entries: {entries:?}"
@@ -602,21 +581,18 @@ fn shortcuts_and_passthroughs_forward_args_and_exit_codes() {
     fs::create_dir_all(&repo).unwrap();
     let bundle = make_bundle(
         &temp.path().join("bundle"),
-        &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"],
+        &["arcana", "pitlord", "scribe", "warlock-mcp"],
     );
 
     let cases: [(&[&str], &str); 8] = [
-        (&["watch", "--repo", "x"], "lexicon\tdemon --repo x"),
-        (&["find", "symbol"], "lexicon\tfind symbol"),
+        (&["watch", "--repo", "x"], "arcana\twatch --repo x"),
+        (&["find", "symbol"], "arcana\tfind symbol"),
         (
             &["impact", "--name", "target"],
             "arcana\timpact --name target",
         ),
         (&["query", "--plan", "q"], "arcana\tquery --plan q"),
-        (
-            &["lexicon", "scan", "--repo", "x"],
-            "lexicon\tscan --repo x",
-        ),
+        (&["arcana", "scan", "--repo", "x"], "arcana\tscan --repo x"),
         (&["arcana", "status", "--json"], "arcana\tstatus --json"),
         (
             &["scribe", "check", "--repo", "x"],
@@ -654,7 +630,7 @@ fn shortcuts_and_passthroughs_forward_args_and_exit_codes() {
 fn ui_reports_optional_component_and_forwards_when_present() {
     let temp = tempfile::tempdir().expect("tempdir");
     let log = temp.path().join("invocations.log");
-    let bundle = make_bundle(&temp.path().join("bundle"), &["lexicon"]);
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana"]);
 
     let output = warlock()
         .args(["--bundle", bundle.to_str().unwrap(), "ui"])
@@ -711,10 +687,7 @@ fn init_runs_scribe_init_when_docs_tree_has_no_archivist_config() {
     let log = temp.path().join("invocations.log");
     let repo = temp.path().join("repo");
     fs::create_dir_all(repo.join("docs")).unwrap();
-    let bundle = make_bundle(
-        &temp.path().join("bundle"),
-        &["lexicon", "arcana", "scribe"],
-    );
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana", "scribe"]);
 
     let output = warlock()
         .args([
@@ -732,10 +705,8 @@ fn init_runs_scribe_init_when_docs_tree_has_no_archivist_config() {
     assert_eq!(
         logged(&log),
         [
-            format!("lexicon\tinit --repo {}", repo.display()),
+            format!("arcana\tinit --repo {} --json", repo.display()),
             format!("scribe\tinit --repo {}", repo.display()),
-            format!("lexicon\tscan --repo {}", repo.display()),
-            format!("arcana\tsync --repo {}", repo.display()),
         ]
     );
 }
@@ -747,7 +718,7 @@ fn init_skips_scribe_init_when_archivist_config_exists_or_docs_missing() {
     let repo = temp.path().join("repo");
     fs::create_dir_all(repo.join("docs")).unwrap();
     fs::write(repo.join("archivist.toml"), "docs_root = \"docs\"\n").unwrap();
-    let bundle = make_bundle(&temp.path().join("bundle"), &["lexicon", "arcana"]);
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana"]);
 
     let output = warlock()
         .args([
@@ -766,10 +737,70 @@ fn init_skips_scribe_init_when_archivist_config_exists_or_docs_missing() {
     // does not even provide scribe).
     assert_eq!(
         logged(&log),
-        [
-            format!("lexicon\tinit --repo {}", repo.display()),
-            format!("lexicon\tscan --repo {}", repo.display()),
-            format!("arcana\tsync --repo {}", repo.display()),
-        ]
+        [format!("arcana\tinit --repo {} --json", repo.display()),]
     );
+}
+
+#[test]
+fn obsolete_lexicon_command_is_rejected() {
+    let result = warlock().args(["lexicon", "status"]).output().unwrap();
+    assert!(!result.status.success());
+}
+
+#[test]
+fn initialization_returns_one_receipt_when_scribe_is_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = make_bundle(&temp.path().join("bundle"), &["arcana"]);
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    let output = warlock()
+        .args([
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "init",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr_text(&output));
+    let result = stdout_json(&output);
+    assert_eq!(result["archivist"]["output"]["skipped"], true);
+    assert_eq!(result["analysis"]["generation"], "mock-generation");
+}
+
+#[test]
+fn review_passes_one_explicit_graph_to_both_readers() {
+    let temp = tempfile::tempdir().unwrap();
+    let log = temp.path().join("invocations.log");
+    let bundle = make_bundle(&temp.path().join("bundle"), &["pitlord", "scribe"]);
+    let graph = temp.path().join("artifact");
+    fs::create_dir(&graph).unwrap();
+    let review = |args: &[&str]| {
+        warlock()
+            .arg("--bundle")
+            .arg(&bundle)
+            .arg("review")
+            .arg("--repo")
+            .arg(temp.path())
+            .args(args)
+            .env("WARLOCK_STUB_LOG", &log)
+            .output()
+            .unwrap()
+    };
+    let out = review(&["--json", &format!("--snapshot={}", graph.display())]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_text(&out));
+    assert!(stdout_json(&out)["analysis"].is_null());
+    let calls = logged(&log);
+    for (tool, flag) in [("pitlord", "--snapshot"), ("scribe", "--arcana")] {
+        let entry = calls.iter().find(|e| e.starts_with(tool)).unwrap();
+        assert!(
+            entry.contains(flag) && entry.contains(graph.to_str().unwrap()),
+            "{entry}"
+        );
+    }
+    let rejected = review(&["--snapshot", "one", "--snapshot=two"]);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert_eq!(logged(&log), calls);
 }

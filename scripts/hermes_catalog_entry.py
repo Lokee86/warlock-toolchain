@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "integrations/hermes"
 REPO = "https://github.com/Lokee86/warlock-toolchain"
 DISCLOSURE = (
-    "Local repository analysis, architecture policy and documentation management with Lexicon, Arcana, "
+    "Local repository analysis, architecture policy and documentation management with Arcana, "
     "Pitlord and Archivist. Starts a separately installed Warlock v{version} stdio MCP server as your user "
     "on a trusted checkout. No telemetry or self-updater. Disclosure — Reads the checkout and generated state. "
-    "With approval it can write .warlock/ or legacy indexes, update .gitignore, save policies, baselines "
+    "With approval it can write local indexes, update .gitignore, save policies, baselines "
     "and profile artifacts, clean up snapshots, and edit or move Markdown files and rewrite links. "
     "Indexing can run language adapters. A watcher can run approved consumer commands until stopped or "
     "disconnected. Cargo Clippy can run project build scripts and resolve dependencies. Optional embeddings "

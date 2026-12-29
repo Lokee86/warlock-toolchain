@@ -1,16 +1,17 @@
 //! Host-neutral Warlock tool definitions and native repository operations.
 
+mod analysis;
 mod arcana;
 mod archivist;
+mod capture;
 mod catalog;
-mod lexicon;
 mod manual;
 mod pitlord;
 mod workspace;
 
 pub use catalog::{Operation, TOOLSET_VERSION, catalog};
 pub use manual::{Skill, help, skills};
-pub use workspace::{Configuration, PreparedCall, Workspace};
+pub use workspace::{Configuration, PreparedCall, Workspace, analysis_status};
 
 use serde_json::{Value, json};
 
@@ -42,6 +43,7 @@ impl Error {
         value
     }
 
+    #[cfg(feature = "cerberus")]
     fn before_edit(mut self) -> Self {
         self.outcome.get_or_insert_with(|| {
             Box::new(json!({
@@ -52,6 +54,7 @@ impl Error {
     }
 }
 
+#[cfg(feature = "cerberus")]
 impl From<cerberus::Failure> for Error {
     fn from(failure: cerberus::Failure) -> Self {
         Self {
@@ -118,8 +121,11 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
         "outcomes",
         "diagnostic",
         "truncated",
-        "sync_error",
-        "state",
+        "schema",
+        "generation",
+        "snapshot_id",
+        "analysis",
+        "delete_generation_count",
         "offset",
         "next_offset",
         "total",
@@ -133,7 +139,23 @@ pub fn bounded_result(value: Value, limit: usize) -> Value {
         });
         if let Some(field) = field {
             let mut field = field.clone();
-            if matches!(key, "error" | "sync_error")
+            if key == "analysis"
+                && let Some(object) = field.as_object_mut()
+            {
+                object.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "generation"
+                            | "snapshot_id"
+                            | "freshness"
+                            | "mode"
+                            | "outcome"
+                            | "cleanup_pending"
+                            | "initialized"
+                    )
+                });
+            }
+            if key == "error"
                 && let Some(message) = field["message"].as_str()
             {
                 let end = message.floor_char_boundary(message.len().min(limit / 8));

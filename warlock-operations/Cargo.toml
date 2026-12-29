@@ -7,12 +7,13 @@ repository.workspace = true
 description = "Native, host-neutral repository operations for Warlock integrations"
 publish = false
 
+[features]
+cerberus = ["dep:cerberus"]
+
 [dependencies]
 arcana = { path = "../arcana" }
 archivist-cli = { path = "../archivist/archivist-cli" }
-cerberus = { path = "../cerberus" }
-lexicon = { path = "../lexicon" }
-lexicon-cli = { path = "../lexicon-cli" }
+cerberus = { path = "../cerberus", optional = true }
 pitlord-cli = { path = "../pitlord/pitlord-cli", default-features = false }
 pitlord-policy = { path = "../pitlord/pitlord-policy" }
 pitlord-scan = { path = "../pitlord/pitlord-scan" }

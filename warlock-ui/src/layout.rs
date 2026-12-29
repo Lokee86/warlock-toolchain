@@ -150,6 +150,7 @@ mod tests {
             name: format!("node{id}"),
             kind: "function".to_owned(),
             language: "rust".to_owned(),
+            language_inferred: false,
             path: path.to_owned(),
             line: Some(1),
             end_line: Some(1),

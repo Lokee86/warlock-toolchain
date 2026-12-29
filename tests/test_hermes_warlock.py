@@ -1,5 +1,6 @@
-"""Exercise the portable Hermes package against a released Warlock bundle."""
+"""Exercise the portable Hermes package against released and local Warlock bundles."""
 
+from asyncio import wait_for
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -17,12 +19,17 @@ from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 
 from integrations.hermes import launch
+from scripts.sync_distribution import hermes_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "integrations" / "hermes"
 BUNDLE = os.environ.get("WARLOCK_TEST_BUNDLE")
-WARLOCK_VERSION = "0.7.2"
+SOURCE_BUNDLE = os.environ.get("WARLOCK_TEST_SOURCE_BUNDLE")
+SOURCE_VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+WARLOCK_VERSION = "0.7.3"
+# Exercise the exact published API independently of the source bundle.
+RELEASE_UNIFIED = tuple(map(int, WARLOCK_VERSION.split(".")[:2])) >= (0, 8)
 
 
 class BundlePin(unittest.TestCase):
@@ -82,6 +89,113 @@ class BundlePin(unittest.TestCase):
             self.assertIn(f"Warlock v{WARLOCK_VERSION} bundle", result.stderr)
 
 
+def source_catalog():
+    path = ROOT / "warlock-operations" / "src" / "catalog.json"
+    return {row["name"] for row in json.loads(path.read_text(encoding="utf-8"))}
+
+
+class SourceCatalog(unittest.TestCase):
+    def test_skills_and_catalog_match_unified_toolset(self):
+        names = source_catalog()
+        self.assertEqual(len(names), 66)
+        self.assertEqual(sum(name.startswith("warlock_arcana_") for name in names), 43)
+        self.assertFalse(any(name.startswith("warlock_lexicon_") for name in names))
+        self.assertNotIn("warlock_arcana_sync", names)
+        self.assertTrue({"warlock_arcana_init", "warlock_arcana_scan"} <= names)
+        for root in (PACKAGE, ROOT / "warlock-operations"):
+            skills = {path.parent.name: path for path in (root / "skills").glob("*/SKILL.md")}
+            self.assertSetEqual(set(skills), {
+                "warlock", "arcana", "pitlord-diagnostics", "pitlord-policy", "archivist",
+            })
+            for name, path in skills.items():
+                text = path.read_text(encoding="utf-8")
+                self.assertIn(f"name: {name}\n", text)
+                if root == PACKAGE:
+                    self.assertIn("Call `warlock_status` first.", text, path)
+                    self.assertIn("toolset `0.3.0` or a live catalog", text, path)
+                    self.assertIn("`warlock_help` with topic `tools`", text, path)
+                for token in text.split("`")[1::2]:
+                    if token.startswith("warlock_"):
+                        self.assertIn(token, names, path)
+
+    def test_staged_launcher_preserves_published_pin(self):
+        plan = hermes_plan(ROOT, SOURCE_VERSION, None)
+        self.assertIn(f'WARLOCK_VERSION = "{SOURCE_VERSION}"', plan["integrations/hermes/launch.py"])
+        self.assertEqual(WARLOCK_VERSION, launch.WARLOCK_VERSION)
+
+
+@unittest.skipUnless(SOURCE_BUNDLE, "Set WARLOCK_TEST_SOURCE_BUNDLE to a bundle built from this checkout.")
+class SourceBundleSmoke(unittest.IsolatedAsyncioTestCase):
+    async def test_unified_generation_without_lexicon_binary(self):
+        with tempfile.TemporaryDirectory(prefix="warlock-source-hermes-") as temporary:
+            root = Path(temporary)
+            package, repo, data = root / "plugin", root / "repo", root / "profile"
+            shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            plan = hermes_plan(ROOT, SOURCE_VERSION, None)
+            (package / "launch.py").write_text(plan["integrations/hermes/launch.py"], encoding="utf-8")
+            binaries = {p.stem for p in (Path(SOURCE_BUNDLE) / "bin").iterdir() if p.is_file()}
+            self.assertEqual(binaries, {"arcana", "pitlord", "warlock-mcp", "scribe"})
+            repo.mkdir()
+            data.mkdir()
+            source = repo / "main.py"
+            source.write_text("def answer():\n    return 42\n", encoding="utf-8")
+            allow = False
+
+            async def approve(_ctx, _params):
+                return types.ElicitResult(action="accept" if allow else "decline", content={} if allow else None)
+
+            configuration = json.loads((package / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["warlock"]
+            params = StdioServerParameters(
+                command=configuration["command"], cwd=data,
+                args=[arg.replace("${PLUGIN_ROOT}", str(package)) for arg in configuration["args"]],
+                env={"PLUGIN_DATA": str(data), "WARLOCK_REPO": str(repo), "WARLOCK_HOME": SOURCE_BUNDLE},
+            )
+            async with stdio_client(params) as (read, write), ClientSession(
+                read, write, elicitation_callback=approve,
+            ) as client:
+                await wait_for(client.initialize(), 40)
+                self.assertCountEqual([tool.name for tool in (await wait_for(client.list_tools(), 40)).tools], source_catalog())
+
+                async def call(name, arguments=None, error=None):
+                    result = await wait_for(client.call_tool(name, arguments or {}), 40)
+                    wire = result.model_dump(by_alias=True)
+                    value = wire["structuredContent"]
+                    self.assertEqual(wire["isError"], error is not None, (name, value, result.content))
+                    if error:
+                        self.assertEqual(value["error"]["code"], error, value)
+                    return value
+
+                status = await call("warlock_status")
+                self.assertEqual(status["toolset_version"], "0.3.0")
+                for component in ("arcana", "pitlord", "archivist"):
+                    self.assertEqual(status["versions"][component], SOURCE_VERSION)
+                self.assertEqual(status["expected_warlock"], SOURCE_VERSION)
+                self.assertNotIn("lexicon", status["versions"])
+                await call("warlock_arcana_init", {"languages": ["python"]}, "approval_required")
+                self.assertFalse((repo / ".warlock" / "arcana" / "v2").exists())
+                allow = True
+                first = (await call("warlock_arcana_init", {"languages": ["python"]}))["analysis"]
+                generation = first["generation"]
+                self.assertEqual(first["freshness"], "current")
+                self.assertEqual((await call("warlock_arcana_consumer_list"))["consumers"], [])
+                found = await call("warlock_arcana_find", {"query": "answer", "snapshot": generation})
+                self.assertEqual(found["generation"], generation)
+                self.assertEqual(found["snapshot_id"], first["snapshot_id"])
+                self.assertEqual(found["result"][0]["path"], "main.py")
+                graph = await call("warlock_arcana_resolve_symbol", {"name": "answer"})
+                self.assertEqual(graph["snapshot"], generation)
+                self.assertEqual(graph["snapshot_id"], first["snapshot_id"])
+                self.assertTrue(graph["result"]["nodes"])
+                source.write_text("def answer():\n    return 42\n\ndef added():\n    return answer()\n", encoding="utf-8")
+                current = (await call("warlock_arcana_scan"))["analysis"]
+                self.assertNotEqual(current["generation"], generation)
+                self.assertEqual((await call("warlock_arcana_stats"))["snapshot"], current["generation"])
+                diff = await call("warlock_arcana_diff", {
+                    "snapshot": current["generation"], "other_snapshot": generation,
+                })
+                self.assertGreater(diff["result"]["counts"]["added"], 0)
+
+
 class LocalEmbeddings(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -101,6 +215,64 @@ class LocalEmbeddings(BaseHTTPRequestHandler):
 
 @unittest.skipUnless(BUNDLE, "Set WARLOCK_TEST_BUNDLE to the extracted Warlock release.")
 class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
+    async def check_initialization(self, call, names, semantic, indexer, repo):
+        status = await call("warlock_status")
+        if RELEASE_UNIFIED:
+            self.assertEqual(status["toolset_version"], "0.3.0")
+            self.assertNotIn("warlock_arcana_sync", names)
+        components = ("arcana", "pitlord", "archivist")
+        if not RELEASE_UNIFIED:
+            components += ("lexicon",)
+        for component in components:
+            self.assertEqual(status["versions"][component], WARLOCK_VERSION)
+        help_text = await call("warlock_help", {"topic": "manual"})
+        self.assertIn("## Setup", help_text["text"])
+        listing = await call("warlock_help", {"topic": "tools"})
+        self.assertSetEqual(names, {row["name"] for row in listing["tools"]})
+        guide = await call("warlock_help", {"topic": "archivist"})
+        self.assertIn("warlock_archivist_search", guide["text"])
+        self.assertEqual(self.decisions, [])
+
+        await call(semantic + "init", {"languages": ["rust"]}, error="approval_required")
+        self.assertFalse((repo / ".lexicon").exists())
+        self.assertFalse((repo / ".warlock" / indexer).exists())
+        self.allow = True
+        setup = await call(semantic + "init", {"languages": ["rust"]})
+        if RELEASE_UNIFIED:
+            before = setup["analysis"]["generation"]
+            self.assertEqual(setup["analysis"]["freshness"], "current")
+            self.assertEqual((await call("warlock_arcana_consumer_list"))["consumers"], [])
+        else:
+            self.assertTrue(setup["state"]["graph_matches_lexicon"], setup)
+            before = setup["state"]["arcana"]
+            await call(semantic + "consumer_add", {"name": "arcana"})
+            self.assertEqual((await call(semantic + "consumer_list"))["consumers"],
+                             [{"name": "arcana", "approved": True}])
+
+        return before
+
+    async def check_graph_queries(self, call, names, before):
+        graph_ops = (await call("warlock_arcana_capabilities"))["result"]["operations"]
+        self.assertTrue(all("warlock_arcana_" + op in names for op in graph_ops))
+        route = (await call("warlock_arcana_resolve_symbol", {"name": "route"}))["result"]["nodes"][0]["node_id"]
+        worker = (await call("warlock_arcana_resolve_symbol", {"name": "respond"}))["result"]["nodes"][0]["node_id"]
+        chain = await call("warlock_arcana_shortest_call_chain",
+                           {"snapshot": before, "from_node_id": route, "to_node_id": worker})
+        self.assertTrue(chain["result"]["found"])
+        for name, arguments in [
+            ("stats", {}), ("search_nodes", {"query": "route"}), ("resolve_file", {"path": "src/lib.rs"}),
+            ("list_nodes", {"limit": 3}), ("export_graph", {"limit": 3}),
+            ("neighbors", {"snapshot": before, "node_id": worker, "direction": "incoming"}),
+            ("paths", {"snapshot": before, "from_node_id": route, "to_node_id": worker}),
+            ("reachability", {"snapshot": before, "entry_node_ids": [route]}),
+            ("impact", {"snapshot": before, "node_id": worker}),
+            ("dead_symbols", {"snapshot": before, "entry_node_ids": [route]}),
+            ("operational_role", {"snapshot": before, "node_id": worker}),
+            ("architecture_summary", {}), ("unresolved", {}),
+        ]:
+            value = await call("warlock_arcana_" + name, arguments)
+            self.assertEqual(value["snapshot"], before)
+
     async def test_workflow_in_stock_mcp_client(self):
         with tempfile.TemporaryDirectory(prefix="warlock-hermes-test-") as temporary:
             directory = Path(temporary)
@@ -116,10 +288,16 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
             entry.write_text("mod worker;\npub fn route() -> i32 { worker::respond() }\n", encoding="utf-8")
             (src / "worker.rs").write_text("pub fn respond() -> i32 { 200 }\n", encoding="utf-8")
 
-            executable = Path(BUNDLE) / "bin" / ("lexicon.exe" if os.name == "nt" else "lexicon")
+            indexer = "arcana" if RELEASE_UNIFIED else "lexicon"
+            semantic = f"warlock_{indexer}_"
+            executable = Path(BUNDLE) / "bin" / (indexer + (".exe" if os.name == "nt" else ""))
             preset_file = directory / "presets.json"
             preset_file.write_text(json.dumps({
-                "version-probe": {"command": str(executable.resolve()), "args": ["version"], "timeout_seconds": 60},
+                "version-probe": {
+                    "command": str(executable.resolve()),
+                    "args": ["--version" if RELEASE_UNIFIED else "version"],
+                    "timeout_seconds": 60,
+                },
             }), encoding="utf-8")
             endpoint = ThreadingHTTPServer(("127.0.0.1", 0), LocalEmbeddings)
             endpoint.inputs = []
@@ -128,12 +306,12 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(endpoint.server_close)
             self.addCleanup(web.join, 5)
             self.addCleanup(endpoint.shutdown)
-            allow = False
-            decisions = []
+            self.allow = False
+            self.decisions = []
 
             async def approval(_ctx, params):
-                decisions.append(params.message)
-                return types.ElicitResult(action="accept" if allow else "decline", content={} if allow else None)
+                self.decisions.append(params.message)
+                return types.ElicitResult(action="accept" if self.allow else "decline", content={} if self.allow else None)
 
             configuration = json.loads((PACKAGE / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["warlock"]
             params = StdioServerParameters(
@@ -145,14 +323,13 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
             )
 
             async with stdio_client(params) as (read, write), ClientSession(
-                read, write, elicitation_callback=approval, read_timeout_seconds=40
+                read, write, elicitation_callback=approval
             ) as client:
-                await client.initialize()
-                tools = (await client.list_tools()).tools
+                await wait_for(client.initialize(), 40)
+                tools = (await wait_for(client.list_tools(), 40)).tools
                 names = {tool.name for tool in tools}
                 self.assertEqual(len(names), len(tools))
-                # This job runs the pinned v{WARLOCK_VERSION} release. The source catalog is tested by warlock-mcp.
-                self.assertEqual(len(names), 67)
+                self.assertEqual(len(names), 66 if RELEASE_UNIFIED else 67)
                 self.assertSetEqual(
                     {name.removeprefix("warlock_archivist_") for name in names if name.startswith("warlock_archivist_")},
                     {"status", "check", "search", "get", "codemap", "review", "sync", "mv", "undo"},
@@ -162,63 +339,25 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
 
                 async def call(name, args=None, *, error=None):
                     self.assertIn(name, names)
-                    result = await client.call_tool(name, args or {})
-                    value = result.structured_content
+                    result = await wait_for(client.call_tool(name, args or {}), 40)
+                    wire = result.model_dump(by_alias=True)
+                    value = wire["structuredContent"]
                     if error is not None:
-                        self.assertTrue(result.is_error, (name, value))
+                        self.assertTrue(wire["isError"], (name, value))
                         self.assertEqual(value["error"]["code"], error, (name, value))
                     else:
-                        self.assertFalse(result.is_error, (name, value, result.content))
+                        self.assertFalse(wire["isError"], (name, value, result.content))
                     return value
 
-                status = await call("warlock_status")
-                for component in ("lexicon", "arcana", "pitlord", "archivist"):
-                    self.assertEqual(status["versions"][component], WARLOCK_VERSION)
-                help_text = await call("warlock_help", {"topic": "manual"})
-                self.assertIn("## Setup", help_text["text"])
-                listing = await call("warlock_help", {"topic": "tools"})
-                self.assertSetEqual(names, {row["name"] for row in listing["tools"]})
-                guide = await call("warlock_help", {"topic": "archivist"})
-                self.assertIn("warlock_archivist_search", guide["text"])
-                self.assertEqual(decisions, [])
+                before = await self.check_initialization(call, names, semantic, indexer, repo)
 
-                await call("warlock_lexicon_init", {"languages": ["rust"]}, error="approval_required")
-                self.assertFalse((repo / ".lexicon").exists())
-                self.assertFalse((repo / ".warlock" / "lexicon").exists())
-                allow = True
-                setup = await call("warlock_lexicon_init", {"languages": ["rust"]})
-                self.assertTrue(setup["state"]["graph_matches_lexicon"], setup)
-                before = setup["state"]["arcana"]
-                await call("warlock_lexicon_consumer_add", {"name": "arcana"})
-                self.assertEqual((await call("warlock_lexicon_consumer_list"))["consumers"],
-                                 [{"name": "arcana", "approved": True}])
-
-                found = await call("warlock_lexicon_find", {"query": "respond", "snapshot": before})
+                found = await call(semantic + "find", {"query": "respond", "snapshot": before})
                 self.assertEqual(found["result"][0]["path"], "src/worker.rs")
-                await call("warlock_lexicon_show", {"selector": "respond", "snapshot": before})
-                await call("warlock_lexicon_refs", {"selector": "respond", "snapshot": before})
-                await call("warlock_lexicon_calls", {"selector": "respond", "snapshot": before})
+                await call(semantic + "show", {"selector": "respond", "snapshot": before})
+                await call(semantic + "refs", {"selector": "respond", "snapshot": before})
+                await call(semantic + "calls", {"selector": "respond", "snapshot": before})
 
-                graph_ops = (await call("warlock_arcana_capabilities"))["result"]["operations"]
-                self.assertTrue(all("warlock_arcana_" + op in names for op in graph_ops))
-                route = (await call("warlock_arcana_resolve_symbol", {"name": "route"}))["result"]["nodes"][0]["node_id"]
-                worker = (await call("warlock_arcana_resolve_symbol", {"name": "respond"}))["result"]["nodes"][0]["node_id"]
-                chain = await call("warlock_arcana_shortest_call_chain",
-                                   {"snapshot": before, "from_node_id": route, "to_node_id": worker})
-                self.assertTrue(chain["result"]["found"])
-                for name, arguments in [
-                    ("stats", {}), ("search_nodes", {"query": "route"}), ("resolve_file", {"path": "src/lib.rs"}),
-                    ("list_nodes", {"limit": 3}), ("export_graph", {"limit": 3}),
-                    ("neighbors", {"snapshot": before, "node_id": worker, "direction": "incoming"}),
-                    ("paths", {"snapshot": before, "from_node_id": route, "to_node_id": worker}),
-                    ("reachability", {"snapshot": before, "entry_node_ids": [route]}),
-                    ("impact", {"snapshot": before, "node_id": worker}),
-                    ("dead_symbols", {"snapshot": before, "entry_node_ids": [route]}),
-                    ("operational_role", {"snapshot": before, "node_id": worker}),
-                    ("architecture_summary", {}), ("unresolved", {}),
-                ]:
-                    value = await call("warlock_arcana_" + name, arguments)
-                    self.assertEqual(value["snapshot"], before)
+                await self.check_graph_queries(call, names, before)
 
                 await call("warlock_pitlord_inspect")
                 await call("warlock_pitlord_scan")
@@ -236,10 +375,10 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(Path(report["artifact"]["path"]).is_file())
                 baseline = (await call("warlock_pitlord_baseline", {"policy": "policy.json"}))["result"]
                 save = {"kind": "baseline", "path": "baseline.json", "document": baseline}
-                allow = False
+                self.allow = False
                 await call("warlock_pitlord_save", save, error="approval_required")
                 self.assertFalse((repo / "baseline.json").exists())
-                allow = True
+                self.allow = True
                 created = await call("warlock_pitlord_save", save)
                 self.assertEqual(created["path"], "baseline.json")
                 check = await call("warlock_pitlord_check", {"policy": "policy.json", "baseline": "baseline.json"})
@@ -249,13 +388,13 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
 
                 entry.write_text("mod worker;\npub fn route() -> i32 { worker::respond() }\npub fn health() -> i32 { route() }\n",
                                  encoding="utf-8")
-                refreshed = await call("warlock_lexicon_scan")
-                after = refreshed["state"]["arcana"]
+                refreshed = await call(semantic + "scan")
+                after = refreshed["analysis"]["generation"] if RELEASE_UNIFIED else refreshed["state"]["arcana"]
                 self.assertNotEqual(after, before)
                 comparison = await call("warlock_arcana_diff", {"snapshot": after, "other_snapshot": before})
                 self.assertGreater(comparison["result"]["counts"]["added"], 0)
                 await call("warlock_pitlord_diff", {"before": before, "after": after, "policy": "policy.json"})
-                facts = await call("warlock_lexicon_export", {"snapshot": after, "languages": ["rust"]})
+                facts = await call(semantic + "export", {"snapshot": after, "languages": ["rust"]})
                 rust_facts = next(file["id"] for file in facts["files"] if file["id"].endswith("/rust.jsonl"))
                 standalone = await call("warlock_arcana_import_facts", {"facts": rust_facts})
                 await call("warlock_arcana_stats", {"snapshot": standalone["snapshot"]})
@@ -265,26 +404,26 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 })
                 self.assertNotEqual(updated["snapshot"], standalone["snapshot"])
                 await call("warlock_arcana_stats", {"snapshot": updated["snapshot"]})
-                preview = await call("warlock_lexicon_gc_preview")
-                await call("warlock_lexicon_gc_apply", {"preview": preview["preview"], "retain": preview["retain"]})
-                await call("warlock_lexicon_languages")
-                await call("warlock_lexicon_doctor")
-                await call("warlock_lexicon_set_languages", {"languages": ["rust"]})
-                await call("warlock_lexicon_rebuild", {"languages": ["rust"]})
-                await call("warlock_lexicon_consumer_add", {"name": "version-probe"})
-                consumers = (await call("warlock_lexicon_consumer_list"))["consumers"]
+                preview = await call(semantic + "gc_preview")
+                await call(semantic + "gc_apply", {"preview": preview["preview"], "retain": preview["retain"]})
+                await call(semantic + "languages")
+                await call(semantic + "doctor")
+                await call(semantic + "set_languages", {"languages": ["rust"]})
+                await call(semantic + "rebuild", {"languages": ["rust"]})
+                await call(semantic + "consumer_add", {"name": "version-probe"})
+                consumers = (await call(semantic + "consumer_list"))["consumers"]
                 self.assertIn({"name": "version-probe", "approved": True}, consumers)
-                version = await call("warlock_lexicon_consumer_run", {"name": "version-probe"})
+                version = await call(semantic + "consumer_run", {"name": "version-probe"})
                 self.assertIn("version-probe", version["summary"])
-                await call("warlock_lexicon_consumer_remove", {"name": "version-probe"})
-                started = await call("warlock_lexicon_watch_start")
+                await call(semantic + "consumer_remove", {"name": "version-probe"})
+                started = await call(semantic + "watch_start")
                 self.assertTrue(started["running"])
-                self.assertTrue((await call("warlock_lexicon_watch_status"))["running"])
-                self.assertFalse((await call("warlock_lexicon_watch_stop"))["running"])
-                allow = False
+                self.assertTrue((await call(semantic + "watch_status"))["running"])
+                self.assertFalse((await call(semantic + "watch_stop"))["running"])
+                self.allow = False
                 await call("warlock_arcana_vectorize", error="approval_required")
                 self.assertFalse(endpoint.inputs)
-                allow = True
+                self.allow = True
                 await call("warlock_arcana_vectorize", {"batch_size": 8, "batch_concurrency": 1})
                 await call("warlock_arcana_semantic_query", {"query": "route handler"})
                 self.assertTrue(any("route handler" in text for text in endpoint.inputs))
@@ -317,10 +456,10 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 text = "# Guide\n\n## Usage\nSearch the BM25 index.\n"
                 guide.write_text(text, encoding="utf-8")
                 await call("warlock_archivist_status")
-                allow = False
+                self.allow = False
                 await call("warlock_archivist_sync", error="approval_required")
                 self.assertFalse((docs / "INDEX.md").exists())
-                allow = True
+                self.allow = True
                 await call("warlock_archivist_sync")
                 self.assertTrue((docs / "INDEX.md").is_file())
                 await call("warlock_archivist_check")
@@ -337,7 +476,7 @@ class HermesWarlockSmoke(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("](guide.md)", (docs / "INDEX.md").read_text(encoding="utf-8"))
                 self.assertFalse((docs / "moved.md").exists())
                 self.assertEqual(guide.read_text(encoding="utf-8"), text)
-                self.assertGreater(len(decisions), 10)
+                self.assertGreater(len(self.decisions), 10)
 
 
 
@@ -353,25 +492,29 @@ from tools.registry import registry
 
 discover_plugins()
 skills = get_plugin_manager().list_plugin_skills("warlock")
-assert set(skills) == {"warlock", "lexicon", "arcana", "pitlord-diagnostics", "pitlord-policy", "archivist"}, skills
+assert set(skills) == {"warlock", "arcana", "pitlord-diagnostics", "pitlord-policy", "archivist"}, skills
 try:
     names = set(discover_mcp_tools())
     namespace = "mcp__warlock__"
     help_result = json.loads(registry.dispatch(namespace + "warlock_help", {"topic": "tools"}))
     expected = {namespace + row["name"] for row in json.loads(help_result["result"])["tools"]}
-    assert len(expected) == 67 and {name for name in names if name.startswith(namespace)} == expected, names
+    unified = os.environ["WARLOCK_TEST_UNIFIED"] == "1"
+    assert len(expected) == (66 if unified else 67) and {name for name in names if name.startswith(namespace)} == expected, names
     result = json.loads(registry.dispatch(namespace + "warlock_status", {}))
     status = json.loads(result["result"])
-    assert status["versions"]["lexicon"] == os.environ["WARLOCK_TEST_VERSION"], status
+    assert status["versions"]["arcana"] == os.environ["WARLOCK_TEST_VERSION"], status
+    if unified:
+        assert status["toolset_version"] == "0.3.0", status
 
     repo = Path(os.environ["WARLOCK_REPO"])
-    init = namespace + "warlock_lexicon_init"
+    init = namespace + ("warlock_arcana_init" if unified else "warlock_lexicon_init")
     args = {"languages": ["rust"]}
     with bound_form_asker(lambda questions: {"outcome": "cancelled"}):
-        declined = json.loads(registry.dispatch(init, args))
-    assert "approval_required" in json.dumps(declined), declined
+        cancelled = json.loads(registry.dispatch(init, args))
+    code = "cancelled" if unified else "approval_required"
+    assert json.loads(cancelled["error"])["error"]["code"] == code, cancelled
     assert not (repo / ".lexicon").exists()
-    assert not (repo / ".warlock" / "lexicon").exists()
+    assert not (repo / ".warlock" / ("arcana" if unified else "lexicon")).exists()
 
     def approve(questions):
         return {"outcome": "submitted", "answers": {questions[0]["qid"]: questions[0]["choices"][0]}}
@@ -380,7 +523,10 @@ try:
         accepted = json.loads(registry.dispatch(init, args))
     assert "result" in accepted, accepted
     state = json.loads(accepted["result"])
-    assert state["state"]["graph_matches_lexicon"], state
+    if unified:
+        assert state["analysis"]["generation"] and state["analysis"]["snapshot_id"], state
+    else:
+        assert state["state"]["graph_matches_lexicon"], state
     docs = repo / "docs"
     docs.mkdir()
     (docs / "guide.md").write_text("# Guide\\n\\n## Usage\\nSearch the BM25 index.\\n", encoding="utf-8")
@@ -412,6 +558,7 @@ class StockHermesDiscovery(unittest.TestCase):
             (repo / "src" / "lib.rs").write_text("pub fn value() -> u32 { 1 }\n", encoding="utf-8")
             env = {**os.environ, "HERMES_HOME": str(home), "WARLOCK_REPO": str(repo),
                    "WARLOCK_HOME": BUNDLE, "WARLOCK_TEST_VERSION": WARLOCK_VERSION,
+                   "WARLOCK_TEST_UNIFIED": str(int(RELEASE_UNIFIED)),
                    "PYTHONDONTWRITEBYTECODE": "1"}
             # Stock discovery populates a fresh dependency cache in this profile.
             probe = subprocess.run([sys.executable, "-c", PROFILE_PROBE], env=env, capture_output=True,

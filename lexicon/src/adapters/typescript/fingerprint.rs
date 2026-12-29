@@ -1,3 +1,32 @@
+use std::path::{Path, PathBuf};
+
+use crate::AdapterError;
+
+pub(super) fn installed_modules(entrypoint: &Path) -> Result<Vec<(String, PathBuf)>, AdapterError> {
+    // The packaged CLI imports sibling JavaScript modules. Hash those too so
+    // a helper update need not change the launcher or the CLI entrypoint.
+    let Some(parent) = entrypoint.parent().filter(|path| path.ends_with("dist")) else {
+        return Ok(Vec::new());
+    };
+    let entries = match std::fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut modules = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path == entrypoint || path.extension().is_none_or(|ext| ext != "js") || !path.is_file() {
+            continue;
+        }
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            modules.push((name.to_owned(), path));
+        }
+    }
+    modules.sort_unstable();
+    Ok(modules)
+}
+
 pub(super) fn implementation_fingerprint(version: &str) -> String {
     super::super::fingerprint::source_fingerprint(
         version,
@@ -43,6 +72,10 @@ pub(super) fn implementation_fingerprint(version: &str) -> String {
             (
                 "adapter/src/call-targets.ts",
                 include_bytes!("../../../adapters/typescript/src/call-targets.ts"),
+            ),
+            (
+                "adapter/src/cli.ts",
+                include_bytes!("../../../adapters/typescript/src/cli.ts"),
             ),
             (
                 "adapter/src/contract.ts",

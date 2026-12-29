@@ -9,8 +9,7 @@ warlock \- unified front-door CLI for the Warlock Toolchain
 .SH DESCRIPTION
 .B warlock
 composes the standalone Warlock Toolchain binaries
-.RB ( lexicon ,
-.BR arcana ,
+.RB ( arcana ,
 .BR pitlord ,
 .BR cerberus ,
 .BR scribe ,
@@ -27,15 +26,10 @@ is set; otherwise the executable's own directory is checked first, then
 .SH COMMANDS
 .TP
 .BI init " [\-\-repo path] [\-\-json]"
-Run
-.BR "lexicon init" ,
-.BR "lexicon scan" ,
-and
-.B "arcana sync"
-in order and report a
-.B warlock.sync.v1
-result. Fails closed with the failing step's exit code and
-.BR failed_step .
+Initialize Arcana and publish the first index and graph. Initialize Archivist
+when applicable. Report a
+.B warlock.sync.v2
+result.
 .TP
 .BI "init \-\-mcp" " client [\-\-repo path] [\-\-data-dir path] [\-\-write path] [\-\-force] [\-\-json]"
 Forward to
@@ -44,23 +38,15 @@ to render a ready-to-paste MCP client configuration.
 .TP
 .BI sync " [\-\-repo path] [\-\-json]"
 Run
-.B "lexicon scan"
-followed by
-.BR "arcana sync" ,
-failing closed with the failing step's exit code.
+.B "arcana scan"
+to publish the index and graph together.
 .TP
 .BI status " [\-\-repo path] [\-\-json]"
 Probe
-.BR "lexicon status" ,
-.B "arcana status"
-(with
-.B \-\-state
-when
-.B ARCANA_STATE_DIR
-is set),
+.B "arcana status" ,
 .BR "scribe check" ,
 and Pitlord policy presence; report
-.BR warlock.status.v1 .
+.BR warlock.status.v2 .
 .TP
 .BI doctor " [args...]"
 Forward to
@@ -80,18 +66,18 @@ when a policy is explicit or detected
 otherwise, plus
 .BR "scribe check" ;
 report
-.BR warlock.review.v1 .
+.BR warlock.review.v2 .
 Conflicting
 .B \-\-policy
 values are rejected with a usage error.
 .TP
 .BI watch " [args...]"
 Forward to
-.BR "lexicon demon" .
+.BR "arcana watch" .
 .TP
 .BI find " [args...]"
 Forward to
-.BR "lexicon find" .
+.BR "arcana find" .
 .TP
 .BR impact ", " query " [args...]"
 Forward to
@@ -104,7 +90,7 @@ Launch the optional native GUI
 .RB ( warlock-ui )
 when installed; exits 1 with a clear message when the component is missing.
 .TP
-.BR lexicon | arcana | pitlord | scribe | mcp " [args...]"
+.BR arcana | pitlord | scribe | mcp " [args...]"
 Pass-throughs: forward every argument and the child's exit code unchanged.
 .SH OPTIONS
 .TP
@@ -127,28 +113,12 @@ Print the version.
 Default bundle directory used to resolve toolchain binaries from
 .IB bundle /bin .
 .TP
-.B LEXICON_STATE_DIR
-Lexicon state override, forwarded to
-.B "arcana sync"
-as
-.BR \-\-lexicon ;
-relative paths resolve against
-.BR \-\-repo .
-.TP
 .B ARCANA_STATE_DIR
-Arcana state override, forwarded as
-.BR \-\-state ;
-relative paths resolve against
-.BR \-\-repo .
+Arcana state base override. Relative paths resolve from the working directory.
 .SH FILES
 .TP
-.I .warlock/lexicon/
-Lexicon index state (legacy
-.IR .lexicon/ ).
-.TP
-.I .warlock/arcana/
-Arcana graph state (legacy
-.IR .arcana/ ).
+.I .warlock/arcana/v2/
+Arcana index and graph state.
 .TP
 .I .warlock/pitlord/
 Optional auto-detected Pitlord policy location.
@@ -185,7 +155,6 @@ Run the full review gate:
 Use a staged bundle:
 .B warlock \-\-bundle ./build status
 .SH SEE ALSO
-.BR lexicon (1),
 .BR arcana (1),
 .BR pitlord (1),
 .BR scribe (1),

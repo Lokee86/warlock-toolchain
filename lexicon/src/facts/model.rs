@@ -98,7 +98,7 @@ impl FactRecord {
         }
     }
 
-    pub(crate) fn owner(&self) -> Option<&str> {
+    pub fn owner(&self) -> Option<&str> {
         match self {
             Self::Node(value) => value.owner.as_deref(),
             Self::Edge(value) => value.owner.as_deref(),
@@ -106,7 +106,7 @@ impl FactRecord {
         }
     }
 
-    pub(crate) fn span(&self) -> Option<&SourceSpan> {
+    pub fn span(&self) -> Option<&SourceSpan> {
         match self {
             Self::Node(value) => value.span.as_ref(),
             Self::Edge(value) => value.span.as_ref(),

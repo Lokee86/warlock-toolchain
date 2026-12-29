@@ -38,7 +38,7 @@ Semantic propagation uses a bounded fixed-point pass over the parsed function se
 
 ## Calls in macro arguments
 
-This section covers the native adapter in `lexicon/src/adapters/rust/`, used by `lexicon init --languages rust` and subsequent scans. The standalone `syn` adapter invoked by `cargo run` above records only the outer macro.
+This section covers the native adapter in `lexicon/src/adapters/rust/`, used by `arcana init --languages rust` and subsequent scans. The standalone `syn` adapter invoked by `cargo run` above records only the outer macro.
 
 The native adapter reparses a macro's delimited argument list at its original source location. Short expressions such as `vec![f()]` and `assert_eq!(f(), 1)` work even at the beginning of a file. In expression-shaped input such as `assert_eq!(helper::<u8>(), 1)` or `vec![sub::build()]` it records resolved path calls, including calls inside nested arguments. A known local function binding takes precedence over a same-named module function. Local patterns in blocks, loops and match arms shadow outer names. Function declarations contribute no calls to the enclosing function, and a closure body's calls belong to the closure node rather than its owner; a callable passed to a known higher-order method (for example `map`, `filter`, `any`, `fold`, or `unwrap_or_else`) instead emits a `possible-calls` edge from the enclosing function, preserving the uncertainty that the callback may not run.
 

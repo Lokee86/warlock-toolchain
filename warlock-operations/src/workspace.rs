@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::{Arguments, Fields, Handler, operation};
-use crate::{Error, Result, TOOLSET_VERSION, arcana, archivist, help, lexicon, pitlord};
+use crate::{Error, Result, TOOLSET_VERSION, analysis, arcana, archivist, help, pitlord};
+use ::arcana::publication::{self, Pin};
 
 const MAX_DOCUMENT: u64 = 1_048_576;
 
@@ -21,22 +22,29 @@ pub struct Configuration {
     pub embedding_endpoint: Option<String>,
     /// Set only by a host that runs this process and its children inside the
     /// caller's filesystem, process, environment and network restrictions.
+    #[cfg(feature = "cerberus")]
     #[serde(skip)]
     pub cerberus_inherit_sandbox: bool,
     /// Trusted packaged Cerberus executable for embedded macOS hosts whose
     /// executable does not have a Cerberus sibling. Never set from a request.
+    #[cfg(feature = "cerberus")]
     #[serde(skip)]
     pub cerberus_launcher: Option<PathBuf>,
 }
 
+pub(crate) struct GraphSelection {
+    pub id: String,
+    pub directory: PathBuf,
+    pub pin: Option<Pin>,
+}
+
 pub struct Workspace {
     pub(crate) root: PathBuf,
-    lexicon_dir: PathBuf,
     arcana_dir: PathBuf,
     pub(crate) data: PathBuf,
     pub(crate) configuration: Configuration,
     pub(crate) lock: Mutex<()>,
-    pub(crate) watcher: Mutex<Option<lexicon::Watcher>>,
+    pub(crate) watcher: Mutex<Option<analysis::Watcher>>,
     root_handle: Handle,
     profile_root: PathBuf,
     profile_handle: Handle,
@@ -48,6 +56,7 @@ pub struct PreparedCall {
     arguments: Fields,
     approval: Option<Value>,
     save: Option<pitlord::PolicySave>,
+    #[cfg(feature = "cerberus")]
     edit: Option<cerberus::Prepared>,
     consumer_review: Option<Value>,
     workspace: Arc<Workspace>,
@@ -68,9 +77,13 @@ impl PreparedCall {
         approved: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Value> {
-        let edit = self.edit.is_some();
+        #[cfg(feature = "cerberus")]
+        if self.edit.is_some() {
+            return self
+                .dispatch(approved, cancelled)
+                .map_err(Error::before_edit);
+        }
         self.dispatch(approved, cancelled)
-            .map_err(|e| if edit { e.before_edit() } else { e })
     }
 
     fn dispatch(self, approved: bool, cancelled: impl Fn() -> bool) -> Result<Value> {
@@ -94,9 +107,30 @@ impl PreparedCall {
         let workspace = Arc::clone(&self.workspace);
         workspace.check_grant()?;
         if self.operation.handler == Handler::Watch
-            && self.operation.name == "warlock_lexicon_watch_stop"
+            && self.operation.name == "warlock_arcana_watch_stop"
         {
-            return lexicon::watch(&workspace, &self.operation.name, &self.arguments);
+            return analysis::watch(
+                &workspace,
+                &self.operation.name,
+                &self.arguments,
+                None,
+                &cancelled,
+            );
+        }
+        if self.operation.handler == Handler::Watch
+            && self.operation.name == "warlock_arcana_watch_start"
+        {
+            // The startup worker rechecks the approval under the writer lock.
+            // Do not wait for that lock while starting or cancelling a watcher.
+            check_cancel()?;
+            self.validate_consumers()?;
+            return analysis::watch(
+                &workspace,
+                &self.operation.name,
+                &self.arguments,
+                self.consumer_review.as_ref(),
+                &cancelled,
+            );
         }
         let _guard = workspace
             .lock
@@ -111,7 +145,7 @@ impl PreparedCall {
         workspace.check()?;
         let name = &self.operation.name;
         let args = &self.arguments;
-        if lexicon::review(workspace, name, args)? != self.consumer_review {
+        if analysis::review(workspace, name, args)? != self.consumer_review {
             return Err(Error::new(
                 "approval_required",
                 "The consumer definitions changed. Review and approve the updated operation.",
@@ -122,6 +156,7 @@ impl PreparedCall {
 
     fn invoke(self, cancelled: impl Fn() -> bool) -> Result<Value> {
         let workspace = &self.workspace;
+        #[cfg(feature = "cerberus")]
         if let Some(edit) = self.edit {
             return edit
                 .execute(|| workspace.check_grant().is_ok(), cancelled)
@@ -131,15 +166,34 @@ impl PreparedCall {
         let name = &self.operation.name;
         let args = &self.arguments;
         match self.operation.handler {
-            Handler::Cerberus => unreachable!("missing prepared edits"),
+            #[cfg(feature = "cerberus")]
+            Handler::Cerberus => unreachable!("missing prepared edit"),
             Handler::Status => workspace.status(),
             Handler::Help => help(&Value::Object(args.clone())),
-            Handler::Lexicon => lexicon::run(workspace, name, args, &cancelled),
-            Handler::Lookup => lexicon::lookup(workspace, name, args),
+            Handler::Analysis => analysis::run(
+                workspace,
+                name,
+                args,
+                self.consumer_review.as_ref(),
+                &cancelled,
+            ),
+            Handler::Lookup => analysis::lookup(workspace, name, args),
             Handler::Graph => arcana::query(workspace, name, args),
             Handler::Arcana => arcana::run(workspace, name, args),
-            Handler::Consumer => lexicon::consumer(workspace, name, args),
-            Handler::Watch => lexicon::watch(workspace, name, args),
+            Handler::Consumer => analysis::consumer(
+                workspace,
+                name,
+                args,
+                self.consumer_review.as_ref(),
+                &cancelled,
+            ),
+            Handler::Watch => analysis::watch(
+                workspace,
+                name,
+                args,
+                self.consumer_review.as_ref(),
+                &cancelled,
+            ),
             Handler::Pitlord => pitlord::run(workspace, name, args),
             Handler::Save => {
                 pitlord::save(workspace, args, self.save.expect("prepared policy review"))
@@ -213,8 +267,7 @@ impl Workspace {
         let root_handle = Handle::from_path(&root)?;
         let profile_handle = Handle::from_path(&profile_root)?;
         let workspace = Arc::new(Self {
-            lexicon_dir: local_state(&root, "lexicon")?,
-            arcana_dir: local_state(&root, "arcana")?,
+            arcana_dir: PathBuf::from(".warlock/arcana/v2"),
             root,
             data,
             configuration,
@@ -235,16 +288,7 @@ impl Workspace {
             && self.check_identity().is_ok()
     }
 
-    pub fn prepare(self: &Arc<Self>, name: &str, arguments: &Value) -> Result<PreparedCall> {
-        let operation = operation(name)?;
-        if operation.handler == Handler::Cerberus {
-            return self
-                .prepare_edit(operation, arguments)
-                .map_err(Error::before_edit);
-        }
-        self.prepare_operation(operation, arguments)
-    }
-
+    #[cfg(feature = "cerberus")]
     fn prepare_edit(
         self: &Arc<Self>,
         operation: &'static crate::Operation,
@@ -299,15 +343,6 @@ impl Workspace {
     fn effects(&self, operation: &crate::Operation, fields: &Fields) -> Result<Vec<String>> {
         let name = operation.name.as_str();
         let mut effects = operation.effect.iter().cloned().collect::<Vec<_>>();
-        if matches!(
-            name,
-            "warlock_lexicon_init"
-                | "warlock_lexicon_set_languages"
-                | "warlock_arcana_sync"
-                | "warlock_lexicon_consumer_add"
-        ) {
-            effects.push("update .gitignore if required by the generated state directories".into());
-        }
         if fields.enabled("save_report") {
             effects.push("write a report artifact to the profile".into());
         }
@@ -319,13 +354,6 @@ impl Workspace {
         }
         if matches!(
             name,
-            "warlock_lexicon_init" | "warlock_arcana_sync" | "warlock_lexicon_consumer_add"
-        ) && (fields.enabled("register_consumer") || fields.word("name") == Some("arcana"))
-        {
-            self.arcana_binary()?;
-        }
-        if matches!(
-            name,
             "warlock_arcana_vectorize" | "warlock_arcana_semantic_query"
         ) {
             effects.push(format!("send the request to {}", self.endpoint()?));
@@ -333,15 +361,18 @@ impl Workspace {
         Ok(effects)
     }
 
-    fn prepare_operation(
-        self: &Arc<Self>,
-        operation: &'static crate::Operation,
-        arguments: &Value,
-    ) -> Result<PreparedCall> {
+    pub fn prepare(self: &Arc<Self>, name: &str, arguments: &Value) -> Result<PreparedCall> {
+        let operation = operation(name)?;
+        #[cfg(feature = "cerberus")]
+        if operation.handler == Handler::Cerberus {
+            return self
+                .prepare_edit(operation, arguments)
+                .map_err(Error::before_edit);
+        }
         let name = operation.name.as_str();
         let fields = operation.validate(arguments)?;
         // Joining a watcher needs the original grant, even if its state layout changed.
-        if operation.handler == Handler::Watch && name == "warlock_lexicon_watch_stop" {
+        if operation.handler == Handler::Watch && name == "warlock_arcana_watch_stop" {
             self.check_grant()?;
         } else {
             self.check()?;
@@ -350,7 +381,7 @@ impl Workspace {
             .then(|| pitlord::prepare_save(self, &fields))
             .transpose()?;
         let effects = self.effects(operation, &fields)?;
-        let consumer_review = lexicon::review(self, name, &fields)?;
+        let consumer_review = analysis::review(self, name, &fields)?;
         let approval = (!effects.is_empty()).then(|| {
             let mut arguments = fields.clone();
             arguments.remove("document");
@@ -359,8 +390,8 @@ impl Workspace {
                 "effects": effects,
                 "arguments": arguments,
             });
-            if name == "warlock_lexicon_gc_apply" {
-                value["target"] = json!(self.lexicon_root());
+            if name == "warlock_arcana_gc_apply" {
+                value["target"] = json!(self.arcana_root());
             }
             if let Some(consumers) = &consumer_review {
                 value["consumers"] = consumers.clone();
@@ -377,6 +408,7 @@ impl Workspace {
             arguments: fields,
             approval,
             save,
+            #[cfg(feature = "cerberus")]
             edit: None,
             consumer_review,
             workspace: Arc::clone(self),
@@ -384,148 +416,124 @@ impl Workspace {
     }
 
     fn status(&self) -> Result<Value> {
-        let state = self.state()?;
-        let lexicon = self.lexicon_root();
-        let (config, setup) =
-            if state["lexicon"].is_null() && !lexicon.join("config.json").try_exists()? {
-                (None, "Run warlock_lexicon_init to index the checkout.")
-            } else {
-                let status = ::lexicon::api::status_at(&self.root, &lexicon)
-                    .map_err(|error| Error::new("command_failed", error))?;
-                let setup = if state["graph_matches_lexicon"] == true {
-                    "The published snapshots are aligned."
-                } else {
-                    "Run warlock_arcana_sync to align the published snapshots."
-                };
-                let config = json!({
-                    "enabled_languages": status.enabled_languages,
-                    "detected_languages": status.detected_languages,
-                    "registered_consumers": status.registered_consumers,
-                });
-                (Some(config), setup)
-            };
+        let analysis = analysis_status(&self.root)?;
+        let setup = match analysis["freshness"].as_str() {
+            Some("current") => "Arcana is current.",
+            Some("stale") => "Run warlock_arcana_scan to include recent edits.",
+            _ => "Run warlock_arcana_init to publish the first generation.",
+        };
         let adapters = self.adapters();
         Ok(json!({
-            "repo": self.root,
-            "versions": {"lexicon": env!("CARGO_PKG_VERSION"), "arcana": ::arcana::PROJECT_VERSION,
-                "pitlord": env!("CARGO_PKG_VERSION"), "archivist": env!("CARGO_PKG_VERSION")},
-            "expected_warlock": env!("CARGO_PKG_VERSION"),
+            "schema":"warlock.mcp.status.v2", "repo": self.root,
+            "versions": component_versions(),
+            "expected_warlock": option_env!("WARLOCK_MCP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
             "toolset_version": TOOLSET_VERSION,
-            "state": state,
+            "analysis":analysis,
             "adapter_root": adapters.as_ref().ok(),
             "adapters_present": adapters.is_ok(),
             "embedding_configured": self.configuration.embedding_endpoint.is_some(),
-            "lexicon_status": config,
             "setup": setup
         }))
     }
 
-    pub(crate) fn state(&self) -> Result<Value> {
-        let lexicon = self.current("lexicon")?;
-        let arcana = self.current("arcana")?;
-        Ok(
-            json!({"lexicon": lexicon, "arcana": arcana, "graph_matches_lexicon": lexicon.is_some() && lexicon == arcana}),
-        )
-    }
-
-    pub(crate) fn lexicon_root(&self) -> PathBuf {
-        self.root.join(&self.lexicon_dir)
+    pub(crate) fn arcana_base(&self) -> PathBuf {
+        self.root.join(".warlock/arcana")
     }
 
     pub(crate) fn arcana_root(&self) -> PathBuf {
         self.root.join(&self.arcana_dir)
     }
 
-    pub(crate) fn current(&self, component: &str) -> Result<Option<String>> {
-        let directory = match component {
-            "lexicon" => &self.lexicon_dir,
-            "arcana" => &self.arcana_dir,
-            _ => return Err(Error::new("invalid_path", "Unknown state directory.")),
-        };
-        let path = confined(&self.root, &directory.join("CURRENT"))?;
-        match small_file(&path) {
-            Ok(data) => {
-                let id = std::str::from_utf8(&data).unwrap_or("").trim();
-                snapshot_digest(id)?;
-                Ok(Some(id.to_owned()))
-            }
-            Err(e) if e.code == "missing_file" => Ok(None),
-            Err(e) => Err(e),
-        }
+    pub(crate) fn pin(&self, requested: Option<&str>) -> Result<Pin> {
+        self.pin_inner(requested, false)
     }
 
-    pub(crate) fn lexicon_snapshot(&self, requested: Option<&str>) -> Result<String> {
-        let id = match requested {
-            Some(id) => id.to_owned(),
-            None => self.current("lexicon")?.ok_or_else(|| {
-                Error::new(
-                    "needs_index",
-                    "Initialize Lexicon before querying a published snapshot.",
-                )
-            })?,
-        };
-        let digest = snapshot_digest(&id)?;
-        let snapshot = confined(
-            &self.root,
-            &self
-                .lexicon_dir
-                .join("snapshots")
-                .join(format!("{digest}.json")),
-        )?;
-        if !snapshot.is_file() {
+    fn pin_inner(&self, requested: Option<&str>, query: bool) -> Result<Pin> {
+        self.select_generation(
+            requested,
+            if query {
+                publication::pin_repository_for_query
+            } else {
+                publication::pin_repository
+            },
+        )
+    }
+
+    pub(crate) fn symbols(&self, requested: Option<&str>) -> Result<publication::SymbolLookup> {
+        self.select_generation(requested, publication::pin_repository_symbols)
+    }
+
+    fn select_generation<T>(
+        &self,
+        requested: Option<&str>,
+        select: fn(&Path, &Path, Option<&str>) -> std::io::Result<T>,
+    ) -> Result<T> {
+        if let Some(generation) = requested {
+            snapshot_digest(generation)?;
+        }
+        let root = self.arcana_root();
+        if !root.join("CURRENT").try_exists()? {
             return Err(Error::new(
-                "missing_snapshot",
-                format!("Lexicon snapshot is unavailable: {id}"),
+                "needs_index",
+                "Run warlock_arcana_init to publish the first generation.",
             ));
         }
-        Ok(id)
+        let pin = select(&self.root, &root, requested);
+        pin.map_err(|e| {
+            let code = if requested.is_some() && e.kind() == std::io::ErrorKind::NotFound {
+                "missing_snapshot"
+            } else {
+                "invalid_state"
+            };
+            Error::new(code, e)
+        })
     }
 
-    pub(crate) fn graph_snapshot(&self, requested: Option<&str>) -> Result<(String, PathBuf)> {
-        let id = match requested {
-            Some(id) => id.to_owned(),
-            None => {
-                let id = self.lexicon_snapshot(None)?;
-                if self.current("arcana")?.as_deref() != Some(&id) {
-                    return Err(Error::new(
-                        "needs_sync",
-                        "Run warlock_arcana_sync to align Arcana with Lexicon.",
-                    ));
-                }
-                id
-            }
-        };
-        let path = if let Some(artifact) = id.strip_prefix("artifact:") {
+    pub(crate) fn graph_snapshot(&self, requested: Option<&str>) -> Result<GraphSelection> {
+        self.graph_snapshot_inner(requested, false)
+    }
+
+    pub(crate) fn graph_snapshot_for_query(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<GraphSelection> {
+        self.graph_snapshot_inner(requested, true)
+    }
+
+    fn graph_snapshot_inner(&self, requested: Option<&str>, query: bool) -> Result<GraphSelection> {
+        if let Some(id) = requested
+            && let Some(artifact) = id.strip_prefix("artifact:")
+        {
             if !artifact.starts_with("graph-") || artifact.contains('/') {
                 return Err(Error::new(
                     "invalid_snapshot",
                     "Use the standalone graph ID returned by Warlock.",
                 ));
             }
-            confined(
+            let path = confined(
                 &self.data,
                 &Path::new("artifacts")
-                    .join(artifact)
+                    .join(relative(artifact)?)
                     .join("snapshot/repository.manifest"),
-            )?
-        } else {
-            let digest = snapshot_digest(&id)?;
-            confined(
-                &self.root,
-                &self
-                    .arcana_dir
-                    .join("snapshots")
-                    .join(digest)
-                    .join("repository.manifest"),
-            )?
-        };
-        if !path.is_file() {
-            return Err(Error::new(
-                "missing_snapshot",
-                format!("Arcana snapshot is unavailable: {id}"),
-            ));
+            )?;
+            if !path.is_file() {
+                return Err(Error::new(
+                    "missing_snapshot",
+                    format!("Graph artifact unavailable: {id}"),
+                ));
+            }
+            return Ok(GraphSelection {
+                id: id.to_owned(),
+                directory: path.parent().expect("manifest parent").to_owned(),
+                pin: None,
+            });
         }
-        Ok((id, path.parent().expect("manifest has parent").to_owned()))
+        let pin = self.pin_inner(requested, query)?;
+        Ok(GraphSelection {
+            id: pin.generation.clone(),
+            directory: pin.graph.clone(),
+            pin: Some(pin),
+        })
     }
 
     pub(crate) fn file(&self, value: &str) -> Result<PathBuf> {
@@ -570,29 +578,6 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn arcana_binary(&self) -> Result<PathBuf> {
-        let root = directory(
-            self.configuration
-                .bundle
-                .as_deref()
-                .unwrap_or(Path::new("")),
-            "Set a matching Warlock bundle to register the Arcana consumer.",
-        )?;
-        let executable = if cfg!(windows) {
-            "bin/arcana.exe"
-        } else {
-            "bin/arcana"
-        };
-        let path = confined(&root, Path::new(executable))?;
-        if !path.is_file() {
-            return Err(Error::new(
-                "setup_required",
-                "The Warlock bundle has no Arcana executable.",
-            ));
-        }
-        Ok(path)
-    }
-
     pub(crate) fn endpoint(&self) -> Result<&str> {
         let configured = self
             .configuration
@@ -619,7 +604,7 @@ impl Workspace {
         Ok(configured)
     }
 
-    fn check_grant(&self) -> Result<()> {
+    pub(crate) fn check_grant(&self) -> Result<()> {
         self.check_identity()?;
         if !(self.authorized)() {
             return Err(Error::new(
@@ -637,14 +622,7 @@ impl Workspace {
             .file_name()
             .expect("validated Warlock data directory");
         confined(&self.profile_root, &Path::new(data_name).join("artifacts"))?;
-        if local_state(&self.root, "lexicon")? != self.lexicon_dir
-            || local_state(&self.root, "arcana")? != self.arcana_dir
-        {
-            return Err(Error::new(
-                "unsafe_state",
-                "State layout changed. Reopen the checkout.",
-            ));
-        }
+        confined(&self.root, &self.arcana_dir)?;
         confined(&self.root, Path::new(".gitignore"))?;
         for name in [
             "config.json",
@@ -659,10 +637,16 @@ impl Workspace {
             "repo",
             "source-state-v1",
             "interstack-proofs",
+            "consumer-locks",
+            "consumer-pending",
+            "generations",
+            "history",
+            "staging",
+            "vectors",
+            "vector-cache",
+            "pending",
+            "READERS",
         ] {
-            confined(&self.root, &self.lexicon_dir.join(name))?;
-        }
-        for name in ["CURRENT", "LOCK", "snapshots", "vectors", "vector-cache"] {
             confined(&self.root, &self.arcana_dir.join(name))?;
         }
         Ok(())
@@ -682,6 +666,41 @@ impl Workspace {
         }
         Ok(())
     }
+}
+
+fn component_versions() -> Value {
+    json!({
+        "arcana": ::arcana::PROJECT_VERSION,
+        "pitlord": option_env!("PITLORD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+        "archivist": option_env!("SCRIBE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+    })
+}
+
+/// Shared read-only checkout probe for native operations and MCP doctor.
+pub fn analysis_status(repo: &Path) -> Result<Value> {
+    let root = repo.canonicalize()?;
+    let state = ::arcana::config::selected_state_root(&root, Some(&root.join(".warlock/arcana")))
+        .map_err(|e| Error::new("unsafe_state", e))?;
+    let report = ::arcana::operator::ArcanaStatus::read(&::arcana::operator::StatusCommand {
+        repo: root,
+        state,
+        json: true,
+    })
+    .map_err(|e| Error::new("invalid_state", e))?;
+    let initialized = report.generation.is_some();
+    let freshness = if !initialized {
+        "uninitialized"
+    } else if report.stale {
+        "stale"
+    } else {
+        "current"
+    };
+    Ok(
+        json!({"initialized":initialized, "generation":report.generation,"snapshot_id":report.snapshot_id,
+        "freshness":freshness,"warnings":report.warnings,"enabled_languages":report.enabled_languages,
+        "detected_languages":report.detected_languages,"registered_consumers":report.registered_consumers,
+        "recovery_pending":report.recovery_pending}),
+    )
 }
 
 fn directory(path: &Path, message: &str) -> Result<PathBuf> {
@@ -711,59 +730,6 @@ pub(crate) fn relative(value: &str) -> Result<&Path> {
 }
 
 /// Checks each existing prefix so intermediate symlinks and reparse points are rejected.
-// The gateway authorizes only the two conventional, checkout-local layouts.
-fn same_state_path(selected: &Path, expected: &Path) -> bool {
-    if selected == expected {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        // canonicalize() gives the checkout an extended-length drive prefix.
-        // Accept the ordinary spelling without following any state redirects.
-        use std::path::Prefix;
-        let mut left = selected.components();
-        let mut right = expected.components();
-        if let (Some(Component::Prefix(a)), Some(Component::Prefix(b))) =
-            (left.next(), right.next())
-            && let (Prefix::Disk(drive), Prefix::VerbatimDisk(canonical)) = (a.kind(), b.kind())
-        {
-            return drive == canonical && left.as_path() == right.as_path();
-        }
-    }
-    false
-}
-
-#[cfg(windows)]
-#[test]
-fn state_selection_accepts_drive_spelling_without_redirects() {
-    let store = Path::new(r"\\?\C:\repo\.arcana");
-    assert!(same_state_path(Path::new(r"C:\repo\.arcana"), store));
-    assert!(!same_state_path(Path::new(r"D:\repo\.arcana"), store));
-    assert!(!same_state_path(Path::new(r"C:\other\.arcana"), store));
-}
-
-fn local_state(root: &Path, tool: &str) -> Result<PathBuf> {
-    let preferred = Path::new(".warlock").join(tool);
-    let legacy = PathBuf::from(format!(".{tool}"));
-    let selected = if tool == "lexicon" {
-        ::lexicon::config::writable_state_root(root).map_err(|e| Error::new("unsafe_state", e))?
-    } else if !root.join(&preferred).exists() && root.join(&legacy).exists() {
-        root.join(&legacy)
-    } else {
-        root.join(&preferred)
-    };
-    for relative in [preferred, legacy] {
-        if same_state_path(&selected, &root.join(&relative)) {
-            confined(root, &relative)?;
-            return Ok(relative);
-        }
-    }
-    Err(Error::new(
-        "unsafe_state",
-        "The gateway must use checkout-local Lexicon and Arcana state.",
-    ))
-}
-
 pub(crate) fn confined(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut candidate = root.to_owned();
     for component in relative.components() {
@@ -838,4 +804,23 @@ pub(crate) fn check_document(data: Vec<u8>) -> Result<Vec<u8>> {
 
 pub(crate) fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::component_versions;
+
+    #[test]
+    fn status_versions_follow_executable_release_overrides() {
+        let versions = component_versions();
+        assert_eq!(versions["arcana"], ::arcana::PROJECT_VERSION);
+        assert_eq!(
+            versions["pitlord"],
+            option_env!("PITLORD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(
+            versions["archivist"],
+            option_env!("SCRIBE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+        );
+    }
 }

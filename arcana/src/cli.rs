@@ -4,7 +4,46 @@ use std::path::PathBuf;
 use crate::repository::RelationKind;
 use crate::vector::DEFAULT_ENDPOINT;
 
-pub const USAGE: &str = "Usage: arcana [OPTIONS] [COMMAND]\n\nOptions:\n    -h, --help       Print this help message\n    -V, --version    Print version information\n\nCommands:\n    benchmark        Compare overlays with packed snapshot rebuilds\n    import-facts     Compile facts into a verified repository snapshot\n    update-facts     Replace changed-file facts and create a graph overlay\n    sync             Synchronize from Lexicon's current immutable snapshot\n    query            Query exact node names from a packed graph\n    impact           Show impacted dependents for a graph node\n    status           Report the current Arcana synchronization state\n    protocol         Serve machine-readable JSONL snapshot queries\n    vectorize        Build an optional semantic index for the current graph\n    semantic-query   Search the current semantic graph index\n\nImport facts:\n    arcana import-facts --facts <FILE> --output <NEW-DIRECTORY> [--adapter <NAME>] [--adapter-version <VERSION>]\n\nUpdate facts:\n    arcana update-facts --base <repository.manifest> --facts <FILE> --changed <PATH>... --output <NEW-DIRECTORY>\n\nSync:\n    arcana sync [--repo <DIRECTORY>] [--lexicon <DIRECTORY>] [--state <DIRECTORY>] [--register] [--fail-on-warnings]\n\nStatus:\n    arcana status [--repo <DIRECTORY>] [--state <DIRECTORY>] [--json]\n\nQuery:\n    arcana query --graph <FILE> --catalogue <FILE> --name <EXACT-NAME> [--reverse] [--relation <RELATION>]\n\nImpact:\n    arcana impact (--node <ID> | --name <NAME>) [--repo <DIRECTORY>] [--state <DIRECTORY>] [--kind <KIND>] [--path <PATH>] [--relation <RELATION>]... [--max-depth <N>] [--limit <N>] [--json]\n\nProtocol:\n    arcana protocol --snapshot <DIRECTORY>\n\nVectorize:\n    arcana vectorize [--state <DIRECTORY>] [--endpoint <URL>] [--batch-size <N>] [--batch-concurrency <N>]\n\nSemantic query:\n    arcana semantic-query --query <TEXT> [--state <DIRECTORY>] [--expected-snapshot <ID>] [--endpoint <URL>] [--limit <N>] [--json]";
+pub const USAGE: &str = "Usage: arcana [--state DIRECTORY] COMMAND [OPTIONS]
+
+Repository analysis
+    init          Initialize a repository and publish the first index and graph
+    scan          Incrementally refresh both products in one transaction
+    rebuild       Force a fresh index and graph
+    watch         Follow changes using the same writer
+    status        Show the selected generation, semantic ID and freshness
+    doctor        Verify the store and adapter runtimes
+    languages     Inspect or configure language selection
+    inspect       Inspect an artifact
+    export        Export facts
+    gc            Preview or apply reclamation
+    consumer      Manage post-publication consumers
+
+Direct lookup
+    find, show, refs, calls, grep
+
+Graph queries
+    query --name NAME [--reverse] [--relation LABEL]
+    impact (--node ID --generation G | --name NAME) [--kind KIND] [--path PATH]
+           [--relation LABEL]... [--max-depth N] [--limit N] [--json]
+    protocol      Serve arcana.query.v1 over JSON Lines
+    vectorize [--endpoint URL] [--batch-size N] [--batch-concurrency N]
+    semantic-query --query TEXT [--expected-generation G] [--endpoint URL] [--limit N] [--json]
+
+Select a checkout with --repo DIRECTORY. An explicit --state DIRECTORY takes
+precedence over ARCANA_STATE_DIR and the default .warlock/arcana. For query,
+impact and protocol, select an immutable --generation G or a standalone
+--snapshot DIRECTORY. Without a selector, open the current pair.
+
+Standalone artifacts
+    import-facts --facts FILE --output NEW-DIRECTORY [--adapter NAME] [--adapter-version VERSION]
+    update-facts --base MANIFEST --facts FILE --changed PATH... --output NEW-DIRECTORY
+    query --graph FILE --catalogue FILE --name NAME [--reverse] [--relation LABEL]
+    benchmark     Compare overlays with packed snapshot rebuilds
+
+Options
+    -h, --help       Print this help
+    -V, --version    Print version information";
 
 #[derive(Debug)]
 pub enum Command {
@@ -13,7 +52,8 @@ pub enum Command {
     Benchmark(Vec<String>),
     ImportFacts(ImportFactsCommand),
     UpdateFacts(UpdateFactsCommand),
-    Sync(SyncCommand),
+    Repository(Vec<String>),
+    SnapshotQuery(SnapshotQueryCommand),
     Status(StatusCommand),
     Query(QueryCommand),
     Impact(ImpactCommand),
@@ -39,15 +79,26 @@ pub struct UpdateFactsCommand {
 }
 
 #[derive(Debug)]
-pub struct SyncCommand {
-    pub lexicon: PathBuf,
-    pub state: PathBuf,
-    pub register: bool,
-    pub fail_on_warnings: bool,
+pub struct SnapshotQueryCommand {
+    pub selection: GraphSelection,
+    pub name: String,
+    pub reverse: bool,
+    pub relation: Option<RelationKind>,
+}
+
+#[derive(Debug)]
+pub enum GraphSelection {
+    Managed {
+        repo: PathBuf,
+        state: PathBuf,
+        generation: Option<String>,
+    },
+    Artifact(PathBuf),
 }
 
 #[derive(Debug)]
 pub struct StatusCommand {
+    pub repo: PathBuf,
     pub state: PathBuf,
     pub json: bool,
 }
@@ -63,7 +114,7 @@ pub struct QueryCommand {
 
 #[derive(Debug)]
 pub struct ImpactCommand {
-    pub state: PathBuf,
+    pub selection: GraphSelection,
     pub node: Option<u32>,
     pub name: Option<String>,
     pub kind: Option<String>,
@@ -76,11 +127,12 @@ pub struct ImpactCommand {
 
 #[derive(Debug)]
 pub struct ProtocolCommand {
-    pub snapshot: PathBuf,
+    pub selection: GraphSelection,
 }
 
 #[derive(Debug)]
 pub struct VectorizeCommand {
+    pub repo: PathBuf,
     pub state: PathBuf,
     pub endpoint: String,
     pub batch_size: usize,
@@ -89,8 +141,9 @@ pub struct VectorizeCommand {
 
 #[derive(Debug)]
 pub struct SemanticQueryCommand {
+    pub repo: PathBuf,
     pub state: PathBuf,
-    pub expected_snapshot: Option<String>,
+    pub expected_generation: Option<String>,
     pub endpoint: String,
     pub query: String,
     pub limit: usize,
@@ -127,6 +180,8 @@ impl fmt::Display for CliParseError {
 impl std::error::Error for CliParseError {}
 
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, CliParseError> {
+    let mut arguments = arguments.into_iter().collect::<Vec<_>>();
+    normalize_state_arguments(&mut arguments)?;
     let mut arguments = arguments.into_iter();
     let Some(command) = arguments.next() else {
         return Ok(Command::Help);
@@ -138,15 +193,49 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Cli
         "benchmark" => Ok(Command::Benchmark(rest)),
         "import-facts" => Ok(Command::ImportFacts(parse_import_facts(rest)?)),
         "update-facts" => Ok(Command::UpdateFacts(parse_update_facts(rest)?)),
-        "sync" => Ok(Command::Sync(parse_sync(rest)?)),
+        "init" | "scan" | "rebuild" | "watch" | "doctor" | "languages" | "inspect" | "export"
+        | "gc" | "consumer" | "find" | "show" | "refs" | "calls" | "grep" => Ok(
+            Command::Repository(std::iter::once(command).chain(rest).collect()),
+        ),
         "status" => Ok(Command::Status(parse_status(rest)?)),
         _ => parse_leaf_command(&command, rest),
     }
 }
 
+fn normalize_state_arguments(arguments: &mut [String]) -> Result<(), CliParseError> {
+    fn state_width(flag: &str) -> usize {
+        match flag {
+            "--state" => 2,
+            other if other.starts_with("--state=") => 1,
+            _ => 0,
+        }
+    }
+    let position = arguments.first().map_or(0, |first| state_width(first));
+    if position > 0 {
+        if position >= arguments.len() {
+            return Err(CliParseError::MissingRequired("command"));
+        }
+        arguments[..=position].rotate_right(1);
+    }
+    // Subcommand dispatch consumes its verb first. Keep a global state flag
+    // immediately after that verb, ahead of any opaque consumer arguments.
+    let width = arguments.get(1).map_or(0, |flag| state_width(flag));
+    if matches!(
+        arguments.first().map(String::as_str),
+        Some("consumer" | "languages")
+    ) && width > 0
+        && arguments
+            .get(1 + width)
+            .is_some_and(|verb| !verb.starts_with('-'))
+    {
+        arguments[1..=1 + width].rotate_right(1);
+    }
+    Ok(())
+}
+
 fn parse_leaf_command(command: &str, rest: Vec<String>) -> Result<Command, CliParseError> {
     match command {
-        "query" => Ok(Command::Query(parse_query(rest)?)),
+        "query" => parse_query(rest),
         "impact" => Ok(Command::Impact(parse_impact(rest)?)),
         "protocol" => Ok(Command::Protocol(parse_protocol(rest)?)),
         "vectorize" => Ok(Command::Vectorize(parse_vectorize(rest)?)),
@@ -203,36 +292,6 @@ fn parse_update_facts(arguments: Vec<String>) -> Result<UpdateFactsCommand, CliP
     })
 }
 
-fn parse_sync(arguments: Vec<String>) -> Result<SyncCommand, CliParseError> {
-    let mut lexicon = None;
-    let mut repo = None;
-    let mut state = None;
-    let mut register = false;
-    let mut fail_on_warnings = false;
-    parse_options(arguments, |option, value| match option {
-        "--lexicon" => set_path(&mut lexicon, value.as_deref(), "--lexicon"),
-        "--repo" => set_path(&mut repo, value.as_deref(), "--repo"),
-        "--state" => set_path(&mut state, value.as_deref(), "--state"),
-        "--register" if value.is_none() => {
-            register = true;
-            Ok(())
-        }
-        "--fail-on-warnings" if value.is_none() => {
-            fail_on_warnings = true;
-            Ok(())
-        }
-        option => Err(CliParseError::UnknownFlag(option.to_owned())),
-    })?;
-    Ok(SyncCommand {
-        lexicon: sync_input(lexicon.or(repo.clone()))?,
-        state: state
-            .or_else(|| repo.map(|root| repository_state(&root, "arcana")))
-            .unwrap_or_else(default_arcana_state_dir),
-        register,
-        fail_on_warnings,
-    })
-}
-
 fn parse_status(arguments: Vec<String>) -> Result<StatusCommand, CliParseError> {
     let mut repo = None;
     let mut state = None;
@@ -246,15 +305,12 @@ fn parse_status(arguments: Vec<String>) -> Result<StatusCommand, CliParseError> 
         }
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
-    Ok(StatusCommand {
-        state: state
-            .or_else(|| repo.map(|root| repository_state(&root, "arcana")))
-            .unwrap_or_else(default_arcana_state_dir),
-        json,
-    })
+    let (repo, state) = selected_state(repo, state)?;
+    Ok(StatusCommand { state, repo, json })
 }
 
-fn parse_query(arguments: Vec<String>) -> Result<QueryCommand, CliParseError> {
+fn parse_query(arguments: Vec<String>) -> Result<Command, CliParseError> {
+    let mut selector = Selector::default();
     let mut graph = None;
     let mut catalogue = None;
     let mut name = None;
@@ -275,20 +331,29 @@ fn parse_query(arguments: Vec<String>) -> Result<QueryCommand, CliParseError> {
             reverse = true;
             Ok(())
         }
-        option => Err(CliParseError::UnknownFlag(option.to_owned())),
+        option => selector.option(option, value.as_deref()),
     })?;
-    Ok(QueryCommand {
+    let name = name.ok_or(CliParseError::MissingRequired("--name"));
+    if graph.is_none() && catalogue.is_none() {
+        return Ok(Command::SnapshotQuery(SnapshotQueryCommand {
+            selection: selector.finish()?,
+            name: name?,
+            reverse,
+            relation,
+        }));
+    }
+    selector.reject_mixed()?;
+    Ok(Command::Query(QueryCommand {
         graph: graph.ok_or(CliParseError::MissingRequired("--graph"))?,
         catalogue: catalogue.ok_or(CliParseError::MissingRequired("--catalogue"))?,
-        name: name.ok_or(CliParseError::MissingRequired("--name"))?,
+        name: name?,
         reverse,
         relation,
-    })
+    }))
 }
 
 fn parse_impact(arguments: Vec<String>) -> Result<ImpactCommand, CliParseError> {
-    let mut repo = None;
-    let mut state = None;
+    let mut selector = Selector::default();
     let mut node = None;
     let mut name = None;
     let mut kind = None;
@@ -298,8 +363,6 @@ fn parse_impact(arguments: Vec<String>) -> Result<ImpactCommand, CliParseError> 
     let mut limit = None;
     let mut json = false;
     parse_options(arguments, |option, value| match option {
-        "--repo" => set_path(&mut repo, value.as_deref(), "--repo"),
-        "--state" => set_path(&mut state, value.as_deref(), "--state"),
         "--node" => set_u32(&mut node, value.as_deref(), "--node"),
         "--name" => set_string(&mut name, value.as_deref(), "--name"),
         "--kind" => set_string(&mut kind, value.as_deref(), "--kind"),
@@ -317,17 +380,20 @@ fn parse_impact(arguments: Vec<String>) -> Result<ImpactCommand, CliParseError> 
             json = true;
             Ok(())
         }
-        option => Err(CliParseError::UnknownFlag(option.to_owned())),
+        option => selector.option(option, value.as_deref()),
     })?;
     if node.is_some() == name.is_some() {
         return Err(CliParseError::MissingRequired(
             "exactly one of --node <ID> or --name <NAME>",
         ));
     }
+    if node.is_some() && selector.snapshot.is_none() && selector.generation.is_none() {
+        return Err(CliParseError::MissingRequired(
+            "--generation for a graph-local --node",
+        ));
+    }
     Ok(ImpactCommand {
-        state: state
-            .or_else(|| repo.map(|root| repository_state(&root, "arcana")))
-            .unwrap_or_else(default_arcana_state_dir),
+        selection: selector.finish()?,
         node,
         name,
         kind,
@@ -340,22 +406,23 @@ fn parse_impact(arguments: Vec<String>) -> Result<ImpactCommand, CliParseError> 
 }
 
 fn parse_protocol(arguments: Vec<String>) -> Result<ProtocolCommand, CliParseError> {
-    let mut snapshot = None;
-    parse_options(arguments, |option, value| match option {
-        "--snapshot" => set_path(&mut snapshot, value.as_deref(), "--snapshot"),
-        option => Err(CliParseError::UnknownFlag(option.to_owned())),
+    let mut selector = Selector::default();
+    parse_options(arguments, |option, value| {
+        selector.option(option, value.as_deref())
     })?;
     Ok(ProtocolCommand {
-        snapshot: snapshot.ok_or(CliParseError::MissingRequired("--snapshot"))?,
+        selection: selector.finish()?,
     })
 }
 
 fn parse_vectorize(arguments: Vec<String>) -> Result<VectorizeCommand, CliParseError> {
     let mut state = None;
+    let mut repo = None;
     let mut endpoint = None;
     let mut batch_size = None;
     let mut batch_concurrency = None;
     parse_options(arguments, |option, value| match option {
+        "--repo" => set_path(&mut repo, value.as_deref(), "--repo"),
         "--state" => set_path(&mut state, value.as_deref(), "--state"),
         "--endpoint" => set_string(&mut endpoint, value.as_deref(), "--endpoint"),
         "--batch-size" => set_usize(&mut batch_size, value.as_deref(), "--batch-size"),
@@ -366,8 +433,10 @@ fn parse_vectorize(arguments: Vec<String>) -> Result<VectorizeCommand, CliParseE
         ),
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
+    let (repo, state) = selected_state(repo, state)?;
     Ok(VectorizeCommand {
-        state: state.unwrap_or_else(default_arcana_state_dir),
+        state,
+        repo,
         endpoint: endpoint.unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned()),
         batch_size: batch_size.unwrap_or(32),
         batch_concurrency: batch_concurrency.unwrap_or(1),
@@ -376,17 +445,19 @@ fn parse_vectorize(arguments: Vec<String>) -> Result<VectorizeCommand, CliParseE
 
 fn parse_semantic_query(arguments: Vec<String>) -> Result<SemanticQueryCommand, CliParseError> {
     let mut state = None;
-    let mut expected_snapshot = None;
+    let mut repo = None;
+    let mut expected_generation = None;
     let mut endpoint = None;
     let mut query = None;
     let mut limit = None;
     let mut json = false;
     parse_options(arguments, |option, value| match option {
+        "--repo" => set_path(&mut repo, value.as_deref(), "--repo"),
         "--state" => set_path(&mut state, value.as_deref(), "--state"),
-        "--expected-snapshot" => set_string(
-            &mut expected_snapshot,
+        "--expected-generation" => set_string(
+            &mut expected_generation,
             value.as_deref(),
-            "--expected-snapshot",
+            "--expected-generation",
         ),
         "--endpoint" => set_string(&mut endpoint, value.as_deref(), "--endpoint"),
         "--query" => set_string(&mut query, value.as_deref(), "--query"),
@@ -397,9 +468,11 @@ fn parse_semantic_query(arguments: Vec<String>) -> Result<SemanticQueryCommand, 
         }
         option => Err(CliParseError::UnknownFlag(option.to_owned())),
     })?;
+    let (repo, state) = selected_state(repo, state)?;
     Ok(SemanticQueryCommand {
-        state: state.unwrap_or_else(default_arcana_state_dir),
-        expected_snapshot,
+        state,
+        repo,
+        expected_generation,
         endpoint: endpoint.unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned()),
         query: query.ok_or(CliParseError::MissingRequired("--query"))?,
         limit: limit.unwrap_or(10),
@@ -407,38 +480,63 @@ fn parse_semantic_query(arguments: Vec<String>) -> Result<SemanticQueryCommand, 
     })
 }
 
-fn sync_input(explicit: Option<PathBuf>) -> Result<PathBuf, CliParseError> {
-    let input = explicit.or_else(|| {
-        std::env::var_os("LEXICON_STATE_DIR")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    });
-    let root = input.as_deref().unwrap_or_else(|| std::path::Path::new(""));
-    if input.is_some() && crate::lexicon::storage_root(root) == root {
-        return Ok(root.to_owned());
+fn selected_state(
+    repo: Option<PathBuf>,
+    base: Option<PathBuf>,
+) -> Result<(PathBuf, PathBuf), CliParseError> {
+    // The common resolver walks configured ancestors when no checkout was
+    // given, while still allowing status on an uninitialized directory.
+    crate::commands::repository::init_repository(
+        repo.as_deref().and_then(std::path::Path::to_str),
+        base.as_deref().and_then(std::path::Path::to_str),
+    )
+    .map_err(CliParseError::UnexpectedArgument)
+}
+
+#[derive(Default)]
+struct Selector {
+    repo: Option<PathBuf>,
+    state: Option<PathBuf>,
+    snapshot: Option<PathBuf>,
+    generation: Option<String>,
+}
+
+impl Selector {
+    fn option(&mut self, name: &str, value: Option<&str>) -> Result<(), CliParseError> {
+        match name {
+            "--repo" => set_path(&mut self.repo, value, "--repo"),
+            "--state" => set_path(&mut self.state, value, "--state"),
+            "--snapshot" => set_path(&mut self.snapshot, value, "--snapshot"),
+            "--generation" => set_string(&mut self.generation, value, "--generation"),
+            _ => Err(CliParseError::UnknownFlag(name.to_owned())),
+        }
     }
-    let required = CliParseError::MissingRequired(
-        "--lexicon pointing to a trusted store when both Lexicon layouts exist or cannot be inspected",
-    );
-    let preferred = root.join(".warlock/lexicon");
-    let legacy = root.join(".lexicon");
-    let selected = match (legacy.try_exists(), preferred.try_exists()) {
-        (Ok(true), Ok(false)) => legacy,
-        (Ok(false), Ok(_)) => preferred,
-        _ => return Err(required),
-    };
-    Ok(selected)
-}
 
-fn repository_state(root: &std::path::Path, tool: &str) -> PathBuf {
-    crate::lexicon::default_storage_root(root, tool)
-}
+    fn reject_mixed(&self) -> Result<(), CliParseError> {
+        if self.repo.is_some()
+            || self.state.is_some()
+            || self.generation.is_some()
+            || self.snapshot.is_some()
+        {
+            return Err(CliParseError::UnexpectedArgument(
+                "conflicting graph selectors".into(),
+            ));
+        }
+        Ok(())
+    }
 
-fn default_arcana_state_dir() -> PathBuf {
-    std::env::var_os("ARCANA_STATE_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::lexicon::default_storage_root(std::path::Path::new(""), "arcana"))
+    fn finish(mut self) -> Result<GraphSelection, CliParseError> {
+        if let Some(snapshot) = self.snapshot.take() {
+            self.reject_mixed()?;
+            return Ok(GraphSelection::Artifact(snapshot));
+        }
+        let (repo, state) = selected_state(self.repo, self.state)?;
+        Ok(GraphSelection::Managed {
+            repo,
+            state,
+            generation: self.generation,
+        })
+    }
 }
 
 fn parse_options<F>(arguments: Vec<String>, mut parse: F) -> Result<(), CliParseError>
@@ -455,10 +553,7 @@ where
             .map_or((argument.as_str(), None), |(option, value)| {
                 (option, Some(value))
             });
-        if matches!(
-            option,
-            "--reverse" | "--register" | "--fail-on-warnings" | "--json"
-        ) {
+        if matches!(option, "--reverse" | "--json") {
             parse(option, inline.map(str::to_owned))?;
             continue;
         }
@@ -569,5 +664,28 @@ fn parse_relation(value: &str) -> Result<RelationKind, CliParseError> {
         "documents" => Ok(RelationKind::Documents),
         "generates" => Ok(RelationKind::Generates),
         value => Err(CliParseError::InvalidRelation(value.to_owned())),
+    }
+}
+
+impl GraphSelection {
+    pub(crate) fn open(&self) -> std::io::Result<(PathBuf, Option<crate::publication::Pin>)> {
+        match self {
+            Self::Managed {
+                repo,
+                state,
+                generation,
+            } => {
+                let pin = crate::publication::pin_repository_for_query(
+                    repo,
+                    state,
+                    generation.as_deref(),
+                )?;
+                Ok((pin.graph.clone(), Some(pin)))
+            }
+            Self::Artifact(path) => Ok((
+                path.clone(),
+                crate::publication::pin_graph_path_for_query(path)?,
+            )),
+        }
     }
 }

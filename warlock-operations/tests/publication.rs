@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use warlock_operations::{Configuration, Workspace};
@@ -41,16 +42,16 @@ impl Checkout {
         )
         .unwrap();
         let setup = ws
-            .prepare("warlock_lexicon_init", &json!({"languages":["python"]}))
+            .prepare("warlock_arcana_init", &json!({"languages":["python"]}))
             .unwrap()
             .execute(true)
             .unwrap();
-        assert_eq!(setup["state"]["graph_matches_lexicon"], true);
+        assert!(setup["analysis"]["generation"].is_string());
         fs::write(source, "def replacement():\n    return 42\n").unwrap();
         Self {
             dir,
             ws,
-            before: setup["state"]["lexicon"].clone(),
+            before: setup["analysis"]["generation"].clone(),
         }
     }
 
@@ -59,33 +60,30 @@ impl Checkout {
     }
 
     fn state(&self) -> Value {
-        self.call("warlock_status", json!({}))["state"].clone()
+        self.call("warlock_status", json!({}))["analysis"].clone()
     }
 
-    fn recover(&self, state: &Value) {
-        assert_ne!(state["lexicon"], self.before);
-        assert_eq!(state["arcana"], self.before);
-        assert_eq!(state["graph_matches_lexicon"], false);
-        assert_eq!(self.state(), *state);
-        let query = self.ws.prepare("warlock_arcana_stats", &json!({})).unwrap();
-        assert_eq!(query.execute(false).unwrap_err().code, "needs_sync");
+    fn assert_pair(&self, result: &Value) {
+        let head = &result["analysis"]["generation"];
+        assert!(head.is_string(), "{result}");
+        assert_ne!(head, &self.before);
+        let state = self.state();
+        assert_eq!(&state["generation"], head);
+        assert_eq!(state["snapshot_id"], result["analysis"]["snapshot_id"]);
         let old = self.call("warlock_arcana_stats", json!({"snapshot":self.before}));
         assert_eq!(old["snapshot"], self.before);
-
-        // A sync retry must use the published facts, even if the checkout has changed again.
-        fs::write(
-            self.dir.path().join("repo/worker.py"),
-            "def not_scanned(): pass\n",
-        )
-        .unwrap();
-        let synced = self.call("warlock_arcana_sync", json!({}));
-        assert_eq!(synced["snapshot"], state["lexicon"]);
-        assert_eq!(synced["state"]["graph_matches_lexicon"], true);
-        let result = self.call(
+        let current = self.call(
             "warlock_arcana_resolve_symbol",
             json!({"name":"replacement"}),
         );
-        assert_eq!(result["result"]["nodes"][0]["path"], "worker.py");
+        assert_eq!(&current["snapshot"], head);
+        assert_eq!(current["result"]["nodes"][0]["path"], "worker.py");
+        let facts = self.call(
+            "warlock_arcana_find",
+            json!({"query":"replacement","snapshot":head}),
+        );
+        assert_eq!(facts["snapshot_id"], state["snapshot_id"]);
+        assert_eq!(facts["result"][0]["path"], "worker.py");
     }
 }
 
@@ -96,16 +94,133 @@ fn object_count(root: &Path) -> usize {
         .sum()
 }
 
+impl Checkout {
+    fn waiting_consumer(&self) -> std::path::PathBuf {
+        fs::write(
+            self.dir.path().join("presets.json"),
+            json!({"probe":{
+                "command":std::env::current_exe().unwrap(),
+                "args":["--exact","waiting_consumer","--ignored","--nocapture"],
+                "timeout_seconds":30
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        self.call("warlock_arcana_consumer_add", json!({"name":"probe"}));
+        self.dir.path().join("repo/.warlock/arcana/v2")
+    }
+}
+
+// The test executable is a portable consumer. Its open lock proves it has
+// started and lets the test observe its termination without PID reuse races.
 #[test]
-fn cancel_after_analysis_preserves_both_heads_and_allows_retry() {
+#[ignore = "invoked as an approved consumer in a disposable checkout"]
+fn waiting_consumer() {
+    let state = std::path::PathBuf::from(std::env::var_os("ARCANA_STATE_ROOT").unwrap());
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(state.join("test-consumer.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    fs::write(state.join("test-consumer.started"), "ready").unwrap();
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+fn assert_waiting_consumer_stopped(state: &Path, analysis: &Value) {
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(state.join("test-consumer.lock"))
+        .unwrap();
+    assert!(lock.try_lock().is_ok(), "consumer still holds its lock");
+    assert!(!state.join("consumer-state/probe.json").exists());
+    let pending = fs::read_dir(state.join("consumer-pending"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    let receipt: Value = serde_json::from_slice(&fs::read(pending[0].path()).unwrap()).unwrap();
+    assert_eq!(receipt["generation"], analysis["generation"]);
+    assert_eq!(receipt["snapshot_id"], analysis["snapshot_id"]);
+}
+
+#[test]
+fn watch_stop_cancels_live_consumer_and_keeps_published_pair_and_pending_receipt() {
+    let checkout = Checkout::changed();
+    let repo = checkout.dir.path().join("repo");
+    // Start from the initialized content so startup itself has no delivery.
+    fs::write(repo.join("worker.py"), "def old_name():\n    return 1\n").unwrap();
+    let state = checkout.waiting_consumer();
+    let watch = checkout.call("warlock_arcana_watch_start", json!({}));
+    assert_eq!(watch["running"], true);
+    fs::write(
+        repo.join("worker.py"),
+        "def replacement():\n    return 42\n",
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !state.join("test-consumer.started").is_file() {
+        assert!(Instant::now() < deadline, "watch consumer did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(state.join("test-consumer.lock"))
+        .unwrap();
+    assert!(matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)));
+    drop(lock);
+    let ws = Arc::clone(&checkout.ws);
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = ws
+            .prepare("warlock_arcana_watch_stop", &json!({}))
+            .and_then(|call| call.execute(true));
+        let _ = send.send(result);
+    });
+    let stopped = receive
+        .recv_timeout(Duration::from_secs(10))
+        .expect("watch stop timed out")
+        .unwrap();
+    assert_eq!(stopped["running"], false);
+    let analysis = checkout.state();
+    checkout.assert_pair(&json!({"analysis":analysis}));
+    assert_waiting_consumer_stopped(&state, &analysis);
+}
+
+#[test]
+fn explicit_consumer_run_cancellation_stops_child_and_keeps_pending_receipt() {
+    let checkout = Checkout::changed();
+    let scan = checkout.call("warlock_arcana_scan", json!({}));
+    checkout.assert_pair(&scan);
+    let state = checkout.waiting_consumer();
+    let call = checkout
+        .ws
+        .prepare("warlock_arcana_consumer_run", &json!({"name":"probe"}))
+        .unwrap();
+    let started = || state.join("test-consumer.started").is_file();
+    let start = Instant::now();
+    let error = call.execute_with_cancel(true, started).unwrap_err();
+    assert!(start.elapsed() < Duration::from_secs(15), "{error}");
+    assert!(started());
+    assert!(error.message.contains("cancelled"), "{error:?}");
+    assert_waiting_consumer_stopped(&state, &scan["analysis"]);
+    checkout.assert_pair(&scan);
+}
+
+#[test]
+fn cancel_after_analysis_preserves_one_complete_head_and_allows_retry() {
     let checkout = Checkout::changed();
     let state = checkout.state();
-    let store = checkout.dir.path().join("repo/.warlock/lexicon");
+    let store = checkout.dir.path().join("repo/.warlock/arcana/v2");
     let original = object_count(&store);
     // Wait until real new fact objects exist. No timer or assumption about poll counts.
     let scan = checkout
         .ws
-        .prepare("warlock_lexicon_scan", &json!({}))
+        .prepare("warlock_arcana_scan", &json!({}))
         .unwrap();
     let error = scan
         .execute_with_cancel(true, || object_count(&store) > original)
@@ -113,76 +228,74 @@ fn cancel_after_analysis_preserves_both_heads_and_allows_retry() {
     assert_eq!(error.code, "cancelled");
     assert_eq!(checkout.state(), state);
     assert!(!store.join("PENDING").exists());
-    let retry = checkout.call("warlock_lexicon_scan", json!({}));
-    assert_ne!(retry["state"]["lexicon"], checkout.before);
-    assert_eq!(retry["state"]["graph_matches_lexicon"], true);
+    let retry = checkout.call("warlock_arcana_scan", json!({}));
+    assert_ne!(retry["analysis"]["generation"], checkout.before);
+    assert_eq!(retry["analysis"]["outcome"], "published");
 }
 
 #[test]
-fn cancellation_at_publication_keeps_committed_facts_and_skips_graph_sync() {
+fn cancellation_after_head_replacement_reports_a_complete_pair() {
     let checkout = Checkout::changed();
-    let store = checkout.dir.path().join("repo/.warlock/lexicon");
+    let store = checkout.dir.path().join("repo/.warlock/arcana/v2");
     let head = store.join("CURRENT");
     let old = fs::read(&head).unwrap();
     let scan = checkout
         .ws
-        .prepare("warlock_lexicon_scan", &json!({}))
+        .prepare("warlock_arcana_scan", &json!({}))
         .unwrap();
-    let error = scan
+    let result = scan
         .execute_with_cancel(true, || fs::read(&head).unwrap() != old)
-        .unwrap_err();
-    assert_eq!(error.code, "cancelled");
+        .unwrap();
     assert!(!store.join("PENDING").exists());
-    checkout.recover(&checkout.state());
+    checkout.assert_pair(&result);
 }
 
 #[test]
-fn cancellation_after_consumers_skips_sync() {
+fn cancellation_after_consumers_retains_their_receipt_and_published_pair() {
     let checkout = Checkout::changed();
-    checkout.call("warlock_lexicon_consumer_add", json!({"name":"probe"}));
+    checkout.call("warlock_arcana_consumer_add", json!({"name":"probe"}));
     let receipt = checkout
         .dir
         .path()
-        .join("repo/.warlock/lexicon/consumer-state/probe.json");
+        .join("repo/.warlock/arcana/v2/consumer-state/probe.json");
     assert!(!receipt.exists());
     let scan = checkout
         .ws
-        .prepare("warlock_lexicon_scan", &json!({}))
+        .prepare("warlock_arcana_scan", &json!({}))
         .unwrap();
-    let error = scan
+    let result = scan
         .execute_with_cancel(true, || receipt.is_file())
-        .unwrap_err();
-    assert_eq!(error.code, "cancelled");
+        .unwrap();
     assert!(receipt.is_file());
-    checkout.recover(&checkout.state());
+    checkout.assert_pair(&result);
 }
 
 #[test]
 fn cancelled_language_refresh_reports_saved_configuration_and_retry() {
     let checkout = Checkout::changed();
     let state = checkout.state();
-    let root = checkout.dir.path().join("repo/.warlock/lexicon");
+    let root = checkout.dir.path().join("repo/.warlock/arcana/v2");
     let select = checkout
         .ws
         .prepare(
-            "warlock_lexicon_set_languages",
+            "warlock_arcana_set_languages",
             &json!({"languages":["ruby"]}),
         )
         .unwrap();
-    let saved = || lexicon::config::load_at(&root).unwrap().enabled_languages == ["ruby"];
+    let saved = || arcana::config::load_at(&root).unwrap().enabled_languages == ["ruby"];
     let error = select.execute_with_cancel(true, saved).unwrap_err();
     assert_eq!(error.code, "cancelled");
     assert!(saved());
     assert!(
-        error.message.contains("saved") && error.message.contains("warlock_lexicon_scan"),
+        error.message.contains("saved") && error.message.contains("warlock_arcana_scan"),
         "{error}"
     );
-    assert_eq!(checkout.state(), state);
-    let retry = checkout.call("warlock_lexicon_scan", json!({}));
-    assert_ne!(retry["state"]["lexicon"], checkout.before);
-    assert_eq!(retry["state"]["graph_matches_lexicon"], true);
+    assert_eq!(checkout.state()["generation"], state["generation"]);
+    let retry = checkout.call("warlock_arcana_scan", json!({}));
+    assert_ne!(retry["analysis"]["generation"], checkout.before);
+    assert_eq!(retry["analysis"]["outcome"], "published");
     assert!(
-        lexicon::Store::new(root)
+        arcana::Store::new(root)
             .current()
             .unwrap()
             .1
@@ -192,49 +305,65 @@ fn cancelled_language_refresh_reports_saved_configuration_and_retry() {
 }
 
 #[test]
-fn cancellation_reports_publication_recovered_before_discovery() {
+fn no_change_skips_approved_delivery_and_preserves_the_lease() {
     let checkout = Checkout::changed();
+    checkout.call("warlock_arcana_consumer_add", json!({"name":"probe"}));
+    let result = checkout.call("warlock_arcana_scan", json!({}));
+    checkout.assert_pair(&result);
+    let state = checkout.dir.path().join("repo/.warlock/arcana/v2");
+    let receipt = state.join("consumer-state/probe.json");
+    assert!(receipt.is_file());
+    fs::remove_file(&receipt).unwrap();
+    let again = checkout.call("warlock_arcana_scan", json!({}));
+    assert_eq!(again["analysis"]["outcome"], "unchanged");
+    assert_eq!(
+        again["analysis"]["generation"],
+        result["analysis"]["generation"]
+    );
+    assert!(!receipt.exists());
     let repo = checkout.dir.path().join("repo");
-    let root = repo.join(".warlock/lexicon");
-    let store = lexicon::Store::new(&root);
-    let (old, base) = store.current().unwrap();
-    // Recreate an interruption after the source state advanced but before CURRENT did.
-    lexicon::Lexicon::open_at(&repo, &root, None)
-        .unwrap()
-        .scan()
-        .unwrap();
-    let (new, manifest) = store.current().unwrap();
-    assert_ne!(new, old);
-    fs::write(root.join("CURRENT"), format!("{old}\n")).unwrap();
-    store
-        .write_pending(&base.state_commit, true, &manifest)
-        .unwrap();
-
-    let scan = checkout
+    let reader =
+        arcana::publication::pin_repository(&repo, &state, checkout.before.as_str()).unwrap();
+    let preview = checkout.call("warlock_arcana_gc_preview", json!({"retain":0}));
+    let gc = checkout
         .ws
-        .prepare("warlock_lexicon_scan", &json!({}))
+        .prepare(
+            "warlock_arcana_gc_apply",
+            &json!({"retain":0,"preview":preview["preview"]}),
+        )
         .unwrap();
-    let error = scan
-        .execute_with_cancel(true, || !root.join("PENDING").exists())
-        .unwrap_err();
-    assert_eq!(error.code, "cancelled");
-    assert!(error.message.contains(&new), "{error}");
-    assert_eq!(checkout.state()["lexicon"], new);
-    checkout.recover(&checkout.state());
+    assert!(gc.execute(true).is_err());
+    assert!(reader.protocol().is_ok());
 }
 
 #[test]
-fn sync_failure_reports_both_heads_and_recovers_without_rescanning() {
+fn a_changed_preset_cannot_run_on_a_prior_approval() {
     let checkout = Checkout::changed();
-    let lock = checkout.dir.path().join("repo/.warlock/arcana/LOCK");
-    let guard = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(lock)
+    checkout.call("warlock_arcana_consumer_add", json!({"name":"probe"}));
+    let prepared = checkout
+        .ws
+        .prepare("warlock_arcana_scan", &json!({}))
         .unwrap();
-    guard.lock().unwrap();
-    let scan = checkout.call("warlock_lexicon_scan", json!({}));
-    assert_eq!(scan["sync_error"]["code"], "command_failed", "{scan}");
-    drop(guard);
-    checkout.recover(&scan["state"]);
+    fs::write(checkout.dir.path().join("presets.json"), "{}").unwrap();
+    assert_eq!(
+        prepared.execute(true).unwrap_err().code,
+        "unapproved_consumer"
+    );
+    assert_eq!(checkout.state()["generation"], checkout.before);
+}
+
+#[test]
+fn a_competing_writer_cannot_replace_either_half_of_the_head() {
+    let checkout = Checkout::changed();
+    let state = checkout.dir.path().join("repo/.warlock/arcana/v2");
+    let writer = arcana::Store::new(&state).lock().unwrap();
+    let result = checkout
+        .ws
+        .prepare("warlock_arcana_scan", &json!({}))
+        .unwrap()
+        .execute(true);
+    assert!(result.is_err());
+    assert_eq!(checkout.state()["generation"], checkout.before);
+    drop(writer);
+    checkout.assert_pair(&checkout.call("warlock_arcana_scan", json!({})));
 }

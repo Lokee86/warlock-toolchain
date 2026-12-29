@@ -26,5 +26,21 @@ pub trait LanguageAdapter: Send + Sync {
 
     fn implementation_fingerprint(&self) -> String;
 
+    /// Identity of any frontend selected at runtime, independent of its installed path.
+    fn frontend_fingerprint(&self) -> Result<Option<String>, AdapterError> {
+        Ok(None)
+    }
+
     fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError>;
+
+    fn analyze_with_cancel(
+        &self,
+        request: &AdapterRequest,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Analysis, AdapterError> {
+        if cancelled() {
+            return Err(AdapterError::new("adapter cancelled"));
+        }
+        self.analyze(request)
+    }
 }

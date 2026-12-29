@@ -590,6 +590,7 @@ pub fn prepared_from_unit_edges(units: &[(&str, &[&str])], relation: &str) -> Pr
         sources: Vec::new(),
         outgoing: BTreeMap::new(),
         relationships: 0,
+        source_languages: Default::default(),
     };
     let mut id_by_path: FxHashMap<&str, u32> = FxHashMap::default();
     for (idx, (path, _)) in units.iter().enumerate() {
@@ -694,6 +695,7 @@ mod tests {
             ],
             outgoing,
             relationships: 2,
+            source_languages: Default::default(),
         };
 
         let prepared = PreparedScanGraph::build(&graph);
@@ -769,6 +771,7 @@ mod tests {
             ],
             outgoing,
             relationships: 2,
+            source_languages: Default::default(),
         };
 
         let prepared = PreparedScanGraph::build(&graph);

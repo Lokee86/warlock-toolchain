@@ -1,174 +1,132 @@
 .TH ARCANA 1 "Warlock Toolchain" "Warlock Toolchain" "User Commands"
 .SH NAME
-arcana \- repository graph engine and traversal
+arcana \- repository analysis, index and graph queries
 .SH SYNOPSIS
 .B arcana
-.RI [ OPTIONS ]
-.IR command " [" args ...]
+.RB [ \-\-state " directory" ]
+.I command
+.RI [ options ]
 .SH DESCRIPTION
-.B arcana
-ingests published Lexicon snapshots into compact binary graph files
-.RI ( graph.arcana
-and
-.IR repository.arcana )
-under
-.IR .warlock/arcana/ ,
-executes deterministic multi-hop graph queries, and serves a line-delimited
-JSON stdio protocol
-.RB ( arcana.query.v1 )
-for programmatic and agent access.
+Arcana coordinates Lexicon language adapters and publishes a matching
+semantic index and repository graph in one generation. Readers can pin a
+generation across related queries. Explicit historical reads remain available
+until reclamation.
 .SH COMMANDS
 .TP
-.BI sync " [\-\-repo dir] [\-\-lexicon dir] [\-\-state dir] [\-\-register] [\-\-fail\-on\-warnings]"
-Synchronize the graph from the active Lexicon snapshot (incremental overlay
-or packed rebuild).
-.B \-\-register
-registers Arcana as a Lexicon post-publication consumer;
-.B \-\-fail\-on\-warnings
-turns unrecognized node kinds, relations, or unresolved reasons into a
-non-zero exit.
+.BI init " [\-\-repo dir] [\-\-adapters dir] [\-\-languages list] [\-\-json]"
+Initialize configuration and publish the first index and graph.
 .TP
-.BI status " [\-\-repo dir] [\-\-state dir] [\-\-json]"
-Report the Arcana state directory, active snapshot/generation, source
-Lexicon snapshot ID, and compatibility warnings.
+.BI scan " [\-\-repo dir] [\-\-json]"
+Incrementally update both products.
 .TP
-.BI "import\-facts" " \-\-facts file \-\-output dir [\-\-adapter name] [\-\-adapter\-version ver]"
-Compile a
-.B facts\-v1
-JSONL file into a verified standalone packed snapshot.
+.BI rebuild " [\-\-repo dir] [\-\-languages list] [\-\-json]"
+Force fresh analysis.
 .TP
-.BI "update\-facts" " \-\-base manifest \-\-facts file \-\-changed path ... \-\-output dir"
-Replace changed-file facts and create a graph overlay on an existing packed
-graph.
+.BI watch " [\-\-repo dir] [\-\-debounce duration]"
+Publish changes using the same writer. Interrupt to stop.
 .TP
-.BI query " \-\-graph file \-\-catalogue file \-\-name name [\-\-reverse] [\-\-relation rel]"
-Query exact node names against the packed base graph using a separate TSV
-catalogue. For a managed snapshot with overlays, use
-.BR protocol .
+.BI status " [\-\-repo dir] [\-\-json]"
+Report generation, snapshot ID, freshness, languages and warnings.
 .TP
-.BI impact " (\-\-node id | \-\-name name) \-\-state snapshot [\-\-kind kind] [\-\-path path] [\-\-relation rel] ... [\-\-max\-depth n] [\-\-limit n] [\-\-json]"
-Show dependents of a graph node. Pass the snapshot directory printed by
-.B arcana status
-as
-.BR \-\-state .
+.BI doctor " [\-\-repo dir]"
+Check configuration, state and adapter runtimes.
 .TP
-.BI protocol " \-\-snapshot dir"
+.BI "languages list" " [\-\-repo dir]"
+List language selection. Use
+.B languages set \-\-languages
+.I list
+to change it, then scan.
+.TP
+.BI "inspect \-\-language" " lang file ... [\-\-repo dir] [\-\-adapters dir] [\-\-json]"
+Inspect adapter output without publishing state.
+.TP
+.BR find ", " show ", " refs ", " calls ", " grep
+Search declarations, inspect a symbol, list references or calls, and search
+source. Supply a query or target and use
+.B \-\-repo
+to select the checkout. Lookup supports
+.B \-\-snapshot
+for a pinned semantic snapshot and
+.B \-\-no\-refresh
+to avoid automatic refresh.
+.TP
+.BI export " \-\-output path [\-\-repo dir] [\-\-snapshot id] [\-\-languages list]"
+Export normalized facts as JSONL.
+.TP
+.BI gc " [\-\-repo dir] [\-\-retain n] [\-\-dry\-run]"
+Reclaim unreferenced state. Preview with
+.BR \-\-dry\-run .
+.TP
+.B consumer list|add|remove|run
+Manage trusted post-publication consumers. Add with
+.B \-\-name
+and
+.BR \-\-command ,
+with optional repeated
+.B \-\-arg
+and
+.BR \-\-timeout .
+.TP
+.BI query " \-\-name name [\-\-reverse] [\-\-relation label]"
+Query graph neighbors. Select a managed generation with
+.B \-\-generation
+or a standalone graph directory with
+.BR \-\-snapshot .
+Standalone graph files also support
+.B \-\-graph
+and
+.BR \-\-catalogue .
+.TP
+.BI impact " (\-\-node id \-\-generation g | \-\-name name) [\-\-max\-depth n] [\-\-limit n] [\-\-json]"
+Show dependents of a graph node.
+.TP
+.B protocol
 Serve
 .B arcana.query.v1
-JSONL snapshot queries on stdio.
+JSONL on stdio. Select
+.B \-\-generation
+or
+.B \-\-snapshot
+to read an explicit publication.
 .TP
-.BI vectorize " [\-\-state dir] [\-\-endpoint url] [\-\-batch\-size n] [\-\-batch\-concurrency n]"
-Build an optional semantic index for the current graph using an
-operator-configured embedding endpoint.
+.BR vectorize ", " semantic\-query
+Build or query the optional semantic graph index. Configure an embedding
+endpoint with
+.BR \-\-endpoint .
 .TP
-.BI "semantic\-query" " \-\-query text [\-\-state dir] [\-\-expected\-snapshot id] [\-\-endpoint url] [\-\-limit n] [\-\-json]"
-Search the current semantic graph index.
-.TP
-.B benchmark
-Compare overlays with packed snapshot rebuilds.
-.TP
-.BR \-h ", " \-\-help
-Print usage.
-.TP
-.BR \-V ", " \-\-version
-Print version information.
-.SH OPTIONS
-.TP
-.BI \-\-repo " dir"
-Select a checkout and use its default state directories, ignoring environment
-overrides. Explicit
-.B \-\-state
-and
-.B \-\-lexicon
-paths take precedence.
-.TP
-.BI \-\-lexicon " dir"
-Lexicon state directory to sync from (default:
-.IR .warlock/lexicon/ ).
-.TP
-.BI \-\-state " dir"
-Arcana state directory (default:
-.IR .warlock/arcana/ ).
-Relative paths resolve from the working directory.
-.TP
-.B \-\-json
-Emit machine-readable JSON on stdout where supported.
+.BR import\-facts ", " update\-facts ", " benchmark
+Work with standalone artifacts or compare packed rebuilds and overlays.
 .SH ENVIRONMENT
 .TP
+.B LEXICON_ADAPTERS
+Select the adapter root for initialization and inspection.
+.TP
 .B ARCANA_STATE_DIR
-Override the Arcana state directory.
-.TP
-.B LEXICON_STATE_DIR
-Override the Lexicon state directory used as the sync input.
-.TP
-.B WARLOCK_DIAGNOSTIC_FORMAT
-Set to
-.B json
-to force JSON diagnostics envelopes.
-.SH FILES
-.TP
-.I .warlock/arcana/
-Graph snapshots,
-.BR CURRENT ,
-and semantic vectors (legacy fallback:
-.IR .arcana/ ).
-.TP
-.I .warlock/arcana/snapshots/<id>/graph.arcana
-Packed graph data.
-.TP
-.I .warlock/arcana/snapshots/<id>/repository.arcana
-Binary repository metadata. The manifest is stored separately in
-.IR repository.manifest .
-.SH EXIT STATUS
-.TP
-.B 0
-Success.
-.TP
-.B 1
-Operational error.
-.TP
-.B 2
-Usage error.
-.TP
-.B 3
-State error.
-.TP
-.B 4
-Lock conflict.
-.TP
-.B 5
-External error.
-.TP
-.B 6
-Timeout.
-.TP
-.B 7
-I/O error.
+Select the Arcana state base directory.
+.SH STATE
+An explicit
+.B \-\-state
+base directory takes precedence over
+.B ARCANA_STATE_DIR
+and the default
+.IR .warlock/arcana/ .
+Arcana uses the base directory's
+.I v2
+subdirectory. Relative overrides resolve from the working directory.
+Older stores are left untouched. Initialize a new store and reapply custom
+settings after upgrading.
 .SH EXAMPLES
-.TP
-Sync after a Lexicon scan and register for future scans:
-.B arcana sync \-\-repo . \-\-register
-.TP
-Get the active snapshot and find dependents of a symbol.
 .nf
-snapshot=$(arcana status | sed \-n 's/^snapshot=//p')
-arcana impact \-\-state "$snapshot" \-\-name parse_config \-\-max\-depth 2 \-\-json
+arcana init \-\-repo .
+arcana scan \-\-repo .
+arcana find parse_config \-\-repo . \-\-json
+arcana impact \-\-name parse_config \-\-max\-depth 2 \-\-json
+arcana inspect \-\-language rust src/main.rs
 .fi
-.TP
-Inspect a packed graph with a separately exported catalogue.
-.nf
-arcana query \-\-graph "$snapshot/graph.arcana" \e
-  \-\-catalogue debug\-catalogue.tsv \-\-name parse_config
-.fi
-.TP
-Serve queries for the same snapshot.
-.nf
-arcana protocol \-\-snapshot "$snapshot"
-.fi
+.SH EXIT STATUS
+Zero indicates success. A nonzero status indicates an operational, usage,
+state, lock, external, timeout or I/O error.
 .SH SEE ALSO
-.BR warlock (1),
-.BR lexicon (1),
 .BR pitlord (1),
 .BR scribe (1),
-.BR warlock-mcp (1),
-.BR warlock-ui (1)
+.BR warlock-mcp (1)

@@ -14,6 +14,8 @@ from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
 
+BUNDLE_COMPONENTS = ("arcana", "pitlord", "warlock-mcp", "scribe")
+
 
 def executable_name(name: str) -> str:
     return name + ".exe" if platform.system().lower() == "windows" else name
@@ -91,17 +93,12 @@ def overlap(first: Path, second: Path) -> bool:
 def resolve_components(components: Sequence[str] | None, source_bin: Path | None = None) -> list[str]:
     selected = list(dict.fromkeys(components or ()))
     if not selected:
-        defaults = ["lexicon", "arcana"]
-        if source_bin is not None:
-            defaults.extend(
-                name
-                for name in ("pitlord", "cerberus", "warlock-mcp", "scribe", "warlock")
-                if (source_bin / executable_name(name)).is_file()
-            )
-        return defaults
-    allowed = {"lexicon", "arcana", "pitlord", "cerberus", "warlock-mcp", "scribe", "warlock"}
-    if any(component not in allowed for component in selected):
-        raise ValueError("components must contain only lexicon, arcana, pitlord, cerberus, warlock-mcp, scribe, or warlock")
+        return [
+            name for name in BUNDLE_COMPONENTS
+            if name == "arcana" or source_bin is not None and (source_bin / executable_name(name)).is_file()
+        ]
+    if any(component not in BUNDLE_COMPONENTS for component in selected):
+        raise ValueError(f"components must contain only: {', '.join(BUNDLE_COMPONENTS)}")
     return selected
 
 
@@ -237,8 +234,6 @@ def plan_man_files(
 ) -> list[tuple[Path, Path]]:
     if skip_man or not man_source.is_dir():
         return []
-    if man_dir is None and platform.system().lower() == "windows":
-        return []
     resolved = man_dir.resolve() if man_dir is not None else default_man_dir(bin_dir)
     return [
         (man_source / f"{name}.1", resolved / f"{name}.1")
@@ -260,7 +255,7 @@ def install(
     bin_dir = bin_dir.resolve()
     selected = resolve_components(components, source_bin)
     files = [(source_bin / executable_name(name), bin_dir / executable_name(name)) for name in selected]
-    if {"lexicon", "arcana"}.issubset(selected):
+    if "arcana" in selected:
         roots = default_skill_roots() if skill_roots is None else skill_roots
         files.extend((skill, root / "lexicon-arcana" / "SKILL.md") for root in roots)
     manuals = plan_man_files(man_source, bin_dir, selected, man_dir, skip_man)
@@ -279,7 +274,7 @@ def install(
             raise ValueError(f"invalid installation directory for {dst}")
 
     payload = None
-    if "lexicon" in selected:
+    if "arcana" in selected:
         helpers = (
             Path("go-semantic") / executable_name("lexicon-go-semantic"),
             Path("csharp") / executable_name("lexicon-csharp"),
@@ -320,10 +315,10 @@ def install(
 
     publish(files, source_bin, payload)
 
-    if "lexicon" in selected:
-        print(f"run lexicon init --adapters \"{destination}\" in each repository to select these adapters")
+    if "arcana" in selected:
+        print(f'For new Arcana state, run arcana init --adapters "{destination}".')
         print("LEXICON_ADAPTERS also applies at init. Existing scans use the saved adapter path.")
-        print("Before upgrading, back up config.json. A failed init can still change the saved path.")
+        print("Use arcana scan for existing state. To switch adapter paths, initialize a separate --state base.")
     report_install(selected, bin_dir, manuals)
 
 
@@ -345,12 +340,12 @@ def add_man_options(parser: argparse.ArgumentParser) -> None:
         "--man-dir",
         type=Path,
         default=None,
-        help="directory receiving Unix man pages (default: share/man/man1 beside bin or sbin, man/man1 inside other directories)",
+        help="directory receiving manual pages (default: share/man/man1 beside bin or sbin, man/man1 inside other directories)",
     )
     parser.add_argument(
         "--skip-man",
         action="store_true",
-        help="install binaries without installing Unix man pages",
+        help="install binaries without installing manual pages",
     )
 
 
@@ -377,7 +372,7 @@ def main() -> int:
     parser.add_argument(
         "--component",
         action="append",
-        choices=("lexicon", "arcana", "pitlord", "cerberus", "warlock-mcp", "scribe", "warlock"),
+        choices=BUNDLE_COMPONENTS,
         dest="components",
         help="component to install; repeatable; defaults to bundled/built components",
     )
@@ -391,7 +386,7 @@ def main() -> int:
     parser.add_argument(
         "--skip-skills",
         action="store_true",
-        help="install binaries without installing the Lexicon + Arcana agent skill",
+        help="install binaries without installing the Arcana agent skill",
     )
     add_man_options(parser)
     args = parser.parse_args()

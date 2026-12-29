@@ -276,7 +276,7 @@ impl AdapterHost {
         &self,
         request: &ArtifactInspectRequest,
     ) -> Result<ArtifactInspectReport, AdapterError> {
-        let language = canonical_adapter_language(&request.language).ok_or_else(|| {
+        let language = crate::languages::adapter_for_alias(&request.language).ok_or_else(|| {
             AdapterError::new(format!("no adapter registered for {:?}", request.language))
         })?;
         let mut capabilities = verification_capabilities(language);
@@ -315,23 +315,5 @@ impl AdapterHost {
             context_notes,
             analysis,
         })
-    }
-}
-
-fn canonical_adapter_language(language: &str) -> Option<&'static str> {
-    match language.to_ascii_lowercase().as_str() {
-        "rust" => Some("rust"),
-        "go" | "golang" => Some("go"),
-        "c" | "cpp" | "c++" | "cxx" | "c-family" => Some("c-family"),
-        "typescript" | "javascript" | "js" | "ts" | "tsx" | "jsx" | "svelte" => Some("typescript"),
-        "csharp" | "c#" => Some("csharp"),
-        "gdscript" => Some("gdscript"),
-        "java" => Some("java"),
-        "kotlin" => Some("kotlin"),
-        "lotusscript" => Some("lotusscript"),
-        "python" => Some("python"),
-        "ruby" => Some("ruby"),
-        "blood" => Some("blood"),
-        _ => None,
     }
 }

@@ -11,7 +11,9 @@ param(
     [string]$Repo = "Lokee86/warlock-toolchain",
     [string]$BaseUrl = "",
     [switch]$DryRun,
-    [switch]$Help
+    [switch]$Help,
+    [string]$ManDir = "",
+    [switch]$SkipMan
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,8 +21,8 @@ $ErrorActionPreference = "Stop"
 if ($Help) {
     @'
 Usage: install.ps1 [-Version <VER>] [-Repo <OWNER/REPO>] [-BaseUrl <URL>]
-                   [-BinDir <DIR>] [-AdaptersDir <DIR>]
-                   [-Component lexicon,arcana] [-SkipSkills] [-DryRun] [-Help]
+                   [-BinDir <DIR>] [-AdaptersDir <DIR>] [-ManDir <DIR>]
+                   [-Component arcana,pitlord] [-SkipSkills] [-SkipMan] [-DryRun] [-Help]
 '@ | Write-Output
     exit 0
 }
@@ -47,7 +49,8 @@ if ($Version -eq "latest") {
     if (-not $Version) { throw "install.ps1: cannot parse latest release tag" }
 }
 
-$archive = "lexicon-arcana-bundle-$Version-$target.zip"
+$prefix = if ($Version -match '^0\.[0-7]\.') { "lexicon-arcana" } else { "warlock" }
+$archive = "$prefix-bundle-$Version-$target.zip"
 if ($BaseUrl) {
     $base = $BaseUrl.TrimEnd("/")
 } else {
@@ -101,7 +104,9 @@ try {
     $argv = @($installer, "--source", $unpacked)
     if ($BinDir) { $argv += @("--bin-dir", $BinDir) }
     if ($AdaptersDir) { $argv += @("--adapters-dir", $AdaptersDir) }
+    if ($ManDir) { $argv += @("--man-dir", $ManDir) }
     if ($SkipSkills) { $argv += "--skip-skills" }
+    if ($SkipMan) { $argv += "--skip-man" }
     foreach ($name in $Component) { $argv += @("--component", $name) }
     if ($python) {
         & $python.Source @argv

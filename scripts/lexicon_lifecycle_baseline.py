@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture a Lexicon-wide cold/warm lifecycle baseline without touching the source repository."""
+"""Capture a unified Arcana cold/warm lifecycle baseline without touching the source repository."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -24,23 +23,34 @@ LEXICON = ROOT / "lexicon"
 PERF = re.compile(r"^\[lexicon-perf\] stage=([^ ]+) elapsed_ms=([0-9.]+)(.*)$")
 
 
-def build_profiler() -> Path:
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--manifest-path",
-            str(LEXICON / "Cargo.toml"),
-            "--release",
-            "--locked",
-            "--example",
-            "lifecycle_profile",
-        ],
-        cwd=ROOT,
-        check=True,
-    )
-    suffix = ".exe" if os.name == "nt" else ""
-    return LEXICON / "target" / "release" / "examples" / f"lifecycle_profile{suffix}"
+def build_example(package: str, name: str, *, release: bool = False) -> Path:
+    command = [
+        "cargo", "build", "--locked", "-p", package, "--example", name,
+        "--message-format=json-render-diagnostics",
+    ]
+    if release:
+        command.append("--release")
+    output = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
+    for line in output.stdout.splitlines():
+        event = json.loads(line)
+        if (event.get("reason") == "compiler-artifact"
+                and event["target"]["name"] == name
+                and "example" in event["target"]["kind"]
+                and event.get("executable")):
+            return Path(event["executable"])
+    raise RuntimeError(f"cargo did not produce {package} example {name}")
+
+
+def fresh_state_root(repository: Path, base: Path) -> Path:
+    if base.is_symlink():
+        raise ValueError("state root must not be a symlink")
+    state = base.resolve()
+    if state.is_relative_to(repository) or repository.is_relative_to(state):
+        raise ValueError("state root must be separate from the source repository")
+    state.mkdir(parents=True, exist_ok=True)
+    if any(state.iterdir()):
+        raise ValueError("cold profiling requires a new or empty state root")
+    return state
 
 
 def parse_perf(stderr: str) -> list[dict[str, object]]:
@@ -73,7 +83,7 @@ def run_profile(
     env: dict[str, str],
     timeout_seconds: float | None,
 ) -> dict[str, object]:
-    with tempfile.TemporaryDirectory(prefix="lexicon-lifecycle-process-") as raw:
+    with tempfile.TemporaryDirectory(prefix="arcana-lifecycle-process-") as raw:
         stdout_path = Path(raw) / "stdout.txt"
         stderr_path = Path(raw) / "stderr.txt"
         started = time.perf_counter()
@@ -116,7 +126,7 @@ def export_summary(
     snapshot: str,
     language: str,
 ) -> dict[str, object]:
-    with tempfile.TemporaryDirectory(prefix="lexicon-lifecycle-export-") as raw:
+    with tempfile.TemporaryDirectory(prefix="arcana-lifecycle-export-") as raw:
         completed = subprocess.run(
             [
                 str(executable),
@@ -171,22 +181,22 @@ def main() -> int:
     args = parser.parse_args()
 
     repository = args.repository.resolve()
-    executable = build_profiler()
     adapter_root = (LEXICON / "adapters").resolve()
     env = os.environ.copy()
     env["LEXICON_PERF"] = "1"
 
     temporary_state: tempfile.TemporaryDirectory[str] | None = None
     if args.state_root is None:
-        temporary_state = tempfile.TemporaryDirectory(prefix="lexicon-lifecycle-state-")
+        temporary_state = tempfile.TemporaryDirectory(prefix="arcana-lifecycle-state-")
         state_root = Path(temporary_state.name)
     else:
-        state_root = args.state_root.resolve()
-        if state_root.exists():
-            shutil.rmtree(state_root)
-        state_root.mkdir(parents=True)
+        try:
+            state_root = fresh_state_root(repository, args.state_root)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
 
     try:
+        executable = build_example("arcana", "lifecycle_profile", release=True)
         base = [
             str(executable),
             "scan",
@@ -206,11 +216,12 @@ def main() -> int:
             snapshot = str(cold["metadata"]["snapshot_id"])
             exported = export_summary(executable, state_root, snapshot, args.language)
         result = {
+            "schema": "arcana.lifecycle.v2",
             "repository": str(repository),
             "repository_revision": revision(repository),
             "repository_worktree_dirty": worktree_dirty(repository),
-            "lexicon_revision": revision(ROOT),
-            "lexicon_worktree_dirty": worktree_dirty(ROOT),
+            "toolchain_revision": revision(ROOT),
+            "toolchain_worktree_dirty": worktree_dirty(ROOT),
             "build_profile": "release",
             "language": args.language,
             "scan_timeout_seconds": timeout_seconds,

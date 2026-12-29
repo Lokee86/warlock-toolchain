@@ -5,6 +5,8 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+const BUNDLE_PROGRAMS: [&str; 4] = ["arcana", "pitlord", "scribe", "warlock-mcp"];
+
 fn warlock_mcp() -> Command {
     Command::new(env!("CARGO_BIN_EXE_warlock-mcp"))
 }
@@ -36,32 +38,24 @@ fn help_lists_subcommands() {
 }
 
 #[test]
-fn doctor_json_reports_six_binaries() {
+fn doctor_json_reports_the_four_shipped_programs() {
     let output = run(&["doctor", "--json"]);
     // Other toolchain binaries are typically absent next to the test binary.
     assert!(matches!(output.status.code(), Some(0) | Some(1)));
     let report = stdout_json(&output);
-    assert_eq!(report["schema"], "warlock.doctor.v1");
+    assert_eq!(report["schema"], "warlock.doctor.v2");
     assert!(report["expected_version"].is_string());
     let binaries = report["binaries"].as_array().expect("binaries array");
-    assert_eq!(binaries.len(), 7);
+    assert_eq!(binaries.len(), BUNDLE_PROGRAMS.len());
     let names: Vec<&str> = binaries
         .iter()
         .map(|entry| entry["name"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "warlock",
-            "lexicon",
-            "arcana",
-            "cerberus",
-            "pitlord",
-            "scribe",
-            "warlock-mcp"
-        ]
-    );
-    let self_entry = &binaries[6];
+    assert_eq!(names, BUNDLE_PROGRAMS);
+    let self_entry = binaries
+        .iter()
+        .find(|tool| tool["name"] == "warlock-mcp")
+        .unwrap();
     assert_eq!(self_entry["found"], true);
     assert_eq!(self_entry["matches_expected"], true);
     assert!(report["repo"].is_null(), "repo must be null without --repo");
@@ -74,8 +68,7 @@ fn doctor_json_reports_repo_health() {
     let report = stdout_json(&output);
     let repo = &report["repo"];
     assert_eq!(repo["exists"], true);
-    assert_eq!(repo["lexicon_initialized"], false);
-    assert_eq!(repo["arcana_initialized"], false);
+    assert_eq!(repo["analysis"]["freshness"], "uninitialized");
     assert_eq!(repo["pitlord_policy_present"], false);
     assert!(
         repo["next_steps"]
@@ -93,7 +86,7 @@ fn doctor_json_reports_repo_health() {
 }
 
 #[test]
-fn doctor_initialized_repo_marks_components() {
+fn doctor_ignores_legacy_directories() {
     let temp = tempfile::tempdir().expect("tempdir");
     let warlock = temp.path().join(".warlock");
     std::fs::create_dir_all(warlock.join("lexicon").join("snapshots")).unwrap();
@@ -103,10 +96,14 @@ fn doctor_initialized_repo_marks_components() {
     let output = run(&["doctor", "--json", "--repo", temp.path().to_str().unwrap()]);
     let repo = stdout_json(&output);
     let repo = &repo["repo"];
-    assert_eq!(repo["lexicon_initialized"], true);
-    assert_eq!(repo["arcana_initialized"], true);
+    assert_eq!(repo["analysis"]["initialized"], false);
     assert_eq!(repo["pitlord_policy_present"], true);
-    assert_eq!(repo["next_steps"], Value::Array(Vec::new()));
+    assert!(
+        repo["next_steps"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("arcana init")
+    );
 }
 
 #[test]
@@ -169,59 +166,115 @@ fn doctor_bundle_missing_warlock_mcp_exits_one() {
 }
 
 #[test]
-fn doctor_bundle_probes_bundled_warlock_mcp() {
+fn doctor_bundle_accepts_the_four_shipped_programs() {
     let temp = tempfile::tempdir().expect("tempdir");
     let bin = temp.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let exe = if cfg!(windows) {
-        "warlock-mcp.exe"
-    } else {
-        "warlock-mcp"
-    };
-    std::fs::copy(env!("CARGO_BIN_EXE_warlock-mcp"), bin.join(exe)).unwrap();
-    let output = run(&[
+    let template = bin.join(format!("warlock-mcp{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_warlock-mcp"), &template).unwrap();
+    for tool in BUNDLE_PROGRAMS
+        .into_iter()
+        .filter(|tool| *tool != "warlock-mcp")
+    {
+        let path = bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+        // All fixtures only need to return the workspace version. Reuse one
+        // executable image to avoid copying several large binaries.
+        if std::fs::hard_link(&template, &path).is_err() {
+            std::fs::copy(&template, &path).unwrap();
+        }
+    }
+
+    let source_only = bin.join(format!("warlock{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(source_only, b"unrunnable source-only executable").unwrap();
+
+    let args = [
         "doctor",
         "--json",
         "--bundle",
         temp.path().to_str().unwrap(),
-    ]);
+    ];
+    let output = run(&args);
+    assert!(output.status.success(), "{}", stderr_text(&output));
     let report = stdout_json(&output);
-    let self_entry = report["binaries"]
+    assert_eq!(report["ok"], true);
+    let binaries = report["binaries"].as_array().expect("binaries");
+    assert_eq!(binaries.len(), BUNDLE_PROGRAMS.len());
+    for (binary, tool) in binaries.iter().zip(BUNDLE_PROGRAMS) {
+        let path = bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+        assert_eq!(binary["name"], tool);
+        assert_eq!(binary["found"], true);
+        assert_eq!(binary["matches_expected"], true);
+        assert_eq!(binary["path"], path.display().to_string());
+    }
+
+    let pitlord = bin.join(format!("pitlord{}", std::env::consts::EXE_SUFFIX));
+    // Remove its hard link before replacing it with an unrunnable file.
+    std::fs::remove_file(&pitlord).unwrap();
+    std::fs::write(&pitlord, b"unrunnable required executable").unwrap();
+    let output = run(&args);
+    assert_eq!(output.status.code(), Some(1));
+    let report = stdout_json(&output);
+    assert_eq!(report["ok"], false);
+    let pitlord = report["binaries"]
         .as_array()
-        .expect("binaries")
+        .unwrap()
         .iter()
-        .find(|binary| binary["name"] == "warlock-mcp")
-        .expect("warlock-mcp entry");
-    assert_eq!(self_entry["found"], true);
-    assert_eq!(self_entry["matches_expected"], true);
-    assert!(
-        self_entry["path"]
-            .as_str()
-            .is_some_and(|path| Path::new(path).starts_with(temp.path()))
-    );
+        .find(|entry| entry["name"] == "pitlord")
+        .unwrap();
+    assert_eq!(pitlord["found"], true);
+    assert_eq!(pitlord["matches_expected"], false);
 }
 
 #[test]
-fn doctor_empty_bundle_never_resolves_from_it() {
+fn doctor_explicit_bundle_never_falls_back_to_siblings_or_path() {
     let temp = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir_all(temp.path().join("bin")).unwrap();
-    let output = run(&[
-        "doctor",
-        "--json",
-        "--bundle",
-        temp.path().to_str().unwrap(),
-    ]);
-    // Exit depends on whether the other binaries resolve via sibling/PATH.
-    assert!(matches!(output.status.code(), Some(0) | Some(1)));
+    let bundle = temp.path().join("bundle");
+    let bin = bundle.join("bin");
+    let decoys = temp.path().join("decoys");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&decoys).unwrap();
+    let template = bin.join(format!("warlock-mcp{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_warlock-mcp"), &template).unwrap();
+    for tool in BUNDLE_PROGRAMS
+        .into_iter()
+        .filter(|tool| *tool != "warlock-mcp")
+    {
+        let path = decoys.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+        if std::fs::hard_link(&template, &path).is_err() {
+            std::fs::copy(&template, &path).unwrap();
+        }
+    }
+    let original_path = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(decoys).chain(std::env::split_paths(&original_path)))
+            .unwrap();
+    let output = warlock_mcp()
+        .args(["doctor", "--json", "--bundle"])
+        .arg(&bundle)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
     let report = stdout_json(&output);
     for binary in report["binaries"].as_array().expect("binaries") {
-        if let Some(path) = binary["path"].as_str() {
-            assert!(
-                !Path::new(path).starts_with(temp.path()),
-                "{} resolved from empty bundle",
-                binary["name"]
-            );
+        if binary["name"] == "warlock-mcp" {
+            assert_eq!(binary["matches_expected"], true);
+        } else {
+            assert_eq!(binary["found"], false, "{binary}");
+            assert!(binary["path"].is_null(), "{binary}");
         }
+    }
+    // Without an explicit bundle, the same decoys remain discoverable.
+    let output = warlock_mcp()
+        .args(["doctor", "--json"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    for binary in stdout_json(&output)["binaries"]
+        .as_array()
+        .expect("binaries")
+    {
+        assert_eq!(binary["found"], true, "{binary}");
     }
 }
 
@@ -405,4 +458,16 @@ fn init_custom_server_name() {
     assert_eq!(output.status.code(), Some(0));
     let config = stdout_json(&output);
     assert!(config["config"]["mcpServers"]["my-server"].is_object());
+}
+
+#[test]
+fn doctor_rejects_a_broken_current_head() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join(".warlock/arcana/v2");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("CURRENT"), "invalid").unwrap();
+    let output = run(&["doctor", "--json", "--repo", temp.path().to_str().unwrap()]);
+    let report = stdout_json(&output);
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["repo"]["analysis"]["error"]["code"], "invalid_state");
 }

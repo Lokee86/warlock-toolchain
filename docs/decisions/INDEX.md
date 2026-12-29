@@ -4,15 +4,16 @@ These ADRs record consequential architecture choices and their supersession hist
 
 ## Current decisions
 
+- [ADR 0008: Publish one Arcana analysis per repository](0008-unified-arcana.md) — Lexicon supplies language evidence and Arcana publishes the index and graph together.
 - [ADR 0007: Authoritative frontends emit semantic observations](0007-authoritative-frontends-emit-observations.md) — authoritative language tooling emits language-specific compiler evidence; Rust adapters retain canonical identity, certainty, unresolved, ownership, and facts-v1 policy.
-- [ADR 0006: Retire Grimoire and lead with Lexicon + Arcana](0006-retire-grimoire-lead-with-lexicon-arcana.md) — retire the downstream discovery product, preserve Lexicon and Arcana as the lead deterministic repository-analysis products, and do not transfer retired responsibilities without a new owner/evidence decision.
-- [ADR 0003: Immutable generated state and atomic publication](0003-immutable-generated-state.md) — publish validated identity-bearing generations and reject stale or mismatched state; Lexicon/Arcana portions remain active.
+- [ADR 0006: Retire Grimoire](0006-retire-grimoire-lead-with-lexicon-arcana.md) — retirement stands. ADR 0008 replaces the two-product analysis boundary.
+- [ADR 0003: Immutable generated state and atomic publication](0003-immutable-generated-state.md) — validate a generation before publishing it.
 
 ## Historical or partially superseded decisions
 
-- [ADR 0001: Monorepo with independent components](0001-monorepo-independent-components.md) — component independence remains valid; Grimoire-as-normal-entry-point and three-product packaging are superseded by ADR 0006.
+- [ADR 0001: Monorepo with independent components](0001-monorepo-independent-components.md) — ADRs 0006 and 0008 replace the original product boundaries.
 - [ADR 0002: Progressive discovery instead of context packages](0002-progressive-discovery.md) — superseded by ADR 0006 as an active product contract; retained as Grimoire design history.
-- [ADR 0004: Process and protocol boundaries between components](0004-process-protocol-boundaries.md) — Lexicon→Arcana immutable/process boundaries remain valid; Grimoire forwarding/discovery portions are superseded by ADR 0006.
+- [ADR 0004: Process and protocol boundaries between components](0004-process-protocol-boundaries.md) — ADR 0008 replaces the Lexicon-to-Arcana process boundary. ADR 0006 retires Grimoire forwarding.
 - [ADR 0005: Lodestone owns native vector storage and exact search](0005-lodestone-vector-boundary.md) — retained as Grimoire history pending removal of any surviving Grimoire-specific vector dependency.
 
 ## Canonical current architecture

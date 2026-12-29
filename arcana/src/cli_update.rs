@@ -10,16 +10,14 @@ use crate::cli_commands::CliCommandError;
 use crate::cli_compile::{timestamp, write_repository_metadata_graph_owned};
 
 pub fn run_update_facts(command: &UpdateFactsCommand) -> Result<String, CliCommandError> {
-    if command.output.try_exists()? {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!(
-                "output directory already exists: {}",
-                command.output.display()
-            ),
-        )
-        .into());
-    }
+    crate::cli_commands::validate_artifact_output(&command.output)?;
+    let _pin = command
+        .base
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(crate::publication::pin_graph_path)
+        .transpose()?
+        .flatten();
     let source = RepositorySnapshot::open(&command.base)?;
     let replacement = RepositoryFacts::parse(&fs::read_to_string(&command.facts)?)?;
     let packed_base = source.materialize_base_dataset()?;

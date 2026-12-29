@@ -15,7 +15,6 @@ internal static class MsBuildDiscovery
             return null;
         }
 
-        var diagnostics = new List<string>();
         var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["AlwaysCompileMarkupFilesInSeparateDomain"] = "false",
@@ -30,6 +29,65 @@ internal static class MsBuildDiscovery
             properties["TargetFramework"] = targetFramework;
         }
 
+        if (RepositoryPaths.IsInside(root, Path.GetTempPath()))
+        {
+            throw new InvalidOperationException("MSBuild requires a temporary directory outside the repository");
+        }
+        var staging = Directory.CreateTempSubdirectory("lexicon-csharp-").FullName;
+        try
+        {
+            var targets = Path.Combine(staging, "Lexicon.DesignTime.targets");
+            File.WriteAllText(targets, DesignTimeOutputs);
+            properties["CustomBeforeMicrosoftCSharpTargets"] = targets;
+            return await LoadWorkspaceAsync(
+                root, projectFiles, properties, targetFramework, staging, cancellationToken);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(staging, recursive: true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"warning: could not remove temporary MSBuild files: {error.Message}");
+            }
+        }
+    }
+
+    // Run before Common targets compute their output file names. Preserve
+    // BaseIntermediateOutputPath and MSBuildProjectExtensionsPath so NuGet
+    // still loads the project's restored props, targets and project.assets.json.
+    // Keep generated compiler inputs available to Roslyn in a distinct folder
+    // for each project and build configuration, including project references.
+    private const string DesignTimeOutputs = """
+        <Project>
+          <Import Project="$(MSBuildExtensionsPath)/v$(MSBuildToolsVersion)/Custom.Before.Microsoft.CSharp.targets"
+                  Condition="Exists('$(MSBuildExtensionsPath)/v$(MSBuildToolsVersion)/Custom.Before.Microsoft.CSharp.targets')" />
+          <PropertyGroup>
+            <_LexiconProjectKey>$([MSBuild]::StableStringHash($(MSBuildProjectFullPath)).ToString("X8"))</_LexiconProjectKey>
+            <_LexiconConfigurationKey>$([MSBuild]::StableStringHash('$(Configuration)|$(Platform)|$(TargetFramework)|$(RuntimeIdentifier)').ToString("X8"))</_LexiconConfigurationKey>
+            <_LexiconBuildPath>$(MSBuildThisFileDirectory)$(_LexiconProjectKey)/$(_LexiconConfigurationKey)/</_LexiconBuildPath>
+            <IntermediateOutputPath>$(_LexiconBuildPath)obj/</IntermediateOutputPath>
+            <OutDir>$(_LexiconBuildPath)bin/</OutDir>
+            <GeneratedAssemblyInfoFile Condition="'$(GeneratedAssemblyInfoFile)' != ''">$(IntermediateOutputPath)$([System.IO.Path]::GetFileName($(GeneratedAssemblyInfoFile)))</GeneratedAssemblyInfoFile>
+            <TargetFrameworkMonikerAssemblyAttributesPath Condition="'$(TargetFrameworkMonikerAssemblyAttributesPath)' != ''">$(IntermediateOutputPath)$([System.IO.Path]::GetFileName($(TargetFrameworkMonikerAssemblyAttributesPath)))</TargetFrameworkMonikerAssemblyAttributesPath>
+            <GeneratedGlobalUsingsFile Condition="'$(GeneratedGlobalUsingsFile)' != ''">$(IntermediateOutputPath)$([System.IO.Path]::GetFileName($(GeneratedGlobalUsingsFile)))</GeneratedGlobalUsingsFile>
+            <GeneratedMSBuildEditorConfigFile Condition="'$(GeneratedMSBuildEditorConfigFile)' != ''">$(IntermediateOutputPath)$([System.IO.Path]::GetFileName($(GeneratedMSBuildEditorConfigFile)))</GeneratedMSBuildEditorConfigFile>
+            <ProjectAssetsCacheFile Condition="'$(ProjectAssetsCacheFile)' != ''">$(IntermediateOutputPath)$([System.IO.Path]::GetFileName($(ProjectAssetsCacheFile)))</ProjectAssetsCacheFile>
+          </PropertyGroup>
+        </Project>
+        """;
+
+    private static async Task<RepositoryModel> LoadWorkspaceAsync(
+        string root,
+        IReadOnlyList<string> projectFiles,
+        Dictionary<string, string> properties,
+        string? targetFramework,
+        string staging,
+        CancellationToken cancellationToken)
+    {
+        var diagnostics = new List<string>();
         using var workspace = MSBuildWorkspace.Create(properties);
         workspace.SkipUnrecognizedProjects = true;
         workspace.WorkspaceFailed += (_, eventArgs) => diagnostics.Add(eventArgs.Diagnostic.Message);
@@ -37,7 +95,8 @@ internal static class MsBuildDiscovery
         foreach (var projectPath in projectFiles)
         {
             if (workspace.CurrentSolution.Projects.Any(project =>
-                    string.Equals(project.FilePath, projectPath, StringComparison.OrdinalIgnoreCase)))
+                    project.FilePath is not null && string.Equals(
+                        RepositoryPaths.FullPath(project.FilePath), projectPath, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }
@@ -69,10 +128,14 @@ internal static class MsBuildDiscovery
             loadedProjects++;
             foreach (var document in project.Documents.OrderBy(document => document.FilePath, StringComparer.OrdinalIgnoreCase))
             {
-                var absolutePath = document.FilePath;
-                if (string.IsNullOrWhiteSpace(absolutePath) ||
-                    !File.Exists(absolutePath) ||
-                    !IsInside(root, absolutePath) ||
+                var filePath = document.FilePath;
+                if (string.IsNullOrWhiteSpace(filePath))
+                {
+                    continue;
+                }
+                var absolutePath = RepositoryPaths.FullPath(filePath);
+                if (!File.Exists(absolutePath) ||
+                    !RepositoryPaths.IsInside(root, absolutePath) ||
                     Discovery.IsIgnoredPath(root, absolutePath))
                 {
                     continue;
@@ -101,7 +164,7 @@ internal static class MsBuildDiscovery
             throw new InvalidOperationException($"MSBuild loaded no repository documents: {detail}");
         }
         var normalizedDiagnostics = diagnostics
-            .Select(message => NormalizeDiagnostic(root, message))
+            .Select(message => NormalizeDiagnostic(root, staging, message))
             .OrderBy(message => message, StringComparer.Ordinal)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
@@ -178,7 +241,7 @@ internal static class MsBuildDiscovery
             : new Version(0, 0);
     }
 
-    private static string NormalizeDiagnostic(string root, string message)
+    private static string NormalizeDiagnostic(string root, string staging, string message)
     {
         var normalizedRoot = Path.GetFullPath(root)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -186,7 +249,8 @@ internal static class MsBuildDiscovery
             .Replace(normalizedRoot + Path.DirectorySeparatorChar, string.Empty, StringComparison.OrdinalIgnoreCase)
             .Replace(normalizedRoot + Path.AltDirectorySeparatorChar, string.Empty, StringComparison.OrdinalIgnoreCase)
             .Replace(normalizedRoot, ".", StringComparison.OrdinalIgnoreCase);
-        return Facts.NormalizePath(result);
+        return Facts.NormalizePath(result)
+            .Replace(Facts.NormalizePath(staging), "<msbuild-intermediate>", StringComparison.OrdinalIgnoreCase);
     }
 
     private static IEnumerable<string> DotnetRoots()
@@ -209,9 +273,4 @@ internal static class MsBuildDiscovery
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet");
     }
 
-    private static bool IsInside(string root, string path)
-    {
-        var relative = Path.GetRelativePath(root, path);
-        return relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
-    }
 }

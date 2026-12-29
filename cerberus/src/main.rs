@@ -59,7 +59,7 @@ fn launch_pinned(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode
             return ExitCode::from(127);
         }
     };
-    let result = (|| -> io::Result<()> {
+    let result = (|| -> io::Result<std::convert::Infallible> {
         let program = args
             .next()
             .ok_or_else(|| io::Error::other("Missing check program"))?;
@@ -73,9 +73,9 @@ fn launch_pinned(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode
             .exec();
         Err(error)
     })();
-    if let Err(error) = result {
-        let _ = writeln!(status, "{error}");
-    }
+    // A successful exec replaces this process. Only failures reach this point.
+    let Err(error) = result;
+    let _ = writeln!(status, "{error}");
     ExitCode::from(127)
 }
 

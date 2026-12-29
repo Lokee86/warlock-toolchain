@@ -128,39 +128,16 @@ export function parseIgnoreRules(content: string): IgnoreRule[] {
   return rules;
 }
 
-function resolveCustomState(root: string): string | undefined {
-  const envPath = process.env.LEXICON_STATE_DIR;
-  if (!envPath) return undefined;
-  try {
-    const canonicalRoot = fs.realpathSync(root);
-    const resolved = path.isAbsolute(envPath) ? envPath : path.resolve(root, envPath);
-    if (!fs.existsSync(resolved)) return undefined;
-    const canonicalState = fs.realpathSync(resolved);
-    const relative = path.relative(canonicalRoot, canonicalState).split(path.sep).join("/");
-    if (!relative || relative === "." || relative.startsWith("..")) return undefined;
-    return relative;
-  } catch {
-    return undefined;
-  }
-}
-
 export function loadIgnorePolicy(root: string): IgnorePolicy {
   const ignoreFile = path.join(root, IGNORE_FILE_NAME);
   let rules: IgnoreRule[] = [];
   if (fs.existsSync(ignoreFile) && fs.statSync(ignoreFile).isFile()) {
     rules = parseIgnoreRules(fs.readFileSync(ignoreFile, "utf8"));
   }
-  const customState = resolveCustomState(root);
   return {
     isIgnoredDirectChild(relativePath: string, name: string, isDirectory: boolean): boolean {
-      if (isDirectory) {
-        if (
-          EXCLUDED_DIRECTORIES.has(name)
-          || customState === relativePath
-          || isGoModuleCacheEntry(relativePath)
-        ) {
-          return true;
-        }
+      if (isDirectory && (EXCLUDED_DIRECTORIES.has(name) || isGoModuleCacheEntry(relativePath))) {
+        return true;
       }
       let ignored = false;
       for (const rule of rules) {

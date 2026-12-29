@@ -52,3 +52,31 @@ fn partitioned_execution_matches_serial_output() {
     assert_eq!(serial.records, parallel.records);
     fs::remove_dir_all(directory).expect("remove temporary Python repository");
 }
+
+#[test]
+fn extraction_equivalence_requires_same_valid_syntax_and_metadata() {
+    let eligible = |base: &str, tail: &str| {
+        PythonAdapter.equivalent_extension("m.py", format!("{base}{tail}").as_bytes(), base.len())
+    };
+    let base = "def call():\n    return 'h\u{e9}llo'\n";
+    assert!(eligible(base, "\n# trailing note\n"));
+    assert!(eligible(base, "\n\n"));
+    // A line with mixed indentation may be rejected by the parser. Never
+    // bypass extraction for an edit the configured parser cannot consume.
+    let mixed = "\n \t\n";
+    use rustpython_parser::{Parse, ast};
+    assert!(ast::Suite::parse(&format!("{base}{mixed}"), "m.py").is_err());
+    assert!(!eligible(base, mixed));
+    assert!(!eligible(base, "# @Generated\n"));
+    assert!(!eligible(base, "# type: ignore\n"));
+    assert!(!eligible(base, "call()\n"));
+    assert!(!eligible(base, "if:\n"));
+    assert!(!eligible("broken =\n# oops\n", "\n"));
+    assert!(!eligible("#!/bin/python\n", "# coding: latin-1\n"));
+    assert!(!eligible("", "#!/usr/bin/env python\n"));
+    assert!(!eligible(
+        "def call():\n    return 'h\u{e9}llo'",
+        " # note\n"
+    ));
+    assert!(!PythonAdapter.equivalent_extension("m.py", b"x=1\ny=2\n\xFF", 8));
+}

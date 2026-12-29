@@ -5,15 +5,37 @@ from graphlib import CycleError
 import io
 import json
 from pathlib import Path
-import tempfile
 import unittest
+from unittest.mock import call, patch
 
 import check_architecture as gate
+from self_review import review_directory
+
+
+class Indexing(unittest.TestCase):
+    @patch("check_architecture.subprocess.run")
+    def test_unified_bundle(self, run):
+        repo, binaries = Path("current"), Path("bin")
+        gate.index(repo, binaries, None)
+        run.assert_called_once_with([
+            binaries / "arcana", "init", "--state", repo / ".warlock/arcana",
+            "--repo", repo, "--languages", "rust", "--adapters", gate.ROOT / "lexicon/adapters",
+        ], check=True)
+
+    @patch("check_architecture.subprocess.run")
+    def test_pinned_checker_uses_its_own_adapters_and_syncs_staged_repo(self, run):
+        repo, binaries, adapters = Path("base"), Path("bin"), Path("../checker/lexicon/adapters")
+        gate.index(repo, binaries, adapters)
+        self.assertEqual(run.call_args_list, [
+            call([binaries / "lexicon", "init", "--repo", repo, "--languages", "rust",
+                  "--adapters", adapters.resolve()], check=True),
+            call([binaries / "arcana", "sync"], cwd=repo, check=True),
+        ])
 
 
 class Imports(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
+        scratch = review_directory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         (self.root / "Cargo.toml").write_text(
@@ -46,6 +68,15 @@ class Imports(unittest.TestCase):
         self.assertIn("app", rules["lexicon-imports"]["to_areas"])
         self.assertEqual(rules["no-crate-cycles"]["type"], "forbid_area_cycles")
 
+    def test_approved_name_at_another_path_is_rejected(self):
+        with (self.root / "app/Cargo.toml").open("a") as f:
+            f.write('[dependencies]\nlexicon = { path = "../lexicon" }\n')
+        crates = gate.packages(self.root)
+        app = next(crate for crate in crates if crate["name"] == "app")
+        app["dependencies"][0]["path"] = str(self.root / "arcana")
+        with self.assertRaisesRegex(ValueError, "app -> lexicon"):
+            gate.import_policy(self.root, crates, self.allowed)
+
     def test_renamed_optional_target_build_and_dev_imports(self):
         manifest = self.root / "lexicon/Cargo.toml"
         original = manifest.read_text()
@@ -74,14 +105,33 @@ class Imports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside its own crate"):
             self.policy()
 
+    def test_arcana_can_construct_lexicon_fixtures_only_in_dev_targets(self):
+        self.allowed["arcana"] = ["lexicon"]
+        manifest = self.root / "arcana/Cargo.toml"
+        package = manifest.read_text()
+        for kind in ("dev-dependencies", "dependencies", "build-dependencies"):
+            manifest.write_text(package + f'[{kind}]\nfacts = {{ package = "lexicon", path = "../lexicon" }}\n')
+            if kind == "dev-dependencies":
+                self.policy()
+            else:
+                with self.assertRaisesRegex(ValueError, "restricted to dev-dependencies"):
+                    self.policy()
+
     def test_tool_boundaries(self):
         allowed = json.loads((gate.POLICIES / "imports.json").read_text())
         self.assertEqual(allowed["tree-sitter-blood"], [])
-        for leaf in ("arcana", "cerberus", "lexicon-rust-adapter"):
+        for leaf in ("arcana-graph", "lexicon-rust-adapter"):
             self.assertEqual(allowed[leaf], [])
         self.assertEqual(allowed["lexicon"], ["tree-sitter-blood"])
-        self.assertEqual(allowed["pitlord-core"], ["tree-sitter-blood"])
-        self.assertEqual(allowed["lexicon-cli"], ["lexicon"])
+        self.assertEqual(allowed["pitlord-core"], ["lexicon", "tree-sitter-blood"])
+        self.assertNotIn("lexicon-cli", allowed)
+        self.assertEqual(allowed["cerberus"], [])
+        self.assertEqual([name for name, deps in allowed.items() if "cerberus" in deps], ["warlock-operations"])
+        self.assertEqual(allowed["arcana-index"], ["lexicon"])
+        self.assertEqual(allowed["arcana"], ["arcana-graph", "arcana-index", "lexicon"])
+        self.assertEqual(allowed["warlock-ui"], ["arcana"])
+        self.assertEqual(allowed["warlock-cli"], ["arcana"])
+        self.assertNotIn("lexicon", allowed["warlock-operations"])
         self.assertEqual(allowed["warlock-mcp"], ["warlock-operations"])
         for name, targets in allowed.items():
             if name.startswith("pitlord-"):
@@ -89,7 +139,7 @@ class Imports(unittest.TestCase):
                 expected = (
                     ["arcana"]
                     if name == "pitlord-arcana"
-                    else ["tree-sitter-blood"]
+                    else ["lexicon", "tree-sitter-blood"]
                     if name == "pitlord-core"
                     else []
                 )

@@ -1,18 +1,20 @@
-# Lexicon Rust migration
+# Historical Lexicon Rust migration
 
 Parent index: [Lexicon Documentation](README.md)
 
 ## Purpose
 
-Define the active parity-first migration boundary from the Go Lexicon application to the Rust `lexicon` library and its Rust-owned toolchain surfaces.
+Record the earlier parity-first migration from the Go Lexicon application to Rust. The current library boundary is documented in [Architecture](ARCHITECTURE.md).
 
 ## Overview
 
-The migration from the legacy Go Lexicon application (`cmd/`, `internal/`, `go.mod`) and legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`) to the native Rust `lexicon` library and `lexicon-cli` host is complete as of `0.2.0`. Versioned contracts under `spec/` remain authoritative; frozen Go oracle fixtures under `testdata/go_oracle/` and inlined binary v1/v2 goldens in `tests/storage_binary.rs` remain permanent regression proof.
+This page records the 0.2.0 migration. Commands and source paths below describe that release. Use [Arcana](../../arcana/docs/HOWTO.md) for current repository operations.
+
+The migration from the legacy Go Lexicon application (`cmd/`, `internal/`, `go.mod`) and legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`) to the native Rust `lexicon` library and `lexicon-cli` host is complete as of `0.2.0`. Versioned contracts under `spec/` remain authoritative; frozen Go oracle fixtures under `testdata/go_oracle/` and inlined binary v1/v2 goldens in `arcana/index/tests/storage_binary.rs` remain permanent regression proof.
 
 Only the private Go semantic helper (`adapters/go-semantic/`) remains in Go to invoke Go's `go/parser`, `go/types`, `go/packages`, and SSA/VTA analysis for Go repositories.
 
-## Current migration boundary
+## Migration boundary at 0.2.0
 
 The legacy Go engine and Go adapters were retired in `0.2.0`. The Rust `lexicon` library and `lexicon-cli` crate own the production CLI, storage, incremental planning, Interstack, direct lookup, and native adapters (C/C++, Go host, GDScript, Generic, Java, Kotlin, LotusScript, Python, Ruby, Rust). External runtimes remain only for `adapters/go-semantic/`, `adapters/typescript/`, and `adapters/csharp/`.
 

@@ -30,7 +30,7 @@ const VERSION: &str = match option_env!("WARLOCK_MCP_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 const USAGE: &str = "Usage: warlock-mcp --repo <path> --data-dir <path> [--bundle <path>] \\
-       [--consumer-presets <path>] [--embedding-endpoint <url>] [--cerberus-inherit-sandbox]\n       warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]\n       warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] \\
+       [--consumer-presets <path>] [--embedding-endpoint <url>]\n       warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]\n       warlock-mcp init --repo <path> [--client <name>] [--data-dir <path>] \\
        [--bundle <path>] [--command <path>] [--server-name <name>] \\
        [--write <path>] [--force] [--json]";
 static WORKERS: Semaphore = Semaphore::const_new(4);
@@ -188,6 +188,7 @@ impl Options {
             if !seen.insert(flag.clone()) {
                 return Err(format!("Duplicate option {flag}"));
             }
+            #[cfg(feature = "cerberus")]
             if flag == "--cerberus-inherit-sandbox" {
                 options.configuration.cerberus_inherit_sandbox = true;
                 continue;
@@ -221,6 +222,8 @@ async fn main() -> ExitCode {
     match args.peek().and_then(|arg| arg.to_str()) {
         Some("--help" | "-h") => {
             println!("{USAGE}");
+            #[cfg(feature = "cerberus")]
+            println!("Experimental: --cerberus-inherit-sandbox requires a host-enforced sandbox.");
             return ExitCode::SUCCESS;
         }
         Some("--version" | "-V") => {

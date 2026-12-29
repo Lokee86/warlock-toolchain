@@ -157,3 +157,39 @@ fn rejects_other_languages_and_missing_executable() {
     assert!(error.contains("C# adapter executable not found"), "{error}");
     assert!(error.contains("LEXICON_CSHARP_ADAPTER"), "{error}");
 }
+
+#[test]
+#[cfg(windows)]
+fn orphaned_build_host_does_not_hold_output_pipes() {
+    use std::process::Command;
+    const ROLE: &str = "LEXICON_TEST_CSHARP_CHILD";
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args([
+        "--exact",
+        "adapters::csharp::tests::orphaned_build_host_does_not_hold_output_pipes",
+        "--nocapture",
+    ]);
+    match std::env::var(ROLE).as_deref() {
+        Ok("worker") => {
+            // A broken runner would wait for this worker and collect its output.
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            eprintln!("stranded worker");
+        }
+        Ok("adapter") => {
+            // Deliberately leave the worker attached to both inherited pipes.
+            drop(command.env(ROLE, "worker").spawn().unwrap());
+            println!("adapter stdout");
+            eprintln!("adapter failed");
+            std::process::exit(23);
+        }
+        _ => {
+            command.env(ROLE, "adapter");
+            let result = crate::adapters::frontend::process::output(command, &|| false).unwrap();
+            assert_eq!(result.status.code(), Some(23));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("adapter stdout"));
+            let errors = String::from_utf8_lossy(&result.stderr);
+            assert!(errors.contains("adapter failed"), "{errors}");
+            assert!(!errors.contains("stranded worker"), "{errors}");
+        }
+    }
+}

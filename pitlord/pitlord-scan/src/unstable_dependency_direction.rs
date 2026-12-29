@@ -357,6 +357,7 @@ mod tests {
             sources,
             outgoing: BTreeMap::new(),
             relationships: 0,
+            source_languages: Default::default(),
         }
     }
 

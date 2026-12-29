@@ -47,6 +47,8 @@ pub struct Relationship {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Graph {
+    /// Concrete source languages from the selected Arcana generation when available.
+    pub source_languages: BTreeMap<String, String>,
     pub sources: Vec<Node>,
     pub outgoing: BTreeMap<u32, Vec<Relationship>>,
     pub relationships: usize,

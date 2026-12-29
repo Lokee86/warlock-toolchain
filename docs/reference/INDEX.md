@@ -4,16 +4,16 @@ Reference pages are split into current Warlock Toolchain contracts and historica
 
 ## Current reference
 
-- [Warlock Toolchain Usage Manual](warlock-manual.md) — end-to-end prose manual covering Lexicon, Arcana, Pitlord, Archivist (`scribe`), Warlock MCP, `.warlock/` state layout, and common workflows.
+- [Warlock Toolchain Usage Manual](warlock-manual.md) — end-to-end prose manual covering Arcana, Pitlord, Archivist (`scribe`), Warlock MCP, `.warlock/` state layout, and common workflows.
 - [Desktop controls and shortcuts](desktop-controls.md) — navigate each screen, model a change, read source and recover from missing data.
 - [What do the numbers in Warlock mean?](gui-counts.md) — illustrated guide to map labels, filters, possible effects and existing findings.
 - [Cerberus](cerberus.md) — submit edits and verification commands in one call.
 - [Warlock MCP](warlock-mcp.md) — local stdio configuration and approvals for the shared Warlock operations.
 - [Installation](installation.md) — active toolchain bundle installation, source builds, verification, and troubleshooting.
 - [State Layout and Migration Policy](state-and-migration.md) — default `.warlock/` hidden state layout, per-tool overrides, adapter discovery order, and upgrade/migration rules.
-- [Diagnostics and Exit Classes](diagnostics.md) — shared `warlock.diagnostic.v1` JSON error envelope and standardized CLI exit classes across `lexicon`, `arcana`, and `pitlord`.
-- [Lexicon](lexicon.md) — language-analysis commands, state, scan lifecycle, adapters, contracts, consumers, and diagnostics.
-- [Arcana](arcana.md) — graph synchronization, snapshots, protocol operations, semantic vectors, diagnostics, and focused code map.
+- [Diagnostics and exit classes](diagnostics.md) — structured failures from Arcana and Pitlord.
+- [Lexicon](lexicon.md) — language adapter library, normalized facts and frontend contracts.
+- [Arcana](arcana.md) — repository indexing, publication, lookups, graph queries, consumers and semantic vectors.
 
 Component-local documentation remains authoritative for detailed current behavior:
 

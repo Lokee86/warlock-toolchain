@@ -36,23 +36,23 @@ pub const TOPICS: &[Topic] = &[
         "<command> [options]",
         "Index source code and search repository snapshots.\nStart with init, then use find to locate a declaration.",
         "",
-        "lexicon find parse_config --kind function",
+        "arcana find parse_config --kind function",
     ),
     Topic::new(
         "init",
         "[--repo <path>] [--languages <list>] [--adapters <path>]",
-        "Configure the checkout and publish its first source snapshot.\nWrites .warlock/lexicon by default and saves the adapter location for later scans.",
+        "Configure the checkout and publish its first source snapshot.\nWrites .warlock/arcana by default and saves the adapter location for later scans.",
         "--repo <path>       Checkout to index (default: discovered root or current directory)
 --languages <list>  Comma-separated languages (default: all supported languages)
 --adapters <path>   Override LEXICON_ADAPTERS and automatic adapter discovery",
-        "lexicon init --repo . --languages rust,python",
+        "arcana init --repo . --languages rust,python",
     ),
     Topic::new(
         "scan",
         "[--repo <path>]",
         "Refresh the snapshot after edits and notify registered consumers.\nUnchanged files reuse existing analysis. Consumers can run external programs.",
         REPO,
-        "lexicon scan --repo .",
+        "arcana scan --repo .",
     ),
     Topic::new(
         "rebuild",
@@ -60,30 +60,30 @@ pub const TOPICS: &[Topic] = &[
         "Reanalyze selected languages and publish a snapshot.\nRegistered consumers can run after publication.",
         "--repo <path>       Checkout to rebuild
 --languages <list>  Comma-separated subset (default: all enabled languages)",
-        "lexicon rebuild --languages rust",
+        "arcana rebuild --languages rust",
     ),
     Topic::new(
-        "demon",
+        "watch",
         "[--repo <path>] [--debounce <duration>] [--reconcile <duration>]",
         "Watch for edits and publish updates until interrupted.\nScans can run registered consumers. Stop with Ctrl+C.",
         "--repo <path>           Checkout to watch
 --debounce <duration>   Wait for changes to settle (default: 150ms)
 --reconcile <duration>  Check for missed events (default: 30s)",
-        "lexicon demon --debounce 500ms",
+        "arcana watch --debounce 500ms",
     ),
     Topic::new(
         "languages",
         "[list|set] [options]",
         "Read or change enabled languages. With no subcommand, list them.",
         REPO,
-        "lexicon languages list",
+        "arcana languages list",
     ),
     Topic::new(
         "languages list",
         "[--repo <path>]",
         "Read the saved language selection.",
         REPO,
-        "lexicon languages list --repo .",
+        "arcana languages list --repo .",
     ),
     Topic::new(
         "languages set",
@@ -91,21 +91,14 @@ pub const TOPICS: &[Topic] = &[
         "Save a new language selection and scan immediately.\nDisabled languages leave the new snapshot. Consumers can run.",
         "--languages <list>  Comma-separated languages or all
 --repo <path>       Checkout to update",
-        "lexicon languages set --languages rust,python",
-    ),
-    Topic::new(
-        "status",
-        "[--repo <path>]",
-        "Read the current snapshot ID, languages and registered consumers.",
-        REPO,
-        "lexicon status --repo .",
+        "arcana languages set --languages rust,python",
     ),
     Topic::new(
         "doctor",
         "[--repo <path>]",
         "Check state, adapter runtimes and consumer configuration.",
         REPO,
-        "lexicon doctor --repo .",
+        "arcana doctor --repo .",
     ),
     Topic::new(
         "inspect",
@@ -115,7 +108,7 @@ pub const TOPICS: &[Topic] = &[
 --repo <path>      Root for relative file names (default: checkout or current directory)
 --adapters <path>  Override adapter discovery
 --json             Print JSON",
-        "lexicon inspect --language rust src/main.rs --json",
+        "arcana inspect --language rust src/main.rs --json",
     ),
     Topic::new(
         "find",
@@ -130,7 +123,7 @@ pub const TOPICS: &[Topic] = &[
 --no-refresh            Skip the working tree refresh
 --limit <n>             Return up to this many matches (default: 20, maximum: 200)
 --json                  Print JSON",
-        "lexicon find parse_config --lang rust --limit 5",
+        "arcana find parse_config --lang rust --limit 5",
     ),
     Topic::new(
         "show",
@@ -140,21 +133,21 @@ pub const TOPICS: &[Topic] = &[
 --snapshot <id>  Read a published snapshot (default: CURRENT)
 --no-refresh     Skip the working tree refresh
 --json           Print JSON",
-        "lexicon show parse_config --no-refresh",
+        "arcana show parse_config --no-refresh",
     ),
     Topic::new(
         "refs",
         "<selector> [options]",
         "List incoming and outgoing references to a declaration.\nReading CURRENT may refresh the snapshot and run consumers.",
         RELATION_OPTIONS,
-        "lexicon refs parse_config --limit 10",
+        "arcana refs parse_config --limit 10",
     ),
     Topic::new(
         "calls",
         "<selector> [options]",
         "List callers and callees of a declaration.\nReading CURRENT may refresh the snapshot and run consumers.",
         RELATION_OPTIONS,
-        "lexicon calls parse_config --json",
+        "arcana calls parse_config --json",
     ),
     Topic::new(
         "grep",
@@ -167,7 +160,7 @@ pub const TOPICS: &[Topic] = &[
 -i, --ignore-case   Match either case
 --limit <n>         Return up to this many hits (default: 300, range: 1–1000)
 --json              Print JSON",
-        "lexicon grep -F parse_config --in src",
+        "arcana grep -F parse_config --in src",
     ),
     Topic::new(
         "export",
@@ -177,7 +170,7 @@ pub const TOPICS: &[Topic] = &[
 --repo <path>       Select a checkout
 --snapshot <id>     Read a published snapshot (default: CURRENT)
 --languages <list>  Comma-separated subset (default: all)",
-        "lexicon export --output ./facts",
+        "arcana export --output ./facts",
     ),
     Topic::new(
         "gc",
@@ -186,21 +179,21 @@ pub const TOPICS: &[Topic] = &[
         "--repo <path>  Select a checkout
 --retain <n>   Number of snapshots to keep (default: 20)
 --dry-run      Report proposed deletions without removing anything",
-        "lexicon gc --dry-run",
+        "arcana gc --dry-run",
     ),
     Topic::new(
         "consumer",
         "<command> [options]",
         "Manage external programs that run after snapshot publication.",
         "",
-        "lexicon consumer list",
+        "arcana consumer list",
     ),
     Topic::new(
         "consumer list",
         "[--repo <path>]",
         "List saved consumers without running them.",
         REPO,
-        "lexicon consumer list --repo .",
+        "arcana consumer list --repo .",
     ),
     Topic::new(
         "consumer add",
@@ -211,7 +204,7 @@ pub const TOPICS: &[Topic] = &[
 --arg <value>     One literal argument (repeatable)
 --timeout <time>  Execution timeout (default: 30m)
 --repo <path>     Select a checkout",
-        "lexicon consumer add --name arcana --command /opt/warlock/bin/arcana --arg sync",
+        "arcana consumer add --name arcana --command /opt/warlock/bin/arcana --arg sync",
     ),
     Topic::new(
         "consumer remove",
@@ -219,7 +212,7 @@ pub const TOPICS: &[Topic] = &[
         "Remove a consumer registration and keep its executable.",
         "--name <name>  Consumer to unregister
 --repo <path>  Select a checkout",
-        "lexicon consumer remove --name arcana",
+        "arcana consumer remove --name arcana",
     ),
     Topic::new(
         "consumer run",
@@ -228,13 +221,13 @@ pub const TOPICS: &[Topic] = &[
         "--name <name>    Consumer to run
 --snapshot <id>  Published snapshot to process (default: CURRENT)
 --repo <path>    Select a checkout",
-        "lexicon consumer run --name arcana",
+        "arcana consumer run --name arcana",
     ),
     Topic::new(
         "version",
         "",
-        "Print the installed Lexicon version.",
+        "Print the installed Arcana version.",
         "",
-        "lexicon version",
+        "arcana version",
     ),
 ];

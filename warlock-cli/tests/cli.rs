@@ -675,6 +675,39 @@ fn sync_and_status_forward_state_dir_env_overrides() {
 }
 
 #[test]
+fn cerberus_help_works_without_the_optional_binary() {
+    let temp = tempfile::tempdir().unwrap();
+    let help = warlock()
+        .env("WARLOCK_BUNDLE", temp.path())
+        .args(["help", "cerberus"])
+        .output()
+        .unwrap();
+    assert!(help.status.success(), "{}", stderr_text(&help));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("separately built"));
+}
+
+#[test]
+fn cerberus_output_flags_belong_to_the_wrapper_only_before_its_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = make_bundle(temp.path(), &["cerberus"]);
+    let log = temp.path().join("args");
+    for flag in ["--quiet", "--verbose"] {
+        let output = warlock()
+            .args([flag, "cerberus", "apply", "--repo", "--quiet"])
+            .env("WARLOCK_BUNDLE", &bundle)
+            .env("WARLOCK_STUB_LOG", &log)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            stderr_text(&output).contains("starting cerberus"),
+            flag == "--verbose"
+        );
+    }
+    assert_eq!(logged(&log), ["cerberus\tapply --repo --quiet"; 2]);
+}
+
+#[test]
 fn shortcuts_and_passthroughs_forward_args_and_exit_codes() {
     let temp = tempfile::tempdir().expect("tempdir");
     let log = temp.path().join("invocations.log");

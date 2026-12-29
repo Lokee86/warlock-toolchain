@@ -305,7 +305,7 @@ Use `-q` or `--quiet` to suppress progress and routine notices. Requested result
 
 `warlock-mcp` exposes all four engines behind a single stdio JSON-RPC MCP server with explicit checkout authorization and approval gates for mutating actions.
 
-An opt-in [Cerberus source build](cerberus.md) adds an editing and verification tool. The optional unified CLI can forward `warlock cerberus` to a separately built `cerberus` executable.
+An opt-in [Cerberus source build](cerberus.md) adds an editing and verification tool. The optional unified CLI forwards arguments after `warlock cerberus` unchanged to a separately built `cerberus` executable. Put Warlock output flags before `cerberus`. Run `warlock help cerberus` for wrapper help without installing the executable.
 
 ### Checkout grants and approval model
 

@@ -91,7 +91,10 @@ Launch the optional native GUI
 when installed; exits 1 with a clear message when the component is missing.
 .TP
 .BR arcana | cerberus | pitlord | scribe | mcp " [args...]"
-Pass-throughs: forward every argument and the child's exit code unchanged.
+Pass through the arguments after the tool name and return the child's exit code.
+For the separately built Cerberus, place Warlock output flags before the tool name.
+.B warlock help cerberus
+works without the executable.
 .SH OPTIONS
 .TP
 .BI \-\-bundle " path"

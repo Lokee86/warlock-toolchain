@@ -19,9 +19,9 @@ fn progress_label(command: &cli::Command) -> Option<&'static str> {
     Some(match command {
         cli::Command::ImportFacts(_) => "arcana: importing facts…",
         cli::Command::UpdateFacts(_) => "arcana: updating snapshot…",
-        cli::Command::Sync(_) => "arcana: syncing graph…",
+        cli::Command::Repository(args) => return repository_progress_label(args),
         cli::Command::Status(_) => "arcana: checking status…",
-        cli::Command::Query(_) => "arcana: running query…",
+        cli::Command::Query(_) | cli::Command::SnapshotQuery(_) => "arcana: running query…",
         cli::Command::Impact(_) => "arcana: computing impact…",
         cli::Command::Vectorize(_) => "arcana: vectorizing graph…",
         cli::Command::SemanticQuery(_) => "arcana: running semantic query…",
@@ -30,16 +30,40 @@ fn progress_label(command: &cli::Command) -> Option<&'static str> {
     })
 }
 
+fn repository_progress_label(args: &[String]) -> Option<&'static str> {
+    Some(match args.first()?.as_str() {
+        "init" => "arcana: initializing repository…",
+        "scan" => "arcana: scanning repository…",
+        "rebuild" => "arcana: rebuilding repository…",
+        "inspect" => "arcana: inspecting artifact…",
+        "doctor" => "arcana: running diagnostics…",
+        "export" => "arcana: exporting facts…",
+        "gc" => "arcana: pruning generations…",
+        "watch" => return None,
+        _ => "arcana: querying index…",
+    })
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
         args.push("--help".into());
     }
+    let topics: Vec<warlock_cli_support::Topic> = help::TOPICS
+        .iter()
+        .chain(arcana::commands::help::TOPICS.iter())
+        .cloned()
+        .collect();
+    let value_flags: Vec<&str> = help::VALUE_FLAGS
+        .iter()
+        .chain(arcana::commands::help::VALUE_FLAGS.iter())
+        .copied()
+        .collect();
     let invocation = match prepare(
         "arcana",
         args,
-        help::TOPICS,
-        help::VALUE_FLAGS,
+        &topics,
+        &value_flags,
         cli_diagnostics::json_diagnostics_enabled,
     ) {
         Ok(invocation) => invocation,
@@ -79,8 +103,18 @@ fn run(raw_args: Vec<String>, output: Output) -> ExitCode {
             progress.finish();
             return run_benchmark_command(arguments, json_diag, output);
         }
+        Ok(cli::Command::Repository(args)) => {
+            let code = arcana::commands::run_with_signals(
+                args,
+                &mut std::io::stdout(),
+                &mut stderr,
+                output,
+            );
+            progress.finish();
+            return ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
         Ok(command) => {
-            describe(&command, output);
+            describe(&command, &output);
             dispatch_command(command)
         }
         Err(error) => {
@@ -107,24 +141,14 @@ fn run(raw_args: Vec<String>, output: Output) -> ExitCode {
     }
 }
 
-fn describe(command: &cli::Command, output: Output) {
+fn describe(command: &cli::Command, output: &Output) {
     match command {
-        cli::Command::Sync(c) => {
-            output.verbose(format_args!(
-                "Syncing Lexicon {:?} to Arcana {:?}",
-                c.lexicon, c.state
-            ));
-            output.detail(format_args!(
-                "register={} fail_on_warnings={}",
-                c.register, c.fail_on_warnings
-            ));
-        }
         cli::Command::Status(c) => {
             output.verbose(format_args!("Reading Arcana state {:?}", c.state));
             output.detail(format_args!("Inspecting {:?}", c.state.join("CURRENT")));
         }
         cli::Command::Impact(c) => {
-            output.verbose(format_args!("Traversing dependents in {:?}", c.state));
+            output.verbose(format_args!("Traversing dependents in {:?}", c.selection));
             output.detail(format_args!(
                 "relation filters={} max_depth={:?} limit={:?}",
                 c.relations.len(),
@@ -158,7 +182,7 @@ fn describe(command: &cli::Command, output: Output) {
             output.detail(format_args!("facts={:?} output={:?}", c.facts, c.output));
         }
         cli::Command::Protocol(c) => {
-            output.verbose(format_args!("Opening protocol snapshot {:?}", c.snapshot));
+            output.verbose(format_args!("Opening protocol graph {:?}", c.selection));
             output.detail("Serving arcana.query.v1 over JSON lines");
         }
         cli::Command::Vectorize(c) => {
@@ -171,9 +195,9 @@ fn describe(command: &cli::Command, output: Output) {
         cli::Command::SemanticQuery(c) => {
             output.verbose(format_args!("Searching semantic index in {:?}", c.state));
             output.detail(format_args!(
-                "limit={} snapshot_pinned={}",
+                "limit={} generation_pinned={}",
                 c.limit,
-                c.expected_snapshot.is_some()
+                c.expected_generation.is_some()
             ));
         }
         _ => {}
@@ -184,11 +208,10 @@ fn dispatch_command(command: cli::Command) -> Result<String, (cli_diagnostics::E
     match command {
         cli::Command::ImportFacts(command) => cli::run_import_facts(&command)
             .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
-        cli::Command::Sync(command) => {
-            cli::run_sync(&command).map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string()))
-        }
+        cli::Command::SnapshotQuery(command) => cli::run_snapshot_query(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
         cli::Command::Status(command) => {
-            cli::run_status(&command).map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string()))
+            cli::run_status(&command).map_err(|e| (cli_diagnostics::io_class(&e), e.to_string()))
         }
         cli::Command::UpdateFacts(command) => cli::run_update_facts(&command)
             .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
@@ -203,7 +226,10 @@ fn dispatch_command(command: cli::Command) -> Result<String, (cli_diagnostics::E
         cli::Command::Protocol(command) => cli::run_protocol(&command)
             .map(|()| String::new())
             .map_err(|e| (cli_diagnostics::protocol_class(&e), e.to_string())),
-        cli::Command::Help | cli::Command::Version | cli::Command::Benchmark(_) => {
+        cli::Command::Help
+        | cli::Command::Version
+        | cli::Command::Benchmark(_)
+        | cli::Command::Repository(_) => {
             unreachable!("non-dispatch commands are handled before dispatch")
         }
     }

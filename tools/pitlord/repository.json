@@ -20,10 +20,16 @@
       "message": "Lexicon must remain an independently buildable Rust crate"
     },
     {
-      "id": "lexicon-cli-crate-required",
+      "id": "arcana-index-crate-required",
       "type": "require_path",
-      "path": "lexicon-cli/Cargo.toml",
-      "message": "Lexicon CLI must remain an independently buildable Rust crate"
+      "path": "arcana/index/Cargo.toml",
+      "message": "The semantic index is a separate Arcana crate"
+    },
+    {
+      "id": "arcana-graph-crate-required",
+      "type": "require_path",
+      "path": "arcana/graph/Cargo.toml",
+      "message": "Graph storage and traversal must build independently"
     },
     {
       "id": "arcana-crate-required",
@@ -59,7 +65,7 @@
       "id": "production-agent-skill-required",
       "type": "require_path",
       "path": "skills/lexicon-arcana/SKILL.md",
-      "message": "the combined Lexicon + Arcana distribution requires its production agent guidance"
+      "message": "the Warlock distribution requires its production agent guidance"
     },
     {
       "id": "production-agent-skill-benchmark-env-forbidden",
@@ -68,13 +74,13 @@
       "include_paths": [
         "skills/lexicon-arcana/SKILL.md"
       ],
-      "message": "the production Lexicon + Arcana skill must use installed repository state rather than benchmark-only environment variables"
+      "message": "the production analysis skill must use installed repository state rather than benchmark-only environment variables"
     },
     {
       "id": "root-workflow-required",
       "type": "require_path",
       "path": "scripts/workflow.py",
-      "message": "Lexicon + Arcana release composition requires an explicit root workflow"
+      "message": "Warlock release composition requires an explicit root workflow"
     },
     {
       "id": "workflow-tests-required",
@@ -95,31 +101,31 @@
       "message": "generated and tool state require a repository ignore policy"
     },
     {
-      "id": "lexicon-consumer-runner-required",
+      "id": "arcana-consumer-runner-required",
       "type": "require_path",
-      "path": "lexicon/src/consumer/runner.rs",
-      "message": "Lexicon external consumer lifecycle requires an explicit owner"
+      "path": "arcana/src/managed/consumer/runner.rs",
+      "message": "Arcana external consumer lifecycle requires an explicit owner"
     },
     {
-      "id": "lexicon-consumer-timeout-tests-required",
+      "id": "arcana-consumer-timeout-tests-required",
       "type": "require_path",
-      "path": "lexicon/tests/consumer_execution.rs",
-      "message": "Lexicon external consumers require focused timeout tests"
+      "path": "arcana/tests/managed_consumer_execution.rs",
+      "message": "Arcana external consumers require focused timeout tests"
     },
     {
-      "id": "lexicon-unbounded-consumer-command-forbidden",
+      "id": "arcana-unbounded-consumer-command-forbidden",
       "type": "forbid_content",
       "regex": "\\.(?:output|status)\\(\\)",
       "include_paths": [
-        "lexicon/src/consumer/*.rs"
+        "arcana/src/managed/consumer/*.rs"
       ],
-      "message": "Lexicon external consumers must execute through a timeout-bounded child process"
+      "message": "Arcana external consumers must execute through a timeout-bounded child process"
     },
     {
       "id": "pitlord-policy-required",
       "type": "require_path",
       "path": "tools/pitlord/policy.json",
-      "message": "Lexicon + Arcana architecture policy must remain owned by Pitlord"
+      "message": "Warlock architecture policy must remain owned by Pitlord"
     }
   ]
 }

@@ -1,10 +1,10 @@
-# Lexicon + Arcana Pitlord policy
+# Warlock Pitlord policy
 
 This directory owns the repository-level architecture policy for the Lexicon + Arcana product family.
 
 ## Policies
 
-- `repository.json` protects the retirement decision, component independence, active release boundaries, generated-state ownership, and Lexicon consumer lifecycle.
+- `repository.json` protects the retirement decision, component independence, active release boundaries, generated-state ownership, and Arcana publication boundaries.
 - `policy.json` is the canonical composed policy entry point.
 - [`imports.json`](imports.json) maps each Rust package to the internal packages it can depend on directly. The [architecture job](../../docs/development/architecture-verification.md#rust-imports) checks Cargo metadata and generates Pitlord areas and rules from this map.
 

@@ -3,7 +3,7 @@ use warlock_cli_support::Topic;
 pub const VALUE_FLAGS: &[&str] = &[
     "--repo",
     "--state",
-    "--lexicon",
+    "--generation",
     "--snapshot",
     "--facts",
     "--adapter",
@@ -23,7 +23,7 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--endpoint",
     "--batch-size",
     "--batch-concurrency",
-    "--expected-snapshot",
+    "--expected-generation",
     "--query",
     "--tier",
     "--topology",
@@ -38,52 +38,45 @@ pub const TOPICS: &[Topic] = &[
     Topic::new(
         "",
         "<command> [options]",
-        "Build and query a repository graph from Lexicon snapshots.\nAfter lexicon init, run arcana sync to create the graph.",
+        "Index a repository and query its declaration graph.\nStart with arcana init, then arcana scan to refresh both products.",
         "-V, --version  Print the Arcana version",
-        "arcana sync --repo .",
-    ),
-    Topic::new(
-        "sync",
-        "[--repo <dir>] [--lexicon <dir>] [--state <dir>] [options]",
-        "Synchronize the graph with Lexicon's current snapshot.\nWrites graph files and advances Arcana CURRENT after verification.",
-        "--repo <dir>      Use the checkout's stores instead of environment defaults
---lexicon <dir>   Select the input store (default: .warlock/lexicon)
---state <dir>     Select the graph store (default: .warlock/arcana)
---register        Register Arcana to run after Lexicon publishes a snapshot
---fail-on-warnings  Stop before publication on compatibility warnings",
-        "arcana sync --repo . --register",
+        "arcana init --repo .",
     ),
     Topic::new(
         "status",
         "[--repo <dir>] [--state <dir>] [--json]",
-        "Read the current graph's snapshot path and synchronization status.",
+        "Show the selected generation, semantic ID and freshness.",
         "--repo <dir>   Select a checkout (default: current directory)
 --state <dir>  Override the graph store (default: .warlock/arcana)
---json         Print JSON, including the snapshot directory",
+--json         Print JSON",
         "arcana status --repo . --json",
     ),
     Topic::new(
         "impact",
-        "(--node <id> | --name <name>) --state <snapshot> [options]",
-        "Find dependents of a graph node without changing the graph.\nUse the snapshot directory printed by arcana status.",
+        "(--node <id> --generation <g> | --name <name>) [options]",
+        "Find dependents of a graph node without changing the graph.\nWith a name, the managed graph in the checkout is selected by default.",
         "--node <id>       Target a numeric node ID
+--generation <g>  Select an immutable graph generation with --node
 --name <name>     Resolve the first exact match, optionally narrowed by --path or --kind
---state <dir>     Snapshot directory containing repository.manifest
---repo <dir>      Select the checkout's default Arcana directory if --state is omitted
+--repo <dir>      Select the checkout's default Arcana directory
+--state <dir>     Override the managed state directory
+--snapshot <dir>  Read a standalone artifact directory
 --kind <kind>     Restrict name resolution to a node kind
 --path <path>     Restrict name resolution to one source file
 --relation <rel>  Traverse only this relation (repeatable)
 --max-depth <n>   Bound traversal depth
 --limit <n>       Bound returned dependents
 --json            Print JSON",
-        "arcana impact --state ./snapshot --name parse_config --max-depth 2",
+        "arcana impact --name parse_config --max-depth 2",
     ),
     Topic::new(
         "protocol",
-        "--snapshot <dir>",
-        "Serve read-only graph queries over JSON lines on stdin and stdout.\nUse the snapshot directory printed by arcana status.",
-        "--snapshot <dir>  Directory containing repository.manifest",
-        "arcana protocol --snapshot ./snapshot",
+        "[--repo <dir> | --snapshot <dir>]",
+        "Serve arcana.query.v1 read-only queries over JSON lines on stdin and stdout.\nSelects the managed graph by default, an immutable --generation or a standalone --snapshot.",
+        "--repo <dir>      Select the checkout's default Arcana directory
+--generation <g>  Serve an immutable graph generation
+--snapshot <dir>  Serve a standalone artifact directory",
+        "arcana protocol --repo .",
     ),
     Topic::new(
         "query",
@@ -132,7 +125,7 @@ pub const TOPICS: &[Topic] = &[
         "Search an existing semantic index. Sends the query to the embedding service.",
         "--query <text>            Text to embed
 --state <dir>             Graph store (default: .warlock/arcana)
---expected-snapshot <id>  Require a specific graph snapshot
+--expected-generation <g> Require a specific graph generation
 --endpoint <url>          Embedding service (default: http://127.0.0.1:9876/v1)
 --limit <n>               Maximum matches (default: 10)
 --json                    Print JSON",

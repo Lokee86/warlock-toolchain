@@ -34,8 +34,19 @@ impl CSharpAdapter {
         }
     }
 
-    fn verify_executable(&self) -> Result<(), AdapterError> {
-        if !self.executable.is_file() {
+    fn selected_executable(&self) -> PathBuf {
+        if self.executable.is_file()
+            && let Ok(path) = std::path::absolute(&self.executable)
+        {
+            return path;
+        }
+        super::fingerprint::find_executable(&self.executable)
+            .unwrap_or_else(|| self.executable.clone())
+    }
+
+    fn verify_executable(&self) -> Result<PathBuf, AdapterError> {
+        let executable = self.selected_executable();
+        if !executable.is_file() {
             return Err(AdapterError::new(format!(
                 "C# adapter executable not found: {}; build/install the packaged adapter or set {EXECUTABLE_ENVIRONMENT}",
                 self.executable.display()
@@ -44,7 +55,7 @@ impl CSharpAdapter {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let metadata = std::fs::metadata(&self.executable).map_err(|error| {
+            let metadata = std::fs::metadata(&executable).map_err(|error| {
                 AdapterError::new(format!(
                     "inspect C# adapter executable {}: {error}",
                     self.executable.display()
@@ -57,7 +68,7 @@ impl CSharpAdapter {
                 )));
             }
         }
-        Ok(())
+        Ok(executable)
     }
 
     fn command_arguments(&self, request: &AdapterRequest) -> Vec<OsString> {
@@ -81,8 +92,10 @@ impl CSharpAdapter {
     }
 }
 
-pub(crate) fn verify_runtime_helper(adapter_root: &Path) -> Result<(), AdapterError> {
-    CSharpAdapter::new(adapter_root).verify_executable()
+pub fn verify_runtime_helper(adapter_root: &Path) -> Result<(), AdapterError> {
+    CSharpAdapter::new(adapter_root)
+        .verify_executable()
+        .map(|_| ())
 }
 
 impl LanguageAdapter for CSharpAdapter {
@@ -94,16 +107,37 @@ impl LanguageAdapter for CSharpAdapter {
         fingerprint::implementation_fingerprint(ADAPTER_VERSION)
     }
 
+    fn frontend_fingerprint(&self) -> Result<Option<String>, AdapterError> {
+        let executable = self.selected_executable();
+        let assembly = executable.with_extension("dll");
+        let dependencies = executable.with_extension("deps.json");
+        let runtime = executable.with_extension("runtimeconfig.json");
+        super::fingerprint::frontend_files([
+            ("executable", Some(executable.as_path())),
+            ("assembly", Some(assembly.as_path())),
+            ("dependencies", Some(dependencies.as_path())),
+            ("runtime-config", Some(runtime.as_path())),
+        ])
+    }
+
     fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
+        self.analyze_with_cancel(request, &|| false)
+    }
+
+    fn analyze_with_cancel(
+        &self,
+        request: &AdapterRequest,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Analysis, AdapterError> {
         if request.language != "csharp" {
             return Err(AdapterError::new("C# adapter received another language"));
         }
-        self.verify_executable()?;
-        let mut command = Command::new(&self.executable);
+        let executable = self.verify_executable()?;
+        let mut command = Command::new(&executable);
         command
             .args(self.command_arguments(request))
             .current_dir(&request.repository);
-        let output = run_command(&mut command).map_err(|error| {
+        let output = super::frontend::process::output(command, cancelled).map_err(|error| {
             AdapterError::new(format!("start C# adapter {:?}: {error}", self.executable))
         })?;
         if !output.status.success() {
@@ -117,32 +151,6 @@ impl LanguageAdapter for CSharpAdapter {
             AdapterError::new(format!("C# adapter output is not UTF-8: {error}"))
         })?;
         decode_output(&stdout)
-    }
-}
-
-#[cfg(not(unix))]
-fn run_command(command: &mut Command) -> std::io::Result<std::process::Output> {
-    command.output()
-}
-
-/// A just-written executable can briefly report ETXTBSY on Unix while a
-/// sibling thread still holds the file open for writing; retry a few times.
-#[cfg(unix)]
-fn run_command(command: &mut Command) -> std::io::Result<std::process::Output> {
-    const ATTEMPTS: usize = 5;
-    let mut attempt = 1;
-    loop {
-        match command.output() {
-            Err(error)
-                if attempt < ATTEMPTS
-                    && (error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                        || error.raw_os_error() == Some(26)) =>
-            {
-                attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            result => return result,
-        }
     }
 }
 

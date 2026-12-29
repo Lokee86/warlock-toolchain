@@ -12,6 +12,7 @@ name = "warlock-ui"
 path = "src/main.rs"
 
 [dependencies]
+arcana = { path = "../arcana" }
 warlock-cli-support.workspace = true
 iced = { version = "0.13.1", features = ["canvas", "tokio", "image-without-codecs", "svg"] }
 iced_tiny_skia = "0.13"

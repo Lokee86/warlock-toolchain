@@ -5,7 +5,7 @@ use std::fmt::{Display, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Topic {
     path: &'static str,
     usage: &'static str,

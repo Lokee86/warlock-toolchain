@@ -3,8 +3,9 @@ resolver = "3"
 members = [
     "lexicon",
     "lexicon/tree-sitter-blood",
-    "lexicon-cli",
     "arcana",
+    "arcana/index",
+    "arcana/graph",
     "warlock-operations",
     "warlock-cli",
     "warlock-cli-support",
@@ -32,7 +33,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Lokee86/warlock-toolchain"

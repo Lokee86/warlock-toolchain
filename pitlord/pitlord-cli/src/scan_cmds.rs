@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use warlock_cli_support::Output;
 
-use pitlord_arcana::{RepositoryGraphSource, resolve_snapshot};
+use pitlord_arcana::{RepositoryGraphSource, ResolvedSnapshot, resolve_snapshot};
 use pitlord_calibrate::{
     GitRevisionResolver, VerifyMutationRequest, evaluate_calibration, load_reference,
     verify_mutation, verify_revision, verify_worktree_diff, write_calibration_json,
@@ -78,7 +78,7 @@ pub fn run_scan(
     };
     let (mut result, knot_edges) = engine.run_with_knot_edges(&ScanInput {
         repo_root: repo_path.to_path_buf(),
-        snapshot_path,
+        snapshot_path: snapshot_path.to_path_buf(),
         path_prefix,
         guard_analyzers,
         jobs,
@@ -129,7 +129,7 @@ fn scan_snapshot(
     parsed: &ParsedArgs,
     repo: &Path,
     needs_graph: bool,
-) -> Result<PathBuf, PitlordError> {
+) -> Result<ResolvedSnapshot, PitlordError> {
     let explicit = parsed.opt_non_empty("snapshot").map(Path::new);
     if parsed.flag_bool("verify-current") {
         let path = explicit
@@ -139,7 +139,7 @@ fn scan_snapshot(
     if needs_graph {
         resolve_snapshot(repo, explicit)
     } else {
-        Ok(PathBuf::new())
+        Ok(ResolvedSnapshot::default())
     }
 }
 
@@ -276,7 +276,7 @@ pub fn run_calibrate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitl
     let snapshot_path = if analyzers_require_graph(&analyzers) {
         resolve_snapshot(repo_path, explicit_snap)?
     } else {
-        PathBuf::new()
+        ResolvedSnapshot::default()
     };
 
     let path_prefix = if reference.path_prefix.trim().is_empty() {
@@ -292,7 +292,7 @@ pub fn run_calibrate(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitl
     }
     .run(&ScanInput {
         repo_root: repo_path.to_path_buf(),
-        snapshot_path,
+        snapshot_path: snapshot_path.to_path_buf(),
         path_prefix,
         guard_analyzers: Vec::new(),
         jobs: 1,
@@ -346,8 +346,8 @@ pub fn run_verify_mutation(args: &[String], stdout: &mut dyn Write) -> Result<u8
         &source,
         &VerifyMutationRequest {
             manifest_path: PathBuf::from(manifest_path),
-            baseline_snapshot,
-            mutated_snapshot,
+            baseline_snapshot: baseline_snapshot.to_path_buf(),
+            mutated_snapshot: mutated_snapshot.to_path_buf(),
         },
     )?;
 

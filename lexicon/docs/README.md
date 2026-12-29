@@ -1,6 +1,6 @@
 # Lexicon documentation
 
-This directory is the authoritative documentation set for the Lexicon application, architecture, operations, development workflow, and validation evidence.
+This directory is the authoritative documentation set for the Lexicon language library, adapters, development workflow, and validation evidence.
 
 ## Documentation rules
 
@@ -9,8 +9,8 @@ Lexicon documentation follows these rules:
 - describe implemented behavior as present tense;
 - label dated measurements and validation records with their execution date;
 - separate current guarantees from limitations and future possibilities;
-- keep command and flag references synchronized with the Rust `lexicon-cli/src/` host;
-- keep storage and exchange-format claims synchronized with `spec/` and `src/storage/`;
+- refer to Arcana for repository operator commands;
+- keep facts-v1 claims synchronized with `spec/` and `src/facts/`;
 - state ownership boundaries explicitly instead of using broad subsystem descriptions;
 - link to the owning document rather than duplicating detailed rules across files;
 - treat generated evaluation artifacts as evidence, not hand-maintained documentation;
@@ -20,12 +20,12 @@ Lexicon documentation follows these rules:
 
 | File | Responsibility |
 | --- | --- |
-| [HOWTO.md](HOWTO.md) | Practical installation, repository setup, semantic querying, refresh, Arcana registration, generated-state guidance, and troubleshooting |
+| [HOWTO.md](HOWTO.md) | Arcana repository workflow and language adapter diagnostics |
 | [ADAPTER_AUTHORING.md](ADAPTER_AUTHORING.md) | Main contributor guide for designing, implementing, registering, testing, and validating native language adapters |
 | [ADAPTER_GO_COMPATIBILITY.md](ADAPTER_GO_COMPATIBILITY.md) | Historical reference for the retired Go Lexicon adapter compatibility boundary |
 | [GO_ADAPTER.md](GO_ADAPTER.md) | Completed native Go-language adapter ownership, private helper runtime, frozen oracle, and verification boundary |
-| [APPLICATION.md](APPLICATION.md) | CLI flags, repository discovery, state layout, scan behavior, watch mode, consumers, export, garbage collection, and recovery |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | System ownership, components, analysis lifecycle, incremental boundaries, concurrency, storage, and consumer integration |
+| [APPLICATION.md](APPLICATION.md) | Host requests, artifact inspection and repository lifecycle pointers |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Language evidence, adapter frontends and Arcana ownership |
 | [MAINTAINER_MAP.md](MAINTAINER_MAP.md) | Short routing map from common changes to canonical documents and implementation boundaries |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Prerequisites, build steps, focused tests, full verification, corpus validation, packaging, and documentation checks |
 | [STATUS.md](STATUS.md) | Current implementation state, adapter coverage, validated behavior, and explicit limitations |
@@ -35,7 +35,7 @@ Lexicon documentation follows these rules:
 | [GO_ADAPTER_VALIDATION.md](GO_ADAPTER_VALIDATION.md) | Dated Go semantic-adapter validation record and its measured limits |
 | [LOTUSSCRIPT_ADAPTER_VALIDATION.md](LOTUSSCRIPT_ADAPTER_VALIDATION.md) | Dated LotusScript calibration, validation, and holdout record |
 | [RELEASE_PACKAGING.md](RELEASE_PACKAGING.md) | Distribution layout, build requirements, runtime requirements, and packaging command |
-| [RUST_MIGRATION.md](RUST_MIGRATION.md) | Current parity-first Go-to-Rust migration boundary, oracle, completed slices, and verification |
+| [RUST_MIGRATION.md](RUST_MIGRATION.md) | Historical Go-to-Rust migration and parity evidence |
 | [DOMAIN_ADAPTER_PROPOSAL.md](DOMAIN_ADAPTER_PROPOSAL.md) | Clearly labeled future proposal for broad Business/Construction adapters and learned Profiles; not implemented behavior |
 
 ## Related documentation
@@ -44,7 +44,7 @@ Lexicon documentation follows these rules:
 - [Adapter index](../adapters/README.md): language adapter ownership and per-adapter documentation.
 - [Contract index](../spec/README.md): public format and compatibility contracts.
 - [Evaluation harness](../evaluation/README.md): repeatable real-repository acceptance tooling.
-- [Tooling scripts](../tools/README.md): validation, reporting, runtime reconciliation, smoke tests, and packaging utilities.
+- [Tooling scripts](../tools/README.md): validation, reporting and runtime reconciliation.
 - [Contributing](../CONTRIBUTING.md): required change and verification workflow.
 
 ## Placement rules

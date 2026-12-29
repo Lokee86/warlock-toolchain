@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde_json::Value;
 
-use crate::repository::IgnorePolicy;
+use crate::IgnorePolicy;
 
 use super::facts::{Facts, stable_id};
 use super::manifest::{self, Manifest};

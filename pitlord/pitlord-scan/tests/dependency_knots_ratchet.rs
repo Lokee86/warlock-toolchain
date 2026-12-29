@@ -84,6 +84,7 @@ fn graph_from_imports(files: &[&str], edges: &[(&str, &str)]) -> Graph {
         sources,
         outgoing,
         relationships: edges.len(),
+        source_languages: Default::default(),
     }
 }
 

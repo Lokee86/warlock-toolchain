@@ -24,10 +24,10 @@ On a fresh checkout the app offers
 afterward,
 .B "Sync repository"
 runs
-.B "lexicon scan"
-and
-.B "arcana sync"
-in the background. Read-only browsing asks Archivist for diagnostics with
+.B "arcana scan"
+in the background. Initialization runs
+.B "arcana init"
+to publish the first generation. Read-only browsing asks Archivist for diagnostics with
 .BR "scribe check \-\-no\-write\-cache" ,
 so a checkout does not need to be writable.
 .SH OPTIONS
@@ -67,15 +67,14 @@ Print the version.
 .B WARLOCK_BUNDLE
 Default bundle directory used to resolve backend tools.
 .TP
-.B LEXICON_ADAPTERS
-Override automatic adapter discovery during Lexicon initialization.
+.B ARCANA_STATE_DIR
+Select the Arcana state base directory. Arcana uses its versioned
+.I v2
+subdirectory.
 .SH FILES
 .TP
-.I .warlock/lexicon/
-Lexicon index state read and updated by backend sync.
-.TP
-.I .warlock/arcana/
-Arcana graph snapshots rendered by the map.
+.I .warlock/arcana/v2/
+Default Arcana state containing the published index and graph.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -95,7 +94,6 @@ Launch through the unified CLI:
 .B warlock ui
 .SH SEE ALSO
 .BR warlock (1),
-.BR lexicon (1),
 .BR arcana (1),
 .BR pitlord (1),
 .BR scribe (1),

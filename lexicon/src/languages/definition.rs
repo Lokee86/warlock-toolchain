@@ -131,6 +131,41 @@ const fn def(
     }
 }
 
+/// Avoid allocating a full definition per graph row on the display path.
+pub(super) fn source_adapter(ext: &str) -> Option<&'static str> {
+    DEFINITIONS
+        .iter()
+        .find(|d| {
+            d.extensions
+                .iter()
+                .any(|suffix| suffix[1..].eq_ignore_ascii_case(ext))
+        })
+        .map(|d| d.language)
+}
+
+pub(super) fn concrete_name(language: &str) -> Option<&'static str> {
+    DEFINITIONS
+        .iter()
+        .find(|entry| entry.language == language && language != "generic")
+        .map(|entry| entry.language)
+}
+
+/// Inspect the static table without allocating a copy of every registration
+/// for each file encountered during a tree walk.
+pub(super) fn matches_path<'a>(
+    name: &'a str,
+    extension: &'a str,
+) -> impl Iterator<Item = (&'static str, bool, bool)> + 'a {
+    DEFINITIONS.iter().filter_map(move |entry| {
+        let source = entry.extensions.contains(&extension);
+        let configuration = entry
+            .config_files
+            .iter()
+            .any(|&config| config == name || (config.starts_with('.') && config == extension));
+        (source || configuration).then_some((entry.language, source, configuration))
+    })
+}
+
 pub(crate) fn static_definitions() -> impl Iterator<Item = LanguageDefinition> {
     DEFINITIONS.iter().map(owned)
 }

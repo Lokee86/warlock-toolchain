@@ -17,9 +17,7 @@ and a durable ledger so interrupted operations roll back cleanly.
 Validate frontmatter, section/size policies, local links, heading
 fragments, and codemaps.
 .B \-\-no\-write\-cache
-keeps read-only checks free of filesystem writes (for example when browsing
-a read-only checkout from
-.BR warlock-ui ).
+keeps read-only checks free of filesystem writes.
 .TP
 .BI sync " [\-\-repo path] [\-\-dry\-run] [\-\-fix\-frontmatter] [\-\-json]"
 Reconcile marker-bounded
@@ -149,9 +147,6 @@ Move a doc and repair links:
 Undo the last transaction:
 .B scribe undo
 .SH SEE ALSO
-.BR warlock (1),
-.BR lexicon (1),
 .BR arcana (1),
 .BR pitlord (1),
-.BR warlock-mcp (1),
-.BR warlock-ui (1)
+.BR warlock-mcp (1)

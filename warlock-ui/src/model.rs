@@ -21,6 +21,7 @@ pub struct GraphNode {
     pub name: String,
     pub kind: String,
     pub language: String,
+    pub language_inferred: bool,
     pub path: String,
     pub line: Option<u64>,
     pub end_line: Option<u64>,
@@ -151,8 +152,8 @@ pub struct WorkspaceSnapshot {
     pub findings: Vec<PitlordFinding>,
     pub docs: Vec<ArchivistDiagnostic>,
     pub binaries: Vec<DoctorBinary>,
-    pub snapshot_id: Option<String>,
-    pub snapshot_dir: Option<String>,
+    pub publication: Option<std::sync::Arc<arcana::publication::Pin>>,
+    pub observed_mtime: Option<std::time::SystemTime>,
     pub warnings: Vec<String>,
     pub docs_error: Option<String>,
     pub findings_error: Option<String>,
@@ -170,8 +171,7 @@ pub fn test_graph(value: &Value) -> GraphData {
     if root.get("edges").is_none() {
         root["edges"] = serde_json::json!([]);
     }
-    let bytes = serde_json::to_vec(&serde_json::json!({"ok":true, "result": root})).unwrap();
-    parse_graph_export(&bytes).unwrap()
+    parse_graph_export(serde_json::json!({"ok":true,"result":root})).unwrap()
 }
 
 pub fn parse_impact(value: &Value) -> ImpactResult {
@@ -373,19 +373,13 @@ fn non_empty(text: &str) -> Option<&str> {
     (!text.is_empty()).then_some(text)
 }
 
-pub fn infer_language(path: &str) -> &'static str {
-    match path.rsplit('.').next().unwrap_or("") {
-        "rs" => "rust",
-        "py" => "python",
-        "ts" | "tsx" | "mts" | "cts" => "typescript",
-        "js" | "jsx" | "mjs" | "cjs" => "javascript",
-        "go" => "go",
-        "blood" => "blood",
-        "cs" => "csharp",
-        "java" => "java",
-        "kt" | "kts" => "kotlin",
-        "rb" => "ruby",
-        _ => "other",
+impl GraphNode {
+    pub fn language_label(&self) -> std::borrow::Cow<'_, str> {
+        if self.language_inferred && self.language != "unknown" {
+            format!("{} (inferred)", self.language).into()
+        } else {
+            self.language.as_str().into()
+        }
     }
 }
 
@@ -393,6 +387,24 @@ pub fn infer_language(path: &str) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn catalog_distinguishes_recorded_inferred_and_unknown_languages() {
+        let graph = test_graph(&json!({
+            "nodes":[
+                {"id":"a","kind":"file","path":"lib.h","language":"cpp"},
+                {"id":"b","kind":"file","path":"lib.rb","language":null},
+                {"id":"c","kind":"file","path":"index.svelte","language":"typescript"},
+                {"id":"d","kind":"file","path":"noextension"}
+            ],
+            "edges":[]
+        }));
+        let language = |id: &str| graph.nodes[graph.ids[id]].language_label().into_owned();
+        assert_eq!(language("a"), "cpp");
+        assert_eq!(language("b"), "ruby (inferred)");
+        assert_eq!(language("c"), "svelte (inferred)");
+        assert_eq!(language("d"), "unknown");
+    }
 
     #[test]
     fn parses_graph_export_and_computes_finite_positions() {
@@ -603,6 +615,7 @@ mod shortest_path_tests {
             name: format!("node{id}"),
             kind: "function".to_owned(),
             language: "rust".to_owned(),
+            language_inferred: false,
             path: format!("dir/file{id}.rs"),
             line: Some(1),
             end_line: Some(1),

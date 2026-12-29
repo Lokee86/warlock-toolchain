@@ -8,9 +8,11 @@ Package the Warlock operations and workflow skills for stock Hermes and pin the 
 
 ## Overview
 
-The [portable plugin](../../integrations/hermes/plugin.json) registers six skills and a stdio MCP connection. Its dependency-free launcher passes the active profile's checkout, data directory, and optional preset and embedding settings to the official server pinned in [launch.py](../../integrations/hermes/launch.py). It checks the bundle marker and the executable version before starting the server. The [package manual](../../integrations/hermes/README.md) covers installation and workflow examples.
+The [portable plugin](../../integrations/hermes/plugin.json) registers five skills and a stdio MCP connection. Its dependency-free launcher passes the active profile's checkout, data directory, and optional preset and embedding settings to the official server pinned in [launch.py](../../integrations/hermes/launch.py). It checks the bundle marker and the executable version before starting the server. The [package manual](../../integrations/hermes/README.md) covers installation and workflow examples.
 
-The 67 operations cover Lexicon indexing, watch control, semantic lookup, facts and consumers, Arcana graph queries, ingestion and embeddings, Pitlord architecture diagnostics, policy review and exports, and nine Archivist documentation tools. The released server owns schemas, snapshot checks, operation execution, and form approval. `warlock_help` serves the manual, an exact tool schema, or any of the six skill guides.
+Source toolset `0.3.0` has 66 operations. Arcana owns 43 for indexing, lookup, consumer management and graph queries. Pitlord has 12 and Archivist nine. Status and help complete the catalog. Arcana publishes one generation for index and graph.
+
+Check `warlock_status` and `warlock_help` against the connected server. The release pin and source catalog can differ even when their totals match. The server owns schemas, snapshot checks, execution and form approval. `warlock_help` serves the manual, exact tool schemas and skill guides.
 
 ## Catalogue submission
 
@@ -37,7 +39,9 @@ hermes plugins validate integrations/hermes --install-deps
 python -m unittest discover -s tests -p test_hermes_warlock.py -v
 ```
 
-The smoke suite checks pin rejection, all 67 tools and six skills, approved and declined index writes, aligned snapshots, policy reports, artifact export, and Archivist search, moves and undo. Stock Hermes also verifies search results from the published server’s MCP text response. The CI matrix checks release hashes and runs the same suite on Windows and Linux x86-64, Apple Silicon, and Intel Mac.
+The released-bundle suite checks pin rejection, the catalog and five skills, approved and declined index writes, aligned snapshots, policy reports, artifact export, and Archivist search, moves and undo. Stock Hermes also verifies search results from the published server’s MCP text response. The CI matrix checks release hashes and runs the same suite on Windows and Linux x86-64, Apple Silicon, and Intel Mac.
+
+To test the source catalog independently, set `WARLOCK_TEST_SOURCE_BUNDLE` to an absolute path to the local bundle built from this checkout and run the same unittest command. The suite stages a temporary launcher with a strict workspace version pin. It checks all names, the toolset version, sandbox denial, approval and one-generation lookup and graph queries. The release marker, published hashes and installed launcher remain unchanged.
 
 ## Code map
 

@@ -123,10 +123,14 @@ fn dispatch_shortcut(
     tail: &[OsString],
 ) -> Option<ExitCode> {
     let code = match command {
-        "watch" => run_shortcut(resolver, "lexicon", "demon", tail),
-        "find" => run_shortcut(resolver, "lexicon", "find", tail),
+        "watch" => run_shortcut(resolver, "arcana", "watch", tail),
+        "find" => run_shortcut(resolver, "arcana", "find", tail),
         "impact" => run_shortcut(resolver, "arcana", "impact", tail),
         "query" => run_shortcut(resolver, "arcana", "query", tail),
+        "arcana" => run_passthrough(resolver, "arcana", tail),
+        "pitlord" => run_passthrough(resolver, "pitlord", tail),
+        "scribe" => run_passthrough(resolver, "scribe", tail),
+        "mcp" => run_passthrough(resolver, "warlock-mcp", tail),
         _ => return None,
     };
     Some(code)

@@ -18,15 +18,20 @@ pub struct Usage {
     pub line: u64,
 }
 
-fn grammar(path: &str) -> Option<tree_sitter::Language> {
-    Some(match path.rsplit('.').next()? {
-        "rs" => tree_sitter_rust::LANGUAGE.into(),
-        "py" => tree_sitter_python::LANGUAGE.into(),
-        "go" => tree_sitter_go::LANGUAGE.into(),
-        "cs" => tree_sitter_c_sharp::LANGUAGE.into(),
-        "js" | "jsx" | "mjs" | "cjs" => tree_sitter_javascript::LANGUAGE.into(),
-        "ts" | "mts" | "cts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
+fn grammar(path: &str, recorded: Option<&str>) -> Option<tree_sitter::Language> {
+    use arcana::languages::{Grammar, source};
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    Some(match source(ext, recorded).grammar_candidates {
+        [Grammar::Rust] => tree_sitter_rust::LANGUAGE.into(),
+        [Grammar::Python] => tree_sitter_python::LANGUAGE.into(),
+        [Grammar::Go] => tree_sitter_go::LANGUAGE.into(),
+        [Grammar::CSharp] => tree_sitter_c_sharp::LANGUAGE.into(),
+        [Grammar::JavaScript] => tree_sitter_javascript::LANGUAGE.into(),
+        [Grammar::TypeScript] => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        [Grammar::Tsx] => tree_sitter_typescript::LANGUAGE_TSX.into(),
         _ => return None,
     })
 }
@@ -155,11 +160,15 @@ fn binds_function(n: Node<'_>, source: &[u8], name: &str) -> bool {
     rhs.is_some_and(|v| v.kind() == "identifier" && v.utf8_text(source) == Ok(name))
 }
 
+#[cfg(test)]
 pub(crate) fn scan(source: &str, path: &str, name: &str) -> Vec<Usage> {
+    grammar(path, None)
+        .map(|grammar| scan_language(source, name, grammar))
+        .unwrap_or_default()
+}
+
+fn scan_language(source: &str, name: &str, language: tree_sitter::Language) -> Vec<Usage> {
     let mut parser = Parser::new();
-    let Some(language) = grammar(path) else {
-        return Vec::new();
-    };
     if parser.set_language(&language).is_err() {
         return Vec::new();
     }
@@ -237,13 +246,13 @@ pub fn evidence(repo: &Path, c: &Catalog, seed: usize) -> Evidence {
     let mut result = Evidence::new();
     // Limit disk work on very widely used symbols. Remaining edges are marked uncertain.
     for (path, callers) in by_file.into_iter().take(64) {
-        if grammar(path).is_none() {
+        let Some(language) = grammar(path, Some(&c.nodes[callers[0]].language)) else {
             continue;
-        }
+        };
         let Ok(text) = source_text(repo, path) else {
             continue;
         };
-        let sites = scan(&text, path, &c.nodes[seed].name);
+        let sites = scan_language(&text, &c.nodes[seed].name, language);
         let mut callers = callers;
         callers.sort_unstable();
         callers.dedup();

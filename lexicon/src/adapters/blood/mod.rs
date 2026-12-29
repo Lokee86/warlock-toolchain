@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use crate::repository::IgnorePolicy;
+use crate::IgnorePolicy;
 use crate::{
     AdapterError, AdapterMode, AdapterRequest, Analysis, FACT_SCHEMA_VERSION, FactHeader,
     LanguageAdapter,

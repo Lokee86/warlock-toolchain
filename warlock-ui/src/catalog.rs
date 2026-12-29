@@ -1,9 +1,7 @@
 //! Decode the bounded Arcana export once. Sampling only determines which stars appear first.
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{
-    GraphData, GraphEdge, GraphNode, OVERVIEW_STARS, infer_language, node_cluster, node_priority,
-};
+use crate::model::{GraphData, GraphEdge, GraphNode, OVERVIEW_STARS, node_cluster, node_priority};
 use crate::network::{component, contract};
 use serde::Deserialize;
 
@@ -42,7 +40,7 @@ struct Node {
     path: String,
     span: Option<Span>,
     line: Option<u64>,
-    language: String,
+    language: Option<String>,
 }
 #[derive(Deserialize)]
 struct Span {
@@ -71,17 +69,18 @@ impl Node {
         .find(|s| !s.is_empty())
         .unwrap_or(&id)
         .to_owned();
-        let language = if self.language.is_empty() {
-            infer_language(&self.path).to_owned()
-        } else {
-            self.language
-        };
+        let extension = std::path::Path::new(&self.path)
+            .extension()
+            .and_then(|v| v.to_str())
+            .unwrap_or_default();
+        let syntax = arcana::languages::source(extension, self.language.as_deref());
         Some(GraphNode {
             id,
             node_id: self.node_id,
             name,
             kind: self.kind,
-            language,
+            language: syntax.label.to_owned(),
+            language_inferred: syntax.inferred,
             cluster: node_cluster(&self.path),
             path: self.path,
             end_line: self.span.as_ref().and_then(|s| s.end_line),
@@ -94,9 +93,9 @@ impl Node {
     }
 }
 
-pub fn parse_graph_export(bytes: &[u8]) -> Result<GraphData, String> {
+pub fn parse_graph_export(value: serde_json::Value) -> Result<GraphData, String> {
     let response: Response =
-        serde_json::from_slice(bytes).map_err(|e| format!("Invalid graph: {e}"))?;
+        serde_json::from_value(value).map_err(|e| format!("Invalid graph: {e}"))?;
     if !response.ok {
         return Err(response
             .error

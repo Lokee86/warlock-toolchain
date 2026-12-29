@@ -6,8 +6,8 @@ This directory is the authoritative documentation set for Arcana's current appli
 
 | Document | Audience | Scope |
 | --- | --- | --- |
-| [Operator how-to](HOWTO.md) | Users and operators | Practical Lexicon handoff, sync/registration, common protocol queries, refresh, generated-state guidance, and troubleshooting |
-| [Application and operations](APPLICATION.md) | Users and operators | CLI commands, state layout, synchronization, publication, consumer registration, locking, failures, and diagnostics |
+| [Operator how-to](HOWTO.md) | Users and operators | Initialization, one-step scan, common protocol queries, refresh, generated-state guidance, and troubleshooting |
+| [Application and operations](APPLICATION.md) | Users and operators | CLI commands, state layout, indexing, publication, consumer registration, locking, failures, and diagnostics |
 | [Architecture](ARCHITECTURE.md) | Developers and integrators | Ownership boundaries, dependency direction, ingestion, compilation, storage, snapshots, protocol, vectors, and invariants |
 | [Maintainer map](MAINTAINER_MAP.md) | Maintainers and agents | Short routing from common changes to canonical documents and implementation boundaries |
 | [Development and verification](DEVELOPMENT.md) | Contributors | Prerequisites, builds, focused tests, complete verification, benchmarks, and documentation requirements |
@@ -15,7 +15,7 @@ This directory is the authoritative documentation set for Arcana's current appli
 
 ## Focused contracts
 
-- [Lexicon contract](LEXICON_CONTRACT.md) — immutable snapshot ingestion, compatibility behavior, and incremental ownership.
+- [Lexicon contract](LEXICON_CONTRACT.md) — language adapters and verified immutable snapshot ingestion, compatibility behavior, and incremental ownership.
 - [Repository snapshots](repository-snapshots.md) — standalone snapshot artifacts, manifests, overlays, and changed-file updates.
 - [Vector index](vector-index.md) — optional semantic graph documents, cache, index identity, build, resume, and query behavior.
 
@@ -27,14 +27,14 @@ This directory is the authoritative documentation set for Arcana's current appli
 ## Related documentation
 
 - [Arcana README](../README.md) — product overview, quick examples, graph workload rationale, and Apache 2.0 licensing (`RepositoryQuerySnapshot::architecture_summary` and `NodeKind`/`RelationKind` `as_str`/`parse` helpers are public for in-process Rust consumers such as `pitlord-arcana`).
-- [Lexicon–Arcana analysis stack](../../docs/architecture/analysis-stack.md) — how Lexicon publication and Arcana synchronization fit together after Grimoire retirement.
+- [Lexicon–Arcana analysis stack](../../docs/architecture/analysis-stack.md) — how the adapter library and unified repository analysis fit together.
 - [Shared Arcana reference](../../docs/reference/arcana.md) — transitional shared reference retained during repository cleanup; this component documentation is authoritative.
-- [Lexicon documentation](../../lexicon/docs/README.md) — the upstream language-analysis and snapshot producer.
+- [Lexicon documentation](../../lexicon/docs/README.md) — language adapters and normalized facts.
 
 ## Status vocabulary
 
 - **Implemented** means the behavior exists in the current Arcana source and is reachable through its CLI, protocol, or library boundary.
-- **Optional** means the implementation exists but is not required for deterministic synchronization or graph traversal.
+- **Optional** means the implementation exists but is not required for deterministic publication or graph traversal.
 - **Compatibility behavior** means a bounded migration or degradation path exists and is documented explicitly.
 - **Future possibility** means the idea is not current behavior or a compatibility guarantee.
 

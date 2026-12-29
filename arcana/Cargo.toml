@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "An independent repository-graph foundation"
+description = "Unified repository indexing, graph analysis and publication"
 publish = false
 build = "build.rs"
 
@@ -17,6 +17,13 @@ name = "arcana"
 path = "src/main.rs"
 
 [dependencies]
+arcana-graph = { path = "graph" }
+arcana-index = { path = "index" }
+ctrlc = "3"
+humantime = "2"
+notify = "8"
+process-wrap = { version = "11.1", features = ["std"] }
+regex = "1"
 warlock-cli-support.workspace = true
 serde = { version = "1", features = ["derive"] }
 atomicwrites = "0.4"
@@ -24,6 +31,16 @@ fs2 = "0.4"
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.32", features = ["fs"] }
+
+[dev-dependencies]
+# Tests and the standalone delta fixture construct normalized facts directly.
+lexicon = { path = "../lexicon" }
 
 [lints]
 workspace = true

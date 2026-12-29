@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -69,41 +70,21 @@ def run_adapter(
     repository: Path,
     output: Path,
     *scope: str,
+    executable: Path | None = None,
 ) -> list[dict[str, object]]:
-    packaged = os.environ.get("LEXICON_CSHARP_EXE")
-    if packaged:
-        command = [
-            packaged,
-            "--repo",
-            str(repository),
-            "--output",
-            str(output),
-            *scope,
-        ]
-    else:
-        command = [
-            dotnet(),
-            "run",
-            "--no-build",
-            "--no-restore",
-            "--project",
-            str(PROJECT),
-            "--",
-            "--repo",
-            str(repository),
-            "--output",
-            str(output),
-            *scope,
-        ]
-    completed = subprocess.run(
-        command,
-        cwd=ADAPTER,
-        env=adapter_env(),
-        text=True,
-        capture_output=True,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(completed.stdout + completed.stderr)
+    command = [str(executable)] if executable is not None else [
+        dotnet(), "run", "--no-build", "--no-restore", "--project", str(PROJECT), "--",
+    ]
+    command.extend(["--repo", str(repository), "--output", str(output), *scope])
+    # A failed MSBuild launch can leave a worker holding inherited pipe
+    # handles. Read the log after the adapter exits, without waiting for EOF.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
+        completed = subprocess.run(
+            command, cwd=ADAPTER, env=adapter_env(), stdout=log, stderr=subprocess.STDOUT,
+        )
+        if completed.returncode != 0:
+            log.seek(0)
+            raise RuntimeError(log.read())
     return [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines() if line]
 
 
@@ -168,6 +149,98 @@ def assert_hidden_compile_input_is_excluded(directory: Path) -> None:
         assert_valid(result)
         assert repository_node(result)["attributes"]["analysis_mode"] == mode
         assert result == clean[mode], f"explicit bundle input changed {mode} graph"
+
+
+def assert_arcana_repository(arcana, adapter_args, env, plain, repo, directory):
+    def run_arcana(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([arcana, *args], env=env, check=True, capture_output=True, text=True)
+
+    initialized = json.loads(run_arcana(
+        "init", "--repo", plain, *adapter_args, "--languages", "csharp", "--json",
+    ).stdout)
+    assert initialized["outcome"] == "published", initialized
+    assert not list((repo / "obj").rglob("*.cs"))
+    unchanged = json.loads(run_arcana("scan", "--repo", plain, "--json").stdout)
+    assert unchanged["outcome"] == "unchanged", unchanged
+    assert unchanged["generation"] == initialized["generation"], (initialized, unchanged)
+    assert not list((repo / "obj").rglob("*.cs"))
+    exported = directory / "exported"
+    run_arcana("export", "--repo", plain, "--output", str(exported), "--languages", "csharp")
+    records = [json.loads(line) for line in (exported / "csharp.jsonl").read_text(
+        encoding="utf-8",
+    ).splitlines()]
+    assert_valid(records)
+    attributes = repository_node(records)["attributes"]
+    assert attributes["analysis_mode"] == "msbuild", attributes
+    assert attributes["project_count"] == 1, attributes
+    assert attributes["target_framework"] == "net8.0", attributes
+    assert attributes["workspace_diagnostic_count"] == 0, attributes
+    nodes = {record["id"]: record for record in records if record.get("record") == "node"}
+    symbols = {node["name"] for node in nodes.values() if node.get("path") == "Class1.cs"}
+    assert {"Example", "Count", "Run"} <= symbols, symbols
+    assert any(
+        nodes[edge["source"]].get("name") == "Run" and nodes[edge["target"]].get("name") == "Count"
+        for edge in records if edge.get("record") == "edge" and edge.get("relation") == "calls"
+    ), "Run call to Count was not resolved"
+
+
+
+def assert_windows_repository_paths(directory: Path, installed_bin: Path | None = None) -> None:
+    if os.name != "nt":
+        return
+    repo = directory / "path-sample"
+    repo.mkdir()
+    project = repo / "Sample.csproj"
+    project.write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+        '<TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings>'
+        '</PropertyGroup></Project>',
+        encoding="utf-8",
+    )
+    (repo / "Class1.cs").write_text(
+        'public class Example { public int Count() => new List<string>().Count; '
+        'public static int Run() => new Example().Count(); }\n', encoding="utf-8",
+    )
+    subprocess.run(
+        [dotnet(), "restore", str(project), "--nologo"],
+        cwd=repo, env=adapter_env(), check=True,
+    )
+
+    assert not list((repo / "obj").rglob("*.cs"))
+    # Rust canonicalize() returns the extended spelling on Windows.
+    plain = str(repo.resolve())
+    extended = "\\\\?\\" + plain if not plain.startswith("\\\\") else "\\\\?\\UNC\\" + plain[2:]
+    binary = installed_bin / "adapters/csharp/lexicon-csharp.exe" if installed_bin else None
+    # Initialize before any direct helper invocation can populate obj/.
+    env = adapter_env()
+    for key in ("ARCANA_STATE_DIR", "LEXICON_ADAPTERS", "LEXICON_CSHARP_ADAPTER"):
+        env.pop(key, None)
+    if installed_bin:
+        arcana = str(installed_bin / "arcana.exe")
+        adapter_args = []
+    else:
+        arcana = os.environ.get("LEXICON_TEST_ARCANA")
+        if arcana:
+            adapter = ADAPTER / "bin" / "Debug" / "net8.0" / "lexicon-csharp.exe"
+            assert adapter.is_file(), adapter
+            adapter_args = ["--adapters", str(ADAPTER.parent)]
+            env["LEXICON_CSHARP_ADAPTER"] = str(adapter)
+    if arcana:
+        assert_arcana_repository(arcana, adapter_args, env, plain, repo, directory)
+
+    ordinary = run_adapter(repo, directory / "ordinary.jsonl", "--project-loading", "msbuild",
+                           executable=binary)
+    extended_records = run_adapter(
+        Path(extended), directory / "extended.jsonl", "--project-loading", "msbuild", executable=binary,
+    )
+    for records in (ordinary, extended_records):
+        attributes = repository_node(records)["attributes"]
+        assert attributes["analysis_mode"] == "msbuild", attributes
+        assert attributes["project_count"] == 1, attributes
+        assert attributes["target_framework"] == "net8.0", attributes
+        assert attributes["workspace_diagnostic_count"] == 0, attributes
+    assert ordinary == extended_records
+    assert not list((repo / "obj").rglob("*.cs"))
 
 
 def nodes_named(nodes: list[dict[str, object]], name: str) -> list[dict[str, object]]:
@@ -242,35 +315,38 @@ def assert_semantic_facts(records: list[dict[str, object]]) -> None:
     assert_chained_async_outcome(nodes, records)
 
 
-def smoke_packaged_msbuild() -> int:
-    if not os.environ.get("LEXICON_CSHARP_EXE"):
-        raise RuntimeError("LEXICON_CSHARP_EXE must point at a packaged lexicon-csharp executable")
-    prepare_project_fixture()
-    with tempfile.TemporaryDirectory(prefix="lexicon-csharp-packaged-") as temporary:
-        output = Path(temporary) / "msbuild.jsonl"
-        result = run_adapter(
-            PROJECT_FIXTURE,
-            output,
-            "--project-loading",
-            "msbuild",
-        )
-        assert_valid(result)
-        attributes = repository_node(result)["attributes"]
-        assert attributes["analysis_mode"] == "msbuild", attributes
-        assert attributes["project_count"] >= 3, attributes
-        assert_project_reference_resolution(result)
-    print("C# packaged adapter MSBuild smoke passed")
-    return 0
+def assert_msbuild_project(output: Path, executable: Path | None = None) -> None:
+    project = run_adapter(PROJECT_FIXTURE, output, "--project-loading", "msbuild", executable=executable)
+    assert_valid(project)
+    attributes = repository_node(project)["attributes"]
+    assert attributes["analysis_mode"] == "msbuild", attributes
+    assert attributes["project_count"] >= 3, attributes
+    assert_project_reference_resolution(project)
 
 
 def main() -> int:
-    if os.environ.get("LEXICON_CSHARP_EXE"):
-        return smoke_packaged_msbuild()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--installed-bin", type=Path)
+    args = parser.parse_args()
+    if args.installed_bin:
+        if os.name != "nt":
+            parser.error("--installed-bin is a Windows MSBuild smoke test")
+        with tempfile.TemporaryDirectory(prefix="msbuild-smoke-") as folder:
+            assert_windows_repository_paths(Path(folder), args.installed_bin.resolve())
+        print("Installed C# adapter and Arcana loaded a real MSBuild project")
+        return 0
+    if packaged := os.environ.get("LEXICON_CSHARP_EXE"):
+        prepare_project_fixture()
+        with tempfile.TemporaryDirectory(prefix="lexicon-csharp-packaged-") as temporary:
+            assert_msbuild_project(Path(temporary) / "msbuild.jsonl", Path(packaged).resolve(strict=True))
+        print("Packaged C# adapter resolved MSBuild project references")
+        return 0
     prepare_adapter()
     prepare_project_fixture()
     with tempfile.TemporaryDirectory(prefix="lexicon-csharp-test-") as temporary:
         directory = Path(temporary)
         assert_hidden_compile_input_is_excluded(directory)
+        assert_windows_repository_paths(directory)
         first_path = directory / "first.jsonl"
         second_path = directory / "second.jsonl"
         incremental_path = directory / "incremental.jsonl"
@@ -309,17 +385,7 @@ def main() -> int:
         assert header["removed_files"] == []
         assert header["shared_complete"] is True
 
-        project = run_adapter(
-            PROJECT_FIXTURE,
-            project_path,
-            "--project-loading",
-            "msbuild",
-        )
-        assert_valid(project)
-        attributes = repository_node(project)["attributes"]
-        assert attributes["analysis_mode"] == "msbuild", attributes
-        assert attributes["project_count"] >= 3, attributes
-        assert_project_reference_resolution(project)
+        assert_msbuild_project(project_path)
         project_second = run_adapter(
             PROJECT_FIXTURE,
             project_second_path,

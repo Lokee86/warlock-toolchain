@@ -142,6 +142,9 @@ impl Server {
                     _ = context.ct.cancelled() => false,
                     answer = context.peer.create_elicitation_with_timeout(prompt, Some(APPROVAL_TIMEOUT)) => {
                         answer.is_ok_and(|answer| {
+                            if answer.action == ElicitationAction::Cancel {
+                                context.ct.cancel();
+                            }
                             answer.action == ElicitationAction::Accept
                                 && answer.content.is_none_or(|content| content == json!({}))
                         })
@@ -152,8 +155,9 @@ impl Server {
             true
         };
         if !approved {
-            return Err(json!({"error": {"code":"approval_required",
-                "message":"Warlock requires an accepted form confirmation before executing this operation."}}));
+            return prepared
+                .execute_with_cancel(false, || context.ct.is_cancelled())
+                .map_err(|error| error.value());
         }
         let permit = WORKERS.acquire().await.map_err(worker_error)?;
         let cancellation = context.ct.clone();

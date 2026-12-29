@@ -38,10 +38,7 @@ pub(crate) fn extract(
         .filter_map(|manifest| manifest.parent().map(path_key))
         .collect();
     let loaded: HashSet<_> = package_roots.iter().map(|root| path_key(root)).collect();
-    let owners: std::collections::HashMap<_, _> = crates
-        .iter()
-        .map(|krate| (path_key(&krate.package_root), krate))
-        .collect();
+    let owners = fallback_owners(&crates);
     let mut excluded = HashSet::new();
     for path in remaining {
         let key = path_key(&path);
@@ -89,6 +86,50 @@ pub(crate) fn extract(
         }
     }
     crate::adapters::rust::relationships::finalize_structure(context);
+}
+
+fn fallback_owners(crates: &[CrateContext]) -> std::collections::HashMap<PathBuf, &CrateContext> {
+    let mut owners = std::collections::HashMap::<PathBuf, &CrateContext>::new();
+    for krate in crates {
+        owners
+            .entry(path_key(&krate.package_root))
+            .and_modify(|owner| {
+                if fallback_priority(krate) < fallback_priority(owner) {
+                    *owner = krate;
+                }
+            })
+            .or_insert(krate);
+    }
+    owners
+}
+
+fn fallback_priority(krate: &CrateContext) -> (bool, bool, &str, &Path) {
+    // Unreferenced files belong to the library when present. Test and example
+    // targets must not change their identities as targets are added or removed.
+    (!krate.is_library, !krate.is_binary, &krate.qn, &krate.root)
+}
+
+#[test]
+fn fallback_prefers_custom_binary_over_test_targets() {
+    let context = |name: &str, is_library, is_binary| CrateContext {
+        qn: name.into(),
+        node_id: name.into(),
+        root: PathBuf::from(format!("package/{name}.rs")),
+        package_root: PathBuf::from("package"),
+        is_library,
+        is_binary,
+        local_crates: Default::default(),
+        external_crates: Default::default(),
+    };
+    let targets = vec![
+        context("aaa-custom-bin", false, true),
+        context("zzz-test", false, false),
+    ];
+    let owners = fallback_owners(&targets);
+    assert_eq!(owners[&path_key(Path::new("package"))].qn, "aaa-custom-bin");
+    let targets = [context("library", true, false), targets[0].clone()];
+    let owners = fallback_owners(&targets);
+    assert_eq!(owners[&path_key(Path::new("package"))].qn, "library");
 }
 
 fn path_key(path: &Path) -> PathBuf {

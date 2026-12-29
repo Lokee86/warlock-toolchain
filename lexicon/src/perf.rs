@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 const PERFORMANCE_ENVIRONMENT: &str = "LEXICON_PERF";
 
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     let Some(value) = std::env::var_os(PERFORMANCE_ENVIRONMENT) else {
         return false;
     };
@@ -16,11 +16,11 @@ fn value_enabled(value: &str) -> bool {
     )
 }
 
-pub(crate) fn start() -> Option<Instant> {
+pub fn start() -> Option<Instant> {
     enabled().then(Instant::now)
 }
 
-pub(crate) fn emit(stage: &str, elapsed: Duration, counters: &[(&str, u64)]) {
+pub fn emit(stage: &str, elapsed: Duration, counters: &[(&str, u64)]) {
     if !enabled() {
         return;
     }

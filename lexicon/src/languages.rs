@@ -1,18 +1,28 @@
 mod definition;
+mod evidence;
+mod syntax;
 
 use std::path::Path;
 
 pub use definition::LanguageDefinition;
+pub use evidence::{PathEvidence, ProjectFact, project_fact};
+pub use syntax::{Grammar, SourceLanguage, source};
 
 use definition::{static_definitions, static_lookup};
+use syntax::GENERIC_EXTENSIONS;
 
-const GENERIC_EXTENSIONS: &[&str] = &[
-    ".asm", ".bash", ".bat", ".clj", ".cljs", ".cmd", ".cr", ".dart", ".elm", ".erl", ".ex",
-    ".exs", ".f03", ".f90", ".f95", ".fish", ".fs", ".fsx", ".groovy", ".hs", ".jl", ".lhs",
-    ".lua", ".m", ".ml", ".mli", ".mm", ".nim", ".nims", ".pas", ".php", ".pl", ".pm", ".proto",
-    ".ps1", ".r", ".scala", ".sc", ".s", ".sh", ".sol", ".sql", ".swift", ".sv", ".v", ".vb",
-    ".vbs", ".vim", ".zig",
-];
+/// Resolve display names and common aliases to a concrete analysis adapter.
+/// Generic extension adapters are selected by path, not by an alias.
+pub fn adapter_for_alias(language: &str) -> Option<&'static str> {
+    let normalized = language.trim().to_ascii_lowercase();
+    definition::concrete_name(match normalized.as_str() {
+        "golang" => "go",
+        "c" | "cpp" | "c++" | "cxx" => "c-family",
+        "javascript" | "js" | "ts" | "tsx" | "jsx" | "svelte" => "typescript",
+        "c#" => "csharp",
+        name => name,
+    })
+}
 
 pub fn definitions() -> Vec<LanguageDefinition> {
     static_definitions().collect()
@@ -32,6 +42,21 @@ pub fn lookup(language: &str) -> Option<LanguageDefinition> {
 }
 
 pub fn for_path(path: &str) -> Vec<String> {
+    path_candidates(path, |adapter, _, _| adapter)
+}
+
+/// Return routing evidence for every candidate adapter. An unsupported path
+/// returns no candidates. Use [source] for display names and grammar choices.
+pub fn path_evidence(path: &str) -> Vec<PathEvidence> {
+    path_candidates(path, |adapter, source, configuration| PathEvidence {
+        test_convention: source && evidence::test_path(&adapter, path),
+        adapter,
+        source,
+        configuration,
+    })
+}
+
+fn path_candidates<T>(path: &str, build: impl Fn(String, bool, bool) -> T) -> Vec<T> {
     let path = Path::new(path);
     let name = path
         .file_name()
@@ -39,21 +64,21 @@ pub fn for_path(path: &str) -> Vec<String> {
         .unwrap_or_default();
     let extension = extension(path);
     let mut result = Vec::new();
-    for definition in static_definitions().filter(|definition| definition.language != "generic") {
-        if definition.extensions.contains(&extension)
-            || definition
-                .config_files
-                .iter()
-                .any(|config| config == name || (config.starts_with('.') && *config == extension))
-        {
-            result.push(definition.language);
-        }
+    for (adapter, source, configuration) in definition::matches_path(name, &extension) {
+        result.push((adapter.to_owned(), source, configuration));
     }
     if result.is_empty() && GENERIC_EXTENSIONS.contains(&extension.as_str()) {
-        result.push(format!("generic-{}", extension.trim_start_matches('.')));
+        result.push((
+            format!("generic-{}", extension.trim_start_matches('.')),
+            true,
+            false,
+        ));
     }
-    result.sort();
+    result.sort_unstable();
     result
+        .into_iter()
+        .map(|(adapter, source, configuration)| build(adapter, source, configuration))
+        .collect()
 }
 
 pub fn owns_source(language: &str, path: &str) -> bool {

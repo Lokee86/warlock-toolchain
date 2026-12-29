@@ -106,7 +106,11 @@ if [ "$VERSION" = "latest" ]; then
     }
 fi
 
-ARCHIVE="lexicon-arcana-bundle-${VERSION}-${TARGET}.zip"
+case "$VERSION" in
+    0.[0-7].*) PREFIX=lexicon-arcana ;;
+    *) PREFIX=warlock ;;
+esac
+ARCHIVE="${PREFIX}-bundle-${VERSION}-${TARGET}.zip"
 if [ -n "$BASE_URL" ]; then
     BASE="${BASE_URL%/}"
 else

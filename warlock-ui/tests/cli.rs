@@ -18,7 +18,12 @@ fn version_variants_print_version() {
     for args in [["--version"], ["-V"]] {
         let (code, stdout, stderr) = run(&args);
         assert_eq!(code, Some(0), "{args:?}: {stderr}");
-        assert_eq!(stdout.trim(), "warlock-ui 0.7.0", "{args:?}: {stdout}");
+        let version = option_env!("WARLOCK_UI_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            stdout.trim(),
+            format!("warlock-ui {version}"),
+            "{args:?}: {stdout}"
+        );
     }
 }
 

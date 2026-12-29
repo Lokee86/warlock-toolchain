@@ -1,7 +1,7 @@
+use crate::IgnorePolicy;
 use crate::adapters::rust::ast::ParsedSource;
 use crate::adapters::rust::model::SourceFile;
 use crate::adapters::rust::paths::{is_excluded, relative_path};
-use crate::repository::IgnorePolicy;
 use anyhow::{Context as AnyhowContext, Result, anyhow};
 use std::collections::BTreeMap;
 use std::fs;

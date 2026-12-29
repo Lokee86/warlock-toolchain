@@ -82,22 +82,27 @@ pub fn resolve_imports(facts: &mut Facts) {
 }
 
 pub fn resolve_relative_module(info: &ImportInfo) -> String {
-    if info.relative_level == 0 {
-        return info.target_module.clone();
+    absolute_module(
+        &info.module_name,
+        info.is_package,
+        info.relative_level,
+        &info.target_module,
+    )
+}
+
+pub(in crate::adapters::python) fn absolute_module(
+    module: &str,
+    is_package: bool,
+    level: u32,
+    target: &str,
+) -> String {
+    if level == 0 {
+        return target.to_owned();
     }
-    let current = info.module_name.split('.').collect::<Vec<_>>();
-    let mut package = if info.is_package {
-        current
-    } else {
-        current[..current.len().saturating_sub(1)].to_vec()
-    };
-    let remove = info.relative_level.saturating_sub(1) as usize;
+    let mut package = module.split('.').collect::<Vec<_>>();
+    let remove = level.saturating_sub(u32::from(is_package)) as usize;
     package.truncate(package.len().saturating_sub(remove));
-    package.extend(
-        info.target_module
-            .split('.')
-            .filter(|part| !part.is_empty()),
-    );
+    package.extend(target.split('.').filter(|part| !part.is_empty()));
     package.join(".")
 }
 

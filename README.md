@@ -13,7 +13,7 @@
 
 Warlock maps your code locally, without a language model. Arrows show dependencies and diamonds mark architecture findings.
 
-In [Reliquary](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), `rg -w create_path` matches **186 lines in 69 files**. `lexicon find create_path` narrows that to **two methods**. Pick one to [see which callers depend on its return value](#explore-a-change-on-the-desktop).
+In [Reliquary](https://github.com/Lokee86/Reliquary/tree/33994fc21bf707cf3c8bb90663a1c8273f0d82ad), `rg -w create_path` matches **186 lines in 69 files**. In the previous release, `Lexicon` narrowed those results to **two methods**. Use `arcana find create_path` today. Pick one to [see which callers depend on its return value](#explore-a-change-on-the-desktop).
 
 ## Would you use Warlock?
 
@@ -30,11 +30,11 @@ You can also point your agent to [`docs/AGENT.md`](docs/AGENT.md) to help it ass
 
 An agent can trace callers, read source and suggest tests. Try this after [connecting it to an indexed copy of Warlock](docs/reference/warlock-mcp.md#try-it-on-one-checkout).
 
-> Use only Warlock MCP. Check `warlock_status`. Stop if the index or graph is missing or out of sync. If `build_analysis_scope` kept only the edited file, which test would fail? Cite the assertion. Make no changes.
+> Use only Warlock MCP. Check `warlock_status`. Stop if analysis is missing or stale. If `build_analysis_scope` kept only the edited file, which test would fail? Cite the assertion. Make no changes.
 
 **On connection**, Warlock MCP lets the agent read text files in one checkout, even before indexing. Index exclusions don’t block direct reads. Your client may send results to its model provider. Choose a trusted checkout without secrets.
 
-**With approval**, Warlock can index code, save reports, edit Markdown, run Clippy or send data to an optional embedding service. Indexing writes `.warlock/` and may update `.gitignore`. The agent’s separate shell, editor and Git permissions still apply.
+**With approval**, Warlock can index code, save reports, edit Markdown, run Clippy or send data to an optional embedding service. Indexing stores local state under `.warlock/`. The agent’s separate shell, editor and Git permissions still apply.
 
 [Access and approvals](docs/reference/warlock-mcp.md#what-you-authorize) · [MCP setup](docs/reference/warlock-mcp.md#try-it-on-one-checkout) · [CLI skill](skills/lexicon-arcana/SKILL.md) · [Hermes plugin](integrations/hermes/README.md)
 
@@ -42,61 +42,47 @@ An agent can trace callers, read source and suggest tests. Try this after [conne
 
 ### 1. Get the tools
 
-Download a [release archive](https://github.com/Lokee86/warlock-toolchain/releases/latest), verify it against `SHA256SUMS.txt`, extract it and add `bin/` to your session’s `PATH`. No agent or installation required.
-
-<details>
-<summary>Install on Linux, macOS or Windows</summary>
-
-These installers also copy the CLI skill into `~/.agents/skills/` and `~/.hermes/skills/`. Agents can follow it using their existing shell permissions. [Skip or relocate the skill](docs/reference/installation.md#agent-integration).
+This branch targets **0.8.0**. From the Warlock checkout, install the [build prerequisites](docs/reference/installation.md) and run
 
 ```bash
-# Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh
+python scripts/workflow.py build --version 0.8.0 --jobs 1
 ```
 
-```powershell
-# Windows PowerShell
-irm https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.ps1 | iex
-```
-
-[Platforms, runtimes and source builds](docs/reference/installation.md)
-
-</details>
+Add the resulting `build/bin` directory to your session’s `PATH`. Keep `build/adapters` beside it. The [0.7.3 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3) includes `lexicon` and uses toolset 0.1.0. Follow the [0.7.3 instructions](https://github.com/Lokee86/warlock-toolchain/tree/v0.7.3#readme) for that bundle. The source build uses Arcana for analysis.
 
 ### 2. Try the caller lookup
 
 From the root of a fresh clone of this repository, index the Rust code and find who calls `build_analysis_scope`.
 
 ```bash
-lexicon init --repo . --languages rust
-lexicon find build_analysis_scope --repo . --limit 1 --no-refresh
-lexicon calls build_analysis_scope --repo . --no-refresh
+arcana init --repo . --languages rust
+arcana find build_analysis_scope --repo . --limit 1 --no-refresh
+arcana calls build_analysis_scope --repo . --no-refresh
 ```
 
-The `in` rows show who calls the [Rust function](lexicon/src/scope.rs#L8). Here are the two callers with IDs and module paths omitted.
+The `in` rows show who calls the [Rust function](arcana/index/src/scope.rs). Here are two examples, with IDs and module paths omitted.
 
 ```text
 in  calls  execute_plan
 in  calls  package_scoped_incremental_matches_full_changed_owner
 ```
 
-[`execute_plan`](lexicon/src/scan/execute.rs#L152) prepares files for a scan. The [Go adapter test](lexicon/src/adapters/go/incremental_tests.rs#L121-L132) shows why scanning just the edited file would fail. When `pkg/a.go` changes, the scan must also include `pkg/b.go` from the same package.
+[`execute_plan`](arcana/index/src/scan/execute.rs) prepares files for a scan. The [Go scope test](arcana/tests/managed_go.rs) checks that analysis includes `pkg/b.go` when `pkg/a.go` changes. Both files belong to the same package.
 
 `--no-refresh` uses the saved index. Omit it to check for edits. Static analysis [can miss callers](docs/limits/current-limitations.md), so verify the source and run the tests.
 
 ### 3. Map your own repository
 
-Use `warlock help init` or `lexicon init --help` to see what changes before running a command. Add `-v` for stages and timing, `-vv` for troubleshooting details, or `--quiet` to hide routine notices. [Command help and output](docs/reference/warlock-manual.md#command-help-and-output)
+Use `warlock help init` or `arcana init --help` to see what changes before running a command. Add `-v` for stages and timing, `-vv` for troubleshooting details, or `--quiet` to hide routine notices. [Command help and output](docs/reference/warlock-manual.md#command-help-and-output)
 
-From a trusted project’s root, run the following commands. For an existing index, replace `lexicon init` with `lexicon scan`.
+From a trusted project’s root, initialize analysis once. Run `arcana scan --repo .` after edits.
 
 ```bash
-lexicon init --repo .
-arcana sync --repo . --fail-on-warnings
-arcana status --repo .
+arcana init --repo .
+arcana status --repo . --json
 ```
 
-Once `arcana status` shows `synced=true`, [open the desktop map](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) or [connect an agent](docs/reference/warlock-mcp.md#try-it-on-one-checkout). Add [`--register`](lexicon/docs/HOWTO.md) to `arcana sync` for automatic syncs on future scans.
+One generation contains the source index and graph. Once analysis is current, [open the desktop map](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) or [connect an agent](docs/reference/warlock-mcp.md#try-it-on-one-checkout). [Upgrading from 0.7](docs/reference/state-and-migration.md) requires a fresh initialization.
 
 <details>
 <summary>Check architecture and documentation from the terminal</summary>
@@ -118,7 +104,7 @@ scribe sync --repo . --dry-run
 <summary>Watch the terminal walkthrough</summary>
 
 <p align="center">
-  <img src="docs/assets/warlock-demo.gif" alt="Warlock Toolchain terminal demo showing lexicon init, arcana sync, lexicon calls, pitlord scan, and scribe check" width="820" />
+  <img src="docs/assets/warlock-demo.gif" alt="Earlier Warlock Toolchain terminal demo showing the retired Lexicon CLI, separate graph update, caller search, pitlord scan, and scribe check" width="820" />
 </p>
 
 </details>
@@ -140,19 +126,20 @@ These estimates follow up to four levels of dependencies. Parameter changes incl
 
 ## Tools
 
-The [v0.7.1 bundle](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) includes five [individually installable tools](docs/reference/installation.md#component-selection).
+The [0.8 bundle](docs/reference/installation.md#component-selection) ships four commands. [Lexicon](docs/reference/lexicon.md) supplies language adapters as a Rust library.
 
 | Tool | Command | Use it to |
 | --- | --- | --- |
-| [Lexicon](docs/reference/lexicon.md) | `lexicon` | Index source files and find definitions, references and callers. |
-| [Arcana](docs/reference/arcana.md) | `arcana` | Trace call paths and find downstream dependencies. |
+| [Arcana](docs/reference/arcana.md) | `arcana` | Index source files, find callers and trace downstream dependencies. |
 | [Pitlord](#what-pitlord-catches) | `pitlord` | Check architecture, complexity and error handling. |
 | [Archivist](archivist/docs/README.md) | `scribe` | Search docs, check Markdown and repair links after moves. |
 | [Warlock MCP](docs/reference/warlock-mcp.md) | `warlock-mcp` | Connect a coding agent to one checkout through the Model Context Protocol. |
 
-The [source build](docs/reference/installation.md#recommended-installation) adds the unified [`warlock` command](docs/reference/warlock-manual.md#warlock-unified-cli-warlock). Build [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) separately for the desktop map.
+Build the optional [`warlock` CLI](docs/reference/warlock-manual.md#warlock-unified-cli-warlock) or [`warlock-ui`](docs/reference/warlock-manual.md#optional-native-gui-warlock-ui) desktop map separately from the same source revision.
 
 ## Benchmarks
+
+These measurements use the earlier two-command analysis workflow. The timings and command names describe those runs.
 
 ### Real-repo scale (`hermes-agent`: 13,585 Python files · 1.50M nodes · 3.33M edges · 6.77M facts)
 
@@ -197,18 +184,15 @@ In CI, use `pitlord check` to enforce your architecture rules and [`pitlord scan
 ```text
 your working tree (Git or non-Git)
    │
-   ▼  lexicon init / scan            (index source files and record changes)
-.warlock/lexicon/                    content-addressed binary v2 facts + snapshots
+   ▼  arcana init / scan             (language adapters → source index → graph)
+.warlock/arcana/v2/                  CURRENT selects one complete generation
    │
-   ▼  arcana sync --repo .           (incremental overlays or packed rebuild)
-.warlock/arcana/                     binary graph.arcana + repository.arcana
-   │
-   ├─► lexicon find / refs / calls / grep   (definitions, references and callers)
+   ├─► arcana find / refs / calls / grep    (definitions, references and callers)
    ├─► arcana status / query / protocol     (multi-hop graph, impact, paths, agent JSONL)
    ├─► pitlord inspect / scan / check       (architecture, CC, semantic safety, CI ratchets)
    ├─► scribe check / search / sync / mv    (docs, links, codemaps & BM25 in .warlock/archivist/)
    ├─► warlock-ui                           (optional 3D map, change estimates and findings)
-   └─► warlock-mcp                          (67 tools, 6 workflow guides, per-operation approvals)
+   └─► warlock-mcp                          (66 tools, per-operation approvals)
 ```
 
 Use `.lexiconignore` and `.docignore` to narrow what gets indexed. [Generated state](docs/reference/state-and-migration.md) defaults to `.warlock/`.
@@ -235,7 +219,7 @@ python scripts/workflow.py test
 ## Documentation & Stability
 
 - **Product manual & setup:** [Warlock Toolchain Usage Manual](docs/reference/warlock-manual.md) · [Installation](docs/reference/installation.md) · [Configure Warlock MCP](docs/reference/warlock-mcp.md) · [Stability & Compatibility Policy](STABILITY.md) · [Road to v1.0.0](docs/planning/v1-roadmap.md)
-- **Component references:** [Lexicon Reference](docs/reference/lexicon.md) · [Arcana Reference](docs/reference/arcana.md) · [Lexicon How-To](lexicon/docs/HOWTO.md) · [Arcana How-To](arcana/docs/HOWTO.md) · [Archivist Docs](archivist/docs/README.md)
+- **Component references:** [Lexicon Reference](docs/reference/lexicon.md) · [Arcana Reference](docs/reference/arcana.md) · [Arcana How-To](arcana/docs/HOWTO.md) · [Archivist Docs](archivist/docs/README.md)
 - **Architecture & governance:** [Documentation Index](docs/INDEX.md) · [Component Architecture](docs/architecture/components.md) · [Analysis Stack](docs/architecture/analysis-stack.md) · [Architecture Decisions](docs/decisions/INDEX.md)
 
 ## License

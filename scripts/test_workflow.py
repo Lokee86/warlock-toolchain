@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic smoke checks for the Lexicon + Arcana release workflow."""
+"""Deterministic smoke checks for the Warlock release workflow."""
 
 from __future__ import annotations
 
@@ -40,6 +40,73 @@ def adapter_payload(root: Path) -> None:
 
 
 class WorkflowSmokeTests(unittest.TestCase):
+    def test_generated_outputs_protect_existing_data_and_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            unrelated = root / "unrelated"
+            unrelated.mkdir()
+            (unrelated / "notes.txt").write_text("keep", encoding="utf-8")
+            bundle = root / "bundle"
+            bundle.mkdir()
+            (bundle / "input").write_text("keep", encoding="utf-8")
+            with mock.patch.object(workflow.shutil, "rmtree") as remove:
+                for path in (unrelated, workflow.ROOT, workflow.ROOT.parent):
+                    with self.assertRaises(ValueError):
+                        workflow.build("dev", path)
+                with self.assertRaises(ValueError):
+                    workflow.package_artifacts(bundle, root, "bundle")
+                with self.assertRaises(ValueError):
+                    workflow.package_artifacts(bundle, bundle, "release")
+                remove.assert_not_called()
+            self.assertEqual((unrelated / "notes.txt").read_text(encoding="utf-8"), "keep")
+            self.assertEqual((bundle / "input").read_text(encoding="utf-8"), "keep")
+
+    def test_generated_output_retries_only_unchanged_partial_builds(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary).resolve() / "build"
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with workflow.generated_output(output, "build"):
+                    (output / "partial").write_bytes(b"generated")
+                    raise RuntimeError("interrupted")
+            with mock.patch.object(
+                workflow.shutil, "rmtree", side_effect=lambda path: path.rename(path.with_name("previous"))
+            ) as remove:
+                with workflow.generated_output(output, "build"):
+                    pass
+                remove.assert_called_once_with(output)
+            (output / "partial").write_bytes(b"user changes")
+            with mock.patch.object(workflow.shutil, "rmtree") as remove:
+                with self.assertRaises(ValueError):
+                    with workflow.generated_output(output, "build"):
+                        self.fail("modified output must not be reused")
+                remove.assert_not_called()
+
+    def test_generated_output_rejects_symlink_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            target, alias = root / "target", root / "alias"
+            target.mkdir()
+            try:
+                alias.symlink_to(target, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"symlinks unavailable: {error}")
+            with mock.patch.object(workflow.shutil, "rmtree") as remove:
+                with self.assertRaises(ValueError):
+                    workflow.build("dev", alias / "build")
+                remove.assert_not_called()
+            output = root / "build"
+            with workflow.generated_output(output, "build"):
+                (output / "link").symlink_to(target, target_is_directory=True)
+            digest = workflow.generated_digest(output)
+            (target / "user-data").write_bytes(b"keep")
+            self.assertEqual(workflow.generated_digest(output), digest)
+
+    def assert_installed_manuals(self, man_dir: Path, tools: set[str]) -> None:
+        self.assertEqual(
+            {page.name for page in man_dir.iterdir() if page.is_file()},
+            {f"{tool}.1" for tool in tools},
+        )
+
     def test_windows_package_and_install_layout(self) -> None:
         with (
             tempfile.TemporaryDirectory(prefix="lexicon-arcana-workflow-") as temporary,
@@ -55,7 +122,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             (build / "skills" / "lexicon-arcana" / "SKILL.md").write_text(
                 "---\nname: lexicon-arcana\n---\n", encoding="utf-8"
             )
-            for name in ("lexicon.exe", "arcana.exe", "pitlord.exe", "warlock-mcp.exe", "scribe.exe", "warlock.exe"):
+            for name in ("arcana.exe", "pitlord.exe", "extra.exe", "warlock-mcp.exe", "scribe.exe", "warlock.exe", "warlock-ui.exe"):
                 (build / "bin" / name).write_bytes(name.encode())
 
             release_root = workflow.package_artifacts(
@@ -64,20 +131,21 @@ class WorkflowSmokeTests(unittest.TestCase):
             checksum_text = (release_root / "SHA256SUMS.txt").read_bytes()
             self.assertNotIn(b"\r", checksum_text)
             archives = sorted(release_root.glob("*.zip"))
-            self.assertEqual(len(archives), 4)
+            self.assertEqual({file.name for file in archives}, {
+                f"{tool}-1.2.3-windows-x86_64.zip" for tool in ("arcana", "pitlord", "warlock-bundle")
+            })
             for line in checksum_text.decode().splitlines():
                 digest, _, name = line.partition("  ")
                 self.assertEqual(digest, hashlib.sha256((release_root / name).read_bytes()).hexdigest())
 
-            combined = release_root / "lexicon-arcana-bundle-1.2.3-windows-x86_64.zip"
+            combined = release_root / "warlock-bundle-1.2.3-windows-x86_64.zip"
             with zipfile.ZipFile(combined) as archive:
                 names = archive.namelist()
-                self.assertIn("bin/lexicon.exe", names)
-                self.assertIn("bin/arcana.exe", names)
-                self.assertIn("bin/pitlord.exe", names)
-                self.assertIn("bin/warlock-mcp.exe", names)
-                self.assertIn("bin/scribe.exe", names)
-                self.assertIn("bin/warlock.exe", names)
+                expected = {"arcana", "pitlord", "warlock-mcp", "scribe"}
+                self.assertEqual({n for n in names if n.startswith("bin/")}, {f"bin/{tool}.exe" for tool in expected})
+                self.assertEqual({n for n in names if n.startswith("share/man/")}, {
+                    f"share/man/man1/{tool}.1" for tool in expected
+                })
                 self.assertTrue(archive.getinfo("bin/scribe.exe").external_attr >> 16 & 0o111)
                 self.assertIn("adapters/python/adapter.py", names)
                 self.assertIn("adapters/go-semantic/lexicon-go-semantic.exe", names)
@@ -94,33 +162,60 @@ class WorkflowSmokeTests(unittest.TestCase):
             installed = root / "installed"
             skills = root / "skills"
             bundle_installer.install(extracted, installed, [], [skills])
-            self.assertTrue((installed / "lexicon.exe").is_file())
+            self.assertFalse((installed / "lexicon.exe").exists())
             self.assertTrue((installed / "arcana.exe").is_file())
             self.assertTrue((installed / "pitlord.exe").is_file())
             self.assertTrue((installed / "warlock-mcp.exe").is_file())
-            self.assertTrue((installed / "warlock.exe").is_file())
+            for name in ("warlock", "warlock-ui"):
+                self.assertFalse((installed / f"{name}.exe").exists())
+                with self.assertRaises(ValueError):
+                    bundle_installer.resolve_components([name])
             self.assertEqual((installed / "scribe.exe").read_bytes(), b"scribe.exe")
             self.assertTrue((installed / "adapters" / "python" / "adapter.py").is_file())
             self.assertTrue(
                 (installed / "adapters" / "go-semantic" / "lexicon-go-semantic.exe").is_file()
             )
             self.assertTrue((skills / "lexicon-arcana" / "SKILL.md").is_file())
-            self.assertTrue((installed / "man" / "man1" / "lexicon.1").is_file())
+            self.assert_installed_manuals(installed / "man" / "man1", expected)
             self.assertFalse((installed / "grimoire.exe").exists())
 
             workflow.install(build, root / "full", skill_roots=[])
             self.assertTrue((root / "full" / "scribe.exe").is_file())
+            self.assertFalse((root / "full" / "warlock.exe").exists())
+            self.assertFalse((root / "full" / "warlock-ui.exe").exists())
             (build / "bin" / "scribe.exe").unlink()
             workflow.install(build, root / "legacy", skill_roots=[])
             self.assertTrue((root / "legacy" / "warlock-mcp.exe").is_file())
             self.assertFalse((root / "legacy" / "scribe.exe").exists())
 
-            subset = root / "lexicon-only"
+            subset = root / "pitlord-only"
             subset_skills = root / "subset-skills"
-            workflow.install(build, subset, ("lexicon",), [subset_skills])
-            self.assertTrue((subset / "lexicon.exe").is_file())
+            workflow.install(build, subset, ("pitlord",), [subset_skills])
+            self.assertTrue((subset / "pitlord.exe").is_file())
+            self.assertFalse((subset / "adapters").exists())
             self.assertFalse((subset / "arcana.exe").exists())
             self.assertFalse((subset_skills / "lexicon-arcana" / "SKILL.md").exists())
+
+    def test_csharp_package_keeps_nested_msbuild_runtime(self) -> None:
+        host = Path("BuildHost-netcore/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll")
+
+        def publish(command, _cwd):
+            output = Path(command[command.index("--output") + 1])
+            (output / host.parent).mkdir(parents=True)
+            (output / workflow.executable_name("lexicon-csharp")).touch()
+            (output / host).write_bytes(b"host")
+            (output / host.with_suffix(".pdb")).touch()
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            mock.patch.object(workflow, "run", side_effect=publish),
+            mock.patch.object(workflow, "dotnet_executable", return_value="dotnet"),
+        ):
+            root = Path(temporary)
+            (root / "adapters/csharp").mkdir(parents=True)
+            workflow.build_csharp(root, root / "installed")
+            self.assertEqual((root / "installed" / host).read_bytes(), b"host")
+            self.assertFalse((root / "installed" / host.with_suffix(".pdb")).exists())
 
     def test_lexicon_adapter_packaging_builds_semantic_helper_runtime_payload(self) -> None:
         def fake_copytree(_source: Path, destination: Path, **_kwargs: object) -> None:
@@ -188,7 +283,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             workflow.subprocess, "run", side_effect=FileNotFoundError("fixture command")
         ) as run:
             with self.assertRaisesRegex(FileNotFoundError, "fixture command"):
-                workflow.verify_lexicon_snapshot_sync(Path("build"))
+                workflow.verify_arcana_publication(Path("build"))
             self.assertFalse(overrides.keys() & run.call_args.kwargs["env"].keys())
             for key, value in overrides.items():
                 self.assertEqual(os.environ[key], value)
@@ -200,21 +295,21 @@ class WorkflowSmokeTests(unittest.TestCase):
                 mock.patch.object(workflow, "cargo_command", return_value="cargo"), \
                 mock.patch.object(workflow, "package_lexicon_adapters") as adapters, \
                 mock.patch.object(workflow, "verify_arcana_protocol") as protocol, \
-                mock.patch.object(workflow, "verify_lexicon_snapshot_sync") as sync, \
+                mock.patch.object(workflow, "verify_arcana_publication") as sync, \
                 mock.patch.object(workflow, "verify_versions") as versions:
-            workflow.build("benchmark-test", Path(temporary) / "build")
+            output = workflow.build("benchmark-test", Path(temporary) / "build")
+            self.assertEqual((output / "VERSION").read_text(encoding="utf-8"), "benchmark-test\n")
 
         adapters.assert_called_once()
         protocol.assert_called_once()
         sync.assert_called_once_with(protocol.call_args.args[0])
-        versions.assert_called_once_with(mock.ANY, "benchmark-test", ["lexicon", "arcana", "pitlord", "warlock-mcp", "scribe", "warlock"])
+        versions.assert_called_once_with(mock.ANY, "benchmark-test", ["arcana", "pitlord", "warlock-mcp", "scribe"])
         commands = [call.args[0] for call in run.call_args_list]
-        joined = [" ".join(str(part) for part in command) for command in commands]
-        self.assertTrue(any("lexicon-cli" in command and "cargo" in command for command in joined))
-        self.assertTrue(any("archivist-cli" in command for command in joined))
-        self.assertFalse(any("./cmd/lexicon" in command for command in commands))
-        self.assertFalse(any("./cmd/grimoire" in command for command in commands))
-        self.assertFalse(any(workflow.executable_name("grimoire") in command for command in commands))
+        build = ["cargo", "build", "--jobs", "1", "--release", "--locked"]
+        self.assertEqual(commands, [
+            [*build, "--package=arcana", "--package=warlock-mcp", "--package=archivist-cli"],
+            [*build, "--package=pitlord-cli"],
+        ])
 
     def test_component_tests_are_cpu_bounded_by_default(self) -> None:
         calls: list[tuple[list[str], Path, dict[str, str] | None]] = []
@@ -228,7 +323,7 @@ class WorkflowSmokeTests(unittest.TestCase):
                 mock.patch.object(workflow, "run", side_effect=record):
             workflow.test()
 
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 13)
         self.assertEqual(calls[0][0], ["pitlord", "validate", "--policy", "tools/pitlord/policy.json"])
         self.assertEqual(calls[2][0], [str(workflow.sys.executable), "scripts/check_docs.py"])
         self.assertEqual(calls[3][1], workflow.ROOT / "lexicon" / "adapters" / "go-semantic")
@@ -237,11 +332,10 @@ class WorkflowSmokeTests(unittest.TestCase):
         self.assertEqual(calls[5][:2], (["npm", "ci", "--silent"], typescript))
         self.assertEqual(calls[6][:2], (["npm", "test", "--silent"], typescript))
         self.assertIn("lexicon/Cargo.toml", " ".join(calls[7][0]).replace("\\", "/"))
-        self.assertIn("lexicon-cli/Cargo.toml", " ".join(calls[8][0]).replace("\\", "/"))
-        self.assertIn("arcana/Cargo.toml", " ".join(calls[9][0]).replace("\\", "/"))
-        self.assertIn("lexicon/adapters/rust/Cargo.toml", " ".join(calls[10][0]).replace("\\", "/"))
-        self.assertIn("pitlord-cli", " ".join(calls[11][0]))
-        self.assertIn("warlock-cli-support", calls[11][0])
+        for index, path in enumerate(("arcana/index", "arcana/graph", "arcana", "lexicon/adapters/rust"), 8):
+            self.assertIn(f"{path}/Cargo.toml", " ".join(calls[index][0]).replace("\\", "/"))
+        self.assertIn("pitlord-cli", " ".join(calls[-1][0]))
+        self.assertIn("warlock-cli-support", calls[-1][0])
         with mock.patch.object(workflow, "cargo_command", return_value="cargo"), \
                 mock.patch.object(workflow, "pitlord_command", side_effect=AssertionError), \
                 mock.patch.object(workflow.shutil, "which", return_value="npm"), \
@@ -271,8 +365,8 @@ class WorkflowSmokeTests(unittest.TestCase):
                     workflow.verify_arcana_protocol(build)
 
     def test_release_jobs_default_and_override(self) -> None:
-        selected = workflow.parse_args(["build", "--component", "lexicon", "--component", "arcana"])
-        self.assertEqual(selected.components, ["lexicon", "arcana"])
+        selected = workflow.parse_args(["build", "--component", "arcana", "--component", "warlock-mcp"])
+        self.assertEqual(selected.components, ["arcana", "warlock-mcp"])
         default = workflow.parse_args(["release", "--version", "1.2.3"])
         self.assertEqual(default.jobs, 1)
         overridden = workflow.parse_args(["release", "--version", "1.2.3", "--jobs", "3"])
@@ -297,7 +391,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             (source / "bin").mkdir(parents=True)
             out = root / "bin"
             out.mkdir()
-            selected = ["lexicon", "arcana", "pitlord"]
+            selected = ["arcana", "warlock-mcp", "pitlord"]
             adapter_payload(source / "adapters")
             first, added, locked = [out / bundle_installer.executable_name(name) for name in selected]
             for dst in (first, added, locked):
@@ -335,7 +429,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             (root / "bin").mkdir()
             out = root / "out"
             out.mkdir()
-            selected = ["arcana", "pitlord"]
+            selected = ["warlock-mcp", "pitlord"]
             first, second = [out / bundle_installer.executable_name(name) for name in selected]
             for dst in (first, second):
                 (root / "bin" / dst.name).write_bytes(b"new")
@@ -345,7 +439,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             def overlap(staged, target):
                 if target == second:
                     with self.assertRaisesRegex(OSError, "install lock"):
-                        bundle_installer.install(root, out, ["arcana"])
+                        bundle_installer.install(root, out, ["warlock-mcp"])
                     raise PermissionError("publication blocked")
                 if staged.name == "previous":
                     raise PermissionError("restore blocked")
@@ -366,9 +460,8 @@ class WorkflowSmokeTests(unittest.TestCase):
             repo = root / "repo"
             (repo / "build/bin").mkdir(parents=True)
             (repo / "Cargo.toml").touch()
-            name = bundle_installer.executable_name("lexicon")
+            name = bundle_installer.executable_name("arcana")
             (repo / "build/bin" / name).write_bytes(b"new")
-            (repo / "build/bin" / bundle_installer.executable_name("arcana")).touch()
             adapters = repo / "build/adapters"
             out = root / "out"
             out.mkdir()
@@ -379,11 +472,11 @@ class WorkflowSmokeTests(unittest.TestCase):
             (custom / "unrelated").write_bytes(b"keep")
 
             def install(target: Path) -> None:
-                bundle_installer.install(repo, out, ["lexicon"], adapters_dir=target)
+                bundle_installer.install(repo, out, ["arcana"], skill_roots=[], adapters_dir=target)
 
             adapter_payload(adapters)
             with self.assertRaisesRegex(ValueError, "next build"):
-                bundle_installer.install(repo, repo / "build/tools", ["arcana"])
+                bundle_installer.install(repo, repo / "build/tools", ["arcana"], skill_roots=[])
             for target in [
                 out, root, command, adapters, adapters / "sub", repo / "build/custom", repo / "lexicon/adapters", custom,
             ]:
@@ -452,7 +545,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             (repo / "build/share/man/man1/arcana.1").write_bytes(b"unrelated build")
             release = repo / "target" / "release"
             release.mkdir(parents=True)
-            for name in ("lexicon", "arcana", "pitlord"):
+            for name in ("arcana", "pitlord"):
                 (release / bundle_installer.executable_name(name)).write_bytes(b"bin")
             adapter_payload(repo / "build" / "adapters")
             skill = repo / "skills" / "lexicon-arcana" / "SKILL.md"
@@ -462,22 +555,36 @@ class WorkflowSmokeTests(unittest.TestCase):
             bin_dir = root / "bin"
             adapters_dir = root / "share" / "warlock" / "adapters"
             skills_dir = root / "skills"
-            bundle_installer.install(
-                scripts_dir,
-                bin_dir,
-                [],
-                [skills_dir],
-                adapters_dir=adapters_dir,
-                man_dir=root / "manuals",
-            )
+            with mock.patch("builtins.print") as output:
+                bundle_installer.install(
+                    scripts_dir,
+                    bin_dir,
+                    [],
+                    [skills_dir],
+                    adapters_dir=adapters_dir,
+                    man_dir=root / "manuals",
+                )
+            messages = "\n".join(call.args[0] for call in output.call_args_list)
+            self.assertIn(f'For new Arcana state, run arcana init --adapters "{adapters_dir.resolve()}"', messages)
+            self.assertIn("arcana scan for existing state", messages)
+            self.assertIn("initialize a separate --state base", messages)
+            self.assertNotIn("A failed init", messages)
             self.assertEqual((root / "manuals/arcana.1").read_bytes(), b"manual")
-            self.assertTrue((bin_dir / bundle_installer.executable_name("lexicon")).is_file())
+            self.assertFalse((bin_dir / bundle_installer.executable_name("lexicon")).exists())
             self.assertTrue((bin_dir / bundle_installer.executable_name("arcana")).is_file())
             self.assertTrue((bin_dir / bundle_installer.executable_name("pitlord")).is_file())
             self.assertTrue((adapters_dir / "typescript/dist/cli.js").is_file())
             self.assertFalse((bin_dir / "adapters").exists())
             self.assertTrue((skills_dir / "lexicon-arcana" / "SKILL.md").is_file())
             self.assertEqual(bundle_installer.default_bin_dir().name, "bin")
+
+    def test_documentation_ignores_generated_checkout_fixtures(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, mock.patch.object(check_docs, "ROOT", Path(raw)):
+            for folder in ("target/corpus", "docs/target"):
+                directory = Path(raw) / folder
+                directory.mkdir(parents=True)
+                (directory / "README.md").touch()
+            self.assertEqual(check_docs.documentation_files(), [Path(raw) / "docs/target/README.md"])
 
     def test_manual_requires_exact_section_headings(self) -> None:
         with tempfile.TemporaryDirectory() as raw, mock.patch.object(check_docs, "ROOT", Path(raw)), \
@@ -517,16 +624,18 @@ class WorkflowSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw, mock.patch("platform.system", return_value="Linux"):
             root = Path(raw)
             (root / "Cargo.toml").touch()
+            adapter_payload(root / "build/adapters")
             (root / "build/bin").mkdir(parents=True)
             (root / "build/bin/arcana").write_bytes(b"bin")
             (root / "man").mkdir()
             (root / "man/arcana.1").write_bytes(b"manual")
-            bundle_installer.install(root / "build", root / "tools", ["arcana"])
+            bundle_installer.install(root / "build", root / "tools", ["arcana"], skill_roots=[])
             self.assertEqual((root / "tools/man/man1/arcana.1").read_bytes(), b"manual")
 
     def test_custom_bin_preserves_existing_man_executable(self) -> None:
         with tempfile.TemporaryDirectory() as raw, mock.patch("platform.system", return_value="Linux"):
             root = Path(raw)
+            adapter_payload(root / "adapters")
             (root / "bin").mkdir()
             (root / "bin/arcana").write_bytes(b"arcana")
             (root / "share/man/man1").mkdir(parents=True)
@@ -535,7 +644,7 @@ class WorkflowSmokeTests(unittest.TestCase):
             tools.mkdir()
             (tools / "man").write_bytes(b"existing command")
             (tools / "man").chmod(0o755)
-            bundle_installer.install(root, tools, ["arcana"])
+            bundle_installer.install(root, tools, ["arcana"], skill_roots=[])
             self.assertEqual((tools / "man").read_bytes(), b"existing command")
             self.assertEqual((tools / "arcana").read_bytes(), b"arcana")
             self.assertEqual((tools / "share/man/man1/arcana.1").read_bytes(), b"manual")
@@ -544,13 +653,14 @@ class WorkflowSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "Cargo.toml").touch()
+            adapter_payload(root / "build/adapters")
             (root / "build/bin").mkdir(parents=True)
             (root / "build/bin" / bundle_installer.executable_name("arcana")).touch()
             (root / "build/share/man/man1").mkdir(parents=True)
             (root / "build/share/man/man1/arcana.1").write_bytes(b"built")
             (root / "man").mkdir()
             (root / "man/arcana.1").write_bytes(b"edited later")
-            bundle_installer.install(root / "scripts", root / "out", ["arcana"], man_dir=root / "manuals")
+            bundle_installer.install(root / "scripts", root / "out", ["arcana"], skill_roots=[], man_dir=root / "manuals")
             self.assertEqual((root / "manuals/arcana.1").read_bytes(), b"built")
 
     def test_conventional_binary_directories_share_manual_prefix(self) -> None:
@@ -563,6 +673,7 @@ class WorkflowSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "Cargo.toml").touch()
+            adapter_payload(root / "build/adapters")
             (root / "build/bin").mkdir(parents=True)
             (root / "build/bin/arcana").touch()
             (root / "man").mkdir()
@@ -572,18 +683,20 @@ class WorkflowSmokeTests(unittest.TestCase):
             competing.write_bytes(b"old manual")
             for directory in ("standard/bin", "custom/tools"):
                 bin_dir = root / directory
-                workflow.install(root, bin_dir, ["arcana"])
+                workflow.install(root, bin_dir, ["arcana"], skill_roots=[])
                 env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", MANPAGER="cat", LC_ALL="C")
                 env.pop("MANPATH", None)
                 page = subprocess.check_output(["man", "-w", "arcana"], env=env, text=True)
                 self.assertEqual(Path(page.strip()), bundle_installer.default_man_dir(bin_dir) / "arcana.1")
-                self.assertIn(b"repository graph engine", subprocess.check_output(["man", "arcana"], env=env))
+                rendered = subprocess.check_output(["man", "arcana"], env=env)
+                self.assertIn(b"repository analysis, index and graph queries", b" ".join(rendered.split()))
             self.assertEqual(competing.read_bytes(), b"old manual")
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("man"), "requires Linux man")
     def test_direct_lookup_preserves_linked_manual(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
+            adapter_payload(root / "adapters")
             (root / "bin").mkdir()
             (root / "bin/arcana").touch()
             (root / "share/man/man1").mkdir(parents=True)
@@ -595,20 +708,22 @@ class WorkflowSmokeTests(unittest.TestCase):
             tools.mkdir(parents=True)
             (tools / "man").symlink_to(old.parent.parent, target_is_directory=True)
             with mock.patch("builtins.print") as output:
-                bundle_installer.install(root, tools, ["arcana"])
+                bundle_installer.install(root, tools, ["arcana"], skill_roots=[])
             lines = [call.args[0] for call in output.call_args_list]
             self.assertTrue(any("man may prefer older pages" in line for line in lines))
             prefix = "read directly with "
             command = shlex.split(next(line.removeprefix(prefix) for line in lines if line.startswith(prefix)))
             self.assertEqual(command, ["man", "-M", str(tools / "share/man"), "arcana"])
             env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", LC_ALL="C", MANPAGER="cat")
-            self.assertIn(b"repository graph engine", subprocess.check_output(command, env=env))
+            rendered = subprocess.check_output(command, env=env)
+            self.assertIn(b"repository analysis, index and graph queries", b" ".join(rendered.split()))
             self.assertTrue((tools / "man").is_symlink())
             self.assertEqual(old.read_bytes(), b"old manual")
 
     def test_installer_publishes_component_man_pages_into_man_dir(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
+            adapter_payload(root / "adapters")
             (root / "bin").mkdir()
             (root / "share" / "man" / "man1").mkdir(parents=True)
             selected = ["arcana", "pitlord"]
@@ -625,9 +740,13 @@ class WorkflowSmokeTests(unittest.TestCase):
             # Unselected components do not get their man page installed.
             self.assertFalse((man_dir / "lexicon.1").exists())
 
-    def test_installer_skip_man_and_platform_gating(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
+    def test_windows_installer_can_override_or_skip_manual_directory(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as raw,
+            mock.patch("platform.system", return_value="Windows"),
+        ):
             root = Path(raw)
+            adapter_payload(root / "adapters")
             (root / "bin").mkdir()
             (root / "share" / "man" / "man1").mkdir(parents=True)
             (root / "bin" / bundle_installer.executable_name("arcana")).write_bytes(b"arcana")
@@ -637,18 +756,16 @@ class WorkflowSmokeTests(unittest.TestCase):
             )
             man_dir = root / "man-out"
             out = root / "out"
+            bundle_installer.install(root, out, ["arcana"], skill_roots=[], skip_man=True)
+            self.assertFalse((out / "man").exists())
+
             bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir, skip_man=True)
             self.assertFalse(man_dir.exists())
-            # Default install publishes pages on all platforms including Windows; --skip-man opts out.
-            with mock.patch("platform.system", return_value="Windows"):
-                (root / "bin" / "arcana.exe").write_bytes(b"arcana")
-                win_out = root / "win-out"
-                bundle_installer.install(root, win_out, ["arcana"], skill_roots=[], skip_man=True)
-                self.assertFalse((win_out / "man").exists())
-                bundle_installer.install(root, win_out, ["arcana"], skill_roots=[])
-                self.assertTrue((win_out / "man" / "man1" / "arcana.1").is_file())
+            self.assertFalse((out / "man").exists())
+
             bundle_installer.install(root, out, ["arcana"], skill_roots=[], man_dir=man_dir)
             self.assertTrue((man_dir / "arcana.1").is_file())
+            self.assertFalse((out / "man").exists())
 
 
 if __name__ == "__main__":

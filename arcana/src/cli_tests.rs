@@ -46,45 +46,7 @@ fn parses_import_and_query_arguments() {
     assert_eq!(command.changed, vec!["src/lib.go"]);
     assert_eq!(command.output, PathBuf::from("next"));
 
-    let command = cli::parse([
-        "sync".to_owned(),
-        "--lexicon".to_owned(),
-        "facts".to_owned(),
-        "--state=graph-state".to_owned(),
-        "--register".to_owned(),
-    ])
-    .expect("sync arguments should parse");
-    let Command::Sync(command) = command else {
-        panic!("wrong command")
-    };
-    assert_eq!(command.lexicon, PathBuf::from("facts/.warlock/lexicon"));
-    assert_eq!(command.state, PathBuf::from("graph-state"));
-    assert!(command.register);
-    assert!(!command.fail_on_warnings);
-    for args in [
-        [
-            "sync",
-            "--fail-on-warnings",
-            "--state",
-            "graph",
-            "--lexicon",
-            "facts",
-        ],
-        [
-            "sync",
-            "--lexicon",
-            "facts",
-            "--state",
-            "graph",
-            "--fail-on-warnings",
-        ],
-    ] {
-        let Command::Sync(command) = cli::parse(args.map(str::to_owned)).unwrap() else {
-            panic!("wrong command");
-        };
-        assert!(command.fail_on_warnings);
-        assert_eq!(command.state, PathBuf::from("graph"));
-    }
+    assert!(cli::parse(["sync", "--register"].map(str::to_owned)).is_err());
 
     let command = cli::parse([
         "query".to_owned(),
@@ -113,7 +75,14 @@ fn parses_import_and_query_arguments() {
     let Command::Protocol(command) = command else {
         panic!("wrong command")
     };
-    assert_eq!(command.snapshot, PathBuf::from("target/repository-index"));
+    assert!(
+        matches!(command.selection, cli::GraphSelection::Artifact(path)
+        if path == std::path::Path::new("target/repository-index"))
+    );
+    assert!(
+        cli::parse(["protocol", "--snapshot", "graph", "--repo", "."].map(str::to_owned)).is_err()
+    );
+    assert!(cli::parse(["impact", "--node", "42"].map(str::to_owned)).is_err());
 }
 
 #[test]
@@ -122,6 +91,7 @@ fn parses_impact_command() {
         "impact".to_owned(),
         "--node".to_owned(),
         "42".to_owned(),
+        format!("--generation=sha256:{}", "a".repeat(64)),
         "--relation".to_owned(),
         "calls".to_owned(),
         "--relation=references".to_owned(),
@@ -144,12 +114,13 @@ fn parses_impact_command() {
     assert_eq!(command.limit, Some(10));
     assert!(command.json);
 
+    let checkout = tempfile::tempdir().unwrap();
     let command = cli::parse([
         "impact".to_owned(),
         "--name".to_owned(),
         "handler".to_owned(),
         "--repo".to_owned(),
-        "checkout".to_owned(),
+        checkout.path().display().to_string(),
         "--kind".to_owned(),
         "function".to_owned(),
         "--path".to_owned(),
@@ -162,10 +133,20 @@ fn parses_impact_command() {
     assert_eq!(command.name.as_deref(), Some("handler"));
     assert_eq!(command.kind.as_deref(), Some("function"));
     assert_eq!(command.path.as_deref(), Some("src/lib.rs"));
+    let cli::GraphSelection::Managed {
+        repo,
+        state,
+        generation,
+    } = command.selection
+    else {
+        panic!("managed selection required")
+    };
+    assert_eq!(repo, checkout.path().canonicalize().unwrap());
     assert_eq!(
-        command.state,
-        crate::lexicon::default_storage_root(std::path::Path::new("checkout"), "arcana")
+        state,
+        crate::managed::config::selected_state_root(&repo, None).unwrap()
     );
+    assert!(generation.is_none());
 
     for args in [
         vec!["impact"],
@@ -184,7 +165,7 @@ fn parses_vector_commands() {
     let command = cli::parse([
         "vectorize".to_owned(),
         "--state".to_owned(),
-        "graph-state".to_owned(),
+        "../graph-state".to_owned(),
         "--endpoint=http://127.0.0.1:9999/v1".to_owned(),
         "--batch-size".to_owned(),
         "16".to_owned(),
@@ -194,7 +175,14 @@ fn parses_vector_commands() {
     let Command::Vectorize(command) = command else {
         panic!("wrong command")
     };
-    assert_eq!(command.state, PathBuf::from("graph-state"));
+    assert_eq!(
+        command.state,
+        crate::managed::config::selected_state_root(
+            std::path::Path::new("."),
+            Some(std::path::Path::new("../graph-state"))
+        )
+        .unwrap()
+    );
     assert_eq!(command.endpoint, "http://127.0.0.1:9999/v1");
     assert_eq!(command.batch_size, 16);
     assert_eq!(command.batch_concurrency, 3);
@@ -210,30 +198,25 @@ fn parses_vector_commands() {
     let Command::SemanticQuery(command) = command else {
         panic!("wrong command")
     };
-    let expected = std::env::var_os("ARCANA_STATE_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            crate::lexicon::default_storage_root(std::path::Path::new(""), "arcana")
-        });
+    let expected = crate::managed::config::selected_state_root(&command.repo, None).unwrap();
     assert_eq!(command.state, expected);
     assert_eq!(command.query, "profile persistence");
     assert_eq!(command.limit, 4);
     assert!(command.json);
-    assert_eq!(command.expected_snapshot, None);
+    assert_eq!(command.expected_generation, None);
 
     let expected = format!("sha256:{}", "a".repeat(64));
     let command = cli::parse([
         "semantic-query".to_owned(),
         "--query=query".to_owned(),
-        format!("--expected-snapshot={expected}"),
+        format!("--expected-generation={expected}"),
     ])
     .unwrap();
     let Command::SemanticQuery(command) = command else {
         panic!("wrong command")
     };
     assert_eq!(
-        command.expected_snapshot.as_deref(),
+        command.expected_generation.as_deref(),
         Some(expected.as_str())
     );
 }

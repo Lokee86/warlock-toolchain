@@ -96,7 +96,7 @@ class ManifestTests(unittest.TestCase):
         for target in ("darwin-aarch64", "darwin-x86_64", "linux-x86_64"):
             self.assertIn(DIGESTS[target], text)
             self.assertIn(sd.bundle_url(sd.DEFAULT_REPO, VERSION, target), text)
-        for tool in sd.bundle_tools(VERSION):
+        for tool in sd.TOOLS:
             self.assertIn(f'libexec/"bin/{tool}"', text)
         self.assertIn('libexec.install "bin", "adapters"', text)
 
@@ -111,7 +111,7 @@ class ManifestTests(unittest.TestCase):
             sd.bundle_url(sd.DEFAULT_REPO, VERSION, "windows-x86_64"),
         )
         self.assertEqual(
-            manifest["bin"], [f"bin/{tool}.exe" for tool in sd.bundle_tools(VERSION)]
+            manifest["bin"], [f"bin/{tool}.exe" for tool in sd.TOOLS]
         )
         self.assertIn("checkver", manifest)
         self.assertIn("autoupdate", manifest)
@@ -120,7 +120,7 @@ class ManifestTests(unittest.TestCase):
         text = sd.render_winget(VERSION, DIGESTS, sd.DEFAULT_REPO)
         self.assertIn("PackageIdentifier: Lokee86.WarlockToolchain", text)
         self.assertIn("PackageLocale: en-US", text)
-        self.assertIn('ShortDescription: "Fast, honest repository', text)
+        self.assertIn('ShortDescription: "Repository analysis, review and documentation', text)
         try:
             import yaml  # type: ignore
         except ImportError:
@@ -140,7 +140,7 @@ class ManifestTests(unittest.TestCase):
         )
         self.assertIn("ManifestType: singleton", text)
         self.assertIn("ManifestVersion: 1.6.0", text)
-        for tool in sd.bundle_tools(VERSION):
+        for tool in sd.TOOLS:
             self.assertIn(f"RelativeFilePath: bin/{tool}.exe", text)
 
     def test_committed_manifests_match_renderer(self):
@@ -204,22 +204,54 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual((packaging / relative).read_text(encoding="utf-8"), expected, relative)
 
     def test_release_before_unified_cli_has_no_missing_executables(self):
-        for version in ("0.7.1", "0.7.2", "0.7.3", "0.8.0"):
+        for version in ("0.7.1", "0.7.2"):
             entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
             self.assertNotIn('bin/"warlock"', entries["homebrew/warlock-toolchain.rb"])
             self.assertNotIn("bin/warlock.exe", entries["scoop/warlock-toolchain.json"])
             self.assertNotIn("bin/warlock.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
             self.assertIn("bin/warlock-mcp.exe", entries["winget/Lokee86.WarlockToolchain.yaml"])
-        self.assertNotIn("warlock", sd.bundle_tools("0.8.0"))
+        self.assertNotIn("cerberus", sd.bundle_tools("0.7.1"))
+        self.assertNotIn("cerberus", sd.bundle_tools("0.7.2"))
+        self.assertNotIn("cerberus", sd.bundle_tools("0.8.0"))
+        self.assertNotIn("warlock", sd.bundle_tools("0.7.2"))
+
+    def test_release_layouts_exclude_optional_frontends(self):
+        historical_tools = {"lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"}
+        for version, expected in (
+            ("0.7.2", historical_tools),
+            ("0.7.3", historical_tools),
+            ("0.8.0", {"arcana", "pitlord", "scribe", "warlock-mcp"}),
+        ):
+            with self.subTest(version=version):
+                self.assertEqual(set(sd.bundle_tools(version)), expected)
+                entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+                brew = entries["homebrew/warlock-toolchain.rb"]
+                scoop = json.loads(entries["scoop/warlock-toolchain.json"])
+                winget = entries["winget/Lokee86.WarlockToolchain.yaml"]
+                for tool in expected:
+                    self.assertIn(f'libexec/"bin/{tool}"', brew)
+                    self.assertIn(f"RelativeFilePath: bin/{tool}.exe", winget)
+                for tool in {"lexicon", "warlock", "warlock-ui", "cerberus"} - expected:
+                    self.assertNotIn(f'libexec/"bin/{tool}"', brew)
+                    self.assertNotIn(f"bin/{tool}.exe", scoop["bin"])
+                    self.assertNotIn(f"RelativeFilePath: bin/{tool}.exe", winget)
+                self.assertEqual(set(scoop["bin"]), {f"bin/{tool}.exe" for tool in expected})
 
     def test_prerelease_suffix_does_not_change_tool_selection(self):
-        for version in ("0.7.3.rc1", "0.7.3-rc.1"):
-            entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
-            self.assertIn(f"bundle-{version}-", entries["homebrew/warlock-toolchain.rb"])
-            self.assertEqual(
-                sd.bundle_tools(version),
-                tuple(tool for tool in sd.TOOLS if tool != "warlock"),
-            )
+        for stable in ("0.7.2", "0.7.3"):
+            for suffix in (".rc1", "-rc.1"):
+                version = stable + suffix
+                with self.subTest(version=version):
+                    entries = sd.manifests(version, DIGESTS, sd.DEFAULT_REPO)
+                    self.assertIn(
+                        f"lexicon-arcana-bundle-{version}-",
+                        entries["homebrew/warlock-toolchain.rb"],
+                    )
+                    self.assertEqual(sd.bundle_tools(version), sd.bundle_tools(stable))
+        for version in ("0.8.0-rc.1", "0.8.0", "1.0.0"):
+            self.assertNotIn("lexicon", sd.bundle_tools(version))
+            self.assertNotIn("cerberus", sd.bundle_tools(version))
+            self.assertTrue(sd.bundle_name(version, "linux-x86_64").startswith("warlock-bundle-"))
 
 
 class CheckModeTests(unittest.TestCase):
@@ -262,6 +294,11 @@ class HermesSyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         return tmp
+
+    def test_unified_release_preserves_historical_toolset(self):
+        readme = sd.hermes_plan(REPO_ROOT, "0.8.0", None)["integrations/hermes/README.md"]
+        self.assertIn("/releases/tag/v0.8.0", readme)
+        self.assertIn("Warlock 0.7.3 exposes toolset `0.1.0`", readme)
 
     def test_sync_hermes_updates_pins(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -484,7 +521,7 @@ class PowerShellInstallerTests(unittest.TestCase):
                 "-DryRun", marker=marker,
             )
             self.assertEqual(dry.returncode, 0, dry.stderr)
-            self.assertIn(f"lexicon-arcana-bundle-{VERSION}-windows-x86_64.zip",
+            self.assertIn(f"warlock-bundle-{VERSION}-windows-x86_64.zip",
                           dry.stdout)
 
     def test_remote_http_base_url_rejected(self):
@@ -507,6 +544,7 @@ class PowerShellInstallerTests(unittest.TestCase):
             root = Path(tmp)
             site, staging, bin_dir = root / "site", root / "run", root / "bin"
             site.mkdir(); staging.mkdir()
+            man_dir = root / "man pages"
             name, digest = make_bundle(site, "windows-x86_64")
             write_sums(site, {t: DIGESTS[t] for t in sd.REQUIRED_TARGETS[:3]}
                        | {"windows-x86_64": digest})
@@ -515,12 +553,15 @@ class PowerShellInstallerTests(unittest.TestCase):
             try:
                 ok = self.run_ps1(
                     "-Version", VERSION, "-BaseUrl", base,
-                    "-BinDir", str(bin_dir), marker=marker,
+                    "-BinDir", str(bin_dir), "-ManDir", str(man_dir),
+                    "-SkipMan", marker=marker,
                 )
                 self.assertEqual(ok.returncode, 0, ok.stderr)
                 argv = marker_argv(marker)
                 self.assertIn("--bin-dir", argv)
                 self.assertIn(str(bin_dir), argv)
+                self.assertEqual(argv[argv.index("--man-dir") + 1], str(man_dir))
+                self.assertIn("--skip-man", argv)
 
                 sums = site / "SHA256SUMS.txt"
                 sums.write_text(sums.read_text().replace(digest, "0" * 64))

@@ -8,7 +8,7 @@ use lexicon::adapters::blood::BloodAdapter;
 use lexicon::{AdapterHost, AdapterMode, AdapterRequest, FactRecord, FactStream, LanguageAdapter};
 
 use support::TestDirectory;
-use support::scan_adapter::write;
+use support::write;
 
 fn fixture_workspace(root: &support::TestDirectory) {
     fixture_workspace_at(&root.path);

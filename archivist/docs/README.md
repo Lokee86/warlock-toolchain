@@ -37,7 +37,8 @@ scribe sync --repo . --fix-frontmatter --dry-run
 scribe sync --repo . --fix-frontmatter
 scribe sync --repo . --reverse             # render [reverse_index].roots files
 scribe codemap inspect --repo . --json
-scribe codemap check --repo .              # on-disk path + Arcana target check
+scribe codemap check --repo .              # check paths on disk
+scribe codemap check --repo . --arcana <graph-directory>  # also verify targets
 scribe codemap fix --repo . --dry-run      # preview managed-block rewrite
 scribe review declined --repo .
 scribe review decline --repo . --source docs/a.md --link missing.md --reason "kept"
@@ -48,6 +49,8 @@ scribe watch --repo . --once
 `warlock init` runs `scribe init` automatically when the repository has a `docs/` tree and no `archivist.toml`/`demon-docs.toml` yet; a missing `scribe` binary skips the step gracefully.
 
 `scribe check` and `scribe sync` accept subsystem selectors (`--all`, `--docs`, `--frontmatter`, `--format`, `--links`, `--indexes`, `--reverse`). With no selector both commands keep their default behavior. `[coverage]` (`enabled`, `manifest`, `ignore_members`) gates workspace members against authored code maps; `[drift]` (`retired_patterns`, `ignore_paths`) flags retired names in active docs, skipping `docs/decisions/` and historical-titled documents.
+
+For graph-backed checks, take the `snapshot` directory from `arcana status --repo . --json` and pass it with `--arcana`. Archivist pins that committed generation for the duration of the query. An expired managed generation fails explicitly. Standalone imported graphs remain readable by directory. Archivist never scans or publishes the repository.
 
 Use `scribe check --no-write-cache` on a read-only checkout. It can read an existing validation cache and reports the same diagnostics without saving the cache. Plain `scribe check` still updates the cache.
 

@@ -9,23 +9,24 @@ fn arcana(args: &[&str]) -> Output {
 }
 
 #[test]
-fn sync_help_precedes_state_creation_and_option_validation() {
+fn scan_help_precedes_state_creation_and_option_validation() {
     let scratch = tempfile::tempdir().unwrap();
     let state = scratch.path().join("graph");
     let result = arcana(&[
-        "sync",
+        "scan",
         "--state",
         state.to_str().unwrap(),
-        "--register",
+        "--repo",
+        scratch.path().to_str().unwrap(),
         "--help",
     ]);
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
     assert!(!state.exists());
     let text = String::from_utf8(result.stdout).unwrap();
-    assert!(text.contains("Usage: arcana sync"));
-    assert!(text.contains("--fail-on-warnings"));
-    assert_eq!(text.as_bytes(), arcana(&["help", "sync"]).stdout);
+    assert!(text.contains("Usage: arcana scan"));
+    assert!(text.contains("--repo"));
+    assert_eq!(text.as_bytes(), arcana(&["help", "scan"]).stdout);
 }
 
 #[test]
@@ -81,4 +82,81 @@ fn detailed_errors_do_not_disclose_query_or_credentials() {
     assert!(log.contains("--unexpected"));
     assert!(!log.contains("private-query"));
     assert!(!log.contains("secret-endpoint"));
+}
+
+fn fixture(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let scratch = tempfile::tempdir().unwrap();
+    let repository = scratch.path().join(name);
+    let adapters = scratch.path().join("adapters");
+    std::fs::create_dir_all(&repository).unwrap();
+    std::fs::create_dir_all(&adapters).unwrap();
+    arcana::managed::save_config(&repository, &adapters).unwrap();
+    (scratch, repository)
+}
+
+#[test]
+fn nested_help_does_not_register_a_consumer() {
+    let (_scratch, repository) = fixture("cli-help");
+    let result = Command::new(env!("CARGO_BIN_EXE_arcana"))
+        .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+        .current_dir(&repository)
+        .args([
+            "consumer",
+            "add",
+            "--repo",
+            ".",
+            "--name",
+            "beta",
+            "--command",
+            "program",
+            "--help",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    let usage = String::from_utf8(result.stdout).unwrap();
+    assert!(usage.contains("Usage: arcana consumer add"));
+    assert!(usage.contains("--timeout"));
+    assert!(
+        !arcana::managed::state_root(&repository)
+            .join("consumers/beta.json")
+            .exists()
+    );
+}
+
+#[test]
+fn global_flags_preserve_literal_consumer_arguments() {
+    let (_scratch, repository) = fixture("cli-verbosity");
+    let result = Command::new(env!("CARGO_BIN_EXE_arcana"))
+        .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
+        .current_dir(&repository)
+        .args([
+            "-vv",
+            "consumer",
+            "add",
+            "--repo",
+            ".",
+            "--name",
+            "beta",
+            "--command",
+            "program",
+            "--arg",
+            "--help",
+            "--arg",
+            "-v",
+            "--arg",
+            "sensitive-argument",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let definition = arcana::managed::load_consumer_definition(
+        &arcana::managed::state_root(&repository).join("consumers/beta.json"),
+    )
+    .unwrap();
+    assert_eq!(definition.args, ["--help", "-v", "sensitive-argument"]);
+    let log = String::from_utf8(result.stderr).unwrap();
+    assert!(log.contains("argument count=3"));
+    assert!(!log.contains("sensitive-argument"));
 }

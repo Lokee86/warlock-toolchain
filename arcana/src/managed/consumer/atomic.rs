@@ -95,7 +95,12 @@ mod tests {
     fn bounded_reads_reject_fifo_without_waiting_for_writer() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("pipe");
-        rustix::fs::mkfifoat(rustix::fs::CWD, &path, rustix::fs::Mode::RUSR).unwrap();
+        // rustix has no mkfifoat on macOS. Exercise a real FIFO on both Unix runners.
+        let status = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
         assert!(read_bounded(&path, 4096).is_err());
     }
 }

@@ -25,7 +25,7 @@ pub(crate) fn prepare_intents(
     state: &Path,
     head: &Head,
     transaction: &str,
-) -> Result<fs::File, ArcanaError> {
+) -> Result<crate::managed::StoreLock, ArcanaError> {
     let guard = super::registry::registry_lock(state)?;
     let paths = super::registry::list_consumer_paths(state)?;
     if !paths.is_empty() {

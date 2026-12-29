@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -258,7 +259,7 @@ fn prepare_delivery(
     definition: &ConsumerDefinition,
     delivery: &ConsumerSuccessState,
     mode: DeliveryMode,
-) -> Result<Option<fs::File>, ArcanaError> {
+) -> Result<Option<crate::managed::StoreLock>, ArcanaError> {
     // Registration mutations take these locks in the same order. Keep the
     // registry stable even when the name is busy and a receipt must be saved.
     let _registry = super::registry::registry_lock(state)?;

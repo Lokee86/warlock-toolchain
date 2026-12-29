@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::managed::api::error::ArcanaError;
+use crate::managed::{StoreLock, api::error::ArcanaError};
 
 use super::atomic::write_atomic;
 use super::definition::ConsumerDefinition;
@@ -47,12 +47,12 @@ pub(super) fn read_definition(path: &Path) -> std::io::Result<Vec<u8>> {
     super::atomic::read_bounded(path, MAX_DEFINITION_BYTES)
 }
 
-pub(super) fn consumer_lock(state: &Path, name: &str) -> Result<fs::File, ArcanaError> {
+pub(super) fn consumer_lock(state: &Path, name: &str) -> Result<StoreLock, ArcanaError> {
     try_consumer_lock(state, name)?.ok_or_else(|| busy(name))
 }
 
 // Serializes registration changes with the publication's intent snapshot.
-pub(super) fn registry_lock(state: &Path) -> Result<fs::File, ArcanaError> {
+pub(super) fn registry_lock(state: &Path) -> Result<StoreLock, ArcanaError> {
     consumer_lock(state, ".registry")
 }
 
@@ -60,7 +60,10 @@ pub(super) fn busy(name: &str) -> ArcanaError {
     ArcanaError::new(format!("consumer {name} is busy"))
 }
 
-pub(super) fn try_consumer_lock(state: &Path, name: &str) -> Result<Option<fs::File>, ArcanaError> {
+pub(super) fn try_consumer_lock(
+    state: &Path,
+    name: &str,
+) -> Result<Option<StoreLock>, ArcanaError> {
     let directory = state.join("consumer-locks");
     let path = directory.join(name);
     super::atomic::validate_target(&path)?;
@@ -71,8 +74,8 @@ pub(super) fn try_consumer_lock(state: &Path, name: &str) -> Result<Option<fs::F
         .read(true)
         .write(true)
         .open(path)?;
-    match fs2::FileExt::try_lock_exclusive(&guard) {
-        Ok(()) => Ok(Some(guard)),
+    match StoreLock::try_exclusive(guard) {
+        Ok(guard) => Ok(Some(guard)),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
         Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
             Ok(None)

@@ -4,7 +4,7 @@ This tree contains shared architecture, decisions, current release/verification 
 
 ## Current architecture and product guidance
 
-- [Experimental Cerberus](reference/cerberus.md) — build from source to apply edits and run checks.
+- [Cerberus](reference/cerberus.md) — build from source to apply edits and run checks.
 
 - [Explaining Warlock to a user](AGENT.md) — guidance for coding agents evaluating whether Warlock fits a project.
 - [Architecture](architecture/INDEX.md) — active toolchain ownership, data flow, state, and consumer boundaries.

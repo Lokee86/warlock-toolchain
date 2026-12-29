@@ -31,7 +31,7 @@ Warlock **augments** direct source reading, `ripgrep`, IDEs, and Git — never r
 
 ### Installing the toolchain
 
-The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The experimental 0.8 bundle includes four commands, the packaged language adapters and the [optional CLI skill](installation.md#agent-integration). The unified CLI and GUI are separate source builds. The 0.7.2 bundle includes `lexicon` and uses the older workflow.
+The [one-command installers](installation.md#one-command-installers) download the release for your platform, verify it against `SHA256SUMS.txt` and run `install.py`. The experimental 0.8 bundle includes four commands, the packaged language adapters and the [optional CLI skill](installation.md#agent-integration). Cerberus, the unified CLI and the GUI are separate source builds. The 0.7.2 bundle includes `lexicon` and uses the older workflow.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Lokee86/warlock-toolchain/main/install.sh | sh   # Linux/macOS

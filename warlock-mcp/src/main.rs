@@ -223,7 +223,7 @@ async fn main() -> ExitCode {
         Some("--help" | "-h") => {
             println!("{USAGE}");
             #[cfg(feature = "cerberus")]
-            println!("Experimental: --cerberus-inherit-sandbox requires a host-enforced sandbox.");
+            println!("--cerberus-inherit-sandbox requires a host-enforced sandbox.");
             return ExitCode::SUCCESS;
         }
         Some("--version" | "-V") => {

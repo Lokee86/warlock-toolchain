@@ -8,17 +8,17 @@ Apply a batch of text edits and run the check you would otherwise run next. Each
 
 ## Overview
 
-Cerberus is experimental. The standard release bundle and default MCP server exclude it. From the repository root, build the standalone CLI with `cargo build --locked -p cerberus`. Run `target/debug/cerberus` directly or put its directory on `PATH`.
+Build the standalone CLI from the repository root with `cargo build --locked -p cerberus`. Run `target/debug/cerberus` directly or put its directory on `PATH`.
 
 On Windows, run Cerberus from a separate target directory when editing Cerberus itself. For example, build it with `cargo build --locked --target-dir target/dogfood -p cerberus` so `cargo test` can replace the regular debug executable.
 
-For an experimental MCP host, build both binaries together in a separate output directory. This keeps the default server intact and places the macOS launcher beside the experimental server.
+MCP integration is optional and off by default. To enable it, build both binaries in a separate directory. This preserves the default server and puts the macOS launcher beside the server that uses it.
 
 ```sh
-cargo build --locked --target-dir target/experimental -p cerberus -p warlock-mcp --features warlock-mcp/cerberus
+cargo build --locked --target-dir target/cerberus-mcp -p cerberus -p warlock-mcp --features warlock-mcp/cerberus
 ```
 
-Configure the sandboxed host to launch `target/experimental/debug/warlock-mcp` with the usual repository and data directory arguments plus `--cerberus-inherit-sandbox`. Native integrations enable the `cerberus` feature on `warlock-operations`.
+Configure the sandboxed host to launch `target/cerberus-mcp/debug/warlock-mcp` with the usual repository and data directory arguments plus `--cerberus-inherit-sandbox`. Native integrations enable the `cerberus` feature on `warlock-operations`.
 
 From a source build, use `cerberus apply --repo .` or `warlock cerberus apply --repo .`. Both read a single UTF-8 JSON request from stdin. For example, inside a scratch checkout with an existing `src/range.rs`, save the following request outside the checkout and pass it with `cerberus apply --repo . < request.json`.
 
@@ -78,4 +78,4 @@ For test-first work, submit the test and its command. Confirm the expected failu
 
 ## Notes
 
-The experimental source build is outside the stable release scope through 1.0.
+The 0.8.0 release bundle excludes Cerberus. It remains a separate source build through 1.0.

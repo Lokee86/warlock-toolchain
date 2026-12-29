@@ -14,7 +14,7 @@ The [Warlock tools](../../README.md#tools) are separate programs developed in th
 | --- | --- |
 | [Warlock v0.7.3](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.3), [v0.7.2](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.2), [v0.7.1](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.1) and [v0.7.0](https://github.com/Lokee86/warlock-toolchain/releases/tag/v0.7.0) | Lexicon (`lexicon`), Arcana (`arcana`), Pitlord (`pitlord`), Archivist (`scribe`) and the agent server (`warlock-mcp`) |
 | [0.8 bundle or source build](#recommended-installation) | `arcana`, `pitlord`, `scribe` and `warlock-mcp` |
-| [Experimental Cerberus](cerberus.md) | Build the CLI separately or enable its Cargo feature for MCP |
+| [Cerberus](cerberus.md) | Build the CLI separately. Enable `warlock-mcp/cerberus` for optional MCP integration. |
 | [Optional unified CLI](warlock-manual.md#warlock-unified-cli-warlock) | Build `warlock` separately from the same source revision |
 | [Optional desktop app](warlock-manual.md#optional-native-gui-warlock-ui) | Build `warlock-ui` separately from the same revision as the command-line tools |
 

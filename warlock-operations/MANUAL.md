@@ -2,8 +2,6 @@
 
 Warlock exposes three repository tools through the native Operations library and the stdio MCP server.
 
-The experimental `cerberus` Cargo feature adds a separate write-and-verify operation. Only grant `Configuration::cerberus_inherit_sandbox` inside a host-enforced sandbox, and require confirmation for each request.
-
 - **Arcana** indexes source with Lexicon language adapters and publishes a semantic index and traversal graph together. Use one generation for definitions, relationships, impact and diffs.
 - **Pitlord** evaluates architecture policies, detects structural/semantic issues (dependency cycles, boundary bypasses, hubs, swallowed errors, cyclomatic complexity with legacy ratchets), and compares snapshots.
 - **Archivist (`scribe`)** governs Markdown documentation: marker-preserving `INDEX.md` reconciliation, frontmatter/section validation, link/fragment repair, link-aware moves, hash-guarded undo, in-process Arcana codemap verification, and pure-Rust Okapi BM25 documentation search.

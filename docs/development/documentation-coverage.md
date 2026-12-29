@@ -14,7 +14,7 @@ Arcana owns repository analysis and publication. Lexicon provides reusable langu
 
 | Boundary | Implementation | Canonical current owner |
 | --- | --- | --- |
-| Experimental editing and verification | `cerberus/src/`, `warlock-operations/src/cerberus.json` | [Cerberus](../reference/cerberus.md), [CLI manual](../../man/cerberus.1), [MCP](../reference/warlock-mcp.md) |
+| Cerberus editing and verification | `cerberus/src/`, `warlock-operations/src/cerberus.json` | [Cerberus](../reference/cerberus.md), [CLI manual](../../man/cerberus.1), [MCP](../reference/warlock-mcp.md) |
 | Arcana repository analysis, publication, and recovery | `arcana/src/managed/`, `arcana/src/publication.rs`, `arcana/index/src/` | [Arcana architecture](../../arcana/docs/ARCHITECTURE.md), `arcana/tests/managed_publication.rs` |
 | Lexicon language adapters and facts | `lexicon/src/adapters/`, `lexicon/src/facts/` | [Lexicon architecture](../../lexicon/docs/ARCHITECTURE.md), `lexicon/tests/` |
 | Arcana lookup, verified reuse and graph protocol | `arcana/src/commands/`, `arcana/index/src/lookup/`, `arcana/graph/src/` | [Arcana reference](../reference/arcana.md), [Repository snapshots](../../arcana/docs/repository-snapshots.md), `arcana/src/commands/lookup_tests.rs` |

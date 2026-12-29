@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use std::collections::{BTreeMap, BTreeSet};
+use warlock_cli_support::Output;
 
 use archivist_codemap::{
     CodemapEntry, ReverseIndex, check_workspace_coverage, verify_against_arcana,
@@ -88,6 +89,16 @@ pub fn run_with_cache(
     stderr: &mut dyn Write,
     persist_cache: bool,
 ) -> i32 {
+    run_with_output(arguments, stdout, stderr, persist_cache, Output::default())
+}
+
+pub fn run_with_output(
+    arguments: Vec<String>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    persist_cache: bool,
+    output: Output,
+) -> i32 {
     let json_diag = json_diagnostics_enabled(&arguments);
     let Some(command) = arguments.first().map(String::as_str) else {
         if json_diag {
@@ -107,10 +118,16 @@ pub fn run_with_cache(
             write_usage(stdout);
             0
         }
-        "check" | "sync" | "mv" | "search" | "get" => {
-            dispatch_core(command, tail, persist_cache, stdout, stderr, json_diag)
-        }
-        _ => dispatch_aux(command, tail, stdout, stderr, json_diag),
+        "check" | "sync" | "mv" | "search" | "get" => dispatch_core(
+            command,
+            tail,
+            persist_cache,
+            stdout,
+            stderr,
+            json_diag,
+            output,
+        ),
+        _ => dispatch_aux(command, tail, stdout, stderr, json_diag, output),
     }
 }
 
@@ -121,23 +138,24 @@ fn dispatch_core(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     json_diag: bool,
+    output: Output,
 ) -> i32 {
     match command {
         "check" => finish(
-            cmd_check(tail, stdout, persist_cache),
+            cmd_check(tail, stdout, persist_cache, output),
             command,
             stderr,
             json_diag,
         ),
-        "sync" => finish(cmd_sync(tail, stdout), command, stderr, json_diag),
+        "sync" => finish(cmd_sync(tail, stdout, output), command, stderr, json_diag),
         "mv" => finish(cmd_mv(tail, stdout), command, stderr, json_diag),
         "search" => finish(
-            cmd_search(tail, stdout, persist_cache),
+            cmd_search(tail, stdout, persist_cache, output),
             command,
             stderr,
             json_diag,
         ),
-        _ => finish(cmd_get(tail, stdout), command, stderr, json_diag),
+        _ => finish(cmd_get(tail, stdout, output), command, stderr, json_diag),
     }
 }
 
@@ -147,17 +165,23 @@ fn dispatch_aux(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     json_diag: bool,
+    output: Output,
 ) -> i32 {
     match command {
-        "codemap" => finish(cmd_codemap(tail, stdout), command, stderr, json_diag),
+        "codemap" => finish(
+            cmd_codemap(tail, stdout, &output),
+            command,
+            stderr,
+            json_diag,
+        ),
         "review" => finish(cmd_review(tail, stdout), command, stderr, json_diag),
         "init" | "config" | "schema" | "new" => {
             dispatch_setup(command, tail, stdout, stderr, json_diag)
         }
         "demon" => finish(cmd_demon(tail, stdout), command, stderr, json_diag),
         "undo" => finish(cmd_undo(tail, stdout), command, stderr, json_diag),
-        "watch" => finish(cmd_watch(tail, stdout), command, stderr, json_diag),
-        "status" => finish(cmd_status(tail, stdout), command, stderr, json_diag),
+        "watch" => finish(cmd_watch(tail, stdout, output), command, stderr, json_diag),
+        "status" => finish(cmd_status(tail, stdout, output), command, stderr, json_diag),
         other => {
             let msg = format!("unknown command {other:?}");
             if !json_diag {
@@ -199,6 +223,7 @@ fn cmd_check(
     args: &[String],
     stdout: &mut dyn Write,
     persist_cache: bool,
+    output: Output,
 ) -> Result<i32, (ExitClass, String)> {
     let mut persist_cache = persist_cache;
     let (selectors, selector_rest) = selectors::parse(args);
@@ -211,6 +236,14 @@ fn cmd_check(
 
     let scoped = selectors.any();
     let scope = eval_scope(&selectors);
+    output.verbose(format_args!(
+        "checking {} folders in {}",
+        tree.folders.len(),
+        config.docs_root
+    ));
+    output.detail(format_args!(
+        "repo={repo:?} snapshot={arcana_snap:?} write-cache={persist_cache} selectors={selectors:?}"
+    ));
     let policy = DocumentPolicy::load_from_config(&repo, &config).map_err(map_err)?;
     let mut cache = open_check_cache(&state, &policy, &config, &scope);
 
@@ -233,7 +266,12 @@ fn cmd_check(
         arcana_snap.as_deref(),
         &entries,
     )?);
-    report_check(&diagnostics, json_mode, stdout)
+    output.verbose(format_args!(
+        "{} code references and {} diagnostics",
+        entries.len(),
+        diagnostics.len()
+    ));
+    report_check(&diagnostics, json_mode, stdout, output)
 }
 
 fn open_check_cache(
@@ -378,6 +416,7 @@ fn report_check(
     diagnostics: &[Diagnostic],
     json_mode: bool,
     stdout: &mut dyn Write,
+    output: Output,
 ) -> Result<i32, (ExitClass, String)> {
     let has_errors = diagnostics.iter().any(|d| d.severity == Severity::Error);
     if json_mode {
@@ -387,7 +426,7 @@ fn report_check(
             "diagnostics": diagnostics,
         });
         let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&out).unwrap());
-    } else if diagnostics.is_empty() {
+    } else if diagnostics.is_empty() && !output.is_quiet() {
         let _ = writeln!(stdout, "scribe check: ok (0 diagnostics)");
     } else {
         for diag in diagnostics {
@@ -508,7 +547,11 @@ fn docs_covering<'a>(reverse: &'a ReverseIndex, path: &str) -> Vec<&'a PathBuf> 
     docs
 }
 
-fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+fn cmd_sync(
+    args: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<i32, (ExitClass, String)> {
     let (selectors, selector_rest) = selectors::parse(args);
     let mut dry_run = false;
     let mut fix_frontmatter = false;
@@ -532,7 +575,11 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
     let state = state_root(&repo);
 
+    output.detail(format_args!(
+        "state={state:?} fix-frontmatter={fix_frontmatter} selectors={selectors:?}"
+    ));
     if dry_run {
+        output.verbose("previewing changes without writing");
         return sync_dry_run(
             &repo,
             &config,
@@ -543,6 +590,10 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
             stdout,
         );
     }
+    output.verbose(format_args!(
+        "reconciling documents in {}",
+        config.docs_root
+    ));
     let _lock = archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?;
     let updates = plan_frontmatter_updates(&repo, &config, &ignore, &selectors, fix_frontmatter)?;
     let fm_fixed = apply_ledgered(
@@ -556,7 +607,18 @@ fn cmd_sync(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let report = reconcile_once_scoped(&repo, &config, &ignore, &state, &sync_scope(&selectors))
         .map_err(map_err)?;
     let reverse_written = sync_reverse_index(&repo, &config, &selectors).map_err(map_err)?;
-    report_sync(&report, fm_fixed, reverse_written, json_mode, stdout);
+    output.detail(format_args!(
+        "{} items queued for review",
+        report.review_queued
+    ));
+    report_sync(
+        &report,
+        fm_fixed,
+        reverse_written,
+        json_mode,
+        stdout,
+        output,
+    );
     Ok(0)
 }
 
@@ -693,6 +755,7 @@ fn report_sync(
     reverse_written: usize,
     json_mode: bool,
     stdout: &mut dyn Write,
+    output: Output,
 ) {
     if json_mode {
         let _ = writeln!(
@@ -709,7 +772,7 @@ fn report_sync(
             }))
             .unwrap()
         );
-    } else {
+    } else if !output.is_quiet() {
         let _ = writeln!(
             stdout,
             "synced: {} index(es) updated, {} link(s) repaired, {} frontmatter fixed, {} doc(s) reindexed, {} reverse-index file(s)",
@@ -843,6 +906,7 @@ fn cmd_search(
     args: &[String],
     stdout: &mut dyn Write,
     persist_cache: bool,
+    output: Output,
 ) -> Result<i32, (ExitClass, String)> {
     let mut repo = std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
     let mut json_mode = false;
@@ -884,6 +948,13 @@ fn cmd_search(
     let state = state_root(&repo);
     let mut index = SearchIndex::load(&state);
     let stats = index.refresh(&repo, &config, &ignore).map_err(map_err)?;
+    output.verbose(format_args!(
+        "refreshed {} documents, removed {}",
+        stats.reindexed, stats.removed
+    ));
+    output.detail(format_args!(
+        "state={state:?} write-cache={persist_cache} limit={limit}"
+    ));
     if persist_cache && (stats.reindexed > 0 || stats.removed > 0) {
         index.save(&state).map_err(map_err)?;
     }
@@ -902,7 +973,11 @@ fn cmd_search(
     Ok(0)
 }
 
-fn cmd_get(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+fn cmd_get(
+    args: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<i32, (ExitClass, String)> {
     let mut repo = std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
     let mut json_mode = false;
     let mut from_line = 1usize;
@@ -957,6 +1032,11 @@ fn cmd_get(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, S
         return Err((ExitClass::UsageError, "--from must be positive".into()));
     }
     let slice = read_lines(&repo, Path::new(&rel), from_line, count).map_err(map_err)?;
+    output.detail(format_args!(
+        "read {} lines from line {} in {rel:?}",
+        slice.lines.len(),
+        slice.from_line
+    ));
     if json_mode {
         let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&slice).unwrap());
     } else {
@@ -1029,7 +1109,11 @@ fn cmd_undo(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     Ok(0)
 }
 
-fn cmd_watch(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+fn cmd_watch(
+    args: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<i32, (ExitClass, String)> {
     let mut repo = std::env::current_dir().map_err(|e| (ExitClass::IoError, e.to_string()))?;
     let mut once = false;
     let mut poll_ms = 500u64;
@@ -1067,11 +1151,26 @@ fn cmd_watch(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass,
             .map_err(|err| (ExitClass::IoError, err.to_string()))?;
     }
 
+    output.detail(format_args!(
+        "state={state:?} interval={poll_ms}ms once={once}"
+    ));
     let opts = WatchOptions {
         poll_interval: Duration::from_millis(poll_ms),
         max_cycles: once.then_some(1),
     };
     watch_loop(&repo, &config, &ignore, &state, &opts, stop, |report| {
+        write_cycle(report, stdout, &output);
+    })
+    .map_err(map_err)?;
+    Ok(0)
+}
+
+fn write_cycle(
+    report: &archivist_watch::WatchCycleReport,
+    stdout: &mut dyn Write,
+    output: &Output,
+) {
+    if !output.is_quiet() || !report.diagnostics.is_empty() {
         let _ = writeln!(
             stdout,
             "watch cycle: {} index(es), {} repair(s), {} reindexed, {} diagnostic(s)",
@@ -1080,12 +1179,14 @@ fn cmd_watch(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass,
             report.search_reindexed,
             report.diagnostics.len()
         );
-    })
-    .map_err(map_err)?;
-    Ok(0)
+    }
 }
 
-fn cmd_status(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
+fn cmd_status(
+    args: &[String],
+    stdout: &mut dyn Write,
+    output: Output,
+) -> Result<i32, (ExitClass, String)> {
     let (repo, _, json_mode) = parse_common_flags(args)?;
     let (config, cfg_path) = Config::load(&repo).map_err(map_err)?;
     let ignore = IgnoreMatcher::load(&repo, &config.files.exclude_patterns).map_err(map_err)?;
@@ -1094,6 +1195,7 @@ fn cmd_status(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass
     let index = SearchIndex::load(&state);
     let ledger = ReviewLedger::load(&state).map_err(map_err)?;
 
+    output.detail(format_args!("config={cfg_path:?} state={state:?}"));
     let file_count: usize = tree
         .folders
         .values()
@@ -1203,7 +1305,7 @@ fn map_err(err: ArchivistError) -> (ExitClass, String) {
     }
 }
 
-fn json_diagnostics_enabled(arguments: &[String]) -> bool {
+pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
     std::env::var("WARLOCK_DIAGNOSTIC_FORMAT")
         .map(|v| v.eq_ignore_ascii_case("json"))
         .unwrap_or(false)
@@ -1212,7 +1314,7 @@ fn json_diagnostics_enabled(arguments: &[String]) -> bool {
             .any(|a| a == "--json" || a == "--format=json")
 }
 
-fn emit_error(
+pub fn emit_error(
     stderr: &mut dyn Write,
     command: Option<&str>,
     class: ExitClass,

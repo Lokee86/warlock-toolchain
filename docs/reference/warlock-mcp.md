@@ -71,6 +71,10 @@ Select one absolute checkout and a separate absolute data directory with an exis
 
 Without a subcommand, `warlock-mcp` runs the stdio MCP server shown above. Two utility subcommands support onboarding and environment checks.
 
+Run `warlock-mcp --help` for server options. Use `warlock-mcp init --help` or `warlock-mcp help doctor` for command examples. Help exits before opening a checkout or writing configuration.
+
+`-v` or `--verbose` reports stages and elapsed time on stderr. `-vv` adds setup decisions and tool call timings without logging request arguments or results. `--quiet` hides progress and configuration hints while preserving results and errors. For example, `warlock-mcp doctor --repo . --json -vv` still emits a single JSON report on stdout. In server mode, stdout remains reserved for MCP.
+
 `warlock-mcp doctor [--repo <path>] [--bundle <path>] [--json]` checks version parity for the bundled `arcana`, `pitlord`, `scribe` and `warlock-mcp`. The `warlock.doctor.v2` result includes `repo.analysis` for an explicitly selected checkout. A directory left by an older installation does not count as an initialized repository.
 
 When you pass `--bundle`, all four commands must be in that bundle. Doctor ignores the optional source-built `warlock` CLI. Without it, doctor checks the server and resolves companion commands beside it or on `PATH`. Doctor also probes the optional `go`, `dotnet`, and `node` helper runtimes used by external adapters. Missing runtimes are advisories with degradation hints, not failures. With `--repo`, it reports `.warlock/` component state and next steps. `--json` emits `warlock.doctor.v2`. Exit `0` when all expected binary versions match, `1` on missing binaries, mismatches, or a bad `--repo`, `2` on bad flags.

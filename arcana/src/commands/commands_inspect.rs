@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::path::Path;
+use warlock_cli_support::Output;
 
 use crate::managed::find_adapter_root;
 use arcana_index::lexicon::{
@@ -10,10 +11,18 @@ use arcana_index::lexicon::{
 use super::args::Parser;
 use super::repository::init_repository;
 
-pub fn inspect(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn inspect(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let options = parse_options(arguments)?;
+    output.verbose(format_args!(
+        "Inspecting {} files with the {:?} adapter",
+        options.files.len(),
+        options.language
+    ));
     let (repository, _) = init_repository(options.repo.as_deref(), None)?;
     let adapter_root = find_adapter_root(&repository, options.adapters.as_deref().map(Path::new))?;
+    output.detail(format_args!(
+        "repository={repository:?} adapter root={adapter_root:?}"
+    ));
     let host = AdapterHost::new(&adapter_root);
     let mut files = Vec::with_capacity(options.files.len());
     for path in &options.files {

@@ -24,6 +24,7 @@ humantime = "2"
 notify = "8"
 process-wrap = { version = "11.1", features = ["std"] }
 regex = "1"
+warlock-cli-support.workspace = true
 serde = { version = "1", features = ["derive"] }
 atomicwrites = "0.4"
 fs2 = "0.4"

@@ -13,16 +13,24 @@ pub use commands_scan::publication;
 mod commands_storage;
 pub mod diagnostics;
 mod format;
+pub mod help;
 pub(crate) mod repository;
 
 use std::io::Write;
+use warlock_cli_support::Output;
 
 use crate::managed::watch::WatchStop;
 
 use diagnostics::{ExitClass, classify_error, emit_error, json_diagnostics_enabled};
 
 pub fn run(arguments: Vec<String>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    run_with_stop(arguments, stdout, stderr, &WatchStop::default())
+    run_with_stop(
+        arguments,
+        stdout,
+        stderr,
+        &WatchStop::default(),
+        Output::default(),
+    )
 }
 
 /// Executable entry point. Install a process signal handler only for commands
@@ -31,6 +39,7 @@ pub fn run_with_signals(
     arguments: Vec<String>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
+    output: Output,
 ) -> i32 {
     let stop = WatchStop::default();
     let command = arguments.first().map(String::as_str);
@@ -52,7 +61,7 @@ pub fn run_with_signals(
             );
         }
     }
-    run_with_stop(arguments, stdout, stderr, &stop)
+    run_with_stop(arguments, stdout, stderr, &stop, output)
 }
 
 fn run_with_stop(
@@ -60,6 +69,7 @@ fn run_with_stop(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     stop: &WatchStop,
+    output: Output,
 ) -> i32 {
     let json_diag = json_diagnostics_enabled(&arguments);
     let Some(command) = arguments.first() else {
@@ -74,7 +84,8 @@ fn run_with_stop(
         usage(stdout);
         return 0;
     }
-    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag, stop) else {
+    let Some(result) = dispatch_command(command, tail, stdout, stderr, json_diag, stop, output)
+    else {
         let message = format!("unknown command {command:?}");
         if json_diag {
             let name = (!command.starts_with('-')).then_some(command.as_str());
@@ -100,12 +111,20 @@ fn dispatch_command(
     stderr: &mut dyn Write,
     json_diag: bool,
     stop: &WatchStop,
+    output: Output,
 ) -> Option<Result<(), String>> {
-    if let Some(result) = dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag, stop)
-    {
+    if let Some(result) = dispatch_scan_and_storage(
+        command,
+        tail,
+        stdout,
+        stderr,
+        json_diag,
+        stop,
+        output.clone(),
+    ) {
         return Some(result);
     }
-    dispatch_query_and_info(command, tail, stdout)
+    dispatch_query_and_info(command, tail, stdout, output)
 }
 
 fn dispatch_scan_and_storage(
@@ -115,17 +134,18 @@ fn dispatch_scan_and_storage(
     stderr: &mut dyn Write,
     json_diag: bool,
     stop: &WatchStop,
+    output: Output,
 ) -> Option<Result<(), String>> {
     let cancelled = || stop.is_stopped();
     let result = match command {
         "init" | "scan" | "rebuild" => {
-            commands_scan::publish(command, tail, stdout, stderr, &cancelled)
+            commands_scan::publish(command, tail, stdout, stderr, &cancelled, output)
         }
-        "watch" => commands_scan::watch(tail, stdout, stderr, json_diag, stop),
-        "export" => commands_storage::export(tail, stdout),
-        "gc" => commands_storage::gc(tail, stdout),
-        "languages" => commands_storage::languages(tail, stdout, &cancelled),
-        "consumer" => commands_consumer::consumer(tail, stdout, &cancelled),
+        "watch" => commands_scan::watch(tail, stdout, stderr, json_diag, stop, output),
+        "export" => commands_storage::export(tail, stdout, output),
+        "gc" => commands_storage::gc(tail, stdout, output),
+        "languages" => commands_storage::languages(tail, stdout, &cancelled, output),
+        "consumer" => commands_consumer::consumer(tail, stdout, &cancelled, output),
         _ => return None,
     };
     Some(result)
@@ -135,12 +155,15 @@ fn dispatch_query_and_info(
     command: &str,
     tail: &[String],
     stdout: &mut dyn Write,
+    output: Output,
 ) -> Option<Result<(), String>> {
     let result = match command {
-        "doctor" => commands_diagnostics::doctor(tail, stdout),
-        "inspect" => commands_inspect::inspect(tail, stdout),
-        "find" | "show" | "refs" | "calls" => commands_lookup::lookup(command, tail, stdout),
-        "grep" => commands_lookup::grep(tail, stdout),
+        "doctor" => commands_diagnostics::doctor(tail, stdout, output),
+        "inspect" => commands_inspect::inspect(tail, stdout, output),
+        "find" | "show" | "refs" | "calls" => {
+            commands_lookup::lookup(command, tail, stdout, output)
+        }
+        "grep" => commands_lookup::grep(tail, stdout, output),
         "version" => version(stdout),
         _ => return None,
     };

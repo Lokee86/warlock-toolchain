@@ -26,6 +26,8 @@ Use the desktop app to answer a question about a checkout, inspect the supportin
 
 [Build and launch the desktop app](warlock-manual.md#optional-native-gui-warlock-ui) with tools from the same revision. Run `warlock-ui --repo /path/to/checkout` to choose a repository. With no `--repo` it opens the current directory. Relaunch with a different path to switch checkouts. `--bundle /path/to/build` selects a specific tool bundle. You can set `WARLOCK_BUNDLE` for the same purpose. Use `-h` or `--help` to see the launch options and `-V` or `--version` to print the version. **Status** shows which checkout and snapshot you are reading.
 
+Launch from a terminal with `warlock-ui --repo . --verbose` (or `-v`) to follow workspace loads and syncs on stderr. `-vv` adds tool lookup choices and counts of nodes, findings, documentation diagnostics and warnings. `--quiet` leaves routine terminal output off. Errors remain visible. `warlock-ui help` prints examples without opening a window.
+
 | Control | What happens |
 | --- | --- |
 | Sidebar | Switch between eight screens. Hover over a name for its scope. Badges refer to the loaded workspace or the full check. Searching in one screen leaves these totals alone. A missing check badge can mean the check is running or unavailable. |

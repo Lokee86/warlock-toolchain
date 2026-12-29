@@ -96,6 +96,39 @@ endpoint with
 .TP
 .BR import\-facts ", " update\-facts ", " benchmark
 Work with standalone artifacts or compare packed rebuilds and overlays.
+.TP
+.BR \-h ", " \-\-help
+Show usage without running a command. For focused help use
+.B arcana help scan
+or
+.BR "arcana scan \-\-help" .
+.TP
+.BR \-V ", " \-\-version
+Print version information.
+.SH OPTIONS
+.TP
+.BR \-v ", " \-\-verbose
+Show stages and elapsed time on stderr. Use
+.B \-vv
+for state paths and command settings. Protocol stdout stays reserved for JSON lines.
+.TP
+.BR \-q ", " \-\-quiet
+Hide progress while retaining results, warnings and errors.
+.TP
+.BI \-\-repo " dir"
+Select a checkout. For managed state, an explicit
+.B \-\-state
+takes precedence over
+.BR ARCANA_STATE_DIR ,
+which overrides the checkout default.
+.TP
+.BI \-\-state " dir"
+Arcana state directory (default:
+.IR .warlock/arcana/ ).
+Relative paths resolve from the working directory.
+.TP
+.B \-\-json
+Emit machine-readable JSON on stdout where supported.
 .SH ENVIRONMENT
 .TP
 .B LEXICON_ADAPTERS

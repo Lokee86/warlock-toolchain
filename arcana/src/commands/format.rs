@@ -33,13 +33,7 @@ pub fn display_language_selection(values: &[String]) -> String {
     }
 }
 
-pub fn write_scan_report(output: &mut dyn Write, report: &ScanReport) -> Result<(), String> {
-    writeln!(
-        output,
-        "generation: {} ({})",
-        report.generation, report.mode
-    )
-    .map_err(|e| e.to_string())?;
+fn write_scan_notices(output: &mut dyn Write, report: &ScanReport) -> Result<(), String> {
     for warning in &report.warnings {
         writeln!(output, "warning: {warning}").map_err(|e| e.to_string())?;
     }
@@ -49,6 +43,24 @@ pub fn write_scan_report(output: &mut dyn Write, report: &ScanReport) -> Result<
     if report.cleanup_pending {
         writeln!(output, "cleanup pending").map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+pub fn write_scan_report(
+    output: &mut dyn Write,
+    report: &ScanReport,
+    quiet: bool,
+) -> Result<(), String> {
+    if quiet && report.changed.is_empty() && report.languages.is_empty() {
+        return write_scan_notices(output, report);
+    }
+    writeln!(
+        output,
+        "generation: {} ({})",
+        report.generation, report.mode
+    )
+    .map_err(|e| e.to_string())?;
+    write_scan_notices(output, report)?;
     if report.changed.is_empty() {
         if report.languages.is_empty() {
             writeln!(output, "Arcana is current: {}", report.snapshot_id)
@@ -72,9 +84,13 @@ pub fn write_scan_report(output: &mut dyn Write, report: &ScanReport) -> Result<
     Ok(())
 }
 
-pub fn write_watch_notice(output: &mut dyn Write, notice: WatchNotice) -> std::io::Result<()> {
+pub fn write_watch_notice(
+    output: &mut dyn Write,
+    notice: WatchNotice,
+    quiet: bool,
+) -> std::io::Result<()> {
     match notice {
-        WatchNotice::Scan { source, report } if !report.changed.is_empty() => {
+        WatchNotice::Scan { source, report } if !quiet && !report.changed.is_empty() => {
             let source = match source {
                 WatchSource::Startup => "startup",
                 WatchSource::Watch => "watch",

@@ -14,6 +14,7 @@ fn warlock_mcp() -> Command {
 fn run(args: &[&str]) -> Output {
     warlock_mcp()
         .args(args)
+        .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
         .output()
         .expect("spawn warlock-mcp")
 }
@@ -35,6 +36,62 @@ fn help_lists_subcommands() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("doctor"), "usage missing doctor: {stdout}");
     assert!(stdout.contains("init"), "usage missing init: {stdout}");
+}
+
+#[test]
+fn init_help_explains_writes_and_never_creates_the_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("config.toml");
+    let output = run(&["init", "--write", path.to_str().unwrap(), "--help"]);
+    assert!(output.status.success());
+    assert!(!path.exists());
+    assert_eq!(output.stdout, run(&["help", "init"]).stdout);
+    let text = String::from_utf8(output.stdout).unwrap();
+    for piece in [
+        "--force",
+        "--verbose",
+        "--quiet",
+        "warlock-mcp init --repo . --client codex",
+    ] {
+        assert!(text.contains(piece), "{text}");
+    }
+}
+
+#[test]
+fn verbosity_preserves_rendered_config_and_keeps_values_off_stderr() {
+    let invoke = |level: &str| {
+        run(&[
+            level,
+            "init",
+            "--repo",
+            ".",
+            "--json",
+            "--server-name",
+            "private-entry",
+        ])
+    };
+    let verbose = invoke("-v");
+    let detailed = invoke("-vv");
+    let quiet = invoke("--quiet");
+    assert!(quiet.status.success());
+    assert_eq!(stdout_json(&verbose), stdout_json(&quiet));
+    assert_eq!(stdout_json(&detailed), stdout_json(&quiet));
+    assert!(quiet.stderr.is_empty());
+    assert!(stderr_text(&verbose).contains("Rendering configuration"));
+    assert!(!stderr_text(&verbose).contains("bundle included"));
+    assert!(stderr_text(&detailed).contains("bundle included"));
+    assert!(!stderr_text(&detailed).contains("private-entry"));
+}
+
+#[test]
+fn quiet_init_keeps_config_and_errors_but_skips_the_target_hint() {
+    let output = run(&["init", "--repo", ".", "--quiet"]);
+    assert!(output.status.success());
+    assert!(stdout_json(&output)["mcpServers"].is_object());
+    assert!(output.stderr.is_empty());
+    let invalid = run(&["init", "--quiet"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(stderr_text(&invalid).contains("--repo"));
 }
 
 #[test]

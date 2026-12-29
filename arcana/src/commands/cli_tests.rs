@@ -7,6 +7,7 @@ use crate::managed::{
     ConsumerDefinition, LanguageEntry, SnapshotManifest, Store, add_consumer_definition,
     load_consumer_definition, save_config, state_root,
 };
+use warlock_cli_support::Output;
 
 #[test]
 fn status_languages_and_consumer_registry_match_host_contract() {
@@ -203,6 +204,7 @@ fn repository_command_stop_is_per_invocation() {
         &mut output,
         &mut errors,
         &stop,
+        Output::default(),
     );
     assert_ne!(cancelled, 0);
     assert!(String::from_utf8(errors).unwrap().contains("cancelled"));
@@ -316,4 +318,24 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn quiet_unchanged_scans_keep_diagnostics_without_a_summary() {
+    let report = crate::managed::ScanReport {
+        changed: vec![],
+        languages: vec![],
+        snapshot_id: "snapshot".into(),
+        generation: "generation".into(),
+        mode: "existing".into(),
+        warnings: vec!["stored warning".into()],
+        fallback: Some("reason".into()),
+        cleanup_pending: true,
+    };
+    let mut stdout = Vec::new();
+    super::format::write_scan_report(&mut stdout, &report, true).unwrap();
+    assert_eq!(
+        stdout,
+        b"warning: stored warning\nfallback: reason\ncleanup pending\n"
+    );
 }

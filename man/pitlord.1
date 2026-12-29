@@ -75,6 +75,21 @@ Evaluate analyzer accuracy against mutation manifests.
 Generate a candidate policy from a fixture manifest.
 .SH OPTIONS
 .TP
+.BR \-h ", " \-\-help
+Show command help without loading a policy or snapshot. For example,
+.B pitlord help scan
+and
+.B pitlord scan \-\-help
+display the same options.
+.TP
+.BR \-v ", " \-\-verbose
+Report stages and elapsed time on stderr.
+.B \-vv
+adds details such as analyzer selection, snapshot path and ratchet settings.
+.TP
+.BR \-q ", " \-\-quiet
+Suppress progress and routine notices. Keep findings, errors and structured output.
+.TP
 .BI \-\-repo " path"
 Select the checkout (default: current directory).
 .TP

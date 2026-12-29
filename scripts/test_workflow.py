@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -40,6 +41,13 @@ def adapter_payload(root: Path) -> None:
 
 
 class WorkflowSmokeTests(unittest.TestCase):
+    def test_nix_sources_include_workspace_members(self) -> None:
+        manifest = tomllib.loads((workflow.ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        package = (workflow.ROOT / "nix/package.nix").read_text(encoding="utf-8")
+        sources = package.split("fileset = lib.fileset.unions [", 1)[1].split("];", 1)[0].split()
+        for member in manifest["workspace"]["members"]:
+            self.assertIn(f"../{Path(member).parts[0]}", sources)
+
     def test_generated_outputs_protect_existing_data_and_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -335,6 +343,7 @@ class WorkflowSmokeTests(unittest.TestCase):
         for index, path in enumerate(("arcana/index", "arcana/graph", "arcana", "lexicon/adapters/rust"), 8):
             self.assertIn(f"{path}/Cargo.toml", " ".join(calls[index][0]).replace("\\", "/"))
         self.assertIn("pitlord-cli", " ".join(calls[-1][0]))
+        self.assertIn("warlock-cli-support", calls[-1][0])
         with mock.patch.object(workflow, "cargo_command", return_value="cargo"), \
                 mock.patch.object(workflow, "pitlord_command", side_effect=AssertionError), \
                 mock.patch.object(workflow.shutil, "which", return_value="npm"), \

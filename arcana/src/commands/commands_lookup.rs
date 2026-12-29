@@ -1,4 +1,5 @@
 use std::io::Write;
+use warlock_cli_support::Output;
 
 use crate::managed::{Arcana, Store};
 use crate::publication::{Pin, SymbolLookup};
@@ -18,16 +19,17 @@ pub(super) fn lookup(
     command: &str,
     arguments: &[String],
     stdout: &mut dyn Write,
+    output: Output,
 ) -> Result<(), String> {
     let options = parse_options(command, arguments, None)?;
-    let store = prepare_store(&options)?;
+    let store = prepare_store(&options, &output)?;
     if matches!(command, "find" | "show") {
         let symbols = store
             .symbols(&options.snapshot)
             .map_err(|e| e.to_string())?;
-        return execute_symbols(command, &options, &symbols, stdout);
+        return execute_symbols(command, &options, &symbols, stdout, &output);
     }
-    execute(command, &options, &store, stdout)
+    execute(command, &options, &store, stdout, &output)
 }
 
 /// Run one JSON lookup on an already validated pair. The pin owns selection
@@ -44,10 +46,10 @@ pub fn lookup_pinned(
     options.json = true;
     if matches!(command, "find" | "show") {
         let symbols = SymbolLookup::from_pin(pin).map_err(io_error)?;
-        return execute_symbols(command, &options, &symbols, stdout);
+        return execute_symbols(command, &options, &symbols, stdout, &Output::default());
     }
     let index = arcana_index::Store::new(pin.root());
-    execute(command, &options, &index, stdout)
+    execute(command, &options, &index, stdout, &Output::default())
 }
 
 fn execute(
@@ -55,13 +57,14 @@ fn execute(
     options: &LookupOptions,
     store: &impl IndexSource,
     stdout: &mut dyn Write,
+    output: &Output,
 ) -> Result<(), String> {
     if !matches!(command, "refs" | "calls") {
         return Err(format!("unknown lookup {command:?}"));
     }
     let lookup =
         SnapshotLookup::load(store, &options.snapshot).map_err(|error| error.to_string())?;
-    relationships(&lookup, options, stdout, command == "calls")
+    relationships(&lookup, options, stdout, command == "calls", output)
 }
 
 pub fn lookup_symbols(
@@ -73,7 +76,7 @@ pub fn lookup_symbols(
 ) -> Result<(), String> {
     let mut options = parse_options(command, flags, Some(selector))?;
     options.json = true;
-    execute_symbols(command, &options, symbols, stdout)
+    execute_symbols(command, &options, symbols, stdout, &Output::default())
 }
 
 fn execute_symbols(
@@ -81,9 +84,10 @@ fn execute_symbols(
     options: &LookupOptions,
     lookup: &SymbolLookup,
     stdout: &mut dyn Write,
+    output: &Output,
 ) -> Result<(), String> {
     match command {
-        "find" => find(lookup, options, stdout),
+        "find" => find(lookup, options, stdout, output),
         "show" => show(lookup, options, stdout),
         _ => Err(format!("unknown symbol lookup {command:?}")),
     }
@@ -93,10 +97,16 @@ fn find(
     lookup: &SymbolLookup,
     options: &LookupOptions,
     stdout: &mut dyn Write,
+    output: &Output,
 ) -> Result<(), String> {
     let nodes = lookup
         .find_filtered(&options.term, &options.filter, options.limit)
         .map_err(|e| e.to_string())?;
+    output.detail(format_args!(
+        "matching declarations={} limit={}",
+        nodes.len(),
+        options.limit
+    ));
     if options.json {
         let items: Vec<_> = nodes.iter().map(node_json).collect();
         let encoded = serde_json::to_string_pretty(&items).map_err(|error| error.to_string())?;
@@ -170,7 +180,7 @@ fn terminal_text(text: &str) -> String {
     safe
 }
 
-pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn grep(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let GrepArguments {
         repository,
         snapshot,
@@ -184,6 +194,13 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
     } = parse_grep_options(arguments)?;
     let (root, state) = resolve_repository(repository.as_deref(), state)?;
     let store = Store::new(state);
+    output.verbose(format_args!(
+        "Searching indexed files in {root:?} without refreshing"
+    ));
+    output.detail(format_args!(
+        "snapshot={:?} fixed={fixed} ignore_case={ignore_case} limit={limit}",
+        snapshot.as_deref().unwrap_or("CURRENT")
+    ));
     let lookup = SnapshotLookup::load(&store, snapshot.as_deref().unwrap_or("CURRENT"))
         .map_err(|error| error.to_string())?;
     let result = lookup.grep(
@@ -196,6 +213,10 @@ pub fn grep(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> 
             max_hits: limit,
         },
     )?;
+    output.detail(format_args!(
+        "searched={} skipped={} hits={}",
+        result.files_searched, result.truncated.files, result.total_hits
+    ));
     write_grep_result(stdout, &result, json)
 }
 
@@ -330,6 +351,7 @@ fn relationships(
     options: &LookupOptions,
     stdout: &mut dyn Write,
     calls_only: bool,
+    output: &Output,
 ) -> Result<(), String> {
     let references = if calls_only {
         lookup.calls(&options.term, options.limit)
@@ -337,6 +359,16 @@ fn relationships(
         lookup.refs(&options.term, options.limit)
     }
     .map_err(|error| error.to_string())?;
+    output.detail(format_args!(
+        "matching relationships={} limit={}",
+        references.len(),
+        options.limit
+    ));
+    output.detail(format_args!(
+        "matching relationships={} limit={}",
+        references.len(),
+        options.limit
+    ));
     if options.json {
         let items: Vec<_> = references.iter().map(reference_json).collect();
         let encoded = serde_json::to_string_pretty(&items).map_err(|error| error.to_string())?;
@@ -584,14 +616,28 @@ fn set_lookup_filter(
     Ok(true)
 }
 
-fn prepare_store(options: &LookupOptions) -> Result<Store, String> {
+fn prepare_store(options: &LookupOptions, output: &Output) -> Result<Store, String> {
     let (root, state) =
         resolve_repository(options.repository.as_deref(), options.state.as_deref())?;
+    output.detail(format_args!(
+        "state={state:?} snapshot={:?}",
+        options.snapshot
+    ));
     if !options.no_refresh && state.join("source-state-v1").is_file() {
+        output.verbose("Checking for changes before reading CURRENT");
         let arcana = Arcana::open_at(&root, &state, None).map_err(|error| error.to_string())?;
-        arcana
+        let report = arcana
             .refresh_for_query()
             .map_err(|error| error.to_string())?;
+        output.detail(format_args!(
+            "changed files={} snapshot={}",
+            report.changed.len(),
+            report.snapshot_id
+        ));
+    } else {
+        output.verbose(format_args!(
+            "Reading a published snapshot without refreshing"
+        ));
     }
     Ok(Store::new(state))
 }

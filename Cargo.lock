@@ -127,6 +127,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "warlock-cli-support",
 ]
 
 [[package]]
@@ -166,6 +167,7 @@ dependencies = [
  "jiff",
  "serde_json",
  "toml",
+ "warlock-cli-support",
 ]
 
 [[package]]
@@ -3334,6 +3336,7 @@ dependencies = [
  "pitlord-report",
  "pitlord-scan",
  "serde_json",
+ "warlock-cli-support",
 ]
 
 [[package]]
@@ -5129,7 +5132,12 @@ dependencies = [
  "arcana",
  "serde_json",
  "tempfile",
+ "warlock-cli-support",
 ]
+
+[[package]]
+name = "warlock-cli-support"
+version = "0.8.0"
 
 [[package]]
 name = "warlock-mcp"
@@ -5140,6 +5148,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "warlock-cli-support",
  "warlock-operations",
 ]
 
@@ -5179,6 +5188,7 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "warlock-cli-support",
 ]
 
 [[package]]

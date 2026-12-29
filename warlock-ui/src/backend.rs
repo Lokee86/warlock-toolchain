@@ -17,6 +17,7 @@ use crate::model::{
 pub struct BackendConfig {
     pub repo: PathBuf,
     pub bundle: Option<PathBuf>,
+    pub output: warlock_cli_support::Output,
 }
 
 fn fresh_checkout(repo: &Path) -> bool {
@@ -126,6 +127,9 @@ fn load_analysis(
     repo_arg: &str,
     snapshot: &mut WorkspaceSnapshot,
 ) -> Result<(), String> {
+    config
+        .output
+        .verbose("Loading workspace snapshot and diagnostics");
     let status = run_json(config, "arcana", &arcana_args(repo_arg, "status"))?;
     snapshot.needs_init = status["initialized"] == false && fresh_checkout(&config.repo);
     if status["recovery_pending"] == true {
@@ -202,6 +206,13 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
         Err(err) => snapshot.warnings.push(format!("Doctor: {err}")),
     }
 
+    config.output.detail(format_args!(
+        "Workspace loaded (nodes={}, findings={}, documentation diagnostics={}, warnings={})",
+        snapshot.graph.total_nodes,
+        snapshot.findings.len(),
+        snapshot.docs.len(),
+        snapshot.warnings.len()
+    ));
     snapshot
 }
 
@@ -226,6 +237,9 @@ pub fn run_scan(config: &BackendConfig, initialize: bool) -> Result<WorkspaceSna
     }
     let repo = config.repo.to_string_lossy();
     let action = if initialize { "init" } else { "scan" };
+    config
+        .output
+        .verbose(format_args!("Running arcana {action}"));
     run_checked(config, "arcana", &arcana_args(&repo, action))?;
     Ok(load_workspace(config))
 }
@@ -658,6 +672,7 @@ mod tests {
         let config = BackendConfig {
             repo: root.clone(),
             bundle: Some(bundle.clone()),
+            output: Default::default(),
         };
         let resolved = config
             .resolve_tool("warlock-ui-fake-tool")

@@ -66,6 +66,21 @@ refuses to overwrite existing files without
 .BR \-\-force .
 .SH OPTIONS
 .TP
+.BR \-h ", " \-\-help
+Show options and examples without serving or writing files. Use
+.B warlock\-mcp help init
+or
+.B warlock\-mcp doctor \-\-help
+for command help.
+.TP
+.BR \-v ", " \-\-verbose
+Report stages and elapsed time on stderr. Use
+.B \-vv
+for setup decisions and tool call timings. The server reserves stdout for MCP.
+.TP
+.B \-\-quiet
+Suppress progress and configuration hints. Keep command output and errors.
+.TP
 .BI \-\-repo " path"
 Authorized repository checkout (required to serve).
 .TP

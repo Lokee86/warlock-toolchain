@@ -50,7 +50,15 @@ select the GUI and backends in
 .IR ./build/bin .
 .TP
 .BR \-h ", " \-\-help
-Print usage.
+Print launch options and an example without opening a window.
+.TP
+.BR \-v ", " \-\-verbose
+Report workspace loads and sync stages on stderr. Use
+.B \-vv
+to include tool lookup decisions and workspace counts.
+.TP
+.B \-\-quiet
+Suppress routine terminal messages and keep errors visible.
 .TP
 .BR \-V ", " \-\-version
 Print the version.

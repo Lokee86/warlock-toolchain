@@ -7,9 +7,12 @@ use crate::managed::{
     WatchSource, WatchStop, find_adapter_root,
 };
 
+use warlock_cli_support::Output;
+
 use super::args::{Parser, parse_duration};
 use super::format::{
-    parse_language_selection, parse_optional_languages, write_scan_report, write_watch_notice,
+    display_language_selection, parse_language_selection, parse_optional_languages,
+    write_scan_report, write_watch_notice,
 };
 use super::repository::{init_repository, resolve_repository};
 
@@ -55,17 +58,18 @@ pub fn publish(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     cancelled: &dyn Fn() -> bool,
+    output: Output,
 ) -> Result<(), String> {
     let flags = options(command, arguments)?;
     let report = if command == "init" {
-        initialize(&flags, stdout, cancelled)?
+        initialize(&flags, stdout, cancelled, &output)?
     } else {
-        publish_existing(command, &flags, stdout, stderr, cancelled)?
+        publish_existing(command, &flags, stdout, stderr, cancelled, &output)?
     };
     if flags.json {
         writeln!(stdout, "{}", publication(&report)).map_err(|e| e.to_string())
     } else {
-        write_scan_report(stdout, &report)
+        write_scan_report(stdout, &report, output.is_quiet())
     }
 }
 
@@ -73,9 +77,15 @@ fn initialize(
     flags: &Options<'_>,
     stdout: &mut dyn Write,
     cancelled: &dyn Fn() -> bool,
+    output: &Output,
 ) -> Result<ScanReport, String> {
     let (root, state) = init_repository(flags.repo, flags.state)?;
+    output.verbose(format_args!("Initializing repository {root:?}"));
     let adapter_root = find_adapter_root(&root, flags.adapters.map(Path::new))?;
+    output.detail(format_args!(
+        "adapter root={adapter_root:?} languages={:?}",
+        flags.languages.unwrap_or("all")
+    ));
     let languages = flags.languages.map(parse_language_selection).transpose()?;
     let (_, report) = Arcana::initialize_at_with_cancel(
         &root,
@@ -87,7 +97,7 @@ fn initialize(
     )
     .map_err(|e| publication_error(e, flags.json, stdout))?
     .ok_or_else(|| "Arcana initialization cancelled".to_owned())?;
-    if !flags.json {
+    if !flags.json && !output.is_quiet() {
         writeln!(stdout, "initialized Arcana: {}", root.display()).map_err(|e| e.to_string())?;
     }
     Ok(report)
@@ -99,20 +109,38 @@ fn publish_existing(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     cancelled: &dyn Fn() -> bool,
+    output: &Output,
 ) -> Result<ScanReport, String> {
     let (root, state) = resolve_repository(flags.repo, flags.state)?;
-    let arcana = Arcana::open_at(&root, &state, None)
-        .map_err(|e| e.to_string())?
-        .with_warning_policy(flags.strict);
-    let out: &mut dyn Write = if flags.json { stderr } else { &mut *stdout };
     let languages = (command == "rebuild")
         .then(|| parse_optional_languages(flags.languages))
         .transpose()?;
+    let action = if command == "rebuild" {
+        format!(
+            "Rebuilding {} in {root:?}",
+            display_language_selection(languages.as_deref().unwrap_or(&[]))
+        )
+    } else {
+        format!("Scanning repository {root:?} for changes")
+    };
+    output.verbose(&action);
+    let arcana = Arcana::open_at(&root, &state, None)
+        .map_err(|e| e.to_string())?
+        .with_warning_policy(flags.strict);
+    output.detail(format_args!("adapter root={:?}", arcana.adapter_root()));
+    let out: &mut dyn Write = if flags.json { stderr } else { &mut *stdout };
     let outcome = arcana
         .refresh_with_cancel(None, languages.as_deref(), Some(out), cancelled)
         .map_err(|e| publication_error(e, flags.json, stdout))?;
     match outcome {
-        ScanOutcome::Completed(report) => Ok(report),
+        ScanOutcome::Completed(report) => {
+            output.verbose(format_args!(
+                "Changed files={} analyzed languages={:?}",
+                report.changed.len(),
+                report.languages
+            ));
+            Ok(report)
+        }
         ScanOutcome::Cancelled { .. } => Err(format!("Arcana {command} cancelled")),
     }
 }
@@ -145,6 +173,7 @@ pub fn watch(
     stderr: &mut dyn Write,
     json_diag: bool,
     stop: &WatchStop,
+    output: Output,
 ) -> Result<(), String> {
     let WatchFlags {
         repository,
@@ -157,6 +186,10 @@ pub fn watch(
     let arcana = Arcana::open_at(&root, &state, None)
         .map_err(|error| error.to_string())?
         .with_warning_policy(strict);
+    output.detail(format_args!(
+        "debounce={debounce:?} reconcile={reconcile:?} adapter root={:?}",
+        arcana.adapter_root()
+    ));
     let mut output_error = None;
     let result = arcana.watch(
         WatchOptions {
@@ -187,9 +220,9 @@ pub fn watch(
                         && let WatchNotice::Scan { report, .. } = &notice
                         && report.mode != "existing"
                     {
-                        write_scan_report(stderr, report).map_err(std::io::Error::other)?;
+                        write_scan_report(stderr, report, false).map_err(std::io::Error::other)?;
                     } else {
-                        write_watch_notice(stderr, notice)?;
+                        write_watch_notice(stderr, notice, output.is_quiet())?;
                     }
                     stderr.flush()?;
                 }

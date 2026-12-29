@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::path::Path;
+use warlock_cli_support::Output;
 
 use crate::managed::{Arcana, ScanOutcome, Store};
 
@@ -9,7 +10,11 @@ use super::format::{
 };
 use super::repository::resolve_repository;
 
-pub fn export(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn export(
+    arguments: &[String],
+    stdout: &mut dyn Write,
+    messages: Output,
+) -> Result<(), String> {
     let ExportOptions {
         repository,
         state: state_option,
@@ -17,23 +22,34 @@ pub fn export(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String
         snapshot,
         language_text,
     } = export_options(arguments)?;
-    let (_, state) = resolve_repository(repository.as_deref(), state_option)?;
+    let (root, state) = resolve_repository(repository.as_deref(), state_option)?;
     let languages = parse_optional_languages(language_text.as_deref())?;
+    messages.verbose(format_args!(
+        "Exporting snapshot {snapshot:?} to {output:?}"
+    ));
+    messages.detail(format_args!(
+        "repository={root:?} languages={}",
+        display_language_selection(&languages)
+    ));
     Store::new(state)
         .export(&snapshot, Path::new(&output), &languages)
         .map_err(|error| error.to_string())?;
     writeln!(stdout, "exported snapshot {snapshot} to {output}").map_err(|error| error.to_string())
 }
 
-pub fn gc(arguments: &[String], stdout: &mut dyn Write) -> Result<(), String> {
+pub fn gc(arguments: &[String], stdout: &mut dyn Write, output: Output) -> Result<(), String> {
     let GcFlags {
         repository,
         state: state_option,
         retain,
         dry_run,
     } = gc_options(arguments)?;
-    let (_, state) = resolve_repository(repository.as_deref(), state_option)?;
+    let (root, state) = resolve_repository(repository.as_deref(), state_option)?;
     let store = Store::new(state);
+    output.verbose(format_args!(
+        "Garbage collection dry_run={dry_run} retain={retain}"
+    ));
+    output.detail(format_args!("repository={root:?}"));
     let result = store
         .garbage_collect(retain, dry_run)
         .map_err(|error| error.to_string())?;
@@ -66,16 +82,19 @@ pub fn languages(
     arguments: &[String],
     stdout: &mut dyn Write,
     cancelled: &dyn Fn() -> bool,
+    output: Output,
 ) -> Result<(), String> {
     if arguments.first().is_some_and(|value| value == "set") {
-        return languages_set(&arguments[1..], stdout, cancelled);
+        return languages_set(&arguments[1..], stdout, cancelled, output);
     }
     let arguments = if arguments.first().is_some_and(|value| value == "list") {
         &arguments[1..]
     } else {
         arguments
     };
-    let (_root, state) = super::repository::repo_only("languages", arguments)?;
+    let (root, state) = super::repository::repo_only("languages", arguments)?;
+    output.verbose("Reading enabled languages");
+    output.detail(format_args!("repository={root:?}"));
     let config = crate::managed::config::load_at(&state)?;
     writeln!(
         stdout,
@@ -89,10 +108,16 @@ fn languages_set(
     arguments: &[String],
     stdout: &mut dyn Write,
     cancelled: &dyn Fn() -> bool,
+    output: Output,
 ) -> Result<(), String> {
     let (repository, state_option, language_text) = languages_set_options(arguments)?;
     let (root, state) = resolve_repository(repository.as_deref(), state_option)?;
     let selection = parse_language_selection(&language_text)?;
+    output.verbose("Saving language selection and rescanning");
+    output.detail(format_args!(
+        "repository={root:?} languages={}",
+        display_language_selection(&selection)
+    ));
     if cancelled() {
         return Err("Arcana language update cancelled".into());
     }

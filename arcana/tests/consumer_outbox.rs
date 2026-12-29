@@ -118,6 +118,49 @@ fn committed_intent_survives_callback_exit_noop_and_gc_until_exact_replay() {
 }
 
 #[test]
+fn delayed_automatic_delivery_cannot_replace_a_newer_success() {
+    let root = TestDirectory::new("consumer-outbox-order");
+    let repo = root.path.join("repo");
+    let (arcana, definition) = fixture(&repo);
+    let state = arcana.state_root();
+    write(&repo, "main.py", "value = 2\n");
+    arcana
+        .scan_with_delivery(None, None, &|| false, &mut |_| vec![])
+        .unwrap();
+    let first = arcana::publication::pin_repository(&repo, state, None).unwrap();
+
+    write(&repo, "main.py", "value = 3\n");
+    let newer = arcana.scan().unwrap();
+    let result = run_registered_definition_pinned_with_cancel(
+        &repo,
+        &first,
+        "hook.json",
+        &definition,
+        RegisteredDelivery::Automatic,
+        &|| false,
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("delivered")).unwrap(),
+        newer.generation
+    );
+    assert!(result.unwrap_err().to_string().contains("superseded"));
+    let success = fs::read(state.join("consumer-state/hook.json")).unwrap();
+    let receipt: ConsumerSuccessState = serde_json::from_slice(&success).unwrap();
+    assert_eq!(receipt.generation, newer.generation);
+    run_consumer_pinned(&repo, &first, "hook.json", None).unwrap();
+    assert_eq!(
+        fs::read_to_string(repo.join("delivered")).unwrap(),
+        first.generation
+    );
+    assert_eq!(
+        fs::read_dir(state.join("consumer-pending"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn cancellation_after_head_commit_reports_deferred_intent() {
     let root = TestDirectory::new("consumer-outbox-cancel");
     let repo = root.path.join("repo");

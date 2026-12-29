@@ -227,6 +227,15 @@ fn deliver(
     let Some(_guard) = prepare_delivery(state, &name, definition, &delivery, mode)? else {
         return Ok(());
     };
+    // A later scan can finish delivery while this one waits to acquire the
+    // consumer lock. Leave the older intent available for explicit replay.
+    if mode.automatic()
+        && crate::publication::current(state)?.is_none_or(|head| head.generation != pin.generation)
+    {
+        return Err(ArcanaError::new(
+            "consumer generation superseded before delivery; explicitly retry the pending generation",
+        ));
+    }
     if cancelled() {
         return Err(ArcanaError::new("consumer delivery cancelled"));
     }

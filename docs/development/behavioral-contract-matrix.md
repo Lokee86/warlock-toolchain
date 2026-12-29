@@ -84,6 +84,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | Active release surfaces do not build, install, or publish Grimoire | Pitlord repository policy and workflow smoke tests |
 | Root, Lexicon, and Arcana documentation trees pass without baselines | shared documentation policy and `scripts/check_docs.py` |
 | Historical Grimoire benchmark artifacts remain evidence, not current product contracts | ADR 0006 and documentation ownership rules |
+| A delayed automatic delivery cannot replace a newer consumer result. Superseded intents remain available for explicit replay. | [Consumer outbox tests](../../arcana/tests/consumer_outbox.rs) |
 | Warlock MCP publishes all shared schemas and returns matching structured and text results. Declined, cancelled, and unsupported consent leave the checkout unapplied | [Stdio contract fixture](../../warlock-mcp/tests/stdio.rs) |
 | Every catalog operation has a successful native and stdio invocation with matching host results, approvals and checked effects | [Transport parity](../../warlock-mcp/tests/parity/mod.rs) |
 | Warlock requires approval for effectful tools, keeps published graph queries snapshot-bound, and rechecks reviewed policy inputs before writing | [Native Warlock workflow fixture](../../warlock-operations/tests/workflow.rs) |

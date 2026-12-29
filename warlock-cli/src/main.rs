@@ -9,10 +9,11 @@ mod progress;
 mod resolve;
 
 use crate::commands::{
-    run_doctor, run_init, run_passthrough, run_review, run_shortcut, run_status, run_sync, run_ui,
-    usage_error,
+    diagnostic_usage_error, run_doctor, run_init, run_passthrough, run_review, run_shortcut,
+    run_status, run_sync, run_ui, usage_error,
 };
 use crate::resolve::ToolResolver;
+use warlock_cli_support::PrepareExit;
 
 const VERSION: &str = match option_env!("WARLOCK_VERSION") {
     Some(version) => version,
@@ -37,11 +38,21 @@ fn main() -> ExitCode {
     if args.is_empty() {
         args.push("--help".into());
     }
+    // `warlock review` maps to `pitlord scan` without a policy where
+    // `--ratchet` names a file; `pitlord check` keeps it as a switch.
+    let literal_flags: &[&str] = if first_command(&args).as_deref() == Some("review")
+        && !crate::commands::review_is_check_mode(&args)
+    {
+        &["--path-prefix", "--ratchet"]
+    } else {
+        &["--path-prefix"]
+    };
     let invocation = match warlock_cli_support::prepare(
         "warlock",
         args,
         help::TOPICS,
         help::VALUE_FLAGS,
+        literal_flags,
         |args| {
             args.iter().any(|arg| {
                 matches!(
@@ -52,7 +63,18 @@ fn main() -> ExitCode {
         },
     ) {
         Ok(invocation) => invocation,
-        Err(code) => return code.into(),
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics,
+        }) => {
+            let message = message.strip_prefix("warlock: ").unwrap_or(&message);
+            return if json_diagnostics {
+                diagnostic_usage_error(message)
+            } else {
+                usage_error(message)
+            };
+        }
     };
     let Some((command, tail)) = invocation.args.split_first() else {
         return usage_error("missing command. Run warlock --help for available commands.");
@@ -61,6 +83,26 @@ fn main() -> ExitCode {
     let code = dispatch(&resolver, &command.to_string_lossy(), tail);
     resolver.output.finish(code == ExitCode::SUCCESS);
     code
+}
+
+fn first_command(args: &[OsString]) -> Option<String> {
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].to_string_lossy();
+        if word == "help" || warlock_cli_support::is_output_or_help_flag(&word) {
+            index += 1;
+            continue;
+        }
+        if word.starts_with('-') {
+            if help::VALUE_FLAGS.contains(&word.as_ref()) {
+                index += 1;
+            }
+            index += 1;
+            continue;
+        }
+        return Some(word.into_owned());
+    }
+    None
 }
 
 fn command_index(args: &[OsString]) -> usize {
@@ -88,7 +130,6 @@ fn extract_leading_bundle(args: &mut Vec<OsString>) -> Result<Option<PathBuf>, S
 
 fn passthrough(name: &str) -> Option<&'static str> {
     match name {
-        "lexicon" => Some("lexicon"),
         "arcana" => Some("arcana"),
         "pitlord" => Some("pitlord"),
         "scribe" => Some("scribe"),

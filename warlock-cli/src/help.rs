@@ -64,7 +64,7 @@ pub const TOPICS: &[Topic] = &[
         "sync",
         "[--repo <path>] [--bundle <path>] [--json]",
         "Refresh an initialized checkout after edits.\n\
-         Runs lexicon scan, then arcana sync. Updates snapshots and runs registered consumers.\n\
+         Runs arcana scan. Updates the index and graph and runs registered consumers.\n\
          For a new checkout, run warlock init first.",
         REPO_OPTIONS,
         "warlock sync --repo . --verbose",
@@ -73,7 +73,7 @@ pub const TOPICS: &[Topic] = &[
         "status",
         "[--repo <path>] [--bundle <path>] [--json]",
         "Show index, graph, documentation and policy status.\n\
-         Probes Lexicon and Arcana, runs scribe check (which can update its cache) and looks for a Pitlord policy.",
+         Probes Arcana, runs scribe check (which can update its cache) and looks for a Pitlord policy.",
         REPO_OPTIONS,
         "warlock status --repo . --json",
     ),
@@ -103,8 +103,8 @@ pub const TOPICS: &[Topic] = &[
     Topic::new(
         "watch",
         "[--repo <path>] [--debounce <duration>]",
-        "Watch for file changes and update the Lexicon snapshot.\n\
-         Runs lexicon demon until interrupted. Registered consumers can run after each publication.",
+        "Watch for file changes and republish the Arcana index and graph.\n\
+         Runs arcana watch until interrupted. Registered consumers can run after each publication.",
         "--repo <path>          Target checkout (default: current directory)\n\
          --debounce <duration>  Settle time after a change (default: 150ms)",
         "warlock watch --repo . --debounce 250ms",
@@ -112,7 +112,7 @@ pub const TOPICS: &[Topic] = &[
     Topic::new(
         "find",
         "<query> [options]",
-        "Find declarations by name in the Lexicon index.\n\
+        "Find declarations by name in the Arcana index.\n\
          Can refresh changed files before searching. Use --no-refresh to query the published snapshot directly.",
         "--repo <path>      Target checkout (default: current directory)\n\
          --snapshot <id>    Select a published snapshot\n\
@@ -170,18 +170,11 @@ pub const TOPICS: &[Topic] = &[
         "warlock version",
     ),
     Topic::new(
-        "lexicon",
-        "<command> [options]",
-        "Index source and inspect declarations or references.",
-        "",
-        "warlock lexicon find --help",
-    ),
-    Topic::new(
         "arcana",
         "<command> [options]",
         "Build and query repository graphs.",
         "",
-        "warlock arcana sync --help",
+        "warlock arcana scan --help",
     ),
     Topic::new(
         "pitlord",

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use iced::keyboard::{Key, key::Named};
 use iced::widget::canvas::Cache;
 use iced::{Element, Size, Subscription, Task, Theme, Vector};
-use warlock_cli_support::{Output, Topic, prepare};
+use warlock_cli_support::{Output, PrepareExit, Topic, prepare};
 
 mod art;
 mod atlas;
@@ -834,11 +834,23 @@ fn parse_cli(
 
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
-    let invocation = match prepare("warlock-ui", args, TOPICS, &["--repo", "--bundle"], |_| {
-        false
-    }) {
+    let invocation = match prepare(
+        "warlock-ui",
+        args,
+        TOPICS,
+        &["--repo", "--bundle"],
+        &[],
+        |_| false,
+    ) {
         Ok(invocation) => invocation,
-        Err(code) => return code.into(),
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics: _,
+        }) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
     };
     let output = invocation.output;
     let config = match parse_cli(invocation.args.into_iter(), output.clone()) {

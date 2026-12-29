@@ -12,7 +12,6 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--retain",
     "--name",
     "--command",
-    "--arg",
     "--timeout",
     "--kind",
     "--lang",

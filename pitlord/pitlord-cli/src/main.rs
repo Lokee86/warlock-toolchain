@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use pitlord_cli::{diagnostics, run_with_output};
 use progress::{ProgressIndicator, should_enable};
-use warlock_cli_support::{Output, prepare};
+use warlock_cli_support::{Output, PrepareExit, prepare};
 
 fn progress_label(command: &str) -> Option<&'static str> {
     Some(match command {
@@ -29,15 +29,28 @@ fn progress_label(command: &str) -> Option<&'static str> {
 fn main() -> ExitCode {
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     let flags = help::value_flags(&cli_args);
+    let literal_flags = help::literal_value_flags(&cli_args);
     let invocation = match prepare(
         "pitlord",
         cli_args,
         help::TOPICS,
         flags,
+        literal_flags,
         diagnostics::json_diagnostics_enabled,
     ) {
         Ok(invocation) => invocation,
-        Err(code) => return code.into(),
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics,
+        }) => {
+            let mut stderr = std::io::stderr();
+            let error = pitlord_core::PitlordError::invalid(
+                message.strip_prefix("pitlord: ").unwrap_or(&message),
+            );
+            let code = diagnostics::emit_error(&mut stderr, None, &error, json_diagnostics);
+            return code.into();
+        }
     };
     let code = execute(&invocation.args, invocation.output.clone());
     invocation.output.finish(code == ExitCode::SUCCESS);

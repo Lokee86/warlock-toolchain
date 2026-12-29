@@ -194,11 +194,20 @@ fn takes_value(flag: &str, value_flags: &[&str]) -> bool {
 }
 
 /// Strip only global flags. Never interpret command option values, including
-/// repeated literal arguments such as lexicon consumer add --arg --help.
-fn split<T: AsRef<OsStr>>(args: Vec<T>, value_flags: &[&str]) -> (Flags, Vec<T>) {
+/// repeated literal arguments such as `arcana consumer add --arg --help`.
+///
+/// `literal_value_flags` always consume the next token, even when it looks
+/// like a global flag. `value_flags` consume the next token only when it is
+/// not an output or help flag, so `arcana sync --state --help` still shows
+/// help for `sync`.
+fn split<T: AsRef<OsStr>>(
+    args: Vec<T>,
+    value_flags: &[&str],
+    literal_value_flags: &[&str],
+) -> (Flags, Vec<T>) {
     let mut flags = Flags::default();
     let mut rest = Vec::with_capacity(args.len());
-    let mut iter = args.into_iter();
+    let mut iter = args.into_iter().peekable();
     while let Some(arg) = iter.next() {
         let word = arg.as_ref().to_str().unwrap_or_default();
         if word == "--" {
@@ -209,9 +218,15 @@ fn split<T: AsRef<OsStr>>(args: Vec<T>, value_flags: &[&str]) -> (Flags, Vec<T>)
         if flags.take(word) {
             continue;
         }
-        let keep_value = word.starts_with('-') && takes_value(word, value_flags);
+        let literal = word.starts_with('-') && takes_value(word, literal_value_flags);
+        let valued = !literal
+            && word.starts_with('-')
+            && takes_value(word, value_flags)
+            && iter.peek().is_some_and(|next| {
+                !is_output_or_help_flag(next.as_ref().to_str().unwrap_or_default())
+            });
         rest.push(arg);
-        if keep_value {
+        if literal || valued {
             rest.extend(iter.next());
         }
     }
@@ -241,24 +256,43 @@ fn topic_for<'a, T: AsRef<OsStr>>(
     Some(topic)
 }
 
-/// An early exit has already printed the requested help or usage error.
+/// Why `prepare` stopped before dispatching a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrepareExit {
+    /// Requested help text was printed to stdout; exit with code 0.
+    Help,
+    /// Unknown help topic. The caller formats the usage error, honoring
+    /// JSON diagnostics when `json_diagnostics` is set, and exits with code 2.
+    UnknownTopic {
+        message: String,
+        json_diagnostics: bool,
+    },
+}
+
+/// An early exit has already printed the requested help, or reports an
+/// unknown help topic for the caller to format.
 pub fn prepare<T: AsRef<OsStr>>(
     tool: &'static str,
     args: Vec<T>,
     topics: &[Topic],
     value_flags: &[&str],
+    literal_value_flags: &[&str],
     json_diagnostics: impl FnOnce(&[T]) -> bool,
-) -> Result<Invocation<T>, u8> {
-    let (flags, args) = split(args, value_flags);
+) -> Result<Invocation<T>, PrepareExit> {
+    let (flags, args) = split(args, value_flags, literal_value_flags);
     let help = args.first().is_some_and(|a| a.as_ref() == "help");
     let topic = topic_for(&args[usize::from(help)..], topics, help);
     if help || flags.help {
         if let Some(topic) = topic {
             print!("{}", topic.render(tool, topics));
-            return Err(0);
+            return Err(PrepareExit::Help);
         }
-        eprintln!("{tool}: unknown help topic. Run {tool} --help for available commands.");
-        return Err(2);
+        return Err(PrepareExit::UnknownTopic {
+            message: format!(
+                "{tool}: unknown help topic. Run {tool} --help for available commands."
+            ),
+            json_diagnostics: json_diagnostics(&args),
+        });
     }
     let mut output = flags.output(tool);
     if output.is_verbose() && json_diagnostics(&args) {
@@ -296,13 +330,16 @@ mod tests {
             vec!["group", "list", "--help"],
         ] {
             assert_eq!(
-                prepare("tool", args, TOPICS, &[], |_| false).unwrap_err(),
-                0
+                prepare("tool", args, TOPICS, &[], &[], |_| false).unwrap_err(),
+                PrepareExit::Help
             );
         }
         assert_eq!(
-            prepare("tool", vec!["help", "missing"], TOPICS, &[], |_| false).unwrap_err(),
-            2
+            prepare("tool", vec!["help", "missing"], TOPICS, &[], &[], |_| false).unwrap_err(),
+            PrepareExit::UnknownTopic {
+                message: "tool: unknown help topic. Run tool --help for available commands.".into(),
+                json_diagnostics: false,
+            }
         );
         let root = TOPICS[0].render("tool", TOPICS);
         assert!(root.contains("Group."));
@@ -317,7 +354,7 @@ mod tests {
         let args = vec![
             "-v", "group", "list", "--arg", "--help", "-arg", "-vv", "--", "-q", "-h",
         ];
-        let (flags, rest) = split(args.clone(), &["--arg"]);
+        let (flags, rest) = split(args.clone(), &[], &["--arg"]);
         assert_eq!(rest, args[1..]);
         assert_eq!(flags.verbose, 1);
         assert!(!flags.help && !flags.quiet);
@@ -326,13 +363,59 @@ mod tests {
     #[test]
     fn repeated_verbose_and_quiet_have_consistent_precedence() {
         for args in [vec!["-vv"], vec!["-v", "-v"], vec!["--verbose", "-v"]] {
-            let (flags, rest) = split(args, &[]);
+            let (flags, rest) = split(args, &[], &[]);
             assert_eq!(flags.verbose, 2);
             assert!(rest.is_empty());
         }
         for args in [vec!["--quiet", "-v"], vec!["-vv", "-q"]] {
-            let (flags, _) = split(args, &[]);
+            let (flags, _) = split(args, &[], &[]);
             assert!(flags.output("tool").is_quiet());
+        }
+    }
+
+    #[test]
+    fn value_flags_leave_output_and_help_flags_for_the_parser() {
+        let (flags, rest) = split(vec!["sync", "--state", "--help"], &["--state"], &[]);
+        assert_eq!(rest, ["sync", "--state"]);
+        assert!(flags.help);
+
+        let (flags, rest) = split(
+            vec!["sync", "--state", "graph", "--quiet"],
+            &["--state"],
+            &[],
+        );
+        assert_eq!(rest, ["sync", "--state", "graph"]);
+        assert!(flags.quiet && !flags.help);
+    }
+
+    #[test]
+    fn literal_value_flags_consume_output_looking_values() {
+        let (flags, rest) = split(
+            vec!["group", "list", "--arg", "--help", "--arg", "-q"],
+            &[],
+            &["--arg"],
+        );
+        assert_eq!(rest, ["group", "list", "--arg", "--help", "--arg", "-q"]);
+        assert!(!flags.help && !flags.quiet);
+    }
+
+    #[test]
+    fn unknown_topic_reports_json_diagnostics_intent() {
+        for (args, expected) in [
+            (vec!["missing", "--help"], false),
+            (vec!["missing", "--help", "--json"], true),
+        ] {
+            assert_eq!(
+                prepare("tool", args, TOPICS, &[], &[], |rest| {
+                    rest.iter().any(|a| *a == "--json")
+                })
+                .unwrap_err(),
+                PrepareExit::UnknownTopic {
+                    message: "tool: unknown help topic. Run tool --help for available commands."
+                        .into(),
+                    json_diagnostics: expected,
+                }
+            );
         }
     }
 }

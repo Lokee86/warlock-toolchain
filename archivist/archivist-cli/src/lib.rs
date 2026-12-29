@@ -168,7 +168,12 @@ fn dispatch_aux(
     output: Output,
 ) -> i32 {
     match command {
-        "codemap" => finish(cmd_codemap(tail, stdout), command, stderr, json_diag),
+        "codemap" => finish(
+            cmd_codemap(tail, stdout, &output),
+            command,
+            stderr,
+            json_diag,
+        ),
         "review" => finish(cmd_review(tail, stdout), command, stderr, json_diag),
         "init" | "config" | "schema" | "new" => {
             dispatch_setup(command, tail, stdout, stderr, json_diag)
@@ -1309,7 +1314,7 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
             .any(|a| a == "--json" || a == "--format=json")
 }
 
-fn emit_error(
+pub fn emit_error(
     stderr: &mut dyn Write,
     command: Option<&str>,
     class: ExitClass,

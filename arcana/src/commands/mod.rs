@@ -113,9 +113,15 @@ fn dispatch_command(
     stop: &WatchStop,
     output: Output,
 ) -> Option<Result<(), String>> {
-    if let Some(result) =
-        dispatch_scan_and_storage(command, tail, stdout, stderr, json_diag, stop, output.clone())
-    {
+    if let Some(result) = dispatch_scan_and_storage(
+        command,
+        tail,
+        stdout,
+        stderr,
+        json_diag,
+        stop,
+        output.clone(),
+    ) {
         return Some(result);
     }
     dispatch_query_and_info(command, tail, stdout, output)

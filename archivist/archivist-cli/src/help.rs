@@ -39,9 +39,9 @@ pub const TOPICS: &[Topic] = &[
     Topic::new(
         "new",
         "<document_type> <path> [--repo <path>] [--force] [--json]",
-        "Create a Markdown file and parent directories using the document type's headings.",
+        "Create a Markdown file and parent directories using the document type's headings.\n<path> is relative to docs_root (default docs).",
         "--repo <path>  Checkout (default current directory)\n--force        Allow replacing an existing document\n--json         Print creation details as JSON",
-        "scribe new guide docs/howto.md",
+        "scribe new guide howto.md",
     ),
     Topic::new(
         "check",

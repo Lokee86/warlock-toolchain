@@ -19,6 +19,7 @@ use archivist_links::ReviewLedger;
 use serde_json::json;
 
 use crate::{ExitClass, io_err, map_err, parse_common_flags, repo_path};
+use warlock_cli_support::Output;
 
 type CmdResult = Result<i32, (ExitClass, String)>;
 
@@ -42,7 +43,7 @@ fn load_tree(repo: &Path, config: &Config) -> Result<DocsTree, (ExitClass, Strin
     scan_docs_tree(repo, config, &ignore).map_err(map_err)
 }
 
-pub fn cmd_codemap(args: &[String], stdout: &mut dyn Write) -> CmdResult {
+pub fn cmd_codemap(args: &[String], stdout: &mut dyn Write, output: &Output) -> CmdResult {
     let Some(sub) = args.first().map(String::as_str) else {
         return Err((
             ExitClass::UsageError,
@@ -51,11 +52,11 @@ pub fn cmd_codemap(args: &[String], stdout: &mut dyn Write) -> CmdResult {
     };
     let tail = &args[1..];
     match sub {
-        "verify" => cmd_verify(tail, stdout),
+        "verify" => cmd_verify(tail, stdout, output),
         "recommend" => cmd_recommend(tail, stdout),
         "reverse-index" | "reverse" => cmd_reverse_index(tail, stdout),
         "inspect" => cmd_inspect(tail, stdout),
-        "check" => cmd_check(tail, stdout),
+        "check" => cmd_check(tail, stdout, output),
         "fix" => cmd_fix(tail, stdout),
         other => Err((
             ExitClass::UsageError,
@@ -64,7 +65,7 @@ pub fn cmd_codemap(args: &[String], stdout: &mut dyn Write) -> CmdResult {
     }
 }
 
-fn cmd_verify(tail: &[String], stdout: &mut dyn Write) -> CmdResult {
+fn cmd_verify(tail: &[String], stdout: &mut dyn Write, output: &Output) -> CmdResult {
     let (repo, arcana_snap, json_mode) = parse_common_flags(tail)?;
     let Some(snap) = arcana_snap else {
         return Err((
@@ -80,7 +81,9 @@ fn cmd_verify(tail: &[String], stdout: &mut dyn Write) -> CmdResult {
     if json_mode {
         let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&diags).unwrap());
     } else if diags.is_empty() {
-        let _ = writeln!(stdout, "codemap verify: ok ({} target(s))", entries.len());
+        if !output.is_quiet() {
+            let _ = writeln!(stdout, "codemap verify: ok ({} target(s))", entries.len());
+        }
     } else {
         for d in &diags {
             let _ = writeln!(stdout, "{d}");
@@ -221,7 +224,7 @@ fn cmd_inspect(tail: &[String], stdout: &mut dyn Write) -> CmdResult {
 
 /// `scribe codemap check`: verifies on-disk codemap paths (always) plus Arcana
 /// targets (with `--arcana`). Exits 0 when clean, 1 on missing/stale targets.
-fn cmd_check(tail: &[String], stdout: &mut dyn Write) -> CmdResult {
+fn cmd_check(tail: &[String], stdout: &mut dyn Write, output: &Output) -> CmdResult {
     let (repo, arcana_snap, json_mode) = parse_common_flags(tail)?;
     let (config, _) = Config::load(&repo).map_err(map_err)?;
     let tree = load_tree(&repo, &config)?;
@@ -243,7 +246,9 @@ fn cmd_check(tail: &[String], stdout: &mut dyn Write) -> CmdResult {
             .unwrap()
         );
     } else if diags.is_empty() {
-        let _ = writeln!(stdout, "codemap check: ok ({} entr(ies))", entries.len());
+        if !output.is_quiet() {
+            let _ = writeln!(stdout, "codemap check: ok ({} entr(ies))", entries.len());
+        }
     } else {
         for d in &diags {
             let _ = writeln!(stdout, "{d}");

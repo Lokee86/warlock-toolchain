@@ -72,7 +72,11 @@ pub fn write_scan_report(output: &mut dyn Write, report: &ScanReport) -> Result<
     Ok(())
 }
 
-pub fn write_watch_notice(output: &mut dyn Write, notice: WatchNotice, quiet: bool) -> std::io::Result<()> {
+pub fn write_watch_notice(
+    output: &mut dyn Write,
+    notice: WatchNotice,
+    quiet: bool,
+) -> std::io::Result<()> {
     match notice {
         WatchNotice::Scan { source, report } if !quiet && !report.changed.is_empty() => {
             let source = match source {

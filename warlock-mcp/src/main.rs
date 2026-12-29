@@ -15,7 +15,7 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
-use warlock_cli_support::{Output, Topic, prepare};
+use warlock_cli_support::{Output, PrepareExit, Topic, prepare};
 use warlock_operations::{
     Configuration, TOOLSET_VERSION, Workspace, approval_message, bounded_result, catalog, help,
 };
@@ -273,9 +273,16 @@ impl Options {
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let invocation = match prepare("warlock-mcp", args, TOPICS, VALUE_FLAGS, |_| false) {
+    let invocation = match prepare("warlock-mcp", args, TOPICS, VALUE_FLAGS, &[], |_| false) {
         Ok(invocation) => invocation,
-        Err(code) => return code.into(),
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics: _,
+        }) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
     };
     let output = invocation.output;
     let mut args = invocation.args.into_iter().peekable();

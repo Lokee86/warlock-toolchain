@@ -4,7 +4,7 @@ mod progress;
 use std::io::{self, Write};
 
 use progress::{ProgressIndicator, should_enable};
-use warlock_cli_support::{Output, prepare};
+use warlock_cli_support::{Output, PrepareExit, prepare};
 
 fn progress_label(command: &str) -> Option<&'static str> {
     Some(match command {
@@ -32,10 +32,21 @@ fn main() {
         args,
         help::TOPICS,
         help::VALUE_FLAGS,
+        &[],
         archivist_cli::json_diagnostics_enabled,
     ) {
         Ok(invocation) => invocation,
-        Err(code) => std::process::exit(code.into()),
+        Err(PrepareExit::Help) => std::process::exit(0),
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics,
+        }) => std::process::exit(archivist_cli::emit_error(
+            &mut std::io::stderr(),
+            None,
+            archivist_cli::ExitClass::UsageError,
+            message.strip_prefix("scribe: ").unwrap_or(&message),
+            json_diagnostics,
+        )),
     };
     let code = execute(invocation.args, invocation.output.clone());
     invocation.output.finish(code == 0);

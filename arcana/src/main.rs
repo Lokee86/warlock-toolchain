@@ -3,7 +3,7 @@ mod help;
 mod progress;
 
 use progress::{ProgressIndicator, should_enable};
-use warlock_cli_support::{Output, prepare};
+use warlock_cli_support::{Output, PrepareExit, prepare};
 
 use std::env;
 use std::fs::{self, File};
@@ -64,10 +64,24 @@ fn main() -> ExitCode {
         args,
         &topics,
         &value_flags,
+        &["--arg"],
         cli_diagnostics::json_diagnostics_enabled,
     ) {
         Ok(invocation) => invocation,
-        Err(code) => return code.into(),
+        Err(PrepareExit::Help) => return ExitCode::SUCCESS,
+        Err(PrepareExit::UnknownTopic {
+            message,
+            json_diagnostics,
+        }) => {
+            return cli_diagnostics::emit_error(
+                &mut std::io::stderr(),
+                None,
+                cli_diagnostics::ExitClass::UsageError,
+                message.strip_prefix("arcana: ").unwrap_or(&message),
+                Some(cli::USAGE),
+                json_diagnostics,
+            );
+        }
     };
     let code = run(invocation.args, invocation.output.clone());
     invocation.output.finish(code == ExitCode::SUCCESS);

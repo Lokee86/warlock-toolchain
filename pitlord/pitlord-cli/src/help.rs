@@ -10,10 +10,8 @@ pub fn value_flags(args: &[String]) -> &'static [&'static str] {
         Some("scan") => &[
             "--repo",
             "--snapshot",
-            "--path-prefix",
             "--analyzers",
             "--guard-analyzers",
-            "--ratchet",
             "--jobs",
             "--format",
             "--timeout",
@@ -22,7 +20,6 @@ pub fn value_flags(args: &[String]) -> &'static [&'static str] {
         _ => &[
             "--repo",
             "--snapshot",
-            "--path-prefix",
             "--format",
             "--timeout",
             "--arcana",
@@ -50,6 +47,18 @@ pub fn value_flags(args: &[String]) -> &'static [&'static str] {
             "--baseline-snapshot",
             "--mutated-snapshot",
         ],
+    }
+}
+
+// --ratchet is a filename for scan but a switch for check.
+pub fn literal_value_flags(args: &[String]) -> &'static [&'static str] {
+    let command = args
+        .iter()
+        .find(|arg| !arg.starts_with('-'))
+        .map(String::as_str);
+    match command {
+        Some("scan") => &["--path-prefix", "--ratchet"],
+        _ => &["--path-prefix"],
     }
 }
 

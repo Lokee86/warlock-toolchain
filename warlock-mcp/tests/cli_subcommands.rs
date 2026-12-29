@@ -14,6 +14,7 @@ fn warlock_mcp() -> Command {
 fn run(args: &[&str]) -> Output {
     warlock_mcp()
         .args(args)
+        .env_remove("WARLOCK_DIAGNOSTIC_FORMAT")
         .output()
         .expect("spawn warlock-mcp")
 }

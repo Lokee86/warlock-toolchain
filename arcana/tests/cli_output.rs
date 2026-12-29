@@ -160,3 +160,36 @@ fn global_flags_preserve_literal_consumer_arguments() {
     assert!(log.contains("argument count=3"));
     assert!(!log.contains("sensitive-argument"));
 }
+
+#[test]
+fn unknown_help_topic_reports_json_diagnostic() {
+    let result = arcana(&["missing", "--help", "--json"]);
+    assert_eq!(result.status.code(), Some(2));
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["schema"], "warlock.diagnostic.v1");
+    assert_eq!(error["code"], "ARCANA_USAGE_ERROR");
+
+    let result = Command::new(env!("CARGO_BIN_EXE_arcana"))
+        .env("WARLOCK_DIAGNOSTIC_FORMAT", "json")
+        .args(["missing", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["schema"], "warlock.diagnostic.v1");
+}
+
+#[test]
+fn value_flag_values_do_not_swallow_help_flags() {
+    let scratch = tempfile::tempdir().unwrap();
+    let result = arcana(&[
+        "scan",
+        "--repo",
+        scratch.path().to_str().unwrap(),
+        "--state",
+        "--help",
+    ]);
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(text.contains("Usage: arcana scan"));
+}

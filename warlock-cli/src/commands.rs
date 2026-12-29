@@ -101,6 +101,10 @@ fn scribe_init(resolver: &ToolResolver, repo: &Path) -> Option<ProbeResult> {
         return None;
     }
     if let Err(reason) = resolver.resolve("scribe") {
+        resolver.output.verbose("skipping optional scribe");
+        resolver
+            .output
+            .detail(format_args!("scribe resolve: {reason}"));
         return Some(ProbeResult {
             ok: true,
             exit_code: 0,
@@ -642,8 +646,33 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or(text)
 }
 
+/// Mirror `run_review`'s policy detection before global flags are stripped so
+/// `prepare` treats `--ratchet` as a literal value only in scan mode.
+pub fn review_is_check_mode(args: &[OsString]) -> bool {
+    let Ok(flags) = parse_repo_flags(args, true) else {
+        return false;
+    };
+    let explicit = explicit_path(&flags.extra, "--policy")
+        .map(|(path, _)| path)
+        .unwrap_or_default();
+    explicit.is_some() || detect_pitlord_policy(&flags.repo).is_some()
+}
+
 pub fn usage_error(message: &str) -> ExitCode {
     eprintln!("warlock: {message}");
+    ExitCode::from(2)
+}
+
+pub fn diagnostic_usage_error(message: &str) -> ExitCode {
+    let diagnostic = json!({
+        "schema": "warlock.diagnostic.v1",
+        "tool": "warlock",
+        "code": "WARLOCK_USAGE_ERROR",
+        "exit_class": "usage_error",
+        "exit_code": 2,
+        "message": message,
+    });
+    eprintln!("{diagnostic}");
     ExitCode::from(2)
 }
 

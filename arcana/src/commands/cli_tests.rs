@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::run;
-use warlock_cli_support::Output;
 use crate::managed::{
     ConsumerDefinition, LanguageEntry, SnapshotManifest, Store, add_consumer_definition,
     load_consumer_definition, save_config, state_root,
 };
+use warlock_cli_support::Output;
 
 #[test]
 fn status_languages_and_consumer_registry_match_host_contract() {

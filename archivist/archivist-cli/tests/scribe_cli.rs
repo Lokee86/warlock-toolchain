@@ -189,6 +189,50 @@ fn scribe_cli_end_to_end_sync_check_search_get_mv_undo_and_diagnostics() {
 }
 
 #[test]
+fn quiet_codemap_check_suppresses_ok_but_keeps_findings() {
+    let dir = std::env::temp_dir().join(format!("scribe-codemap-quiet-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("docs")).unwrap();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/real.rs"), "fn real() {}\n").unwrap();
+    fs::write(dir.join("archivist.toml"), "docs_root = \"docs\"\n").unwrap();
+    fs::write(
+        dir.join("docs/map.md"),
+        "# Map\n\n## Code map\n\n<!-- archivist:codemap:start -->\n- `src/real.rs`\n<!-- archivist:codemap:end -->\n",
+    )
+    .unwrap();
+    let repo = dir.to_str().unwrap();
+
+    let ok = scribe(&["codemap", "check", "--repo", repo]);
+    assert!(ok.status.success());
+    assert!(
+        String::from_utf8(ok.stdout)
+            .unwrap()
+            .contains("codemap check: ok")
+    );
+
+    let quiet = scribe(&["--quiet", "codemap", "check", "--repo", repo]);
+    assert!(quiet.status.success());
+    assert!(quiet.stdout.is_empty());
+
+    // Findings survive quiet mode.
+    fs::write(
+        dir.join("docs/map.md"),
+        "# Map\n\n## Code map\n\n<!-- archivist:codemap:start -->\n- `src/ghost.rs`\n<!-- archivist:codemap:end -->\n",
+    )
+    .unwrap();
+    let stale = scribe(&["--quiet", "codemap", "check", "--repo", repo]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(
+        String::from_utf8(stale.stdout)
+            .unwrap()
+            .contains("CODEMAP_MISSING_PATH")
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn version_and_help_succeed() {
     let (code, stdout, _) = invoke(["version"]);
     assert_eq!(code, 0);

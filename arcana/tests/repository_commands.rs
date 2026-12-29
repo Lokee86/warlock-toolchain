@@ -46,11 +46,15 @@ fn check_repeat_rust_scans(state: Option<&str>, tools: &str) {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        output.stdout
     };
     run(&["init", "--languages", "rust"]);
     let current = state_dir.join("CURRENT");
     let first = fs::read(&current).unwrap();
-    run(&["scan"]);
+    let json = run(&["scan", "--quiet", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(report["schema"], "arcana.analysis.v1");
+    assert_eq!(report["changed"], 0);
     assert_eq!(first, fs::read(&current).unwrap());
     fs::write(&entry, "pub fn after_change() {}").unwrap();
     run(&["scan"]);
@@ -105,7 +109,7 @@ fn nested_configuration_requires_repo_before_implicit_execution() {
 fn failed_watch_startup_does_not_announce_readiness() {
     let (repo, handle) = initialized_watch();
     let _writer = handle.store().lock().unwrap();
-    let mut watch = WatchProcess::start(repo.path());
+    let mut watch = WatchProcess::start(repo.path(), &[]);
     let status = wait_for_watch("watch startup to fail", || watch.0.try_wait().unwrap());
     assert!(!status.success());
 
@@ -131,10 +135,19 @@ fn failed_watch_startup_does_not_announce_readiness() {
 
 #[test]
 fn ready_watch_collects_an_immediate_edit_without_waiting_for_reconciliation() {
+    check_watch_ready(&[]);
+}
+
+#[test]
+fn quiet_watch_still_announces_readiness() {
+    check_watch_ready(&["--quiet"]);
+}
+
+fn check_watch_ready(flags: &[&str]) {
     let (repo, handle) = initialized_watch();
     let current = handle.state_root().join("CURRENT");
     let first = fs::read(&current).unwrap();
-    let mut watch = WatchProcess::start(repo.path());
+    let mut watch = WatchProcess::start(repo.path(), flags);
     let mut stdout = BufReader::new(watch.0.stdout.take().unwrap());
     let (send, ready) = std::sync::mpsc::sync_channel(1);
     let reader = std::thread::spawn(move || {
@@ -198,9 +211,10 @@ fn wait_for_watch<T>(expected: &str, mut check: impl FnMut() -> Option<T>) -> T 
 struct WatchProcess(std::process::Child);
 
 impl WatchProcess {
-    fn start(repo: &Path) -> Self {
+    fn start(repo: &Path, flags: &[&str]) -> Self {
         Self(
             std::process::Command::new(env!("CARGO_BIN_EXE_arcana"))
+                .args(flags)
                 .args(["watch", "--repo"])
                 .arg(repo)
                 .args(["--debounce", "10ms", "--reconcile", "60s"])

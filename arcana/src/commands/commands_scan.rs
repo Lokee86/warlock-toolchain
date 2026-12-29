@@ -66,11 +66,10 @@ pub fn publish(
     } else {
         publish_existing(command, &flags, stdout, stderr, cancelled, &output)?
     };
-    if output.is_quiet() && report.changed.is_empty() && report.languages.is_empty() {
-        return Ok(());
-    }
     if flags.json {
         writeln!(stdout, "{}", publication(&report)).map_err(|e| e.to_string())
+    } else if output.is_quiet() && report.changed.is_empty() && report.languages.is_empty() {
+        Ok(())
     } else {
         write_scan_report(stdout, &report)
     }
@@ -205,7 +204,6 @@ pub fn watch(
                 return;
             }
             let ready = if !stop.is_stopped()
-                && !output.is_quiet()
                 && matches!(
                     &notice,
                     WatchNotice::Scan {

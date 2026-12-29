@@ -28,7 +28,6 @@ pub fn value_flags(args: &[String]) -> &'static [&'static str] {
             "--homunculus-mutation",
             "--baseline",
             "--output",
-            "--kind",
             "--before-snapshot",
             "--after-snapshot",
             "--scope",
@@ -58,6 +57,7 @@ pub fn literal_value_flags(args: &[String]) -> &'static [&'static str] {
         .map(String::as_str);
     match command {
         Some("scan") => &["--path-prefix", "--ratchet"],
+        Some("schema") => &["--kind"],
         _ => &["--path-prefix"],
     }
 }

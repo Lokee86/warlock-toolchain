@@ -26,10 +26,18 @@ pub fn doctor(arguments: &[String], stdout: &mut dyn Write, output: Output) -> R
     output.detail(format_args!("state={state:?}"));
     let report =
         crate::managed::api::doctor_at(&root, &state).map_err(|error| error.to_string())?;
+    write_report(&report, stdout, output.is_quiet())
+}
+
+fn write_report(
+    report: &crate::managed::api::DoctorReport,
+    stdout: &mut dyn Write,
+    quiet: bool,
+) -> Result<(), String> {
     for check in &report.checks {
         match &check.error {
             Some(error) => writeln!(stdout, "FAIL {}: {error}", check.label),
-            None if output.is_quiet() => continue,
+            None if quiet => continue,
             None => writeln!(stdout, "PASS {}", check.label),
         }
         .map_err(|error| error.to_string())?;

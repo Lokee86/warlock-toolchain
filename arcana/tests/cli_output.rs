@@ -9,6 +9,18 @@ fn arcana(args: &[&str]) -> Output {
 }
 
 #[test]
+fn leading_state_keeps_the_command_help_topic() {
+    let expected = arcana(&["scan", "--help"]);
+    assert!(expected.status.success());
+    for args in [
+        &["--state", "graph", "scan", "--help"][..],
+        &["--state=graph", "scan", "-h"],
+    ] {
+        assert_eq!(arcana(args).stdout, expected.stdout);
+    }
+}
+
+#[test]
 fn scan_help_precedes_state_creation_and_option_validation() {
     let scratch = tempfile::tempdir().unwrap();
     let state = scratch.path().join("graph");
@@ -64,6 +76,22 @@ fn json_errors_keep_stderr_machine_readable_with_verbose_flags() {
         let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
         assert_eq!(error["schema"], "warlock.diagnostic.v1");
     }
+}
+
+#[test]
+fn verbose_lookup_errors_with_inline_json_are_one_diagnostic() {
+    let scratch = tempfile::tempdir().unwrap();
+    let result = arcana(&[
+        "find",
+        "missing",
+        "--repo",
+        scratch.path().to_str().unwrap(),
+        "--json=true",
+        "-v",
+    ]);
+    assert!(!result.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["schema"], "warlock.diagnostic.v1");
 }
 
 #[test]

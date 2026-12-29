@@ -197,9 +197,8 @@ fn takes_value(flag: &str, value_flags: &[&str]) -> bool {
 /// repeated literal arguments such as `arcana consumer add --arg --help`.
 ///
 /// `literal_value_flags` always consume the next token, even when it looks
-/// like a global flag. `value_flags` consume the next token only when it is
-/// not an output or help flag, so `arcana sync --state --help` still shows
-/// help for `sync`.
+/// like a global flag. Ordinary values may also be filenames like `-q`.
+/// Only help interrupts an incomplete option, e.g. `arcana scan --state --help`.
 fn split<T: AsRef<OsStr>>(
     args: Vec<T>,
     value_flags: &[&str],
@@ -222,9 +221,9 @@ fn split<T: AsRef<OsStr>>(
         let valued = !literal
             && word.starts_with('-')
             && takes_value(word, value_flags)
-            && iter.peek().is_some_and(|next| {
-                !is_output_or_help_flag(next.as_ref().to_str().unwrap_or_default())
-            });
+            && iter
+                .peek()
+                .is_some_and(|next| !matches!(next.as_ref().to_str(), Some("-h" | "--help")));
         rest.push(arg);
         if literal || valued {
             rest.extend(iter.next());
@@ -237,14 +236,20 @@ fn topic_for<'a, T: AsRef<OsStr>>(
     args: &[T],
     topics: &'a [Topic],
     strict: bool,
+    value_flags: &[&str],
 ) -> Option<&'a Topic> {
     let mut topic = topics.iter().find(|t| t.path.is_empty())?;
-    for arg in args {
-        let Some(word) = arg.as_ref().to_str() else {
-            break;
-        };
+    let mut words = args.iter().map_while(|arg| arg.as_ref().to_str());
+    while let Some(word) = words.next() {
         if word.starts_with('-') {
-            break;
+            let flag = word.split('=').next()?;
+            if !takes_value(flag, value_flags) {
+                break;
+            }
+            if flag == word {
+                words.next();
+            }
+            continue;
         }
         let path = format!("{} {word}", topic.path);
         match topics.iter().find(|t| t.path == path.trim_start()) {
@@ -281,7 +286,7 @@ pub fn prepare<T: AsRef<OsStr>>(
 ) -> Result<Invocation<T>, PrepareExit> {
     let (flags, args) = split(args, value_flags, literal_value_flags);
     let help = args.first().is_some_and(|a| a.as_ref() == "help");
-    let topic = topic_for(&args[usize::from(help)..], topics, help);
+    let topic = topic_for(&args[usize::from(help)..], topics, help, value_flags);
     if help || flags.help {
         if let Some(topic) = topic {
             print!("{}", topic.render(tool, topics));
@@ -374,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn value_flags_leave_output_and_help_flags_for_the_parser() {
+    fn incomplete_option_allows_help_and_trailing_quiet_is_global() {
         let (flags, rest) = split(vec!["sync", "--state", "--help"], &["--state"], &[]);
         assert_eq!(rest, ["sync", "--state"]);
         assert!(flags.help);
@@ -386,6 +391,16 @@ mod tests {
         );
         assert_eq!(rest, ["sync", "--state", "graph"]);
         assert!(flags.quiet && !flags.help);
+    }
+
+    #[test]
+    fn output_flags_cannot_shift_an_option_value() {
+        for value in ["-q", "--quiet", "-v", "-vv", "--verbose"] {
+            let args = vec!["init", "--write", value, "--json"];
+            let (flags, rest) = split(args.clone(), &["--write"], &[]);
+            assert_eq!(rest, args);
+            assert!(!flags.quiet && flags.verbose == 0);
+        }
     }
 
     #[test]

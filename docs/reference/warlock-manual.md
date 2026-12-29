@@ -290,7 +290,7 @@ Use `-h` or `--help` at any command level to see usage, effects, options and exa
 ```bash
 warlock help sync
 warlock find --help
-lexicon consumer add -h
+arcana consumer add -h
 warlock scribe help codemap verify
 warlock sync --verbose --json > sync.json
 ```
@@ -299,7 +299,7 @@ Use `-v` or `--verbose` for stages and elapsed time. Use `-vv` or repeat `-v` fo
 
 Commands with [structured errors](diagnostics.md) defer traces until success in JSON mode so failures still produce one parseable diagnostic. Set `WARLOCK_DIAGNOSTIC_FORMAT=json` to suppress human-readable traces even on success.
 
-Use `-q` or `--quiet` to suppress progress and routine notices. Requested results, errors and exit codes remain available. Quiet takes precedence over verbosity. The common parser leaves option values and arguments following a literal `--` for the owning command.
+Use `-q` or `--quiet` to suppress progress and routine notices. Requested results, errors and exit codes remain available. A quiet scan still returns requested JSON, and a quiet watcher still signals readiness on stdout. Quiet takes precedence over verbosity. The common parser leaves option values and arguments following a literal `--` for the owning command.
 
 ## Warlock MCP (`warlock-mcp` and `warlock-operations`)
 

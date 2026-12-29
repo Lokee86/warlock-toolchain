@@ -59,14 +59,10 @@ fn main() -> ExitCode {
         .chain(arcana::commands::help::VALUE_FLAGS.iter())
         .copied()
         .collect();
-    let invocation = match prepare(
-        "arcana",
-        args,
-        &topics,
-        &value_flags,
-        &["--arg"],
-        cli_diagnostics::json_diagnostics_enabled,
-    ) {
+    let invocation = match prepare("arcana", args, &topics, &value_flags, &["--arg"], |args| {
+        cli_diagnostics::json_diagnostics_enabled(args)
+            || arcana::commands::diagnostics::json_diagnostics_enabled(args)
+    }) {
         Ok(invocation) => invocation,
         Err(PrepareExit::Help) => return ExitCode::SUCCESS,
         Err(PrepareExit::UnknownTopic {

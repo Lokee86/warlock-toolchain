@@ -73,6 +73,10 @@ jobs:
         run: cargo build --release --locked -p pitlord-cli --jobs "${{ matrix.workers || 4 }}"
       - name: Build and package release
         working-directory: source
+        # Windows test fixtures can exceed MAX_PATH under the user temp directory.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: python scripts/workflow.py release --version "${{ steps.release.outputs.version }}" --output "dist-${{ matrix.target }}" --jobs "${{ matrix.workers || 4 }}"
       - name: Verify bundle executable layout
         working-directory: source

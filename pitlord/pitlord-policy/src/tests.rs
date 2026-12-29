@@ -265,7 +265,21 @@ fn loads_repo_tools_pitlord_policy_json() {
         .join("policy.json");
     let doc = crate::load(&policy_path).expect("tools/pitlord/policy.json must load cleanly");
     assert_eq!(doc.version, VERSION);
-    assert_eq!(doc.rules.len(), 17);
+    assert_eq!(doc.rules.len(), 18);
+    for id in [
+        "lexicon-crate-required",
+        "arcana-index-crate-required",
+        "arcana-graph-crate-required",
+        "arcana-crate-required",
+        "arcana-unbounded-consumer-command-forbidden",
+    ] {
+        assert!(doc.rules.iter().any(|rule| rule.id == id), "missing {id}");
+    }
+    assert!(
+        !doc.rules
+            .iter()
+            .any(|rule| rule.id == "lexicon-cli-crate-required")
+    );
     assert!(!crate::requires_graph(&doc));
     assert!(crate::requires_repository(&doc));
 }
@@ -418,6 +432,7 @@ fn evaluate_forbid_dependency_ownership_and_area_cycles() {
         ],
         outgoing,
         relationships: 4,
+        source_languages: Default::default(),
     };
 
     let mut doc = Document {
@@ -687,6 +702,7 @@ fn analyze_areas_computes_stats_external_and_cycles() {
         sources: vec![n_api, n_svc, n_unowned],
         outgoing,
         relationships: 3,
+        source_languages: Default::default(),
     };
 
     let mut doc = Document {
@@ -1139,6 +1155,7 @@ fn scoped_diff_matches_full_diff_across_all_rule_changes() {
                 sources: base.sources.clone(),
                 outgoing: BTreeMap::new(),
                 relationships: base.relationships,
+                source_languages: base.source_languages.clone(),
             };
             for (src_id, rels) in &base.outgoing {
                 let kept: Vec<Relationship> = rels
@@ -1302,6 +1319,7 @@ fn scoped_diff_matches_full_diff_across_all_rule_changes() {
         ],
         outgoing: before_outgoing,
         relationships: 3,
+        source_languages: Default::default(),
     };
 
     // After:
@@ -1350,6 +1368,7 @@ fn scoped_diff_matches_full_diff_across_all_rule_changes() {
         ],
         outgoing: after_outgoing,
         relationships: 4,
+        source_languages: Default::default(),
     };
 
     let mut before_digests = BTreeMap::new();

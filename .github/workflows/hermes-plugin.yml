@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - "integrations/hermes/**"
+      - "warlock-operations/src/catalog.json"
+      - "warlock-operations/skills/**"
       - "packaging/hermes/**"
       - "scripts/hermes_catalog_entry.py"
       - "scripts/submit_hermes_catalog.py"
@@ -14,6 +16,8 @@ on:
   pull_request:
     paths:
       - "integrations/hermes/**"
+      - "warlock-operations/src/catalog.json"
+      - "warlock-operations/skills/**"
       - "packaging/hermes/**"
       - "scripts/hermes_catalog_entry.py"
       - "scripts/submit_hermes_catalog.py"
@@ -74,7 +78,9 @@ jobs:
           pin = json.loads(Path("packaging/hermes/release.json").read_text(encoding="utf-8"))
           version = pin["version"]
           expected = pin["sha256"][target]
-          archive = Path("build") / f"lexicon-arcana-bundle-{version}-{target}.zip"
+          release = tuple(map(int, version.split(".")[:2]))
+          prefix = "warlock-bundle" if release >= (0, 8) else "lexicon-arcana-bundle"
+          archive = Path("build") / f"{prefix}-{version}-{target}.zip"
           subprocess.run([
               "gh", "release", "download", f"v{version}", "--repo", "Lokee86/warlock-toolchain",
               "--pattern", archive.name, "--dir", "build",

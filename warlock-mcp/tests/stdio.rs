@@ -172,7 +172,7 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
         let mut wire = Wire::start(&checkout, &data, &bundle, false);
         let page = wire.request("tools/list", json!({}));
         let tools = page["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 67);
+        assert_eq!(tools.len(), catalog().len());
         for definition in catalog() {
             let exposed = tools
                 .iter()
@@ -183,28 +183,28 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
             let denied = wire.begin_tool(&definition.name, json!({"unknown_property":0}));
             operation(wire.result(denied), Some("invalid_arguments"));
         }
-        let id = wire.begin_tool("warlock_lexicon_init", initialize.clone());
+        let id = wire.begin_tool("warlock_arcana_init", initialize.clone());
         operation(wire.result(id), Some("approval_required"));
         assert!(!checkout.join(".lexicon").exists());
-        assert!(!checkout.join(".warlock/lexicon").exists());
+        assert!(!checkout.join(".warlock/arcana/v2").exists());
         assert!(!data.exists());
     }
 
     let mut wire = Wire::start(&checkout, &data, &bundle, true);
-    let id = wire.begin_tool("warlock_lexicon_init", initialize.clone());
+    let id = wire.begin_tool("warlock_arcana_init", initialize.clone());
     let prompt = wire.confirmation();
     assert!(
         prompt["params"]["message"]
             .as_str()
             .unwrap()
-            .contains("warlock_lexicon_init")
+            .contains("warlock_arcana_init")
     );
     wire.answer(&prompt, false);
     operation(wire.result(id), Some("approval_required"));
     assert!(!checkout.join(".lexicon").exists());
-    assert!(!checkout.join(".warlock/lexicon").exists());
+    assert!(!checkout.join(".warlock/arcana/v2").exists());
 
-    let id = wire.begin_tool("warlock_lexicon_init", initialize.clone());
+    let id = wire.begin_tool("warlock_arcana_init", initialize.clone());
     let prompt = wire.confirmation();
     wire.notify(
         "notifications/cancelled",
@@ -213,17 +213,17 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
     wire.answer(&prompt, true);
     wire.request("ping", json!({}));
     assert!(!checkout.join(".lexicon").exists());
-    assert!(!checkout.join(".warlock/lexicon").exists());
+    assert!(!checkout.join(".warlock/arcana/v2").exists());
 
-    let id = wire.begin_tool("warlock_lexicon_init", initialize);
+    let id = wire.begin_tool("warlock_arcana_init", initialize);
     let prompt = wire.confirmation();
     wire.answer(&prompt, true);
     let setup = operation(wire.result(id), None);
-    assert_eq!(setup["state"]["graph_matches_lexicon"], true, "{setup}");
-    let id = wire.begin_tool("warlock_lexicon_find", json!({"query":"respond"}));
+    assert!(setup["analysis"]["generation"].is_string(), "{setup}");
+    let id = wire.begin_tool("warlock_arcana_find", json!({"query":"respond"}));
     let found = operation(wire.result(id), None);
     assert_eq!(found["result"][0]["path"], "worker.py");
-    let export = wire.begin_tool("warlock_lexicon_export", json!({"languages":["python"]}));
+    let export = wire.begin_tool("warlock_arcana_export", json!({"languages":["python"]}));
     let prompt = wire.confirmation();
     wire.answer(&prompt, true);
     let export = operation(wire.result(export), None);
@@ -231,6 +231,59 @@ fn catalog_and_approvals_use_the_native_operation_contract() {
         Path::new(export["artifact"]["path"].as_str().unwrap())
             .starts_with(data.canonicalize().unwrap())
     );
+
+    let source = checkout.join("worker.py");
+    let stamp = std::time::SystemTime::now() - Duration::from_secs(30);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let id = wire.begin_tool("warlock_arcana_watch_start", json!({}));
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    let started = operation(wire.result(id), None);
+    assert_eq!(started["running"], true);
+    let original = fs::read_to_string(&source).unwrap();
+    let changed = original.replace("respond", "replyxx");
+    assert_eq!(original.len(), changed.len());
+    assert_ne!(original, changed);
+    fs::write(&source, changed).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let id = wire.begin_tool("warlock_arcana_watch_status", json!({}));
+        let status = operation(wire.result(id), None);
+        assert_eq!(status["running"], true, "{status}");
+        if status["snapshot_id"] != started["snapshot_id"] {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "watch did not publish immediate edit: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let id = wire.begin_tool("warlock_arcana_find", json!({"query":"replyxx"}));
+    let found = operation(wire.result(id), None);
+    assert!(
+        found["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["name"] == "replyxx"),
+        "{found}"
+    );
+    let id = wire.begin_tool("warlock_arcana_watch_stop", json!({}));
+    let prompt = wire.confirmation();
+    wire.answer(&prompt, true);
+    assert_eq!(operation(wire.result(id), None)["running"], false);
 }
 
 #[test]

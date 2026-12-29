@@ -6,24 +6,24 @@ This tree contains shared architecture, decisions, current release/verification 
 
 - [Explaining Warlock to a user](AGENT.md) — guidance for coding agents evaluating whether Warlock fits a project.
 - [Architecture](architecture/INDEX.md) — active toolchain ownership, data flow, state, and consumer boundaries.
-- [Architecture decisions](decisions/INDEX.md) — accepted and superseded decisions, including [ADR 0006](decisions/0006-retire-grimoire-lead-with-lexicon-arcana.md).
-- [Reference](reference/INDEX.md) — current installation/Lexicon/Arcana reference plus clearly marked historical Grimoire pages.
+- [Architecture decisions](decisions/INDEX.md) — accepted and superseded decisions, including [unified analysis](decisions/0008-unified-arcana.md).
+- [Reference](reference/INDEX.md) — installation, operator guides, library contracts and historical Grimoire pages.
 - [Stability and Compatibility Policy](../STABILITY.md) — SemVer tiers and fail-closed guarantees for v1 contracts.
 - [Warlock Toolchain Usage Manual](reference/warlock-manual.md) — how to use the desktop app, CLI tools and MCP server. [Desktop controls and shortcuts](reference/desktop-controls.md) · [Read the numbers in the GUI](reference/gui-counts.md).
 - [Warlock in action](assets/INDEX.md) — watch the map walkthrough, compare change estimates and explore the terminal demo.
 - [Warlock operator manual](../warlock-operations/MANUAL.md) — linked host tools, approvals, snapshots, and refactor review.
-- [Lexicon operator how-to](../lexicon/docs/HOWTO.md) — practical setup, semantic querying, refresh, Arcana registration, state ownership, and troubleshooting.
-- [Arcana operator how-to](../arcana/docs/HOWTO.md) — practical synchronization, graph querying, refresh, state ownership, and troubleshooting.
-- [Lexicon documentation](../lexicon/docs/README.md) — semantic analysis, adapters, snapshots, contracts, operations, and verification.
-- [Arcana documentation](../arcana/docs/README.md) — graph ingestion, packed storage, snapshots, protocol operations, vectors, and verification.
+- [Lexicon library](reference/lexicon.md) — language support, adapters and normalized facts.
+- [Arcana operator how-to](../arcana/docs/HOWTO.md) — initialize, update, query and diagnose a repository.
+- [Lexicon documentation](../lexicon/docs/README.md) — adapter implementation and verification.
+- [Arcana documentation](../arcana/docs/README.md) — managed publications, standalone artifacts, query protocol and vectors.
 - [Archivist documentation](../archivist/docs/README.md) — Markdown link/frontmatter governance, codemaps, BM25 search, and `scribe` CLI.
 
 ## Evidence and development
 
 - [Development](development/INDEX.md) — active verification/release practice plus retained benchmark/research evidence.
-- [Agent benchmark findings](development/agent-benchmark-findings.md) — historical Grimoire and current Lexicon + Arcana experiment results.
+- [Agent benchmark findings](development/agent-benchmark-findings.md) — results from past Grimoire and two-tool analysis experiments.
 - [Limits](limits/INDEX.md) — current toolchain and transition limitations.
-- [Planning](planning/INDEX.md) — unfinished retirement and product-family work.
+- [Planning](planning/INDEX.md) — [Lexicon and Arcana refactor](planning/lexicon-arcana-refactor.md), cutover gates and product roadmaps.
 - [Documentation policy](documentation-policy.md) — current ownership and historical-material rules.
 - [Documentation procedure](documentation-procedure.md) — required documentation/update verification workflow.
 
@@ -35,8 +35,8 @@ Current ownership is:
 
 | Product/surface | Owns |
 | --- | --- |
-| Lexicon | Language semantics, normalized facts, immutable semantic snapshots |
-| Arcana | Verified Lexicon ingestion, repository/call graph storage and graph queries |
+| Lexicon | Language adapters, normalized facts and identities |
+| Arcana | Repository indexing, atomic publication, symbol lookups and graph queries |
 | Pitlord | Architecture checks, complexity, semantic findings, regression comparisons |
 | Archivist (`scribe`) | Markdown governance and graph-backed code maps |
 | Warlock Operations / `warlock-mcp` | Host-facing tool catalog, approvals, stdio MCP server |

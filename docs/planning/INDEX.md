@@ -1,5 +1,8 @@
 # Planning
 
+- [Lexicon as a library and Arcana as one analysis tool](lexicon-arcana-refactor.md) — target ownership and a single publication for facts and graph.
+  - [Refactor audit](lexicon-arcana-audit.md) — source inventory, overlapping language logic, reproduced bugs and regression evidence.
+  - [Cutover and acceptance](arcana-migration.md) — client changes, fresh initialization and release gates.
 - [Road to v1.0.0](v1-roadmap.md) — concrete checklist, milestone plan, and exit gates for Warlock Toolchain `v1.0.0`.
 - [Semantic Facts v1 Multi-Language Parity Specification](semantic-facts-parity-spec.md) — normative specification and acceptance gates for Go, C#, Java, Kotlin, and Ruby (`semantic-facts-v1`) parity.
 - [Roadmap](roadmap.md) — unimplemented work and current priority order.

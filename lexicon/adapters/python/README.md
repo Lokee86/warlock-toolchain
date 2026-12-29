@@ -9,7 +9,7 @@ Cold scans use bounded process workers for file-local extraction, then perform r
 From the repository root:
 
 ```sh
-PYTHONPATH=adapters/python python -m lexicon_python \
+PYTHONPATH=adapters/python python -B -m lexicon_python \
   --repo /path/to/repository \
   --output /path/to/facts.jsonl
 ```

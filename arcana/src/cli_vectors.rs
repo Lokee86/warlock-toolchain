@@ -2,17 +2,27 @@ use std::fmt::Write as FmtWrite;
 
 use serde::Serialize;
 
-use crate::vector::{
-    BuildOptions, EmbeddingClient, VectorIndexError, build_current_index_with_options,
+use crate::publication::{self, Pin};
+use arcana_graph::vector::{
+    BuildOptions, Embedder, EmbeddingClient, VectorIndexError, build_current_index_with_options,
     search_current_index, search_expected_index,
 };
 
 use crate::cli::{SemanticQueryCommand, VectorizeCommand};
 
 pub fn run_vectorize(command: &VectorizeCommand) -> Result<String, VectorIndexError> {
+    let pin = publication::pin(&command.state, None)?;
+    run_vectorize_pinned(command, &pin)
+}
+
+pub fn run_vectorize_pinned(
+    command: &VectorizeCommand,
+    pin: &Pin,
+) -> Result<String, VectorIndexError> {
+    verify_pin(pin, &command.repo, &command.state)?;
     let client = EmbeddingClient::new(&command.endpoint);
     let summary = build_current_index_with_options(
-        &command.state,
+        crate::vector::target(pin, client.identity())?,
         &client,
         BuildOptions {
             batch_size: command.batch_size,
@@ -36,16 +46,36 @@ pub fn run_vectorize(command: &VectorizeCommand) -> Result<String, VectorIndexEr
 }
 
 pub fn run_semantic_query(command: &SemanticQueryCommand) -> Result<String, VectorIndexError> {
+    let pin = publication::pin(&command.state, None)?;
+    run_semantic_query_pinned(command, &pin)
+}
+
+fn verify_pin(
+    pin: &Pin,
+    repo: &std::path::Path,
+    state: &std::path::Path,
+) -> Result<(), VectorIndexError> {
+    if pin.root() != state {
+        return Err(VectorIndexError::InvalidState(
+            "selected generation belongs to a different state directory".into(),
+        ));
+    }
+    crate::managed::config::verify_repository(repo, state)?;
+    Ok(())
+}
+
+pub fn run_semantic_query_pinned(
+    command: &SemanticQueryCommand,
+    pin: &Pin,
+) -> Result<String, VectorIndexError> {
+    verify_pin(pin, &command.repo, &command.state)?;
     let client = EmbeddingClient::new(&command.endpoint);
-    let hits = match command.expected_snapshot.as_deref() {
-        Some(expected) => search_expected_index(
-            &command.state,
-            expected,
-            &client,
-            &command.query,
-            command.limit,
-        )?,
-        None => search_current_index(&command.state, &client, &command.query, command.limit)?,
+    let target = crate::vector::target(pin, client.identity())?;
+    let hits = match command.expected_generation.as_deref() {
+        Some(expected) => {
+            search_expected_index(target, expected, &client, &command.query, command.limit)?
+        }
+        None => search_current_index(target, &client, &command.query, command.limit)?,
     };
     if command.json {
         let mut output = serde_json::to_string(&SemanticMatches { matches: &hits })?;

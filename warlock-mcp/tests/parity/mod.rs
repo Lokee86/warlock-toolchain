@@ -30,7 +30,7 @@ impl Session<'_> {
 
     fn exercise(mut self) -> Vec<(String, Value)> {
         self.call("status", json!({}));
-        self.call("help", json!({"topic":"lexicon"}));
+        self.call("help", json!({"topic":"arcana"}));
         let before = self.index();
         self.graph(&before);
         self.policy();
@@ -39,10 +39,10 @@ impl Session<'_> {
             format!("{SOURCE}\ndef health():\n    return route()\n"),
         )
         .unwrap();
-        let scan = self.call("lexicon_scan", json!({}));
-        let after = &scan["state"]["arcana"];
+        let scan = self.call("arcana_scan", json!({}));
+        let after = &scan["analysis"]["generation"];
         assert_ne!(after, &before);
-        self.assert_heads(after);
+        self.assert_head(after);
         self.call("arcana_diff", json!({"other_snapshot":before}));
         self.call(
             "pitlord_diff",
@@ -61,24 +61,23 @@ impl Session<'_> {
         self.results
     }
 
-    fn assert_heads(&self, id: &Value) {
-        for component in ["lexicon", "arcana"] {
-            let head = self.repo.join(".warlock").join(component).join("CURRENT");
-            assert_eq!(
-                fs::read_to_string(head).unwrap().trim(),
-                id.as_str().unwrap()
-            );
-        }
+    fn assert_head(&self, id: &Value) {
+        let head = self.repo.join(".warlock/arcana/v2/CURRENT");
+        assert_eq!(
+            fs::read_to_string(head).unwrap().trim(),
+            id.as_str().unwrap()
+        );
+        assert!(!self.repo.join(".warlock/lexicon").exists());
     }
 
     fn index(&mut self) -> Value {
-        let init = self.call("lexicon_init", json!({"languages":["python"]}));
-        let snapshot = init["state"]["lexicon"].clone();
-        self.assert_heads(&snapshot);
-        self.call("lexicon_doctor", json!({}));
-        self.call("lexicon_languages", json!({}));
-        self.call("lexicon_find", json!({"query":"respond"}));
-        for name in ["lexicon_show", "lexicon_refs", "lexicon_calls"] {
+        let init = self.call("arcana_init", json!({"languages":["python"]}));
+        let snapshot = init["analysis"]["generation"].clone();
+        self.assert_head(&snapshot);
+        self.call("arcana_doctor", json!({}));
+        self.call("arcana_languages", json!({}));
+        self.call("arcana_find", json!({"query":"respond"}));
+        for name in ["arcana_show", "arcana_refs", "arcana_calls"] {
             self.call(name, json!({"selector":"respond","snapshot":snapshot}));
         }
         snapshot
@@ -86,7 +85,6 @@ impl Session<'_> {
 
     fn graph(&mut self, snapshot: &Value) {
         for tool in [
-            "arcana_sync",
             "arcana_capabilities",
             "arcana_stats",
             "arcana_architecture_summary",
@@ -187,7 +185,7 @@ impl Session<'_> {
     }
 
     fn artifacts(&mut self) {
-        let exported = self.call("lexicon_export", json!({"languages":["python"]}));
+        let exported = self.call("arcana_export", json!({"languages":["python"]}));
         let facts = &exported["files"][0]["id"];
         let graph = self.call("arcana_import_facts", json!({"facts":facts}));
         let id = &graph["snapshot"];
@@ -233,33 +231,31 @@ impl Session<'_> {
     }
 
     fn lifecycle(&mut self) {
-        for name in ["lexicon_set_languages", "lexicon_rebuild"] {
+        for name in ["arcana_set_languages", "arcana_rebuild"] {
             let result = self.call(name, json!({"languages":["python"]}));
-            self.assert_heads(&result["state"]["lexicon"]);
+            self.assert_head(&result["analysis"]["generation"]);
         }
         let probe = json!({"name":"probe"});
-        self.call("lexicon_consumer_add", probe.clone());
+        self.call("arcana_consumer_add", probe.clone());
         assert_eq!(
-            self.call("lexicon_consumer_list", json!({}))["consumers"][0]["approved"],
+            self.call("arcana_consumer_list", json!({}))["consumers"][0]["approved"],
             true
         );
-        self.call("lexicon_consumer_run", probe.clone());
-        self.call("lexicon_consumer_remove", probe);
+        self.call("arcana_consumer_run", probe.clone());
+        self.call("arcana_consumer_remove", probe);
         assert_eq!(
-            self.call("lexicon_consumer_list", json!({}))["consumers"],
+            self.call("arcana_consumer_list", json!({}))["consumers"],
             json!([])
         );
-        let gc = self.call("lexicon_gc_preview", json!({"retain":1}));
+        let gc = self.call("arcana_gc_preview", json!({"retain":1}));
+        assert_eq!(gc, self.call("arcana_gc_preview", json!({"retain":1})));
         self.call(
-            "lexicon_gc_apply",
+            "arcana_gc_apply",
             json!({"retain":1,"preview":gc["preview"]}),
         );
-        self.call("lexicon_watch_start", json!({}));
-        assert_eq!(
-            self.call("lexicon_watch_status", json!({}))["running"],
-            true
-        );
-        assert_eq!(self.call("lexicon_watch_stop", json!({}))["running"], false);
+        self.call("arcana_watch_start", json!({}));
+        assert_eq!(self.call("arcana_watch_status", json!({}))["running"], true);
+        assert_eq!(self.call("arcana_watch_stop", json!({}))["running"], false);
     }
 
     fn docs(&mut self) {
@@ -310,10 +306,20 @@ fn benchmark_fields(row: &str) -> Vec<&str> {
 }
 
 // Keep result shapes, handles and their relationships comparable across fresh runs.
-// Only artifact directory suffixes, measurements and undo stamps are run-specific.
+// Each publication includes its own transaction ID. Compare semantic IDs verbatim.
+// Map each generation once so that repeated references and paths must still agree.
 fn comparable(results: &mut [(String, Value)]) {
     let mut artifacts = Vec::new();
+    let mut generations = Vec::new();
     for (name, value) in results {
+        if let Some(generation) = value["analysis"]["generation"].as_str() {
+            let id = generation.strip_prefix("sha256:").unwrap();
+            assert!(id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()));
+            assert_ne!(value["analysis"]["snapshot_id"], generation);
+            if !generations.iter().any(|seen| seen == id) {
+                generations.push(id.to_owned());
+            }
+        }
         if let Some(id) = value["artifact"]["id"].as_str() {
             let dir = id
                 .strip_prefix("artifact:")
@@ -327,6 +333,13 @@ fn comparable(results: &mut [(String, Value)]) {
             artifacts.push((dir.to_owned(), format!("{prefix}-{}", artifacts.len())));
         }
         match name.as_str() {
+            "warlock_arcana_gc_preview" => {
+                // The preview token binds the physical generations. It was replayed
+                // against the same checkout and successfully consumed by gc_apply.
+                let token = value["preview"].as_str().unwrap();
+                assert!(token.len() == 64 && token.bytes().all(|c| c.is_ascii_hexdigit()));
+                value["preview"] = json!("<reviewed>");
+            }
             "warlock_arcana_vectorize" => {
                 let summary = value["summary"].as_str().unwrap();
                 let (before, rest) = summary.split_once(" duration_ms=").unwrap();
@@ -357,11 +370,28 @@ fn comparable(results: &mut [(String, Value)]) {
             }
             _ => {}
         }
+        if let Some(ids) = value.get("deleted_generations") {
+            let ids = ids.as_array().expect("deleted generation inventory");
+            assert!(
+                ids.windows(2)
+                    .all(|pair| pair[0].as_str().unwrap() < pair[1].as_str().unwrap())
+            );
+        }
         let mut text = value.to_string();
+        for (index, digest) in generations.iter().enumerate() {
+            text = text.replace(digest, &format!("generation-{index}"));
+        }
         for (actual, replacement) in &artifacts {
             text = text.replace(actual, replacement);
         }
         *value = serde_json::from_str(&text).unwrap();
+        // GC sorts the transaction digests. Their relative order changes across
+        // fresh publications, so compare the normalized inventory in ID order.
+        if let Some(ids) = value.get_mut("deleted_generations") {
+            ids.as_array_mut()
+                .unwrap()
+                .sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        }
     }
 }
 
@@ -463,4 +493,24 @@ fn all_tools_match_across_native_and_stdio() {
         assert_eq!(name, actual_name);
         assert_eq!(actual, expected, "{name}");
     }
+}
+
+#[test]
+fn physical_identity_normalization_preserves_references_and_fact_ids() {
+    fn fake(first: &str, second: &str, semantic: &str) -> Vec<(String, Value)> {
+        let g = format!("sha256:{}", first.repeat(64));
+        let other = format!("sha256:{}", second.repeat(64));
+        let mut results = vec![
+            (
+                "init".into(),
+                json!({"analysis":{"generation":g,"snapshot_id":semantic}}),
+            ),
+            ("query".into(), json!({"snapshot":other})),
+        ];
+        comparable(&mut results);
+        results
+    }
+    assert_eq!(fake("a", "a", "facts"), fake("b", "b", "facts"));
+    assert_ne!(fake("a", "a", "facts"), fake("a", "b", "facts"));
+    assert_ne!(fake("a", "a", "facts"), fake("b", "b", "different"));
 }

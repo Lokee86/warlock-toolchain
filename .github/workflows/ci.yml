@@ -90,6 +90,11 @@ jobs:
         run: python -u scripts/workflow.py test --components-only --jobs "${{ matrix.workers || 4 }}"
       - name: Check Rust workspace with Clippy
         run: cargo clippy --workspace --all-targets --locked --jobs ${{ matrix.workers || 4 }} -- -D warnings
+      - name: Test optional desktop UI
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --locked -p warlock-ui --jobs ${{ matrix.workers || 4 }}
       - name: Check standalone Rust adapter with Clippy
         run: cargo clippy --manifest-path lexicon/adapters/rust/Cargo.toml --all-targets --locked --jobs ${{ matrix.workers || 4 }} -- -D warnings
 
@@ -114,7 +119,16 @@ jobs:
       - name: Build the proposed Warlock bundle
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
-        run: python scripts/workflow.py build --output "$RUNNER_TEMP/warlock" --jobs 4
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          python scripts/workflow.py build --version "$version" --output "$RUNNER_TEMP/warlock" --jobs 4
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: "0.13.9"
+      - name: Test Hermes against the source bundle
+        env:
+          WARLOCK_TEST_SOURCE_BUNDLE: ${{ runner.temp }}/warlock
+        run: uv run --no-project --with "mcp==1.26.0" python -m unittest discover -s tests -p test_hermes_warlock.py -v
       - name: Smoke test the packaged C# adapter in MSBuild mode
         env:
           LEXICON_CSHARP_EXE: "${{ runner.temp }}/warlock/adapters/csharp/lexicon-csharp"

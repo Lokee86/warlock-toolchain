@@ -7,10 +7,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
 
-const REQUIRED_TOOLS: &[&str] = &["lexicon", "arcana", "pitlord", "scribe", "warlock-mcp"];
-/// Source-build extras outside the released five-program bundle. Absence is
-/// not a failure; a present copy must still match the expected version.
-const OPTIONAL_TOOLS: &[&str] = &["warlock"];
+const TOOLS: &[&str] = &["arcana", "pitlord", "scribe", "warlock-mcp"];
 const RUNTIMES: &[(&str, &str, &[&str])] = &[
     ("go", "version", &["go"]),
     ("dotnet", "--version", &["csharp"]),
@@ -94,14 +91,12 @@ fn bundle_bin(bundle: &Path) -> PathBuf {
     }
 }
 
-/// Resolution order: `--bundle/{bin/,}<tool>`, then the current executable's
+/// An explicit bundle is authoritative. Otherwise check the executable's
 /// sibling, then `PATH`.
 fn tool_path(tool: &str, bundle: Option<&Path>) -> Option<PathBuf> {
     if let Some(bundle) = bundle {
         let candidate = bundle_bin(bundle).join(exe_name(tool));
-        if candidate.is_file() {
-            return Some(candidate);
-        }
+        return candidate.is_file().then_some(candidate);
     }
     if let Ok(current) = std::env::current_exe()
         && let Some(dir) = current.parent()
@@ -150,25 +145,18 @@ fn probe_version(path: &Path, arg: &str) -> Option<String> {
         .then(|| parse_version(&String::from_utf8_lossy(&output.stdout)))?
 }
 
-fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str, required: bool) -> Value {
+fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str) -> Value {
     if tool == "warlock-mcp" && bundle.is_none() {
         let path = std::env::current_exe()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         return json!({
-            "name": tool, "required": required, "found": true, "path": path,
+            "name": tool, "found": true, "path": path,
             "version": expected, "matches_expected": true,
         });
     }
-    let path = match bundle {
-        // `--bundle` validates the bundled warlock-mcp itself; no fallback.
-        Some(bundle) if tool == "warlock-mcp" => {
-            let candidate = bundle_bin(bundle).join(exe_name(tool));
-            candidate.is_file().then_some(candidate)
-        }
-        _ => tool_path(tool, bundle),
-    };
-    // `lexicon` exposes `version` rather than `--version`; probe both.
+    let path = tool_path(tool, bundle);
+    // Some commands expose `version` as a subcommand.
     let version = path
         .as_deref()
         .and_then(|path| probe_version(path, "--version"))
@@ -178,7 +166,6 @@ fn binary_report(tool: &str, bundle: Option<&Path>, expected: &str, required: bo
         });
     json!({
         "name": tool,
-        "required": required,
         "found": path.is_some(),
         "path": path.map(|path| path.display().to_string()),
         "version": version,
@@ -206,30 +193,14 @@ fn runtime_report(name: &str, arg: &str, adapters: &[&str]) -> Value {
     })
 }
 
-fn initialized_lexicon(warlock: &Path) -> bool {
-    let lexicon = warlock.join("lexicon");
-    lexicon.join("current").exists()
-        || lexicon.join("snapshots").is_dir()
-        || lexicon.join("config.json").is_file()
-}
-
-fn initialized_arcana(warlock: &Path) -> bool {
-    warlock
-        .join("arcana")
-        .read_dir()
-        .is_ok_and(|mut entries| entries.next().is_some())
-}
-
 fn next_steps(repo: &Path, report: &Value) -> Vec<String> {
-    let mut steps = Vec::new();
-    let path = repo.display();
-    if !report["lexicon_initialized"].as_bool().unwrap_or(false) {
-        steps.push(format!("lexicon init --repo \"{path}\""));
-    }
-    if !report["arcana_initialized"].as_bool().unwrap_or(false) {
-        steps.push(format!("arcana sync --repo \"{path}\""));
-    }
-    steps
+    let action = match report["analysis"]["freshness"].as_str() {
+        Some("current") => return Vec::new(),
+        Some("stale") => "scan",
+        Some("uninitialized") => "init",
+        _ => "doctor",
+    };
+    vec![format!("arcana {action} --repo \"{}\"", repo.display())]
 }
 
 fn pitlord_policy_present(repo: &Path, warlock: &Path) -> bool {
@@ -251,8 +222,7 @@ fn repo_report(repo: &Path) -> Value {
     let mut report = json!({
         "path": repo.display().to_string(),
         "exists": repo.is_dir(),
-        "lexicon_initialized": initialized_lexicon(&warlock),
-        "arcana_initialized": initialized_arcana(&warlock),
+        "analysis":warlock_operations::analysis_status(repo).unwrap_or_else(|error|error.value()),
         "pitlord_policy_present": pitlord_policy_present(repo, &warlock),
     });
     report["next_steps"] = json!(next_steps(repo, &report));
@@ -273,10 +243,8 @@ fn text_binaries(binaries: &[Value]) -> Vec<String> {
                 "ok"
             } else if binary["found"].as_bool().unwrap_or(false) {
                 "mismatch"
-            } else if binary["required"].as_bool().unwrap_or(true) {
-                "missing"
             } else {
-                "absent"
+                "missing"
             };
             let version = binary["version"].as_str().unwrap_or("-");
             let path = binary["path"].as_str().unwrap_or("-");
@@ -333,19 +301,21 @@ fn print_text(report: &Value) {
     }
     if let Some(repo) = report["repo"].as_object() {
         println!("\nRepository state:");
-        for key in [
-            "path",
-            "exists",
-            "lexicon_initialized",
-            "arcana_initialized",
-            "pitlord_policy_present",
-        ] {
+        for key in ["path", "exists", "pitlord_policy_present"] {
             let value = &repo[key];
             let rendered = match value {
                 Value::Bool(value) => value.to_string(),
                 _ => value.as_str().unwrap_or("null").to_owned(),
             };
             println!("  {key:<22} {rendered}");
+        }
+        if let Some(message) = repo["analysis"]["error"]["message"].as_str() {
+            println!("  Arcana error: {message}");
+        } else {
+            println!(
+                "  Arcana: {}",
+                repo["analysis"]["freshness"].as_str().unwrap_or("unknown")
+            );
         }
         for step in repo["next_steps"]
             .as_array()
@@ -372,14 +342,9 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         "warlock-mcp: running diagnostics…",
         crate::progress::should_enable(parsed.json),
     );
-    let binaries: Vec<Value> = REQUIRED_TOOLS
+    let binaries: Vec<Value> = TOOLS
         .iter()
-        .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version, true))
-        .chain(
-            OPTIONAL_TOOLS
-                .iter()
-                .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version, false)),
-        )
+        .map(|tool| binary_report(tool, parsed.bundle.as_deref(), version))
         .collect();
     let runtimes: Vec<Value> = RUNTIMES
         .iter()
@@ -387,14 +352,14 @@ pub fn run(args: impl Iterator<Item = OsString>, version: &str) -> ExitCode {
         .collect();
     let repo = parsed.repo.as_deref().map(repo_report);
     let binaries_ok = binaries.iter().all(|binary| {
-        let found = binary["found"].as_bool().unwrap_or(false);
-        let matches = binary["matches_expected"].as_bool().unwrap_or(false);
-        let required = binary["required"].as_bool().unwrap_or(true);
-        (found && matches) || (!found && !required)
+        binary["found"].as_bool().unwrap_or(false)
+            && binary["matches_expected"].as_bool().unwrap_or(false)
     });
-    let repo_ok = parsed.repo.as_deref().is_none_or(|repo| repo.is_dir());
+    let repo_ok = repo
+        .as_ref()
+        .is_none_or(|r| r["exists"] == true && r["analysis"]["error"].is_null());
     let report = json!({
-        "schema": "warlock.doctor.v1",
+        "schema": "warlock.doctor.v2",
         "ok": binaries_ok && repo_ok,
         "expected_version": version,
         "binaries": binaries,
@@ -423,7 +388,7 @@ mod tests {
 
     #[test]
     fn parse_version_extracts_trailing_semver_tokens() {
-        assert_eq!(parse_version("lexicon 0.6.0").as_deref(), Some("0.6.0"));
+        assert_eq!(parse_version("arcana 0.6.0").as_deref(), Some("0.6.0"));
         assert_eq!(
             parse_version("go version go1.26.12 windows/amd64").as_deref(),
             Some("1.26.12")

@@ -47,6 +47,11 @@ impl LanguageAdapter for RustAdapter {
         ADAPTER_VERSION
     }
 
+    fn frontend_fingerprint(&self) -> Result<Option<String>, AdapterError> {
+        let cargo = discovery::selected_cargo();
+        super::fingerprint::frontend_files([("cargo", cargo.as_deref())])
+    }
+
     fn implementation_fingerprint(&self) -> String {
         super::fingerprint::source_fingerprint(
             ADAPTER_VERSION,
@@ -101,6 +106,14 @@ impl LanguageAdapter for RustAdapter {
     }
 
     fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
+        self.analyze_with_cancel(request, &|| false)
+    }
+
+    fn analyze_with_cancel(
+        &self,
+        request: &AdapterRequest,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Analysis, AdapterError> {
         if request.language != "rust" {
             return Err(AdapterError::new(format!(
                 "Rust adapter received language {:?}",
@@ -113,7 +126,7 @@ impl LanguageAdapter for RustAdapter {
                 request.repository.display()
             ))
         })?;
-        orchestrator::analyze(&repository, request)
+        orchestrator::analyze(&repository, request, cancelled)
             .map_err(|error| AdapterError::new(error.to_string()))
     }
 }

@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "warlock",
   "version": "0.2.4",
-  "description": "Local repository intelligence, architecture policy, and documentation governance with Lexicon, Arcana, Pitlord, and Archivist.",
+  "description": "Local repository analysis, architecture policy, and documentation governance through the pinned Warlock MCP server.",
   "author": {
     "name": "Lokee86"
   },

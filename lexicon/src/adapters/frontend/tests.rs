@@ -93,6 +93,7 @@ fn run(
         &TestRequest {
             protocol_version: expected_protocol,
         },
+        &|| false,
     )
 }
 

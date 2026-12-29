@@ -1002,6 +1002,7 @@ mod tests {
             sources,
             outgoing,
             relationships: 17,
+            source_languages: Default::default(),
         };
         let loader = FakeGraphLoader::new(graph);
         let engine = ScanEngine {
@@ -1190,6 +1191,7 @@ mod tests {
             sources,
             outgoing,
             relationships: rel_count,
+            source_languages: Default::default(),
         };
         let loader = FakeGraphLoader::new(graph);
         let engine = ScanEngine {

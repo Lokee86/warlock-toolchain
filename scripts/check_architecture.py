@@ -23,11 +23,16 @@ SOURCES = ("*.rs", "Cargo.toml", "*/Cargo.toml", "Cargo.lock", "*/Cargo.lock",
 def stage(destination, base=None, *, sources=SOURCES):
     destination.mkdir(parents=True)
     if base:
-        data = subprocess.check_output(["git", "archive", base, "--", *sources], cwd=ROOT)
+        # Keep committed LF bytes when a renamed file moves under eol=lf.
+        data = subprocess.check_output(
+            ["git", "-c", "core.autocrlf=false", "archive", base, "--", *sources], cwd=ROOT,
+        )
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             if any(not (m.isfile() or m.isdir()) for m in archive):
                 raise ValueError("Unexpected link in baseline")
-            archive.extractall(destination, filter="data")
+            # Extracting files creates parents. Windows extended paths reject
+            # the raw slash-separated names used for tar directory metadata.
+            archive.extractall(destination, members=(m for m in archive if m.isfile()), filter="data")
         return
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *sources],
@@ -56,6 +61,28 @@ def packages(root):
     return result
 
 
+def validate_crate(root, crate, paths, allowed, nested):
+    name = crate["name"]
+    path = paths[name]
+    for target in crate["targets"]:
+        src = Path(target["src_path"]).resolve()
+        if not src.is_relative_to(root / path) or any(src.is_relative_to(root / n) for n in nested):
+            raise ValueError(f"{path}/Cargo.toml: target outside its own crate: {src}")
+    for dep in crate["dependencies"]:
+        target = dep["name"]
+        if not dep.get("path") and target not in paths:
+            continue
+        # Pitlord sees normalized fact constructors in fixtures and examples.
+        # Runtime code must still go through arcana-index.
+        if (name, target) == ("arcana", "lexicon") and dep["kind"] != "dev":
+            raise ValueError(f"{path}/Cargo.toml: arcana -> lexicon is restricted to dev-dependencies")
+        # Cargo can drop the Windows extended-path prefix on dependencies.
+        if (target not in allowed[name] or not dep.get("path")
+                or not Path(dep["path"]).samefile(root / paths[target])):
+            raise ValueError(f"{path}/Cargo.toml: forbidden {dep['kind'] or 'normal'} dependency "
+                             f"{name} -> {target} (allowed: {', '.join(allowed[name]) or 'none'})")
+
+
 def import_policy(root, crates, allowed):
     """Use Cargo's real package names even for renamed and inactive dependencies."""
     paths = {c["name"]: Path(c["manifest_path"]).parent.relative_to(root).as_posix() for c in crates}
@@ -77,17 +104,7 @@ def import_policy(root, crates, allowed):
         path = paths[name]
         nested = [p for p in paths.values() if p.startswith(path + "/")]
         areas.append({"id": name, "paths": [path], "exclude_paths": sorted(nested)})
-        for target in crate["targets"]:
-            src = Path(target["src_path"]).resolve()
-            if not src.is_relative_to(root / path) or any(src.is_relative_to(root / n) for n in nested):
-                raise ValueError(f"{path}/Cargo.toml: target outside its own crate: {src}")
-        for dep in crate["dependencies"]:
-            target = dep["name"]
-            if not dep.get("path") and target not in paths:
-                continue
-            if target not in allowed[name] or not dep.get("path") or Path(dep["path"]) != root / paths[target]:
-                raise ValueError(f"{path}/Cargo.toml: forbidden {dep['kind'] or 'normal'} dependency "
-                                 f"{name} -> {target} (allowed: {', '.join(allowed[name]) or 'none'})")
+        validate_crate(root, crate, paths, allowed, nested)
         forbidden = sorted(paths.keys() - {name, *allowed[name]})
         if forbidden:
             rules.append({"id": f"{name}-imports", "type": "forbid_dependency", "from_areas": [name],
@@ -177,9 +194,21 @@ def report_changes(previous, current):
     return blocked > 0
 
 
+def index(repo, binaries, legacy_adapters):
+    source = ["--repo", repo, "--languages", "rust", "--adapters"]
+    if legacy_adapters is not None:
+        # The independent CI checker is pinned to Warlock v0.5.4.
+        subprocess.run([binaries / "lexicon", "init", *source, legacy_adapters.resolve()], check=True)
+        subprocess.run([binaries / "arcana", "sync"], cwd=repo, check=True)
+    else:
+        subprocess.run([binaries / "arcana", "init", "--state", repo / ".warlock/arcana",
+                        *source, ROOT / "lexicon/adapters"], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--legacy-adapters", type=Path, help="Use the split CLIs and adapters from the pinned checker")
     parser.add_argument("--base", help="Full commit SHA to compare against")
     parser.add_argument("--output", type=Path, default=ROOT / ".tmp/pitlord")
     args = parser.parse_args()
@@ -191,11 +220,6 @@ def main():
     subprocess.run([pitlord, "validate", "--policy", policy], check=True)
     subprocess.run([pitlord, "check", "--repo", ROOT, "--policy", policy], check=True, timeout=120)
 
-    def index(repo):
-        subprocess.run([binaries / "lexicon", "init", "--repo", repo, "--languages", "rust",
-                        "--adapters", ROOT / "lexicon/adapters"], check=True)
-        subprocess.run([binaries / "arcana", "sync"], cwd=repo, check=True)
-
     def scan(repo, fmt):
         return subprocess.check_output([pitlord, "scan", "--repo", repo, "--analyzers",
                                         "architecture,semantic", "--format", fmt], timeout=240)
@@ -205,7 +229,7 @@ def main():
         stage(repo)
         allowed = json.loads((POLICIES / "imports.json").read_text(encoding="utf-8"))
         boundaries = import_policy(repo, packages(repo), allowed)
-        index(repo)
+        index(repo, binaries, args.legacy_adapters)
         check_graph(pitlord, repo, boundaries, allowed, output)
         current = json.loads(scan(repo, "json"))["findings"]
         (output / "scan.sarif").write_bytes(scan(repo, "sarif"))
@@ -217,7 +241,7 @@ def main():
             raise ValueError("Expected a full Git commit SHA for --base")
         previous = Path(tmp) / "base"
         stage(previous, base)
-        index(previous)
+        index(previous, binaries, args.legacy_adapters)
         return int(report_changes(json.loads(scan(previous, "json"))["findings"], current))
 
 

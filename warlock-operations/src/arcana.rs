@@ -2,37 +2,13 @@ use std::fs::File;
 use std::path::Path;
 
 use ::arcana::benchmark::{BenchmarkCommand, BenchmarkConfig, run_mutation_benchmark};
-use ::arcana::operator::{self, Command, SemanticQueryCommand, SyncCommand, VectorizeCommand};
+use ::arcana::operator::{self, Command, SemanticQueryCommand, VectorizeCommand};
 use ::arcana::protocol::ProtocolSnapshot;
 use serde_json::{Value, json};
 
 use crate::catalog::{Arguments, Fields};
 use crate::workspace::{Workspace, confined, relative};
 use crate::{Error, Result};
-
-pub(crate) fn sync(
-    workspace: &Workspace,
-    register: bool,
-    warnings: &mut Vec<String>,
-) -> Result<Value> {
-    let prior = workspace.lexicon_snapshot(None)?;
-    let executable = register.then(|| workspace.arcana_binary()).transpose()?;
-    let (summary, sync_warnings) = operator::run_sync_with_warnings(
-        &SyncCommand {
-            lexicon: workspace.lexicon_root(),
-            state: workspace.arcana_root(),
-            register,
-            fail_on_warnings: false,
-        },
-        executable.as_deref(),
-    )
-    .map_err(failure)?;
-    let state = workspace.state()?;
-    let result = json!({"snapshot": state["arcana"], "requested_lexicon_snapshot": prior,
-        "state": state, "summary": summary.trim(), "warnings": sync_warnings});
-    warnings.extend(sync_warnings);
-    Ok(result)
-}
 
 pub(crate) fn query(workspace: &Workspace, name: &str, options: &Fields) -> Result<Value> {
     let op = name.trim_start_matches("warlock_arcana_");
@@ -50,14 +26,15 @@ pub(crate) fn query(workspace: &Workspace, name: &str, options: &Fields) -> Resu
             confined(&workspace.root, relative(value)?)?;
         }
     }
-    let (snapshot, directory) = workspace.graph_snapshot(selection)?;
+    let selected = workspace.graph_snapshot_for_query(selection)?;
     let mut request = options.clone();
     request.remove("snapshot");
-    if let Some(other) = options.word("other_snapshot") {
-        request.insert(
-            "other_snapshot".to_owned(),
-            json!(workspace.graph_snapshot(Some(other))?.1),
-        );
+    let other = options
+        .word("other_snapshot")
+        .map(|id| workspace.graph_snapshot(Some(id)))
+        .transpose()?;
+    if let Some(other) = &other {
+        request.insert("other_snapshot".to_owned(), json!(other.directory));
     }
     if matches!(
         op,
@@ -79,7 +56,11 @@ pub(crate) fn query(workspace: &Workspace, name: &str, options: &Fields) -> Resu
     }
     request.insert("id".to_owned(), json!(1));
     request.insert("op".to_owned(), json!(op));
-    let graph = ProtocolSnapshot::open(directory).map_err(failure)?;
+    let graph = match &selected.pin {
+        Some(pin) => pin.protocol(),
+        None => ProtocolSnapshot::open(&selected.directory),
+    }
+    .map_err(failure)?;
     let result = graph.handle_line(&Value::Object(request).to_string());
     if result["ok"] != true {
         return Err(Error::new(
@@ -89,16 +70,13 @@ pub(crate) fn query(workspace: &Workspace, name: &str, options: &Fields) -> Resu
                 .unwrap_or("Arcana query failed."),
         ));
     }
-    Ok(json!({"snapshot": snapshot, "result": result["result"]}))
+    Ok(
+        json!({"snapshot": selected.id, "snapshot_id": selected.pin.as_ref().map(|p|&p.snapshot_id), "result": result["result"]}),
+    )
 }
 
 pub(crate) fn run(workspace: &Workspace, name: &str, arguments: &Fields) -> Result<Value> {
     match name {
-        "warlock_arcana_sync" => sync(
-            workspace,
-            arguments.enabled("register_consumer"),
-            &mut Vec::new(),
-        ),
         "warlock_arcana_import_facts" | "warlock_arcana_update_facts" => {
             import(workspace, name == "warlock_arcana_update_facts", arguments)
         }
@@ -113,12 +91,14 @@ pub(crate) fn run(workspace: &Workspace, name: &str, arguments: &Fields) -> Resu
 
 fn import(workspace: &Workspace, update: bool, args: &Fields) -> Result<Value> {
     let facts = workspace.file(args.word("facts").unwrap())?;
-    let mut command = if update {
-        let (_, base) = workspace.graph_snapshot(args.word("snapshot"))?;
+    let base = update
+        .then(|| workspace.graph_snapshot(args.word("snapshot")))
+        .transpose()?;
+    let mut command = if let Some(base) = &base {
         let mut command = vec![
             "update-facts".into(),
             "--base".into(),
-            path_arg(&base.join("repository.manifest"))?,
+            path_arg(&base.directory.join("repository.manifest"))?,
         ];
         for path in args.words("changed_paths") {
             confined(&workspace.root, relative(&path)?)?;
@@ -209,15 +189,20 @@ fn benchmark(workspace: &Workspace, args: &Fields) -> Result<Value> {
 
 fn embeddings(workspace: &Workspace, vectorize: bool, args: &Fields) -> Result<Value> {
     let endpoint = workspace.endpoint()?.to_owned();
-    let (snapshot, _) = workspace.graph_snapshot(None)?;
+    let pin = workspace.pin(None)?;
+    let snapshot = &pin.generation;
     let state = workspace.arcana_root();
     if vectorize {
-        let summary = operator::run_vectorize(&VectorizeCommand {
-            state,
-            endpoint,
-            batch_size: args.number("batch_size", 32) as usize,
-            batch_concurrency: args.number("batch_concurrency", 1) as usize,
-        })
+        let summary = operator::run_vectorize_pinned(
+            &VectorizeCommand {
+                repo: workspace.root.clone(),
+                state,
+                endpoint,
+                batch_size: args.number("batch_size", 32) as usize,
+                batch_concurrency: args.number("batch_concurrency", 1) as usize,
+            },
+            &pin,
+        )
         .map_err(failure)?;
         return Ok(json!({"snapshot": snapshot, "summary": summary.trim()}));
     }
@@ -227,14 +212,18 @@ fn embeddings(workspace: &Workspace, vectorize: bool, args: &Fields) -> Result<V
             "Arcana uses vectors for the current managed snapshot.",
         ));
     }
-    let output = operator::run_semantic_query(&SemanticQueryCommand {
-        state,
-        expected_snapshot: Some(snapshot.clone()),
-        endpoint,
-        query: args.word("query").unwrap().to_owned(),
-        limit: args.number("limit", 10) as usize,
-        json: true,
-    })
+    let output = operator::run_semantic_query_pinned(
+        &SemanticQueryCommand {
+            repo: workspace.root.clone(),
+            state,
+            expected_generation: Some(snapshot.clone()),
+            endpoint,
+            query: args.word("query").unwrap().to_owned(),
+            limit: args.number("limit", 10) as usize,
+            json: true,
+        },
+        &pin,
+    )
     .map_err(failure)?;
     Ok(json!({"snapshot": snapshot, "result": serde_json::from_str::<Value>(&output)?}))
 }

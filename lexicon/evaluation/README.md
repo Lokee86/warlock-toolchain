@@ -12,7 +12,7 @@ Corpus counts are dated evidence. They are not permanent performance guarantees 
 
 ## Commands
 
-From the Lexicon repository root:
+Use [current development verification](../docs/DEVELOPMENT.md) for the live adapter library and Arcana. The commands below record the historical standalone adapter workloads. Run them with the source revision documented by the relevant validation record.
 
 ```text
 python evaluation/bootstrap_corpus.py
@@ -25,7 +25,7 @@ python evaluation/run_validation.py --jobs 3
 
 `inventory_workspace.py` reports which configured local corpus repositories and runtimes are currently available.
 
-`run_tests.py` runs the application suite and every adapter suite with the repository's canonical commands.
+`run_tests.py` records the standalone Go application and adapter test matrix.
 
 `run_validation.py` builds required adapters, scans every selected case twice, validates both JSONL outputs, compares them byte-for-byte, checks positive and expected-negative relation gates, writes bounded audit samples, and generates combined reports.
 

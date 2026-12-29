@@ -21,15 +21,15 @@ The diagnostic output is opt-in through `LEXICON_PERF=1`. Timers are scoped to d
 
 ## Reproducible harness
 
-`lexicon/evaluation/performance/incremental_phase0.py` creates a temporary source checkout. With no `--source`, it generates a deterministic synthetic Python chain; with `--source`, it archives the given Git repository at HEAD, never including its working tree edits. It runs the production `lexicon init/scan` command over clean, edited-twice, deliberately dirty private mirror, add/delete and rename cases, preserving structured stage evidence. `--max-steps`, `--cold-timeout`, `--timeout` and optional `--interrupt` bound expensive/incomplete runs. The script deletes its disposable source/tree on exit and records no changes to the caller's checkout.
+[lexicon/evaluation/performance/incremental_phase0.py](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental_phase0.py) creates a temporary source checkout. With no `--source`, it generates a deterministic synthetic Python chain; with `--source`, it archives the given Git repository at HEAD, never including its working tree edits. It runs the production `lexicon init/scan` command over clean, edited-twice, deliberately dirty private mirror, add/delete and rename cases, preserving structured stage evidence. `--max-steps`, `--cold-timeout`, `--timeout` and optional `--interrupt` bound expensive/incomplete runs. The script deletes its disposable source/tree on exit and records no changes to the caller's checkout.
 
-Example: pass the freshly built Lexicon binary to `--binary`, the current `lexicon/adapters` folder to `--adapters`, and an output JSON destination. For Hermes, pass `--source` pointing at an existing Hermes Git checkout. The current scanner's full Python adapter duration is reported separately from total cold initialization; do not substitute one for the other.
+Example: pass the freshly built Lexicon binary to `--binary`, the current [lexicon/adapters](https://github.com/Lokee86/warlock-toolchain/tree/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/adapters) folder to `--adapters`, and an output JSON destination. For Hermes, pass `--source` pointing at an existing Hermes Git checkout. The current scanner's full Python adapter duration is reported separately from total cold initialization; do not substitute one for the other.
 
 ## First controlled baseline: synthetic Python (60 modules + initializer)
 
 Source: synthetic Git-independent fixture, 61 indexed Python files, approximately 2.47–2.52 KB.
 Binary: instrumented development-profile Rust Lexicon build from the Phase 0 worktree (initial sample before the final hash-failure diagnostic was added).
-Raw structured evidence: `lexicon/evaluation/performance/incremental-phase0-synthetic-2026-10-01.json`.
+Raw structured evidence: [lexicon/evaluation/performance/incremental-phase0-synthetic-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase0-synthetic-2026-10-01.json).
 
 | Operation | End-to-end wall | Source inventory | File-object reads for dependency rebuild | Scoped Python adapter |
 | --- | ---: | ---: | ---: | ---: |
@@ -54,7 +54,7 @@ This second run used the same instrumented development binary after adding expli
 
 The **clean-mirror Git hash call failed** in all four runs, even with a successful private-Git clean-state check. It attempted to hash 1,001 files (about 43.8 KB) before returning an unusable result and falling back. This identifies a second investigation inside Phase 1: resolve the hash subprocess failure before replacing the mirror algorithm. Planning decoded every one of the 1,001 file objects plus the shared object and took **415.916 ms** and **458.321 ms** in the two edited runs, respectively. The selected incremental Python adapter consumed only 3.8–4.8 ms. These are development-profile, small-byte synthetic figures, not a promise of Hermes wall-clock performance.
 
-Evidence: `lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json`.
+Evidence: [lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json).
 
 ## Larger synthetic scaling sample (1,000 modules + initializer)
 
@@ -69,7 +69,7 @@ This second run used the same instrumented development binary after adding expli
 
 The **clean-mirror Git hash call failed** in all four runs, even with a successful private-Git clean-state check. It attempted to hash 1,001 files (about 43.8 KB) before returning an unusable result and falling back. This identifies a second investigation inside Phase 1: resolve the hash subprocess failure before replacing the mirror algorithm. Planning decoded every one of the 1,001 file objects plus the shared object and took **415.916 ms** and **458.321 ms** in the two edited runs, respectively. The selected incremental Python adapter consumed only 3.8–4.8 ms. These are development-profile, small-byte synthetic figures, not a promise of Hermes wall-clock performance.
 
-Evidence: `lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json`.
+Evidence: [lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json).
 
 ## Larger synthetic scaling sample (1,000 modules + initializer)
 
@@ -84,7 +84,7 @@ This second run used the same instrumented development binary after adding expli
 
 The **clean-mirror Git hash call failed** in all four runs, even with a successful private-Git clean-state check. It attempted to hash 1,001 files (about 43.8 KB) before returning an unusable result and falling back. This identifies a second investigation inside Phase 1: resolve the hash subprocess failure before replacing the mirror algorithm. Planning decoded every one of the 1,001 file objects plus the shared object and took **415.916 ms** and **458.321 ms** in the two edited runs, respectively. The selected incremental Python adapter consumed only 3.8–4.8 ms. These are development-profile, small-byte synthetic figures, not a promise of Hermes wall-clock performance.
 
-Evidence: `lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json`.
+Evidence: [lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json).
 
 ## Larger synthetic scaling sample (1,000 modules + initializer)
 
@@ -99,7 +99,7 @@ This second run used the same instrumented development binary after adding expli
 
 The **clean-mirror Git hash call failed** in all four runs, even with a successful private-Git clean-state check. It attempted to hash all 1,001 files (about 43.8 KB) before returning an unusable result and falling back. Phase 1 must determine and fix this failure before discarding the Git-backed optimization. Planning decoded every one of the 1,001 file objects plus the shared object, taking **415.916 ms** and **458.321 ms** in the edited runs. The selected incremental Python adapter took only 3.8–4.8 ms. These figures are from a development-profile binary and are not Hermes timing targets.
 
-Evidence: `lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json`.
+Evidence: [lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase0-synthetic1000-2026-10-01.json).
 
 ## Bounded pinned-Hermes production sample (incomplete cold run)
 
@@ -114,7 +114,7 @@ The initial `lexicon init` exceeded its deliberate **120-second timeout** (121.5
 
 This is **right-censored evidence**, not a full cold baseline, incremental baseline, or an apples-to-apples comparison with the historical September Hermes run. The harness terminated the subprocess tree on timeout and discarded its temporary checkout. Do not increase synchronous refactor-tool timeouts to compensate; Phase 1/2 work can be based on the reproducible scope and mirror evidence while full pinned-Hermes acceptance remains a Phase 5 gate.
 
-Evidence: `lexicon/evaluation/performance/incremental-phase0-hermes-2026-10-01.json`.
+Evidence: [lexicon/evaluation/performance/incremental-phase0-hermes-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase0-hermes-2026-10-01.json).
 
 ## Prior Hermes evidence (historical, not a current comparative baseline)
 
@@ -132,12 +132,12 @@ An earlier production-path diagnostic on the active Phase 5.8 Hermes tree report
 
 | Boundary | Implementation and evidence |
 | --- | --- |
-| Timing/opt-in contract | `lexicon/src/perf.rs`, existing adapter/Interstack counters |
-| Source inventory/index/copy | `lexicon/src/repository/mirror.rs`, `lexicon/src/repository/mirror_index.rs` |
-| Dependency reconstruction/scope | `lexicon/src/storage/dependency.rs`, `lexicon/src/scan/planner.rs` |
-| Adapter, materialization and publication | `lexicon/src/scan/analysis_run.rs`, `lexicon/src/scan/execute.rs`, `lexicon/src/scan/engine.rs` |
-| Reproducible production harness | `lexicon/evaluation/performance/incremental_phase0.py`, `lexicon/evaluation/performance/incremental_phase0_support.py`, baseline JSON |
-| Correctness guards | `lexicon/tests/source_mirror.rs`, `lexicon/tests/dependency_topology.rs`, `lexicon/tests/scan_planning.rs`, `lexicon/tests/scan_engine.rs` |
+| Timing/opt-in contract | [lexicon/src/perf.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/perf.rs), existing adapter/Interstack counters |
+| Source inventory/index/copy | [lexicon/src/repository/mirror.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/repository/mirror.rs), [lexicon/src/repository/mirror_index.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/repository/mirror_index.rs) |
+| Dependency reconstruction/scope | [lexicon/src/storage/dependency.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency.rs), [lexicon/src/scan/planner.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/scan/planner.rs) |
+| Adapter, materialization and publication | [lexicon/src/scan/analysis_run.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/scan/analysis_run.rs), [lexicon/src/scan/execute.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/scan/execute.rs), [lexicon/src/scan/engine.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/scan/engine.rs) |
+| Reproducible production harness | [lexicon/evaluation/performance/incremental_phase0.py](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental_phase0.py), [lexicon/evaluation/performance/incremental_phase0_support.py](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental_phase0_support.py), baseline JSON |
+| Correctness guards | [lexicon/tests/source_mirror.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/tests/source_mirror.rs), [lexicon/tests/dependency_topology.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/tests/dependency_topology.rs), [lexicon/tests/scan_planning.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/tests/scan_planning.rs), [lexicon/tests/scan_engine.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/tests/scan_engine.rs) |
 
 Next phases remain separate: Phase 1 repairs source detection; Phases 2–4 install and maintain the persistent snapshot-scoped dependency index and remove full-object planning.
 

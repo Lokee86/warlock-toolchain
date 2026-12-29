@@ -17,14 +17,28 @@ fn progress_label(command: &cli::Command) -> Option<&'static str> {
     Some(match command {
         cli::Command::ImportFacts(_) => "arcana: importing facts…",
         cli::Command::UpdateFacts(_) => "arcana: updating snapshot…",
-        cli::Command::Sync(_) => "arcana: syncing graph…",
+        cli::Command::Repository(args) => return repository_progress_label(args),
         cli::Command::Status(_) => "arcana: checking status…",
-        cli::Command::Query(_) => "arcana: running query…",
+        cli::Command::Query(_) | cli::Command::SnapshotQuery(_) => "arcana: running query…",
         cli::Command::Impact(_) => "arcana: computing impact…",
         cli::Command::Vectorize(_) => "arcana: vectorizing graph…",
         cli::Command::SemanticQuery(_) => "arcana: running semantic query…",
         cli::Command::Benchmark(_) => "arcana: running benchmark…",
         _ => return None,
+    })
+}
+
+fn repository_progress_label(args: &[String]) -> Option<&'static str> {
+    Some(match args.first()?.as_str() {
+        "init" => "arcana: initializing repository…",
+        "scan" => "arcana: scanning repository…",
+        "rebuild" => "arcana: rebuilding repository…",
+        "inspect" => "arcana: inspecting artifact…",
+        "doctor" => "arcana: running diagnostics…",
+        "export" => "arcana: exporting facts…",
+        "gc" => "arcana: pruning generations…",
+        "watch" => return None,
+        _ => "arcana: querying index…",
     })
 }
 
@@ -59,6 +73,12 @@ fn main() -> ExitCode {
             progress.finish();
             return run_benchmark_command(arguments, json_diag);
         }
+        Ok(cli::Command::Repository(args)) => {
+            let code =
+                arcana::commands::run_with_signals(args, &mut std::io::stdout(), &mut stderr);
+            progress.finish();
+            return ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
         Ok(command) => dispatch_command(command),
         Err(error) => {
             progress.finish();
@@ -88,11 +108,10 @@ fn dispatch_command(command: cli::Command) -> Result<String, (cli_diagnostics::E
     match command {
         cli::Command::ImportFacts(command) => cli::run_import_facts(&command)
             .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
-        cli::Command::Sync(command) => {
-            cli::run_sync(&command).map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string()))
-        }
+        cli::Command::SnapshotQuery(command) => cli::run_snapshot_query(&command)
+            .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
         cli::Command::Status(command) => {
-            cli::run_status(&command).map_err(|e| (cli_diagnostics::sync_class(&e), e.to_string()))
+            cli::run_status(&command).map_err(|e| (cli_diagnostics::io_class(&e), e.to_string()))
         }
         cli::Command::UpdateFacts(command) => cli::run_update_facts(&command)
             .map_err(|e| (cli_diagnostics::command_class(&e), e.to_string())),
@@ -107,7 +126,10 @@ fn dispatch_command(command: cli::Command) -> Result<String, (cli_diagnostics::E
         cli::Command::Protocol(command) => cli::run_protocol(&command)
             .map(|()| String::new())
             .map_err(|e| (cli_diagnostics::protocol_class(&e), e.to_string())),
-        cli::Command::Help | cli::Command::Version | cli::Command::Benchmark(_) => {
+        cli::Command::Help
+        | cli::Command::Version
+        | cli::Command::Benchmark(_)
+        | cli::Command::Repository(_) => {
             unreachable!("non-dispatch commands are handled before dispatch")
         }
     }

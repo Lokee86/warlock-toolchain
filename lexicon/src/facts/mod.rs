@@ -10,12 +10,12 @@ mod validate;
 
 pub use declaration::{DeclarationFacts, ParameterFact};
 pub use jsonl::FactStream;
-pub(crate) use jsonl::{record_from_value, sort_records, tagged_record_value};
+pub use jsonl::{record_from_value, sort_records, tagged_record_value};
 pub use model::{
     EdgeRecord, FACT_SCHEMA_VERSION, FactHeader, FactRecord, NodeRecord, SourceSpan,
     UnresolvedRecord,
 };
-pub(crate) use order::compare as compare_records;
+pub use order::compare as compare_records;
 pub use validate::ValidationError;
 
 pub(crate) fn validate_parts(

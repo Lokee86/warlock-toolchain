@@ -16,6 +16,7 @@ pub struct AdapterHost {
     root: PathBuf,
     adapters: BTreeMap<String, Arc<dyn LanguageAdapter>>,
     generic: Arc<dyn LanguageAdapter>,
+    builtin_python: bool,
 }
 
 impl AdapterHost {
@@ -25,11 +26,13 @@ impl AdapterHost {
             root: root.clone(),
             adapters: BTreeMap::new(),
             generic: Arc::new(GenericAdapter),
+            builtin_python: false,
         };
         host.register("blood", Arc::new(BloodAdapter::new()));
         host.register("c-family", Arc::new(CFamilyAdapter));
         host.register("csharp", Arc::new(CSharpAdapter::new(&root)));
         host.register("python", Arc::new(PythonAdapter));
+        host.builtin_python = true;
         host.register("gdscript", Arc::new(GdscriptAdapter));
         host.register("go", Arc::new(GoAdapter::new(&root)));
         host.register("java", Arc::new(JavaAdapter));
@@ -46,7 +49,16 @@ impl AdapterHost {
     }
 
     pub fn register(&mut self, language: impl Into<String>, adapter: Arc<dyn LanguageAdapter>) {
-        self.adapters.insert(language.into(), adapter);
+        let language = language.into();
+        if language == "python" {
+            self.builtin_python = false;
+        }
+        self.adapters.insert(language, adapter);
+    }
+
+    /// Registered replacements must always receive their ordinary analysis request.
+    pub fn builtin_python(&self) -> Option<PythonAdapter> {
+        self.builtin_python.then_some(PythonAdapter)
     }
 
     pub fn register_generic(&mut self, adapter: Arc<dyn LanguageAdapter>) {
@@ -58,11 +70,28 @@ impl AdapterHost {
     }
 
     pub fn fingerprint(&self, language: &str) -> Result<String, AdapterError> {
+        self.fingerprint_with_config(language, 1)
+    }
+
+    /// Include the caller’s analysis configuration version in the adapter identity.
+    pub fn fingerprint_with_config(
+        &self,
+        language: &str,
+        config_version: u64,
+    ) -> Result<String, AdapterError> {
         let adapter = self.adapter(language)?;
-        fingerprint::adapter_fingerprint(language, adapter.as_ref())
+        fingerprint::adapter_fingerprint(language, adapter.as_ref(), config_version)
     }
 
     pub fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
+        self.analyze_with_cancel(request, &|| false)
+    }
+
+    pub fn analyze_with_cancel(
+        &self,
+        request: &AdapterRequest,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Analysis, AdapterError> {
         let adapter = self.adapter(&request.language)?;
 
         let contract = adapter.contract();
@@ -81,7 +110,10 @@ impl AdapterHost {
             )));
         }
 
-        let mut analysis = adapter.analyze(request)?;
+        let mut analysis = adapter.analyze_with_cancel(request, cancelled)?;
+        if cancelled() {
+            return Err(AdapterError::new("adapter cancelled"));
+        }
         analysis.restrict_incremental_ownership();
         let canonical_started = crate::perf::start();
         analysis

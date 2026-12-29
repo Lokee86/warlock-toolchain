@@ -4,15 +4,15 @@ Lexicon changes must preserve deterministic semantic evidence and explicit owner
 
 ## Before changing code
 
-If you are adding a language or substantially changing an adapter, read [docs/ADAPTER_AUTHORING.md](docs/ADAPTER_AUTHORING.md) first. It defines the current Rust-native authoring target and the additional compatibility work required when the adapter must run in the recommended Go Lexicon.
+If you are adding a language or substantially changing an adapter, read [docs/ADAPTER_AUTHORING.md](docs/ADAPTER_AUTHORING.md) first. It defines the native Rust contract and frontend verification requirements.
 
 Identify the owning layer:
 
 - native language extraction belongs in `src/adapters/<language>/`;
-- Go-runtime compatibility/parity implementations belong in `adapters/<language>/`;
+- helper runtimes and adapter fixtures belong in `adapters/`;
 - native adapter registration belongs in `src/adapters/host.rs` and `src/languages/`;
-- scan planning, storage, consumers, and watch behavior belong to their Rust library modules rather than adapters;
-- Rust CLI presentation belongs in `../lexicon-cli/`;
+- scan planning and fact storage belong in `../arcana/index/`;
+- managed lifecycle and CLI presentation belong in `../arcana/`;
 - public format meaning belongs in `spec/`.
 
 Do not add consumer-specific graph, ranking, or documentation policy to Lexicon facts or adapters.
@@ -35,17 +35,16 @@ Semantic changes must preserve:
 
 Run focused tests while developing, then the complete affected matrix before completion. The canonical commands are documented in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-Cross-cutting changes should finish with:
+Run the shared component matrix before submitting cross-cutting changes.
 
 ```text
-python evaluation/run_tests.py
+python scripts/workflow.py test
 ```
 
-Concurrency changes must also run:
+Changes to Go helper concurrency require:
 
 ```text
-go test -race ./...
-go -C adapters/go test -race ./...
+go -C adapters/go-semantic test -race ./...
 ```
 
 Semantic output changes require facts-v1 validation, a semantic report, repeat-run comparison, and the relevant corpus cases. Update `evaluation/validation/baseline.json` only through a complete passing validation run.

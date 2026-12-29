@@ -731,3 +731,42 @@ fn path_dependency_targets_only_the_importable_library() {
             && record["target"] == custom_tests
     }));
 }
+
+#[test]
+fn unreferenced_file_keeps_library_identity_when_test_targets_change() {
+    let dir = std::env::temp_dir().join(format!(
+        "lexicon-rust-fallback-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let write = |relative: &str, text: &str| {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"stable-owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write("src/lib.rs", "pub fn library() {}\n");
+    write("src/main.rs", "fn main() {}\n");
+    write("src/orphan.rs", "pub fn orphan() {}\n");
+    let repo = dir.canonicalize().unwrap();
+    let analyze = || -> Vec<Value> {
+        orchestrator::generate(&repo, None, None)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let first = analyze();
+    let id = node_id(&first, "stable-owner::stable_owner::orphan").to_owned();
+    write("tests/zzz.rs", "#[test] fn test_case() {}\n");
+    write("benches/zzz.rs", "fn main() {}\n");
+    let second = analyze();
+    assert_eq!(node_id(&second, "stable-owner::stable_owner::orphan"), id);
+    std::fs::remove_dir_all(dir).unwrap();
+}

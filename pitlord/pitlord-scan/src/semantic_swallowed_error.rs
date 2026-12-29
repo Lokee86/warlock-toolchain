@@ -549,6 +549,7 @@ mod tests {
             sources: nodes,
             outgoing,
             relationships: 3,
+            source_languages: Default::default(),
         }
     }
 
@@ -675,6 +676,7 @@ mod tests {
                 ],
                 outgoing,
                 relationships: 1,
+                source_languages: Default::default(),
             };
             let ctx = AnalyzerContext {
                 graph: &graph,

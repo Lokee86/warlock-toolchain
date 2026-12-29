@@ -1,0 +1,276 @@
+//! Atomic publication of one immutable index and graph. Only the managed
+//! writer installs generations. Readers never inspect pending work or repair it.
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::Path;
+use std::sync::Mutex;
+
+use arcana_graph::protocol::{ProtocolError, ProtocolSnapshot};
+use arcana_index::config::reject_symlink_path;
+use fs2::FileExt;
+
+pub(crate) mod gc;
+mod journal;
+pub(crate) mod locations;
+mod manifest;
+pub(crate) mod state;
+mod symbols;
+mod writer;
+
+pub use symbols::SymbolLookup;
+
+pub fn pin_repository_symbols(
+    repo: &Path,
+    state: &Path,
+    generation: Option<&str>,
+) -> io::Result<SymbolLookup> {
+    crate::managed::config::verify_repository(repo, state)?;
+    SymbolLookup::open(state, generation)
+}
+
+pub(crate) fn lookup_snapshot(root: &Path, snapshot: &str) -> io::Result<SymbolLookup> {
+    if snapshot.trim().is_empty() || snapshot.eq_ignore_ascii_case("CURRENT") {
+        SymbolLookup::open(root, None)
+    } else {
+        let (generation, lease) = select_snapshot(root, snapshot)?;
+        let lookup = SymbolLookup::read(root, &generation, lease).map_err(damaged_if_missing)?;
+        if lookup.snapshot_id() != snapshot {
+            return Err(invalid("history does not match generation"));
+        }
+        Ok(lookup)
+    }
+}
+#[cfg(test)]
+use gc::{graph_deletions, prune_graphs};
+pub(crate) use journal::recover;
+#[cfg(test)]
+use state::Publication;
+pub use state::{Head, Pin};
+use state::{
+    check_history, damaged_if_missing, digest, generation_dir, index, invalid, no_current, pointer,
+    reader_lease,
+};
+pub(crate) use writer::publish;
+
+impl Pin {
+    /// Keep this pin alive for the session. The export uses recorded adapter
+    /// choices, even when a path alone would select another language.
+    pub fn protocol(&self) -> Result<ProtocolSnapshot, ProtocolError> {
+        let query = self.take_validated_query()?;
+        let snapshot = match query {
+            Some(query) => ProtocolSnapshot::from_validated(query),
+            None => ProtocolSnapshot::open(&self.graph)?,
+        };
+        Ok(snapshot.with_source_languages(self.source_languages()?))
+    }
+}
+
+/// Read metadata while holding a writer or reclamation lock. Call pin for
+/// every read that must retain access to the underlying files.
+pub(crate) fn current(root: &Path) -> io::Result<Option<Head>> {
+    pointer(root)?
+        .map(|g| {
+            manifest::load(root, &g)
+                .map(|pair| pair.0)
+                .map_err(damaged_if_missing)
+        })
+        .transpose()
+}
+
+/// A forced rebuild can repair a damaged graph, but never trusts a corrupt
+/// pointer or an unauthenticated index as its source of facts.
+pub(crate) fn current_index_id_for_rebuild(root: &Path) -> io::Result<Option<String>> {
+    let Some(generation) = pointer(root)? else {
+        return Ok(None);
+    };
+    let path = generation_dir(root, &generation)?;
+    let record = manifest::Manifest::read_for_rebuild(&path, &generation)?;
+    index(root, &record.snapshot_id)?;
+    Ok(Some(record.snapshot_id))
+}
+
+/// Pin the selected physical generation. An explicit generation has to have
+/// been committed in this store. Never silently replace it with a newer one.
+pub fn pin(root: &Path, generation: Option<&str>) -> io::Result<Pin> {
+    pin_inner(root, generation, false)
+}
+
+/// Pin a pair and retain its validated graph for one graph query session.
+pub fn pin_for_query(root: &Path, generation: Option<&str>) -> io::Result<Pin> {
+    pin_inner(root, generation, true)
+}
+
+fn pin_inner(root: &Path, generation: Option<&str>, retain_query: bool) -> io::Result<Pin> {
+    let lease = reader_lease(root)?;
+    let current = pointer(root)?;
+    let g = generation.or(current.as_deref()).ok_or_else(no_current)?;
+    let historical = (current.as_deref() != Some(g))
+        .then(|| check_history(root, g))
+        .transpose()?;
+    let (head, _, query) = manifest::load_pinned(root, g).map_err(damaged_if_missing)?;
+    if historical.is_some_and(|s| s != head.snapshot_id) {
+        return Err(invalid(
+            "history record does not match the selected generation",
+        ));
+    }
+    Ok(Pin {
+        head,
+        root: root.to_owned(),
+        validated: Mutex::new(retain_query.then_some(query)),
+        _lease: lease,
+    })
+}
+
+/// Select a managed pair belonging to an explicitly authorized checkout.
+pub fn pin_repository(repo: &Path, state: &Path, generation: Option<&str>) -> io::Result<Pin> {
+    crate::managed::config::verify_repository(repo, state)?;
+    pin(state, generation)
+}
+
+pub fn pin_repository_for_query(
+    repo: &Path,
+    state: &Path,
+    generation: Option<&str>,
+) -> io::Result<Pin> {
+    crate::managed::config::verify_repository(repo, state)?;
+    pin_for_query(state, generation)
+}
+
+/// Explicit standalone artifacts have no managed lifetime. A path under the
+/// managed generation layout must name a committed, still-retained pair.
+pub fn pin_graph_path(graph: &Path) -> io::Result<Option<Pin>> {
+    pin_graph_path_inner(graph, false)
+}
+
+pub fn pin_graph_path_for_query(graph: &Path) -> io::Result<Option<Pin>> {
+    pin_graph_path_inner(graph, true)
+}
+
+fn pin_graph_path_inner(graph: &Path, retain_query: bool) -> io::Result<Option<Pin>> {
+    reject_symlink_path(graph)?;
+    let path = fs::canonicalize(graph)?;
+    let mut ancestors = path.ancestors();
+    let (Some(graph_dir), Some(generation), Some(generations), Some(root)) = (
+        ancestors.next(),
+        ancestors.next(),
+        ancestors.next(),
+        ancestors.next(),
+    ) else {
+        return Ok(None);
+    };
+    if !graph_dir.ends_with("graph")
+        || !generations.ends_with("generations")
+        || !root.ends_with("v2")
+    {
+        return Ok(None);
+    }
+    let name = generation
+        .file_name()
+        .and_then(|v| v.to_str())
+        .ok_or_else(|| invalid("invalid generation path"))?;
+    let pin = pin_inner(root, Some(&format!("sha256:{name}")), retain_query)?;
+    if fs::canonicalize(&pin.graph)? != path {
+        return Err(invalid("explicit graph does not match its generation"));
+    }
+    Ok(Some(pin))
+}
+
+/// Resolve a semantic ID to the current pair first, then committed history.
+pub fn pin_snapshot(root: &Path, snapshot_id: &str) -> io::Result<Pin> {
+    let (generation, lease) = select_snapshot(root, snapshot_id)?;
+    let (head, _) = manifest::load(root, &generation).map_err(damaged_if_missing)?;
+    if head.snapshot_id != snapshot_id {
+        return Err(invalid("history does not match generation"));
+    }
+    Ok(Pin {
+        head,
+        root: root.to_owned(),
+        validated: Mutex::new(None),
+        _lease: lease,
+    })
+}
+
+fn select_snapshot(root: &Path, snapshot_id: &str) -> io::Result<(String, File)> {
+    digest(snapshot_id)?;
+    let lease = reader_lease(root)?;
+    let current = pointer(root)?.ok_or_else(no_current)?;
+    // A damaged current graph cannot invalidate a different, retained snapshot.
+    let directory = generation_dir(root, &current)?;
+    let current_record =
+        manifest::Manifest::read_for_rebuild(&directory, &current).map_err(damaged_if_missing)?;
+    let generation = if current_record.snapshot_id == snapshot_id {
+        current
+    } else {
+        let history = root.join("history");
+        reject_symlink_path(&history)?;
+        let mut names = fs::read_dir(history)?
+            .map(|e| e.map(|v| v.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        // An explicit physical generation is required for graph-local IDs.
+        // Equivalent semantic selections break ties deterministically.
+        names.sort_unstable();
+        history_match(root, &names, snapshot_id)?
+    };
+    Ok((generation, lease))
+}
+
+fn history_match(
+    root: &Path,
+    names: &[std::ffi::OsString],
+    snapshot_id: &str,
+) -> io::Result<String> {
+    for name in names {
+        let g = format!("sha256:{}", name.to_string_lossy());
+        if digest(&g).is_ok() && check_history(root, &g)? == snapshot_id {
+            let directory = generation_dir(root, &g)?;
+            let record =
+                manifest::Manifest::read_for_rebuild(&directory, &g).map_err(damaged_if_missing)?;
+            if record.snapshot_id != snapshot_id {
+                return Err(invalid("history does not match generation"));
+            }
+            // A rebuild can publish the same semantic snapshot with a newer
+            // builder. Use the same representative eligibility rule as GC.
+            if record.builder == manifest::BUILDER {
+                return Ok(g);
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "snapshot is unknown or expired",
+    ))
+}
+
+/// Called under the writer lock before revalidating a GC plan or deleting
+/// any files. Do not wait for a reader that might itself be a consumer.
+pub(crate) fn reclamation_guard(root: &Path) -> io::Result<File> {
+    if journal::pending(root)? {
+        return Err(invalid(
+            "recover interrupted publication before reclamation",
+        ));
+    }
+    let path = root.join("READERS");
+    reject_symlink_path(&path)?;
+    let guard = OpenOptions::new().read(true).write(true).open(path)?;
+    FileExt::try_lock_exclusive(&guard).map_err(|err| {
+        if err.kind() == io::ErrorKind::WouldBlock
+            || err.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+        {
+            io::Error::new(io::ErrorKind::WouldBlock, "Arcana generations are in use")
+        } else {
+            err
+        }
+    })?;
+    Ok(guard)
+}
+
+#[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
+mod fixtures;
+#[cfg(test)]
+mod overlay_tests;
+#[cfg(test)]
+mod recovery_tests;
+#[cfg(test)]
+mod tests;

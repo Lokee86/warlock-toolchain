@@ -3,6 +3,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use arcana::managed::config::selected_state_root;
+use arcana::protocol::ProtocolSnapshot;
+use arcana::publication::{Pin, pin_repository};
 use serde_json::{Value, json};
 
 use crate::model::{
@@ -16,64 +19,60 @@ pub struct BackendConfig {
     pub bundle: Option<PathBuf>,
 }
 
-fn state_override(repo: &Path, tool: &str) -> Option<PathBuf> {
-    env::var_os(format!("{}_STATE_DIR", tool.to_ascii_uppercase()))
-        .filter(|v| !v.is_empty())
-        .map(|dir| repo.join(dir))
-}
-
-fn state_root(repo: &Path, tool: &str) -> PathBuf {
-    if let Some(dir) = state_override(repo, tool) {
-        return dir;
-    }
-    let preferred = repo.join(".warlock").join(tool);
-    let legacy = repo.join(format!(".{tool}"));
-    if !preferred.exists() && legacy.exists() {
-        legacy
-    } else {
-        preferred
-    }
-}
-
-// Only offer initialization for absent state. An unreadable or partial
-// store must be reported by Lexicon, never replaced by the GUI.
 fn fresh_checkout(repo: &Path) -> bool {
-    let absent = |dir: PathBuf| {
-        dir.symlink_metadata()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    };
-    match state_override(repo, "lexicon") {
-        Some(dir) => absent(dir),
-        None => absent(repo.join(".warlock/lexicon")) && absent(repo.join(".lexicon")),
-    }
-}
-
-pub fn snapshot_mtime(repo: &Path) -> Option<std::time::SystemTime> {
-    ["arcana", "lexicon"].into_iter().find_map(|tool| {
-        state_root(repo, tool)
-            .join("CURRENT")
-            .metadata()
-            .ok()?
-            .modified()
-            .ok()
+    // A failed first scan can leave an empty store or a lock file behind.
+    // Arcana owns recovery and rechecks the state under its writer lock.
+    selected_state_root(repo, None).is_ok_and(|root| {
+        ["config.json", "CURRENT"].into_iter().all(|name| {
+            root.join(name)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
     })
 }
 
-fn arcana_args(repo: &Path, sync: bool) -> Vec<String> {
-    let mut args = vec![
-        if sync { "sync".into() } else { "status".into() },
-        "--repo".into(),
-        repo.to_string_lossy().into_owned(),
-    ];
-    if let Some(dir) = state_override(repo, "arcana") {
-        args.extend(["--state".into(), dir.to_string_lossy().into_owned()]);
-    }
-    if !sync {
-        args.push("--json".into());
-    } else if let Some(dir) = state_override(repo, "lexicon") {
-        args.extend(["--lexicon".into(), dir.to_string_lossy().into_owned()]);
+pub fn snapshot_mtime(repo: &Path) -> Option<std::time::SystemTime> {
+    let metadata = selected_state_root(repo, None)
+        .ok()?
+        .join("CURRENT")
+        .symlink_metadata()
+        .ok()?;
+    metadata
+        .is_file()
+        .then(|| metadata.modified().ok())
+        .flatten()
+}
+
+fn arcana_args<'a>(repo: &'a str, action: &'a str) -> Vec<&'a str> {
+    let mut args = vec![action, "--repo", repo];
+    if action == "status" {
+        args.push("--json");
     }
     args
+}
+
+fn selected_graph(repo: &Path, status: &Value) -> Result<Option<Pin>, String> {
+    let Some(generation) = status["generation"].as_str() else {
+        return if status["snapshot"].is_null() && status["snapshot_id"].is_null() {
+            Ok(None)
+        } else {
+            Err("Arcana returned an incomplete publication.".into())
+        };
+    };
+    let state = selected_state_root(repo, None)?;
+    let pin = pin_repository(repo, &state, Some(generation)).map_err(|e| e.to_string())?;
+    let reported = status["snapshot"]
+        .as_str()
+        .ok_or("Arcana did not return a graph directory.")?;
+    if status["snapshot_id"] != pin.snapshot_id
+        || pin.graph.canonicalize().map_err(|e| e.to_string())?
+            != Path::new(reported)
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+    {
+        return Err("Arcana status does not match the selected generation.".into());
+    }
+    Ok(Some(pin))
 }
 
 impl BackendConfig {
@@ -106,85 +105,82 @@ impl BackendConfig {
     }
 }
 
-fn findings_args<'a>(
-    repo: &'a str,
-    custom_store: bool,
-    snapshot: Option<&'a str>,
-) -> Result<Vec<&'a str>, String> {
-    let mut args = vec![
+fn findings_args<'a>(repo: &'a str, snapshot: &'a str) -> Vec<&'a str> {
+    // Always verify the live checkout against the displayed generation. A
+    // concurrent scan must not silently put another graph's findings on it.
+    vec![
         "scan",
         "--analyzers",
         "architecture,semantic",
         "--repo",
         repo,
         "--json",
-    ];
-    // A custom store must describe the displayed graph and the live
-    // checkout. Bare --snapshot would allow historical source spans.
-    if custom_store {
-        let path = snapshot
-            .filter(|s| !s.is_empty())
-            .ok_or("No snapshot in the selected Arcana store. Sync the repository first.")?;
-        args.extend(["--snapshot", path, "--verify-current"]);
-    }
-    Ok(args)
+        "--snapshot",
+        snapshot,
+        "--verify-current",
+    ]
 }
 
-pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
-    let mut snapshot = WorkspaceSnapshot {
-        needs_init: fresh_checkout(&config.repo),
-        adrs: load_adrs(&config.repo),
-        ..Default::default()
+fn load_analysis(
+    config: &BackendConfig,
+    repo_arg: &str,
+    snapshot: &mut WorkspaceSnapshot,
+) -> Result<(), String> {
+    let status = run_json(config, "arcana", &arcana_args(repo_arg, "status"))?;
+    snapshot.needs_init = status["initialized"] == false && fresh_checkout(&config.repo);
+    if status["recovery_pending"] == true {
+        snapshot
+            .warnings
+            .push("An interrupted Arcana publication needs recovery. Run a scan.".into());
+    }
+    let Some(pin) = selected_graph(&config.repo, &status)? else {
+        snapshot.findings_error = Some("No Arcana generation is available yet.".into());
+        return Ok(());
     };
-    let repo_arg = config.repo.to_string_lossy().into_owned();
-
-    // 1. Arcana status (current snapshot directory + lexicon snapshot id)
-    let status = arcana_args(&config.repo, false);
-    match run_json(
-        config,
-        "arcana",
-        &status.iter().map(String::as_str).collect::<Vec<_>>(),
-    ) {
-        Ok(value) => {
-            snapshot.snapshot_id = value
-                .get("lexicon_snapshot_id")
-                .or_else(|| value.get("snapshot_id"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            snapshot.snapshot_dir = value
-                .get("snapshot")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-        }
-        Err(err) => snapshot.warnings.push(format!("Arcana status: {err}")),
+    if status["stale"] == true {
+        snapshot
+            .warnings
+            .push("Source has changed since this publication. Scan to refresh.".into());
     }
-
-    // 2. Arcana protocol export_graph
-    if let Some(snapshot_dir) = snapshot.snapshot_dir.as_deref() {
-        match load_map(config, snapshot_dir) {
-            Ok(graph) => snapshot.graph = graph,
-            Err(err) => snapshot.warnings.push(format!("Arcana graph: {err}")),
-        }
+    snapshot.warnings.extend(pin.warnings.iter().cloned());
+    let graph = pin
+        .graph
+        .to_str()
+        .ok_or("Arcana graph path is not UTF-8.")?;
+    match load_map(&pin) {
+        Ok(data) => snapshot.graph = data,
+        Err(error) => snapshot.warnings.push(format!("Arcana graph: {error}")),
     }
-
-    // 3. Pitlord scan findings
-    let custom_store = state_override(&config.repo, "arcana").is_some();
-    let findings = findings_args(&repo_arg, custom_store, snapshot.snapshot_dir.as_deref())
-        .and_then(|args| run_json(config, "pitlord", &args));
-    match findings {
+    match run_json(config, "pitlord", &findings_args(repo_arg, graph)) {
         Ok(value) => snapshot.findings = parse_pitlord_findings(&value),
         Err(err) => {
             snapshot.findings_error = Some(err.clone());
             snapshot.warnings.push(format!("Pitlord scan: {err}"));
         }
     }
+    snapshot.publication = Some(std::sync::Arc::new(pin));
+    Ok(())
+}
 
-    // 4. Archivist docs check
-    match run_json(
-        config,
-        "scribe",
-        &["check", "--no-write-cache", "--repo", &repo_arg, "--json"],
-    ) {
+pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
+    let mut snapshot = WorkspaceSnapshot {
+        // Observe the head before loading. A racing publication must still
+        // trigger a new live reload after this task finishes.
+        observed_mtime: snapshot_mtime(&config.repo),
+        adrs: load_adrs(&config.repo),
+        ..Default::default()
+    };
+    let repo_arg = config.repo.to_string_lossy().into_owned();
+    if let Err(err) = load_analysis(config, &repo_arg, &mut snapshot) {
+        snapshot.findings_error = Some(err.clone());
+        snapshot.warnings.push(format!("Arcana status: {err}"));
+    }
+
+    let mut docs = vec!["check", "--no-write-cache", "--repo", &repo_arg, "--json"];
+    if let Some(graph) = snapshot.publication.as_ref().and_then(|p| p.graph.to_str()) {
+        docs.extend(["--arcana", graph]);
+    }
+    match run_json(config, "scribe", &docs) {
         Ok(value) => snapshot.docs = parse_archivist_diagnostics(&value),
         Err(err) => {
             snapshot.docs_error = Some(err.clone());
@@ -192,7 +188,6 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
         }
     }
 
-    // 5. Doctor binary parity
     let mut doctor_args = vec!["doctor", "--repo", &repo_arg, "--json"];
     let bundle_owned = config
         .bundle
@@ -211,37 +206,27 @@ pub fn load_workspace(config: &BackendConfig) -> WorkspaceSnapshot {
 }
 
 pub fn load_impact(
-    config: &BackendConfig,
-    snapshot_dir: Option<&str>,
+    publication: Option<&Pin>,
     node_id: &str,
     numeric_id: Option<u64>,
 ) -> Result<ImpactResult, String> {
-    let Some(snapshot_dir) = snapshot_dir else {
-        return Err("no Arcana snapshot synced yet".to_owned());
+    let Some(pin) = publication else {
+        return Err("no Arcana generation loaded".to_owned());
     };
     let id = numeric_id.map_or_else(|| json!(node_id), |n| json!(n));
     let request = json!({"op": "impact", "node_id": id, "max_depth": 4});
-    let value = arcana_query(config, snapshot_dir, request, &["dependents"])?;
+    let session = pin.protocol().map_err(|e| e.to_string())?;
+    let value = arcana_query(&session, request, &["dependents"])?;
     Ok(parse_impact(&value))
 }
 
-pub fn run_sync(config: &BackendConfig, initialize: bool) -> Result<WorkspaceSnapshot, String> {
+pub fn run_scan(config: &BackendConfig, initialize: bool) -> Result<WorkspaceSnapshot, String> {
+    if initialize && !fresh_checkout(&config.repo) {
+        return Err("Arcana state changed. Refresh before initializing.".into());
+    }
     let repo = config.repo.to_string_lossy();
-    // Lexicon owns adapter discovery, including LEXICON_ADAPTERS,
-    // bin/adapters in an installation and adapters in a release bundle.
-    // Never initialize during refresh or as a retry after a failed scan.
-    let action = if initialize && fresh_checkout(&config.repo) {
-        "init"
-    } else {
-        "scan"
-    };
-    run_checked(config, "lexicon", &[action, "--repo", &repo])?;
-    let sync = arcana_args(&config.repo, true);
-    run_checked(
-        config,
-        "arcana",
-        &sync.iter().map(String::as_str).collect::<Vec<_>>(),
-    )?;
+    let action = if initialize { "init" } else { "scan" };
+    run_checked(config, "arcana", &arcana_args(&repo, action))?;
     Ok(load_workspace(config))
 }
 
@@ -297,60 +282,34 @@ fn overflow_ids(mut page: impl FnMut(usize) -> Result<Value, String>) -> Result<
     Ok(pins)
 }
 
-fn load_map(config: &BackendConfig, snapshot: &str) -> Result<crate::model::GraphData, String> {
+fn load_map(pin: &Pin) -> Result<crate::model::GraphData, String> {
+    let session = pin.protocol().map_err(|e| e.to_string())?;
     let pins = overflow_ids(|offset| {
         let mut page = arcana_query(
-            config,
-            snapshot,
+            &session,
             json!({"op":"list_nodes", "offset":offset, "limit":ID_PAGE}),
             &["nodes"],
         )?;
         Ok(page["result"].take())
     })?;
     let request = json!({"op":"export_graph", "limit":EXPORT_PAGE, "pinned_node_ids": pins});
-    let bytes = protocol(config, snapshot, request)?;
-    parse_graph_export(&bytes)
+    parse_graph_export(session.handle_line(&request.to_string()))
 }
 
 fn arcana_query(
-    config: &BackendConfig,
-    snapshot: &str,
+    session: &ProtocolSnapshot,
     query: Value,
     fields: &[&str],
 ) -> Result<Value, String> {
-    let bytes = protocol(config, snapshot, query)?;
     let value = validate_response(
-        "arcana",
+        "arcana protocol",
         true,
-        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        session.handle_line(&query.to_string()),
     )?;
     if !fields.iter().all(|key| value["result"][*key].is_array()) {
         return Err("Arcana returned incomplete graph data".to_owned());
     }
     Ok(value)
-}
-
-fn protocol(config: &BackendConfig, snapshot: &str, query: Value) -> Result<Vec<u8>, String> {
-    use std::io::Write;
-    use std::process::Stdio;
-    let mut child = Command::new(config.resolve_tool("arcana")?)
-        .args(["protocol", "--snapshot", snapshot])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("failed to launch Arcana: {err}"))?;
-    let sent = writeln!(child.stdin.take().expect("piped stdin"), "{query}");
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(format!(
-            "Arcana exited with {}. {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    sent.map_err(|e| e.to_string())?;
-    Ok(output.stdout)
 }
 
 fn parse_stdout_json(tool: &str, output: &std::process::Output) -> Result<Value, String> {
@@ -381,10 +340,13 @@ fn validate_response(tool: &str, success: bool, value: Value) -> Result<Value, S
         }
         "pitlord" => success && array("findings").is_some(),
         "warlock-mcp" => array("binaries").is_some_and(|a| !a.is_empty()),
-        "arcana" if value.get("ok").is_some() => {
-            success && value["ok"] == true && value["result"].is_object()
+        "arcana protocol" => success && value["ok"] == true && value["result"].is_object(),
+        "arcana" => {
+            success
+                && value["schema"] == "arcana.status.v2"
+                && value["initialized"].is_boolean()
+                && value["stale"].is_boolean()
         }
-        "arcana" => success && value["synced"].is_boolean(),
         _ => success,
     };
     if valid {
@@ -554,37 +516,96 @@ mod tests {
     }
 
     #[test]
-    fn custom_findings_use_the_loaded_snapshot_or_fail_closed() {
-        let path = "/other store/snapshots/abc";
-        let custom = findings_args("repo", true, Some(path)).unwrap();
-        assert!(custom.ends_with(&["--snapshot", path, "--verify-current"]));
+    fn findings_always_require_the_displayed_live_generation() {
+        let path = "/other store/v2/generations/abc/graph";
+        let args = findings_args("repo", path);
+        assert!(args.ends_with(&["--snapshot", path, "--verify-current"]));
         assert!(
-            custom
-                .windows(2)
+            args.windows(2)
                 .any(|a| a == ["--analyzers", "architecture,semantic"])
         );
-        assert!(findings_args("repo", true, None).is_err());
-        assert!(findings_args("repo", true, Some("")).is_err());
-        let local = findings_args("repo", false, Some(path)).unwrap();
-        assert!(!local.contains(&"--snapshot"));
     }
 
     #[test]
-    fn missing_and_existing_stores_have_distinct_sync_paths() {
+    fn only_a_versioned_head_drives_reloads() {
         let repo = unique_dir("state");
+        for legacy in [".lexicon", ".arcana", ".warlock/lexicon", ".warlock/arcana"] {
+            let path = repo.join(legacy);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("CURRENT"), "old").unwrap();
+        }
         assert!(fresh_checkout(&repo));
-        let legacy = repo.join(".lexicon");
-        fs::create_dir_all(&legacy).unwrap();
-        assert!(!fresh_checkout(&repo));
-        let old_arcana = repo.join(".arcana");
-        fs::create_dir_all(&old_arcana).unwrap();
-        fs::write(old_arcana.join("CURRENT"), "id").unwrap();
-        assert!(snapshot_mtime(&repo).is_some());
-        fs::create_dir_all(repo.join(".warlock/arcana")).unwrap();
         assert!(snapshot_mtime(&repo).is_none());
-        fs::rename(legacy, repo.join(".warlock/lexicon")).unwrap();
+        let state = repo.join(".warlock/arcana/v2");
+        fs::create_dir_all(&state).unwrap();
+        assert!(fresh_checkout(&repo));
+        fs::write(state.join("config.json"), "{}").unwrap();
         assert!(!fresh_checkout(&repo));
+        assert!(snapshot_mtime(&repo).is_none());
+        fs::write(state.join("CURRENT"), "new").unwrap();
+        assert!(snapshot_mtime(&repo).is_some());
         fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn only_unified_status_and_one_mutating_command_are_accepted() {
+        assert_eq!(arcana_args("repo", "init"), ["init", "--repo", "repo"]);
+        assert_eq!(arcana_args("repo", "scan"), ["scan", "--repo", "repo"]);
+        assert_eq!(
+            arcana_args("repo", "status"),
+            ["status", "--repo", "repo", "--json"]
+        );
+        assert!(validate_response("arcana", true, json!({"synced":true})).is_err());
+        assert!(validate_response("arcana", true, json!({"ok":true,"result":{}})).is_err());
+        let status = json!({"schema":"arcana.status.v2","initialized":false,"stale":true});
+        let response = validate_response("arcana", true, status).unwrap();
+        assert!(selected_graph(Path::new("."), &response).unwrap().is_none());
+        let incomplete = json!({"snapshot":"elsewhere"});
+        assert!(selected_graph(Path::new("."), &incomplete).is_err());
+    }
+
+    #[test]
+    fn displayed_graph_and_impact_keep_the_selected_generation_after_a_scan() {
+        use arcana::{AdapterHost, Arcana, adapters::python::PythonAdapter};
+        use std::sync::Arc;
+
+        let root = unique_dir("publication");
+        let repo = root.join("repo");
+        let adapters = root.join("adapters");
+        let state = repo.join(".warlock/arcana/v2");
+        fs::create_dir(&repo).unwrap();
+        fs::create_dir_all(adapters.join("python")).unwrap();
+        let source = repo.join("example.py");
+        fs::write(&source, "def ready():\n    return True\n").unwrap();
+        let mut host = AdapterHost::new(&adapters);
+        host.register("python", Arc::new(PythonAdapter));
+        let (arcana, _) =
+            Arcana::initialize_at(&repo, &state, host, Some(&["python".into()])).unwrap();
+        let head = pin_repository(&repo, &state, None).unwrap();
+        let mut status = json!({
+            "snapshot": head.graph, "snapshot_id": head.snapshot_id, "generation": head.generation
+        });
+        drop(head);
+        let pin = selected_graph(&repo, &status).unwrap().unwrap();
+        status["snapshot_id"] = json!("mismatched");
+        assert!(selected_graph(&repo, &status).is_err());
+        fs::write(&source, "def changed():\n    return False\n").unwrap();
+        arcana.scan().unwrap();
+        assert_ne!(
+            pin_repository(&repo, &state, None).unwrap().generation,
+            pin.generation
+        );
+        let graph = load_map(&pin).unwrap();
+        let ready = graph
+            .nodes
+            .iter()
+            .find(|node| node.name == "ready")
+            .unwrap();
+        assert_eq!(ready.language_label(), "python");
+        assert!(load_impact(Some(&pin), &ready.id, ready.node_id).is_ok());
+        drop(pin);
+        drop(arcana);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

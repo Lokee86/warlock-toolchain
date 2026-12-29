@@ -90,8 +90,9 @@ Check a specific graph snapshot directory containing
 .IR repository.manifest ;
 with
 .BR \-\-verify\-current ,
-verify the store still points at that snapshot and that indexed sources are
-unchanged.
+verify the store still points at that generation and that source inventory
+and analysis settings are unchanged. Explicit snapshots otherwise support
+historical comparisons.
 .TP
 .BI \-\-analyzers " group,..."
 Analyzer groups for
@@ -113,27 +114,23 @@ Set to
 to force JSON diagnostics envelopes.
 .PP
 .B pitlord
-resolves the default graph under the repository and ignores
-.BR ARCANA_STATE_DIR ;
-pass
+uses
+.B ARCANA_STATE_DIR
+to select the Arcana state base directory when set. Pass
 .B \-\-snapshot
-to check a graph in a custom store.
+to check an explicit graph.
 .SH FILES
 .TP
-.I .warlock/arcana/
-Default graph input (legacy fallback:
-.IR .arcana/ ).
+.I .warlock/arcana/v2/
+Default Arcana state directory.
 .TP
 .I tools/pitlord/policy.{json,toml}
 .TQ
 .I .warlock/pitlord/policy.{json,toml}
 .TQ
 .I pitlord.{json,toml}
-Policy locations searched by
-.BR "warlock review" .
-For
-.B pitlord check
-pass the policy or manifest explicitly.
+Pass the policy or manifest explicitly to
+.BR "pitlord check" .
 .SH EXIT STATUS
 .TP
 .B 0
@@ -170,9 +167,6 @@ Ratchet legacy debt:
 Doc drift since a release:
 .B pitlord docs \-\-repo . \-\-changed\-from v0.7.0
 .SH SEE ALSO
-.BR warlock (1),
-.BR lexicon (1),
 .BR arcana (1),
 .BR scribe (1),
-.BR warlock-mcp (1),
-.BR warlock-ui (1)
+.BR warlock-mcp (1)

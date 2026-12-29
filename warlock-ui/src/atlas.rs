@@ -153,7 +153,7 @@ pub(crate) fn chart(app: &App) -> Element<'_, Message> {
                 "Map unavailable".to_owned(),
                 "Check your toolchain and snapshot in Workspace Status.".to_owned(),
             )
-        } else if app.snapshot.snapshot_dir.is_some() {
+        } else if app.snapshot.publication.is_some() {
             (
                 "Empty map".to_owned(),
                 "Arcana returned an empty snapshot.".to_owned(),
@@ -161,7 +161,7 @@ pub(crate) fn chart(app: &App) -> Element<'_, Message> {
         } else {
             (
                 "No snapshot yet".to_owned(),
-                "Sync this repository to reveal its dependencies.".to_owned(),
+                "Scan this repository to reveal its dependencies.".to_owned(),
             )
         };
         let mut content = column![

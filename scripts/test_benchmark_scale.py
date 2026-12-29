@@ -16,7 +16,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import arcana_sync_profile
 import benchmark_scale
+import lexicon_lifecycle_baseline
 
 
 def tree_digest(root: Path) -> dict[str, str]:
@@ -89,7 +91,7 @@ class PerfParserTests(unittest.TestCase):
 
 
 class EnvironmentTests(unittest.TestCase):
-    def test_lexicon_env_strips_state_dirs(self) -> None:
+    def test_arcana_env_strips_state_dirs(self) -> None:
         with mock.patch.dict(
             os.environ,
             {
@@ -98,7 +100,7 @@ class EnvironmentTests(unittest.TestCase):
                 "WARLOCK_STATE_DIR": "/tmp/warlock-state",
             },
         ):
-            env = benchmark_scale.lexicon_env()
+            env = benchmark_scale.arcana_env()
         for key in ("LEXICON_STATE_DIR", "ARCANA_STATE_DIR", "WARLOCK_STATE_DIR"):
             self.assertNotIn(key, env)
         self.assertEqual(env["LEXICON_PERF"], "1")
@@ -106,21 +108,87 @@ class EnvironmentTests(unittest.TestCase):
 
 class RunTimedTests(unittest.TestCase):
     def test_wall_clock_is_not_inflated_by_rss_polling(self) -> None:
-        result = benchmark_scale.run_timed(
-            [sys.executable, "-c", "import time; time.sleep(0.25)"],
-            dict(os.environ),
-        )
-        # The 50ms RSS polling loop must not extend the measured wall time
-        # after the subprocess exits; allow generous headroom for spawn cost.
-        self.assertGreaterEqual(result["wall_ms"], 200)
-        self.assertLess(result["wall_ms"], 450)
+        with mock.patch.object(benchmark_scale.subprocess, "Popen") as popen, \
+             mock.patch.object(benchmark_scale, "TreeRssSampler") as sampler, \
+             mock.patch.object(benchmark_scale.time, "perf_counter", side_effect=[1.0, 1.25]) as clock:
+            popen.return_value.wait.return_value = 0
+            def stop() -> tuple[int, bool]:
+                self.assertEqual(clock.call_count, 2)
+                return (0, True)
+            sampler.return_value.stop.side_effect = stop
+            result = benchmark_scale.run_timed(["command"], {})
+        self.assertEqual(result["wall_ms"], 250)
 
 
-LEXICON = ROOT / "target" / "release" / ("lexicon.exe" if sys.platform == "win32" else "lexicon")
+class PublicationTests(unittest.TestCase):
+    REPORT = {
+        "schema": "arcana.analysis.v1",
+        "generation": "sha256:" + "a" * 64,
+        "snapshot_id": "sha256:" + "b" * 64,
+        "mode": "clean",
+        "warnings": [],
+        "fallback": None,
+    }
+
+    @mock.patch.object(benchmark_scale, "run_timed")
+    def test_one_publication_per_phase(self, run_timed: mock.Mock) -> None:
+        run_timed.return_value = {
+            "stdout": json.dumps(self.REPORT),
+            "stderr": PerfParserTests.STDERR,
+            "wall_ms": 50,
+            "peak_rss_mb": 1.5,
+            "rss_complete": True,
+        }
+        parameters = (Path("repo"), Path("arcana"), ["rust"])
+        cold = benchmark_scale.measure_publication(*parameters, "cold init", cold_loc=20)
+        edit = benchmark_scale.measure_publication(*parameters, "edit (M)")
+        self.assertEqual(cold["loc_per_s"], 400)
+        self.assertEqual(edit["adapter_modes"], {"rust": ["incremental"]})
+        self.assertEqual(edit["generation"], self.REPORT["generation"])
+        self.assertEqual([call.args[0] for call in run_timed.call_args_list], [
+            ["arcana", "init", "--repo", "repo", "--languages", "rust", "--json"],
+            ["arcana", "scan", "--repo", "repo", "--json"],
+        ])
+
+    def test_profile_uses_exact_report_even_if_current_advanced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            root = state / "v2" / "generations" / ("a" * 64)
+            graph = root / "graph"
+            graph.mkdir(parents=True)
+            (state / "v2" / "CURRENT").write_text("sha256:" + "c" * 64)
+            (root / "manifest.json").write_text(json.dumps(self.REPORT))
+            (graph / "repository.manifest").write_text("format=1\n")
+            identity = graph / "lexicon.snapshot"
+            identity.write_text(self.REPORT["snapshot_id"] + "\n")
+            result = arcana_sync_profile.snapshot_summary(state, json.dumps(self.REPORT))
+            self.assertEqual(result["generation"], self.REPORT["generation"])
+            self.assertEqual(result["manifest"], {"format": "1"})
+            identity.write_text("other")
+            with self.assertRaisesRegex(ValueError, "mismatched"):
+                arcana_sync_profile.snapshot_summary(state, json.dumps(self.REPORT))
+            with self.assertRaisesRegex(ValueError, "invalid publication"):
+                arcana_sync_profile.snapshot_summary(state, json.dumps(
+                    {**self.REPORT, "generation": "../invalid"}
+                ))
+
+    def test_cold_profile_refuses_to_erase_existing_state_or_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            state = lexicon_lifecycle_baseline.fresh_state_root(repo, Path(tmp) / "state")
+            marker = state / "keep"
+            marker.write_text("untouched")
+            for path in (repo, repo / "child", repo.parent, state):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    lexicon_lifecycle_baseline.fresh_state_root(repo, path)
+            self.assertEqual(marker.read_text(), "untouched")
+
+
 ARCANA = ROOT / "target" / "release" / ("arcana.exe" if sys.platform == "win32" else "arcana")
 
 
-@unittest.skipUnless(LEXICON.is_file() and ARCANA.is_file(), "release binaries required")
+@unittest.skipUnless(ARCANA.is_file(), "release Arcana required")
 class QuickEndToEndTests(unittest.TestCase):
     def test_quick_run_measures_all_phases_incrementally(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -142,10 +210,10 @@ class QuickEndToEndTests(unittest.TestCase):
         phases = [phase["phase"] for phase in result["phases"]]
         self.assertEqual(
             phases,
-            ["cold init+scan", "cold arcana sync", "edit (M)", "add (A)", "rename (R)", "delete (D)"],
+            ["cold init", "edit (M)", "add (A)", "rename (R)", "delete (D)"],
         )
-        for phase in result["phases"][2:]:
-            for language, modes in phase["lexicon_modes"].items():
+        for phase in result["phases"][1:]:
+            for language, modes in phase["adapter_modes"].items():
                 self.assertEqual(modes, ["incremental"], f"{phase['phase']} {language}: {modes}")
 
 

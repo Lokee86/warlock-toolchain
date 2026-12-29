@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::repository::IgnorePolicy;
+use crate::IgnorePolicy;
 use anyhow::Result;
 use std::fs;
 

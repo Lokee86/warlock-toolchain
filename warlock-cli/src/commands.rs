@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use crate::progress::{ProgressIndicator, should_enable};
 use crate::resolve::{ToolResolver, detect_pitlord_policy};
 
-pub const STATUS_SCHEMA: &str = "warlock.status.v1";
-pub const REVIEW_SCHEMA: &str = "warlock.review.v1";
-pub const SYNC_SCHEMA: &str = "warlock.sync.v1";
+pub const STATUS_SCHEMA: &str = "warlock.status.v2";
+pub const REVIEW_SCHEMA: &str = "warlock.review.v2";
+pub const SYNC_SCHEMA: &str = "warlock.sync.v2";
 
 #[derive(Debug, Clone)]
 pub struct RepoFlags {
@@ -97,69 +97,29 @@ pub fn run_init(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         Ok(flags) => flags,
         Err(message) => return usage_error(&message),
     };
-    let effective = effective_resolver(resolver, flags.bundle.clone());
-    let repo_str = flags.repo.as_os_str().to_owned();
-    let init_args = [
-        OsString::from("init"),
-        OsString::from("--repo"),
-        repo_str.clone(),
-    ];
-    let progress = ProgressIndicator::start("[1/3] lexicon init…", should_enable(flags.json));
-    let step = std::time::Instant::now();
-    let init_out = match effective.run_capture("lexicon", &init_args) {
-        Ok(out) => out,
-        Err(message) => {
-            progress.finish();
-            return runtime_error(&message);
-        }
-    };
-    progress.finish_step(
-        "[1/3] lexicon init",
-        init_out.status.success(),
-        step.elapsed(),
-    );
-    if !init_out.status.success() {
-        progress.finish();
-        return report_step_failure("lexicon init", &init_out, flags.json);
-    }
-    if let Some(exit) = maybe_run_scribe_init(&effective, &flags.repo, flags.json) {
-        progress.finish();
-        return exit;
-    }
-    run_sync_steps(&effective, &flags.repo, flags.json, progress, 2, 3)
+    publish(resolver, flags, "init")
 }
 
-/// Runs `scribe init` during `warlock init` only when the repository has a
-/// `docs/` tree and no Archivist config yet. A missing `scribe` binary is
-/// recorded gracefully rather than failing the init flow.
-fn maybe_run_scribe_init(resolver: &ToolResolver, repo: &Path, as_json: bool) -> Option<ExitCode> {
+fn scribe_init(resolver: &ToolResolver, repo: &Path) -> Option<ProbeResult> {
     if !repo.join("docs").is_dir()
         || repo.join("archivist.toml").is_file()
         || repo.join("demon-docs.toml").is_file()
     {
         return None;
     }
-    if let Err(message) = resolver.resolve("scribe") {
-        if as_json {
-            println!(
-                "{}",
-                json!({ "archivist": { "skipped": true, "reason": message } })
-            );
-        } else {
-            println!("  archivist: skipped (scribe unavailable: {message})");
-        }
-        return None;
+    if let Err(reason) = resolver.resolve("scribe") {
+        return Some(ProbeResult {
+            ok: true,
+            exit_code: 0,
+            output: json!({"skipped":true,"reason":reason}),
+            stderr: String::new(),
+        });
     }
-    let scribe_args = [
-        OsString::from("init"),
-        OsString::from("--repo"),
-        repo.as_os_str().to_owned(),
-    ];
-    match resolver.run_capture("scribe", &scribe_args) {
-        Ok(out) if out.status.success() => None,
-        Ok(out) => Some(report_step_failure("scribe init", &out, as_json)),
-        Err(message) => Some(runtime_error(&message)),
-    }
+    Some(probe_command(
+        resolver,
+        "scribe",
+        &["init".into(), "--repo".into(), repo.as_os_str().to_owned()],
+    ))
 }
 
 pub fn run_sync(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
@@ -171,92 +131,120 @@ pub fn run_sync(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         println!("Usage: warlock sync [--repo <path>] [--bundle <path>] [--json]");
         return ExitCode::SUCCESS;
     }
+    publish(resolver, flags, "scan")
+}
+
+fn analysis_args(command: &str, repo: &Path) -> Vec<OsString> {
+    let mut args = vec![command.into(), "--repo".into(), repo.as_os_str().to_owned()];
+    if let Some(dir) = env::var_os("ARCANA_STATE_DIR").filter(|d| !d.is_empty()) {
+        args.extend(["--state".into(), dir]);
+    }
+    args.push("--json".into());
+    args
+}
+
+fn publish(resolver: &ToolResolver, flags: RepoFlags, command: &str) -> ExitCode {
     let effective = effective_resolver(resolver, flags.bundle);
-    let progress = ProgressIndicator::start("[1/2] lexicon scan…", should_enable(flags.json));
-    run_sync_steps(&effective, &flags.repo, flags.json, progress, 1, 2)
-}
-
-fn env_path(name: &str) -> Option<PathBuf> {
-    env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-fn repo_relative(dir: PathBuf, repo: &Path) -> PathBuf {
-    if dir.is_absolute() {
-        dir
-    } else {
-        repo.join(dir)
-    }
-}
-
-fn run_sync_steps(
-    resolver: &ToolResolver,
-    repo: &Path,
-    as_json: bool,
-    progress: ProgressIndicator,
-    step_base: usize,
-    step_total: usize,
-) -> ExitCode {
-    let repo_arg = repo.as_os_str().to_owned();
-    let scan_args = [
-        OsString::from("scan"),
-        OsString::from("--repo"),
-        repo_arg.clone(),
-    ];
-    let scan_label = format!("[{step_base}/{step_total}] lexicon scan");
-    progress.set_message(format!("{scan_label}…"));
-    let step = std::time::Instant::now();
-    let scan_out = match resolver.run_capture("lexicon", &scan_args) {
-        Ok(out) => out,
-        Err(message) => {
-            progress.finish();
-            return runtime_error(&message);
-        }
-    };
-    progress.finish_step(&scan_label, scan_out.status.success(), step.elapsed());
-    if !scan_out.status.success() {
-        progress.finish();
-        return report_step_failure("lexicon scan", &scan_out, as_json);
-    }
-    let mut sync_args = vec![OsString::from("sync"), OsString::from("--repo"), repo_arg];
-    if let Some(dir) = env_path("LEXICON_STATE_DIR") {
-        sync_args.push(OsString::from("--lexicon"));
-        sync_args.push(repo_relative(dir, repo).into_os_string());
-    }
-    if let Some(dir) = env_path("ARCANA_STATE_DIR") {
-        sync_args.push(OsString::from("--state"));
-        sync_args.push(repo_relative(dir, repo).into_os_string());
-    }
-    let sync_label = format!("[{}/{step_total}] arcana sync", step_base + 1);
-    progress.set_message(format!("{sync_label}…"));
-    let step = std::time::Instant::now();
-    let sync_out = match resolver.run_capture("arcana", &sync_args) {
-        Ok(out) => out,
-        Err(message) => {
-            progress.finish();
-            return runtime_error(&message);
-        }
-    };
-    progress.finish_step(&sync_label, sync_out.status.success(), step.elapsed());
-    if !sync_out.status.success() {
-        progress.finish();
-        return report_step_failure("arcana sync", &sync_out, as_json);
-    }
+    let label = format!("arcana {command}");
+    let progress = ProgressIndicator::start(&label, should_enable(flags.json));
+    let step = probe_step(
+        &effective,
+        "arcana",
+        &analysis_args(command, &flags.repo),
+        &progress,
+        &label,
+    );
     progress.finish();
-    if as_json {
-        let payload = json!({
-            "schema": SYNC_SCHEMA,
-            "ok": true,
-            "repo": repo.display().to_string(),
-            "lexicon_scan": stdout_text(&scan_out),
-            "arcana_sync": stdout_text(&sync_out),
-        });
-        println!("{payload}");
-    } else {
-        println!("Synced Lexicon + Arcana for {}", repo.display());
+    if !step.ok {
+        return failure(&label, &step, flags.json);
     }
-    ExitCode::SUCCESS
+    if step.output["schema"] != "arcana.analysis.v1"
+        || !step.output["generation"].is_string()
+        || !step.output["snapshot_id"].is_string()
+    {
+        return failure(
+            &label,
+            &ProbeResult::from_error(
+                "Expected an Arcana publication result. Check bundle versions.".into(),
+            ),
+            flags.json,
+        );
+    }
+    let scribe = if command == "init" {
+        scribe_init(&effective, &flags.repo)
+    } else {
+        None
+    };
+    let ok = scribe.as_ref().is_none_or(|s| s.ok);
+    if flags.json {
+        println!(
+            "{}",
+            json!({
+                "schema":SYNC_SCHEMA, "ok":ok, "repo":flags.repo.display().to_string(),
+                "analysis":step.output, "archivist":scribe.as_ref().map(ProbeResult::to_json),
+                "failed_step":(!ok).then_some("scribe init")
+            })
+        );
+    } else {
+        println!(
+            "Arcana {} for {} ({})",
+            step.output["outcome"].as_str().unwrap_or("complete"),
+            flags.repo.display(),
+            step.output["generation"].as_str().unwrap_or_default()
+        );
+        if !step.stderr.is_empty() {
+            eprintln!("{}", step.stderr);
+        }
+        if let Some(warnings) = step.output["warnings"].as_array() {
+            for warning in warnings {
+                eprintln!("{warning}");
+            }
+        }
+        if let Some(scribe) = &scribe {
+            if !scribe.ok {
+                eprintln!("scribe init: {}", status_label(scribe));
+            } else if let Some(reason) = scribe.output["reason"].as_str() {
+                eprintln!("scribe init skipped: {reason}");
+            }
+        }
+    }
+    ExitCode::from(scribe.map_or(0, |s| s.exit_code.clamp(0, 255) as u8))
+}
+
+fn review_pin(
+    repo: &Path,
+    generation: Option<&str>,
+) -> Result<Option<arcana::publication::Pin>, String> {
+    let state = arcana::config::selected_state_root(repo, None)?;
+    if generation.is_none()
+        && !state
+            .join("CURRENT")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+    {
+        return Ok(None);
+    }
+    arcana::publication::pin_repository(repo, &state, generation)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+fn check_docs(
+    effective: &ToolResolver,
+    repo: &Path,
+    graph: Option<&Path>,
+    progress: &ProgressIndicator,
+) -> ProbeResult {
+    let mut args = vec![
+        "check".into(),
+        "--repo".into(),
+        repo.as_os_str().to_owned(),
+        "--json".into(),
+    ];
+    if let Some(graph) = graph {
+        args.extend(["--arcana".into(), graph.as_os_str().to_owned()]);
+    }
+    probe_step(effective, "scribe", &args, progress, "[2/2] scribe check")
 }
 
 pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
@@ -269,65 +257,42 @@ pub fn run_status(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let effective = effective_resolver(resolver, flags.bundle);
-    let progress = ProgressIndicator::start("[1/3] lexicon status…", should_enable(flags.json));
-    let repo_arg = flags.repo.as_os_str().to_owned();
-    let lexicon = probe_step(
-        &effective,
-        "lexicon",
-        &[
-            OsString::from("status"),
-            OsString::from("--repo"),
-            repo_arg.clone(),
-        ],
-        &progress,
-        "[1/3] lexicon status",
-    );
-    let mut arcana_args = vec![
-        OsString::from("status"),
-        OsString::from("--repo"),
-        repo_arg.clone(),
-    ];
-    if let Some(dir) = env_path("ARCANA_STATE_DIR") {
-        arcana_args.push(OsString::from("--state"));
-        arcana_args.push(repo_relative(dir, &flags.repo).into_os_string());
-    }
-    arcana_args.push(OsString::from("--json"));
+    let progress = ProgressIndicator::start("[1/2] arcana status…", should_enable(flags.json));
     let arcana = probe_step(
         &effective,
         "arcana",
-        &arcana_args,
+        &analysis_args("status", &flags.repo),
         &progress,
-        "[2/3] arcana status",
+        "[1/2] arcana status",
     );
-    let scribe = probe_step(
-        &effective,
-        "scribe",
-        &[
-            OsString::from("check"),
-            OsString::from("--repo"),
-            repo_arg,
-            OsString::from("--json"),
-        ],
-        &progress,
-        "[3/3] scribe check",
-    );
+    let scribe = match arcana.output["generation"]
+        .as_str()
+        .map(|g| review_pin(&flags.repo, Some(g)))
+        .transpose()
+    {
+        Ok(pin) => check_docs(
+            &effective,
+            &flags.repo,
+            pin.flatten().as_ref().map(|p| p.graph.as_path()),
+            &progress,
+        ),
+        Err(e) => ProbeResult::from_error(e),
+    };
     let policy = detect_pitlord_policy(&flags.repo);
     progress.finish();
-    let ok = lexicon.ok && arcana.ok && scribe.ok;
+    let ok = arcana.ok && scribe.ok;
     if flags.json {
         let payload = json!({
             "schema": STATUS_SCHEMA,
             "ok": ok,
             "repo": flags.repo.display().to_string(),
             "pitlord_policy": policy.as_ref().map(|p| p.display().to_string()),
-            "lexicon": lexicon.to_json(),
-            "arcana": arcana.to_json(),
+            "analysis": arcana.to_json(),
             "archivist": scribe.to_json(),
         });
         println!("{payload}");
     } else {
         println!("Warlock status: {}", flags.repo.display());
-        println!("  lexicon:   {}", status_label(&lexicon));
         println!("  arcana:    {}", status_label(&arcana));
         println!("  archivist: {}", status_label(&scribe));
         println!(
@@ -358,7 +323,11 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     }
     let effective = effective_resolver(resolver, flags.bundle);
     let repo_arg = flags.repo.as_os_str().to_owned();
-    let (explicit, extra) = match explicit_policy(&flags.extra) {
+    let (explicit, extra) = match explicit_path(&flags.extra, "--policy") {
+        Ok(parsed) => parsed,
+        Err(message) => return usage_error(&message),
+    };
+    let (snapshot, extra) = match explicit_path(&extra, "--snapshot") {
         Ok(parsed) => parsed,
         Err(message) => return usage_error(&message),
     };
@@ -379,6 +348,17 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
             OsString::from("--json"),
         ],
     };
+    let pin = match pin_review_graph(&flags.repo, snapshot.as_deref()) {
+        Ok(pin) => pin,
+        Err(message) => return runtime_error(&message),
+    };
+    let graph = pin
+        .as_ref()
+        .map(|p| p.graph.as_path())
+        .or(snapshot.as_deref());
+    if let Some(path) = graph {
+        pitlord_args.extend(["--snapshot".into(), path.as_os_str().to_owned()]);
+    }
     pitlord_args.extend(extra);
     let progress = ProgressIndicator::start("[1/2] pitlord…", should_enable(flags.json));
     let pitlord_label = if policy.is_some() {
@@ -393,23 +373,13 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         &progress,
         pitlord_label,
     );
-    let scribe = probe_step(
-        &effective,
-        "scribe",
-        &[
-            OsString::from("check"),
-            OsString::from("--repo"),
-            repo_arg,
-            OsString::from("--json"),
-        ],
-        &progress,
-        "[2/2] scribe check",
-    );
+    let scribe = check_docs(&effective, &flags.repo, graph, &progress);
     let ok = pitlord.ok && scribe.ok;
     progress.finish();
     if flags.json {
         let payload = json!({
             "schema": REVIEW_SCHEMA,
+            "analysis":pin.as_ref().map(|p|json!({"generation":p.generation,"snapshot_id":p.snapshot_id,"warnings":p.warnings})),
             "ok": ok,
             "repo": flags.repo.display().to_string(),
             "pitlord_mode": if policy.is_some() { "check" } else { "scan" },
@@ -429,10 +399,24 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
     }
 }
 
-fn record_policy(slot: &mut Option<PathBuf>, candidate: PathBuf) -> Result<(), String> {
+fn pin_review_graph(
+    repo: &Path,
+    path: Option<&Path>,
+) -> Result<Option<arcana::publication::Pin>, String> {
+    let Some(path) = path else {
+        return review_pin(repo, None);
+    };
+    let pin = arcana::publication::pin_graph_path(path).map_err(|e| e.to_string())?;
+    if let Some(managed) = &pin {
+        arcana::config::verify_repository(repo, managed.root()).map_err(|e| e.to_string())?;
+    }
+    Ok(pin)
+}
+
+fn record_path(flag: &str, slot: &mut Option<PathBuf>, candidate: PathBuf) -> Result<(), String> {
     match slot {
         Some(existing) if *existing != candidate => Err(format!(
-            "conflicting `--policy` values `{}` and `{}`",
+            "conflicting `{flag}` values `{}` and `{}`",
             existing.display(),
             candidate.display()
         )),
@@ -444,31 +428,35 @@ fn record_policy(slot: &mut Option<PathBuf>, candidate: PathBuf) -> Result<(), S
     }
 }
 
-fn explicit_policy(extra: &[OsString]) -> Result<(Option<PathBuf>, Vec<OsString>), String> {
-    let mut policy: Option<PathBuf> = None;
+fn explicit_path(
+    extra: &[OsString],
+    flag: &str,
+) -> Result<(Option<PathBuf>, Vec<OsString>), String> {
+    let mut selected: Option<PathBuf> = None;
+    let prefix = format!("{flag}=");
     let mut rest = Vec::with_capacity(extra.len());
     let mut index = 0;
     while index < extra.len() {
         let argument = &extra[index];
         let text = argument.to_string_lossy();
-        if text == "--policy" {
+        if text == flag {
             let value = extra
                 .get(index + 1)
                 .filter(|value| !value.to_string_lossy().starts_with('-'))
-                .ok_or_else(|| "missing value for `--policy`".to_owned())?;
-            record_policy(&mut policy, PathBuf::from(value))?;
+                .ok_or_else(|| format!("missing value for `{flag}`"))?;
+            record_path(flag, &mut selected, PathBuf::from(value))?;
             index += 1;
-        } else if let Some(value) = text.strip_prefix("--policy=") {
+        } else if let Some(value) = text.strip_prefix(&prefix) {
             if value.is_empty() {
-                return Err("missing value for `--policy`".to_owned());
+                return Err(format!("missing value for `{flag}`"));
             }
-            record_policy(&mut policy, PathBuf::from(value))?;
+            record_path(flag, &mut selected, PathBuf::from(value))?;
         } else {
             rest.push(argument.clone());
         }
         index += 1;
     }
-    Ok((policy, rest))
+    Ok((selected, rest))
 }
 
 pub fn run_ui(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
@@ -617,17 +605,19 @@ fn status_label(probe: &ProbeResult) -> String {
     }
 }
 
-fn report_step_failure(step: &str, output: &std::process::Output, as_json: bool) -> ExitCode {
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    let stdout = stdout_text(output);
-    let code = output.status.code().unwrap_or(1);
+fn failure(step: &str, failed: &ProbeResult, as_json: bool) -> ExitCode {
+    let stderr = &failed.stderr;
+    let stdout = &failed.output;
+    let code = failed.exit_code;
     if as_json {
+        let committed = stdout["schema"] == "arcana.analysis.v1";
         let payload = json!({
             "schema": SYNC_SCHEMA,
             "ok": false,
+            "analysis": committed.then_some(stdout),
             "failed_step": step,
             "exit_code": code,
-            "stdout": stdout,
+            "stdout": (!committed).then_some(stdout),
             "stderr": stderr,
         });
         println!("{payload}");

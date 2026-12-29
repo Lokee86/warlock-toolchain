@@ -142,17 +142,40 @@ impl From<ProtocolError> for CliCommandError {
     }
 }
 
-pub fn run_import_facts(command: &ImportFactsCommand) -> Result<String, CliCommandError> {
-    if command.output.try_exists()? {
+/// Imports are standalone artifacts. A command must not create an extra path
+/// inside a live store, even when its requested directory does not yet exist.
+pub(super) fn validate_artifact_output(output: &std::path::Path) -> io::Result<()> {
+    let absolute = std::path::absolute(output)?;
+    arcana_index::config::reject_symlink_path(&absolute)?;
+    let path = arcana_index::config::clean_path(&absolute);
+    if path.try_exists()? {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!(
-                "output directory already exists: {}",
-                command.output.display()
-            ),
-        )
-        .into());
+            format!("output directory already exists: {}", output.display()),
+        ));
     }
+    for ancestor in path.ancestors().filter(|p| {
+        p.file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|name| name.eq_ignore_ascii_case("v2"))
+    }) {
+        if ancestor.ends_with(".warlock/arcana/v2")
+            || ancestor.join("READERS").try_exists()?
+            || ancestor.join("PENDING").try_exists()?
+            || ancestor.join("config.json").try_exists()?
+                && crate::managed::config::load_at(ancestor).is_ok()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "standalone output must be outside the managed Arcana store",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn run_import_facts(command: &ImportFactsCommand) -> Result<String, CliCommandError> {
+    validate_artifact_output(&command.output)?;
     let text = fs::read_to_string(&command.facts)?;
     let facts = RepositoryFacts::parse(&text)?;
     fs::create_dir(&command.output)?;

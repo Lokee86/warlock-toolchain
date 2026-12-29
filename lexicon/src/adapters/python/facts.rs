@@ -390,27 +390,6 @@ impl Facts {
         target
     }
 
-    pub fn merge_from(&mut self, source: Facts) {
-        self.nodes.extend(source.nodes);
-        self.edges.extend(source.edges);
-        self.unresolved.extend(source.unresolved);
-        self.modules.extend(source.modules);
-        self.symbols.extend(source.symbols);
-        self.qnames.extend(source.qnames);
-        self.imports.extend(source.imports);
-        self.inheritances.extend(source.inheritances);
-        self.functions.extend(source.functions);
-        self.classes.extend(source.classes);
-        self.lambda_ids.extend(source.lambda_ids);
-        self.calls.extend(source.calls);
-        self.local_assignments.extend(source.local_assignments);
-        self.loop_bindings.extend(source.loop_bindings);
-        self.module_bindings.extend(source.module_bindings);
-        self.scope_bindings.extend(source.scope_bindings);
-        self.scope_parents.extend(source.scope_parents);
-        self.data_symbols.extend(source.data_symbols);
-    }
-
     pub fn release_analysis_state(&mut self) {
         let modules = std::mem::take(&mut self.modules);
         let symbols = std::mem::take(&mut self.symbols);

@@ -411,6 +411,7 @@ mod tests {
             sources: nodes,
             outgoing,
             relationships: 1,
+            source_languages: Default::default(),
         });
 
         let result = ScanEngine {

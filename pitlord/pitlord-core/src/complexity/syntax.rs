@@ -4,39 +4,32 @@ use crate::graph::Span;
 use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser, Point, Tree};
 
-fn parse(source: &str, ext: &str) -> Option<Tree> {
-    static GRAMMARS: &[(&[&str], tree_sitter_language::LanguageFn)] = &[
-        (&["rs"], tree_sitter_rust::LANGUAGE),
-        (&["py", "pyi"], tree_sitter_python::LANGUAGE),
-        (
-            &["ts", "mts", "cts"],
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        ),
-        (&["tsx"], tree_sitter_typescript::LANGUAGE_TSX),
-        (
-            &["js", "jsx", "cjs", "mjs"],
-            tree_sitter_javascript::LANGUAGE,
-        ),
-        (&["go"], tree_sitter_go::LANGUAGE),
-        (&["rb"], tree_sitter_ruby::LANGUAGE),
-        (&["c", "h"], tree_sitter_c::LANGUAGE),
-        (
-            &["cpp", "cxx", "cc", "hh", "hpp", "hxx"],
-            tree_sitter_cpp::LANGUAGE,
-        ),
-        (&["cs"], tree_sitter_c_sharp::LANGUAGE),
-        (&["java"], tree_sitter_java::LANGUAGE),
-        (&["kt", "kts"], tree_sitter_kotlin_ng::LANGUAGE),
-        (&["gd"], tree_sitter_gdscript::LANGUAGE),
-        (&["blood"], tree_sitter_blood::LANGUAGE),
-    ];
-    let grammar = GRAMMARS
-        .iter()
-        .find(|(extensions, _)| extensions.contains(&ext))
-        .map(|(_, language)| *language)?;
+fn parse(source: &str, ext: &str, recorded: Option<&str>) -> Option<Tree> {
+    let grammar = lexicon::languages::source(ext, recorded).grammar(source)?;
     let mut parser = Parser::new();
-    parser.set_language(&grammar.into()).ok()?;
+    parser.set_language(&language(grammar)).ok()?;
     parser.parse(source, None)
+}
+
+fn language(grammar: lexicon::languages::Grammar) -> tree_sitter::Language {
+    use lexicon::languages::Grammar;
+    match grammar {
+        Grammar::Rust => tree_sitter_rust::LANGUAGE,
+        Grammar::Python => tree_sitter_python::LANGUAGE,
+        Grammar::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        Grammar::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
+        Grammar::JavaScript => tree_sitter_javascript::LANGUAGE,
+        Grammar::Go => tree_sitter_go::LANGUAGE,
+        Grammar::Ruby => tree_sitter_ruby::LANGUAGE,
+        Grammar::C => tree_sitter_c::LANGUAGE,
+        Grammar::Cpp => tree_sitter_cpp::LANGUAGE,
+        Grammar::CSharp => tree_sitter_c_sharp::LANGUAGE,
+        Grammar::Java => tree_sitter_java::LANGUAGE,
+        Grammar::Kotlin => tree_sitter_kotlin_ng::LANGUAGE,
+        Grammar::GdScript => tree_sitter_gdscript::LANGUAGE,
+        Grammar::Blood => tree_sitter_blood::LANGUAGE,
+    }
+    .into()
 }
 
 // Lexicon uses Unicode scalar columns for several native adapters, UTF-16
@@ -113,9 +106,9 @@ pub(super) struct Syntax {
 }
 
 impl Syntax {
-    pub(super) fn new(source: &str, ext: &str) -> Option<Self> {
+    pub(super) fn new(source: &str, ext: &str, recorded: Option<&str>) -> Option<Self> {
+        let tree = parse(source, ext, recorded)?;
         let ext = &*ext.to_ascii_lowercase();
-        let tree = parse(source, ext)?;
         let mut syntax = Self::default();
         let mut cursor = tree.walk();
         let mut current = None;
@@ -238,6 +231,37 @@ impl Syntax {
             };
             self.scopes[i].measured = Some(results.len());
             results.push(measurement);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{language, parse};
+    use lexicon::languages::Grammar;
+
+    #[test]
+    fn use_c_family_header_evidence_when_selecting_parser() {
+        // An empty namespace can be syntactically valid under both grammars.
+        // Check parser identity directly instead of relying on syntax errors.
+        for (text, label, expected) in [
+            ("namespace n {}", "c", Grammar::C),
+            ("int fn(void);", "cpp", Grammar::Cpp),
+        ] {
+            let tree = parse(text, "h", Some(label)).unwrap();
+            assert_eq!(*tree.language(), language(expected));
+        }
+        for (source, expected) in [
+            ("int fn(void);", Grammar::C),
+            ("namespace n { struct A {}; }", Grammar::Cpp),
+        ] {
+            let tree = parse(source, "h", None).unwrap();
+            assert_eq!(*tree.language(), language(expected));
+            assert!(
+                !tree.root_node().has_error(),
+                "{}",
+                tree.root_node().to_sexp()
+            );
         }
     }
 }

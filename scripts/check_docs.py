@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -58,7 +59,6 @@ REQUIRED_DOCUMENTS = (
 )
 REQUIRED_MAN_PAGES = (
     "man/warlock.1",
-    "man/lexicon.1",
     "man/arcana.1",
     "man/pitlord.1",
     "man/scribe.1",
@@ -168,7 +168,15 @@ def excluded(path: Path) -> bool:
 
 
 def documentation_files() -> list[Path]:
-    return sorted(path for path in ROOT.rglob("*.md") if path.is_file() and not excluded(path))
+    documents = []
+    for folder, children, files in os.walk(ROOT):
+        base = Path(folder)
+        children[:] = [
+            name for name in children
+            if base / name != ROOT / "target" and not excluded(base / name)
+        ]
+        documents.extend(base / name for name in files if Path(name).match("*.md") and (base / name).is_file())
+    return sorted(documents)
 
 
 def local_link_target(raw: str) -> str | None:

@@ -6,8 +6,8 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::arcana::path_arg;
+use crate::capture::Capture;
 use crate::catalog::{Arguments, Fields};
-use crate::lexicon::Capture;
 use crate::workspace::{Workspace, check_document, confined, digest, relative, small_file};
 use crate::{Error, Result};
 
@@ -32,6 +32,7 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
         "scan" | "check" | "diff" | "calibrate" | "verify-mutation"
     );
 
+    let mut selections = Vec::new();
     match command.as_str() {
         "schema" => args.extend(["--kind".into(), options.word("kind").unwrap().into()]),
         "validate" => {
@@ -49,10 +50,10 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
         _ => {
             args.extend(["--repo".into(), path_arg(&workspace.root)?]);
             if matches!(command.as_str(), "diff" | "verify-mutation") {
-                let (before, before_path) = workspace.graph_snapshot(options.word("before"))?;
-                let (after, after_path) = workspace.graph_snapshot(options.word("after"))?;
-                output["before"] = json!(before);
-                output["after"] = json!(after);
+                let before = workspace.graph_snapshot(options.word("before"))?;
+                let after = workspace.graph_snapshot(options.word("after"))?;
+                output["before"] = json!(before.id);
+                output["after"] = json!(after.id);
                 let flags = if command == "diff" {
                     ["--before-snapshot", "--after-snapshot"]
                 } else {
@@ -60,14 +61,16 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
                 };
                 args.extend([
                     flags[0].into(),
-                    path_arg(&before_path)?,
+                    path_arg(&before.directory)?,
                     flags[1].into(),
-                    path_arg(&after_path)?,
+                    path_arg(&after.directory)?,
                 ]);
+                selections.extend([before, after]);
             } else if command != "scan" || options.words("analyzers") != ["clippy"] {
-                let (id, path) = workspace.graph_snapshot(options.word("snapshot"))?;
-                output["snapshot"] = json!(id);
-                args.extend(["--snapshot".into(), path_arg(&path)?]);
+                let selected = workspace.graph_snapshot(options.word("snapshot"))?;
+                output["snapshot"] = json!(selected.id);
+                args.extend(["--snapshot".into(), path_arg(&selected.directory)?]);
+                selections.push(selected);
             }
             if command == "scan" {
                 let analyzers = options.words("analyzers");

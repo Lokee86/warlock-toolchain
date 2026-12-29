@@ -44,16 +44,7 @@ pub fn extract_repository(
 
     let _ = merge_fan_in;
     let merge_started = crate::perf::start();
-    let merged = Facts::merge_all(fragments);
-    if facts.nodes.is_empty()
-        && facts.edges.is_empty()
-        && facts.unresolved.is_empty()
-        && facts.modules.is_empty()
-    {
-        *facts = merged;
-    } else {
-        facts.merge_from(merged);
-    }
+    *facts = Facts::merge_all(fragments);
     if let Some(started) = merge_started {
         crate::perf::emit(
             "python.extract_reduce",

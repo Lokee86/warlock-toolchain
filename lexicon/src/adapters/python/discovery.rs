@@ -42,6 +42,10 @@ const EXCLUDED: &[&str] = &[
     "venv",
 ];
 
+pub fn excluded_directory(name: &str) -> bool {
+    EXCLUDED.contains(&name)
+}
+
 pub fn discover(root: &Path) -> Result<Repository, AdapterError> {
     let root = fs::canonicalize(root)
         .map_err(|error| AdapterError::new(format!("open Python repository: {error}")))?;
@@ -142,7 +146,7 @@ fn walk(
         if kind.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if EXCLUDED.contains(&name.as_ref()) {
+            if excluded_directory(&name) {
                 continue;
             }
             directories.push(relative(root, &path));
@@ -166,7 +170,7 @@ fn relative(root: &Path, path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
-fn module_name(repository: &str, relative: &str) -> String {
+pub(super) fn module_name(repository: &str, relative: &str) -> String {
     let mut parts = relative.split('/').map(str::to_owned).collect::<Vec<_>>();
     let leaf = parts.pop().unwrap_or_default();
     let stem = leaf.strip_suffix(".py").unwrap_or(&leaf);

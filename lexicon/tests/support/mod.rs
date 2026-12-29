@@ -1,7 +1,3 @@
-pub mod interstack;
-pub mod scan_adapter;
-
-use lexicon::SnapshotManifest;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,10 +38,8 @@ impl Drop for TestDirectory {
 }
 
 #[allow(dead_code)]
-pub fn manifest(state_commit: &str) -> SnapshotManifest {
-    SnapshotManifest {
-        version: 99,
-        state_commit: state_commit.to_owned(),
-        languages: Some(Vec::new()),
-    }
+pub fn write(root: &std::path::Path, relative: &str, data: &str) {
+    let path = root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, data).unwrap();
 }

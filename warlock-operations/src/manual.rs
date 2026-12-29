@@ -11,20 +11,15 @@ pub struct Skill {
     pub document: &'static str,
 }
 
-static SKILLS: [Skill; 6] = [
+static SKILLS: [Skill; 5] = [
     Skill {
         name: "warlock",
         description: "Set up a checkout and run a repository investigation or refactor review.",
         document: include_str!("../skills/warlock/SKILL.md"),
     },
     Skill {
-        name: "lexicon",
-        description: "Find declarations, references, direct calls, and language adapter coverage.",
-        document: include_str!("../skills/lexicon/SKILL.md"),
-    },
-    Skill {
         name: "arcana",
-        description: "Trace graph paths, reachability, impact, and snapshot differences.",
+        description: "Find declarations and calls, trace graph paths and compare generations.",
         document: include_str!("../skills/arcana/SKILL.md"),
     },
     Skill {

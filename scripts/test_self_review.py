@@ -24,8 +24,12 @@ class ReviewTests(unittest.TestCase):
             subprocess.run(["git", *args], cwd=repo, check=True, stdout=subprocess.PIPE)
 
         git("init", "-q")
+        git("config", "core.autocrlf", "true")
         (repo / ".gitignore").write_text(".warlock/\n")
-        (repo / "old.go").write_text("package old\n")
+        (repo / "old.go").write_bytes(b"package old\n")
+        nested = Path("engine/src/stable.go")
+        (repo / nested).parent.mkdir(parents=True)
+        (repo / nested).write_bytes(b"package stable\n")
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
             "commit", "-qm", "base")
@@ -35,23 +39,43 @@ class ReviewTests(unittest.TestCase):
         with patch.object(review, "ROOT", repo), patch.object(review.gate, "ROOT", repo):
             base = review.revision("HEAD")
             self.assertEqual(review.changed_files(base), ["new.go", "old.go"])
+            self.assertEqual(review.renamed_files(base), {})
             old, new = review.stage_revisions(self.root / "staged", base)
+            git("add", "-A")
+            self.assertEqual(review.renamed_files(base), {"new.go": "old.go"})
+            # Both archive extraction and working-tree copy must survive long
+            # destinations on Windows, including cleanup of both staged trees.
+            with review.review_directory() as temporary:
+                deep = Path(temporary) / ("long" * 55)
+                before, after = review.stage_revisions(deep, base)
+                self.assertGreater(len(str(before / nested)), 260)
+                self.assertEqual((before / nested).read_bytes(), (after / nested).read_bytes())
+                self.assertEqual((before / "old.go").read_bytes(), (after / "new.go").read_bytes())
+            self.assertFalse(Path(temporary).exists())
         self.assertEqual(old.name, new.name)
         self.assertTrue((old / "old.go").exists())
         self.assertFalse((new / "old.go").exists())
         self.assertTrue((new / "new.go").exists())
         self.assertFalse((new / ".warlock").exists())
 
-    def test_snapshot_requires_equal_valid_ids(self):
-        for tool in ("lexicon", "arcana"):
-            (self.root / ".warlock" / tool).mkdir(parents=True)
-        lex = self.root / ".warlock/lexicon/CURRENT"
-        arc = self.root / ".warlock/arcana/CURRENT"
-        for a, b in (("bad", "bad"), ("sha256:" + "a" * 64, "sha256:" + "b" * 64)):
-            lex.write_text(a)
-            arc.write_text(b)
-            with self.assertRaises(ValueError):
-                review.snapshot(self.root)
+    def test_snapshot_validates_both_identities_and_managed_head(self):
+        state = self.root / ".warlock/arcana/v2"
+        graph = state / "graph"
+        graph.mkdir(parents=True)
+        (graph / "repository.manifest").touch()
+        generation = "sha256:" + "a" * 64
+        semantic = "sha256:" + "b" * 64
+        (state / "CURRENT").write_text(generation)
+        status = dict(initialized=True, generation=generation, snapshot_id=semantic,
+                      snapshot=str(graph), stale=False, recovery_pending=False)
+        with patch.object(review, "run", return_value=json.dumps(status)):
+            self.assertEqual(review.snapshot(self.root, "arcana"), status)
+        for override in (dict(generation=semantic), dict(snapshot_id="bad"), dict(stale=True),
+                         dict(recovery_pending=True), dict(initialized=False), dict(snapshot=str(state))):
+            with self.subTest(override=override), patch.object(
+                review, "run", return_value=json.dumps({**status, **override})
+            ), self.assertRaises(ValueError):
+                review.snapshot(self.root, "arcana")
 
     def test_impact_resolves_deletion_in_base_only(self):
         with patch.object(review, "query") as query:
@@ -83,6 +107,66 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(base.args[1:-1], candidate.args[1:])
         self.assertEqual(base.args[-1], "--ratchet-seed")
         self.assertEqual(len(result), 1)
+
+    def test_only_identical_unique_moved_complexity_is_separated(self):
+        old, new = self.root / "old", self.root / "new"
+        old.mkdir()
+        new.mkdir()
+        body = b"fn existing() {\n    run();\n}\n"
+        (old / "a.rs").write_bytes(body)
+        (new / "b.rs").write_bytes(body)
+
+        def finding(path, start):
+            return {"id": path, "detector": "cyclomatic-complexity", "severity": "high",
+                    "scope": {"name": "existing", "kind": "function", "path": path},
+                    "location": {"path": path, "start_line": start, "end_line": start + 2},
+                    "disposition": "advisory", "evidence": [{"message": "cyclomatic_complexity=29"}]}
+
+        before, after = finding("a.rs", 1), finding("b.rs", 1)
+        def classify(*items, base=(before,), moves=None):
+            with patch.object(review, "scan", return_value={"findings": base}):
+                return review.moved_complexity(old, new, "pitlord",
+                                               {"b.rs": "a.rs"} if moves is None else moves, items)
+
+        other = dict(after, id="error", detector="swallowed-error")
+        moves = classify(after, other)
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0]["base"], before)
+        self.assertEqual(moves[0]["current"], after)
+        self.assertFalse(classify(after, moves={}))
+        self.assertFalse(classify(after, base=()))
+        self.assertFalse(classify(after, base=(before, dict(before, id="also"))))
+        self.assertFalse(classify(after, dict(after, id="another")))
+        for changed in [dict(after, disposition="guard"), dict(after, severity="error"),
+                        dict(after, scope=dict(after["scope"], name="different")),
+                        dict(after, evidence=[{"message": "cyclomatic_complexity=30"}])]:
+            self.assertFalse(classify(changed))
+        # Identical method text under different owners cannot inherit a ceiling.
+        (old / "a.rs").write_bytes(b"impl Old {\n" + body + b"}\n")
+        (new / "b.rs").write_bytes(b"impl New {\n" + body + b"}\n")
+        self.assertFalse(classify(finding("b.rs", 2), base=(finding("a.rs", 2),)))
+        (old / "a.rs").write_bytes(body)
+        (new / "b.rs").write_bytes(body.replace(b"run()", b"new()"))
+        self.assertFalse(classify(after))
+
+    def test_recheck_carries_only_base_ceiling_and_keeps_other_guards(self):
+        path = self.root / "base.json"
+        entry = {"detector": "cyclomatic-complexity", "path": "a.rs", "symbol": "f", "metric": 31}
+        seed = {"entries": {"old": entry}, "dependency_knots_tracked": True}
+        review.save(path, seed)
+        move = {"base": {"id": "old", "scope": {"name": "f", "path": "a.rs"}},
+                "current": {"id": "new", "scope": {"name": "f", "path": "b.rs"}}}
+        other = {"id": "other"}
+        raw = [{"id": "new"}, other]
+        with patch.object(review, "scan", return_value={"findings": [other]}) as scan:
+            self.assertEqual(review.recheck_moves(".", "pitlord", path, raw, [move]), [other])
+            self.assertEqual(scan.call_args.args[2:4], (review.RATCHET, "--ratchet"))
+            mapped = json.loads(scan.call_args.args[-1].read_bytes())
+            self.assertEqual(mapped, dict(seed, entries={"new": dict(entry, path="b.rs")}))
+            self.assertEqual(json.loads(path.read_bytes()), seed)
+            scan.return_value = {"findings": []}
+            with self.assertRaisesRegex(ValueError, "unrelated"):
+                review.recheck_moves(".", "pitlord", path, raw, [move])
 
     def test_guard_failures_keep_evidence_but_command_errors_abort(self):
         result = dict(summary=dict(guard=1, finding_count=1), findings=[{"id": "new"}])

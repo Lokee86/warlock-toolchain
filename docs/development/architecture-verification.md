@@ -8,6 +8,8 @@ Define the executable policy and focused test gates that protect Warlock Toolcha
 
 ## Overview
 
+Arcana uses `arcana-index` and `arcana-graph` at runtime. Its tests and delta benchmark also construct normalized Lexicon facts. The graph check includes this edge, and the Cargo metadata check restricts it to `dev-dependencies`, including renamed packages.
+
 Pitlord owns repository-level architectural invariants that are reliable to detect statically. Focused Go, Rust, Python, and workflow tests remain the executable proof for detailed runtime behavior.
 
 Grimoire's former runtime, MCP lifecycle, repository state, and Lodestone integration are retired and are no longer protected as active compatibility surfaces.
@@ -24,9 +26,9 @@ pitlord check --repo . --policy tools/pitlord/policy.json
 The current policy protects:
 
 - ADR 0006 and the active retirement decision;
-- presence of the `lexicon`, `lexicon-cli`, and `arcana` crate manifests in the root workspace;
+- presence of the `lexicon` and `arcana` workspace manifests in the root workspace;
 - Lexicon independence from retired Grimoire implementation packages;
-- timeout-bounded Rust Lexicon external-consumer execution (`lexicon/src/consumer/`);
+- timeout-bounded Arcana external-consumer execution (`arcana/src/managed/consumer/`);
 - explicit root build/test/release ownership;
 - absence of Grimoire from active build, install, and release surfaces;
 - generated-state ignore ownership.
@@ -57,7 +59,7 @@ To enforce a limit, add a rule to a policy and use `pitlord check`. For example,
 }
 ```
 
-An omitted scope checks all callable sources. `ignore_functions` matches a symbol, qualified name or `path#symbol`. The wildcard `*` can cross directories. Live checks compare source bytes with the indexed file digest before scoring. Missing, inaccessible or stale files in scope fail the policy. Refresh the index and sync Arcana after editing source files. Snapshot-only diffs lack the original source text. Compare live checkouts with matching snapshots using `pitlord check --no-tighten`.
+An omitted scope checks all callable sources. `ignore_functions` matches a symbol, qualified name or `path#symbol`. The wildcard `*` can cross directories. Live checks compare source bytes with the indexed file digest before scoring. Missing, inaccessible or stale files in scope fail the policy. Run `arcana scan` after editing source files. Snapshot-only diffs lack the original source text. Compare live checkouts with matching snapshots using `pitlord check --no-tighten`.
 
 For legacy code, set `ratchet_file` to a repository-relative JSON file with reviewed ceilings such as `{"version":1,"entries":{"src/lib.rs#route":27}}`. Unlisted functions must meet the policy limit. With `ratchet_tighten` enabled, a check without complexity errors can lower observed ceilings and remove entries that meet the limit. Review the diff before committing. Unobserved entries stay intact. Same-name functions in one file share the highest observed score. Baseline generation, MCP checks and `--no-tighten` leave the file unchanged.
 
@@ -77,7 +79,7 @@ The repository CI checker remains pinned. Adding a detector to this workspace do
 
 Cargo metadata identifies actual package names for renamed, optional, build, development and target-specific declarations. The checker rejects unknown packages, unclassified manifests, targets outside their owning crate, unapproved internal dependencies and cyclic permission lists. Ordinary third-party dependencies remain outside the internal allowlist.
 
-The checker stages Rust sources and Cargo manifests and lockfiles in a temporary directory. It omits `lexicon/adapters/rust/tests/fixtures/` because those parser inputs include incomplete Cargo projects. The standalone adapter and its tests remain in scope. Lexicon indexes Rust and Arcana builds a fresh snapshot. Each package becomes a Pitlord area, with nested packages assigned to their own areas. Pitlord checks ownership, forbidden relationships and cycles. Every area must contain indexed files. Observed direct links must match the reviewed list, so removing a dependency also requires removing its permission.
+The checker stages Rust sources and Cargo manifests and lockfiles in a temporary directory. It omits `lexicon/adapters/rust/tests/fixtures/` because those parser inputs include incomplete Cargo projects. The standalone adapter and its tests remain in scope. Arcana indexes Rust and publishes the matching graph in one scan. Each package becomes a Pitlord area, with nested packages assigned to their own areas. Pitlord checks ownership, forbidden relationships and cycles. Every area must contain indexed files. Observed direct links must match the reviewed list, so removing a dependency also requires removing its permission.
 
 ## Workflow integration
 
@@ -93,11 +95,12 @@ The repository rules and crate boundaries always apply in the pinned job. For sc
 - Other new findings, including hubs, bypasses, swallowed errors and unobserved outcomes, produce warnings. Growth in the reported direct or transitive dependent count also produces a warning.
 - The job annotates changes and saves the generated policy, area analysis and full SARIF reports in the `pitlord-architecture` artifact. The full scan includes existing findings. Each Pitlord policy check has a two-minute process limit. The complete comparison step has a ten-minute limit.
 
-To reproduce locally, use the directory containing all three binaries from the pinned revision. Pass the full base SHA. For example, on a PR branch with an up-to-date `origin/main`, run the following from the repository root.
+To reproduce CI locally, use all three binaries and the adapters from the pinned checker checkout. The `--legacy-adapters` option selects its split indexing commands for both revisions. Omit it when using a local 0.8 bundle, which uses `arcana init` instead.
 
 ```bash
 python -m unittest discover -s scripts -p test_architecture.py
-python scripts/check_architecture.py --bin-dir /path/to/warlock/bin --base "$(git merge-base HEAD origin/main)"
+python scripts/check_architecture.py --bin-dir ../checker/target/release \
+  --legacy-adapters ../checker/lexicon/adapters --base "$(git merge-base HEAD origin/main)"
 ```
 
 Reports default to `.tmp/pitlord/`. The [platform jobs](release-workflow.md#pull-request-checks) run component tests independently. Local `python scripts/workflow.py test` and release builds still run the repository file policy with the local Pitlord binary.
@@ -125,9 +128,9 @@ A passing Pitlord check does not waive those review requirements.
 | Repository architecture rules | [tools/pitlord/repository.json](../../tools/pitlord/repository.json) | `pitlord check` in root workflow and CI |
 | Rust dependency boundaries and scan comparison | [tools/pitlord/imports.json](../../tools/pitlord/imports.json), `scripts/check_architecture.py` | `scripts/test_architecture.py` and the Pitlord architecture job |
 | Shared release workflow | `scripts/workflow.py` | `scripts/test_workflow.py` |
-| Lexicon consumer lifecycle | `lexicon/src/consumer/` | `lexicon/tests/consumer_execution.rs` |
-| Lexicon semantics/publication | `lexicon/` | Lexicon package and adapter tests |
-| Arcana graph/protocol | `arcana/` | Arcana Cargo tests and root protocol capability verification |
+| Arcana consumer lifecycle | `arcana/src/managed/consumer/` | `arcana/tests/managed_consumer_execution.rs` |
+| Lexicon language semantics | `lexicon/` | Lexicon package and adapter tests |
+| Arcana publication and graph/protocol | `arcana/src/`, `arcana/index/`, `arcana/graph/` | Arcana Cargo tests and root protocol capability verification |
 
 ## Related docs
 

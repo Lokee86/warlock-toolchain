@@ -155,6 +155,10 @@ pub fn classify_language(
         return "cpp".into();
     }
 
+    header_language(content).into()
+}
+
+pub(crate) fn header_language(content: &[u8]) -> &'static str {
     let text = format!("\n{}\n", String::from_utf8_lossy(content));
     const CPP_MARKERS: &[&str] = &[
         "namespace ",
@@ -174,9 +178,9 @@ pub fn classify_language(
         "::",
     ];
     if CPP_MARKERS.iter().any(|marker| text.contains(marker)) {
-        "cpp".into()
+        "cpp"
     } else {
-        "c".into()
+        "c"
     }
 }
 

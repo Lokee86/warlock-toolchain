@@ -92,7 +92,7 @@ impl GoAdapter {
     }
 }
 
-pub(crate) fn verify_runtime_helper(adapter_root: &Path) -> Result<(), AdapterError> {
+pub fn verify_runtime_helper(adapter_root: &Path) -> Result<(), AdapterError> {
     FrontendRunner::discover(
         adapter_root,
         HELPER_DIRECTORY,
@@ -107,6 +107,15 @@ pub(crate) fn verify_runtime_helper(adapter_root: &Path) -> Result<(), AdapterEr
 impl LanguageAdapter for GoAdapter {
     fn implementation_version(&self) -> &'static str {
         ADAPTER_VERSION
+    }
+
+    fn frontend_fingerprint(&self) -> Result<Option<String>, AdapterError> {
+        let helper = self.frontend.resolve().ok();
+        let compiler = super::fingerprint::find_executable(Path::new("go"));
+        super::fingerprint::frontend_files([
+            ("helper", helper.as_deref()),
+            ("go", compiler.as_deref()),
+        ])
     }
 
     fn implementation_fingerprint(&self) -> String {
@@ -190,6 +199,14 @@ impl LanguageAdapter for GoAdapter {
     }
 
     fn analyze(&self, request: &AdapterRequest) -> Result<Analysis, AdapterError> {
+        self.analyze_with_cancel(request, &|| false)
+    }
+
+    fn analyze_with_cancel(
+        &self,
+        request: &AdapterRequest,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Analysis, AdapterError> {
         if request.language != "go" {
             return Err(AdapterError::new("go adapter received another language"));
         }
@@ -227,6 +244,7 @@ impl LanguageAdapter for GoAdapter {
             &helper_environment(),
             protocol::PROTOCOL_VERSION,
             &wire,
+            cancelled,
         )?;
         facts::structural_analysis(request, &inventory, &response.observations)
     }

@@ -1,10 +1,6 @@
 {
   "version": 1,
   "profile": "library-engine",
-  "capabilities": [
-    "stateful",
-    "data-pipeline"
-  ],
   "docs_root": "lexicon/docs",
   "root_index": "lexicon/docs/README.md",
   "folder_index": "README.md",
@@ -37,47 +33,31 @@
   "coverage": [
     {
       "paths": [
-        "lexicon-cli/**",
-        "lexicon/src/api/**",
-        "lexicon/src/config/**",
-        "lexicon/src/repository/**"
+        "lexicon/src/lib.rs",
+        "lexicon/src/analysis.rs",
+        "lexicon/src/facts/**",
+        "lexicon/src/inspect.rs",
+        "lexicon/src/identity.rs",
+        "lexicon/src/ignore.rs"
       ],
       "docs": [
-        "lexicon/docs/HOWTO.md",
         "lexicon/docs/APPLICATION.md",
-        "lexicon/docs/DEVELOPMENT.md",
-        "lexicon/docs/RUST_MIGRATION.md"
-      ]
-    },
-    {
-      "paths": [
-        "lexicon/src/scan/**",
-        "lexicon/src/storage/**",
-        "lexicon/src/watch/**",
-        "lexicon/src/consumer/**",
-        "lexicon/src/lookup/**",
-        "lexicon/src/interstack/**",
-        "lexicon/src/scope.rs"
-      ],
-      "docs": [
         "lexicon/docs/ARCHITECTURE.md",
-        "lexicon/docs/APPLICATION.md",
-        "lexicon/docs/DEVELOPMENT.md",
-        "lexicon/docs/RUST_MIGRATION.md"
+        "docs/reference/lexicon.md"
       ]
     },
     {
       "paths": [
         "lexicon/src/adapters/**",
+        "lexicon/src/languages.rs",
         "lexicon/src/languages/**",
         "lexicon/adapters/**"
       ],
       "docs": [
         "lexicon/adapters/README.md",
-        "lexicon/docs/ARCHITECTURE.md",
+        "lexicon/docs/ADAPTER_AUTHORING.md",
         "lexicon/docs/SEMANTIC_ACCEPTANCE.md",
-        "lexicon/docs/STATUS.md",
-        "lexicon/docs/RUST_MIGRATION.md"
+        "lexicon/docs/STATUS.md"
       ]
     },
     {
@@ -87,67 +67,49 @@
       "docs": [
         "lexicon/docs/ARCHITECTURE.md",
         "lexicon/docs/DEPENDENCY_SEMANTICS.md",
-        "lexicon/docs/STATUS.md"
+        "docs/reference/lexicon.md"
       ]
     },
     {
       "paths": [
         "lexicon/evaluation/**",
-        "lexicon/tools/**",
-        "scripts/workflow.py"
+        "lexicon/tools/**"
       ],
       "docs": [
         "lexicon/docs/DEVELOPMENT.md",
         "lexicon/docs/SEMANTIC_CORPUS_VALIDATION.md",
-        "lexicon/docs/RELEASE_PACKAGING.md"
+        "lexicon/tools/README.md"
       ]
     }
   ],
   "change_rules": [
     {
       "paths": [
-        "lexicon-cli/**",
-        "lexicon/src/api/**",
-        "lexicon/src/config/**",
-        "lexicon/src/repository/**"
+        "lexicon/src/lib.rs",
+        "lexicon/src/analysis.rs",
+        "lexicon/src/facts/**",
+        "lexicon/src/inspect.rs",
+        "lexicon/src/identity.rs",
+        "lexicon/src/ignore.rs"
       ],
       "docs": [
         "lexicon/docs/APPLICATION.md",
-        "lexicon/docs/DEVELOPMENT.md",
-        "lexicon/docs/RUST_MIGRATION.md",
-        "docs/reference/lexicon.md"
-      ]
-    },
-    {
-      "paths": [
-        "lexicon/src/scan/**",
-        "lexicon/src/storage/**",
-        "lexicon/src/watch/**",
-        "lexicon/src/consumer/**",
-        "lexicon/src/lookup/**",
-        "lexicon/src/interstack/**",
-        "lexicon/src/scope.rs"
-      ],
-      "docs": [
         "lexicon/docs/ARCHITECTURE.md",
-        "lexicon/docs/APPLICATION.md",
-        "lexicon/docs/RUST_MIGRATION.md",
-        "docs/development/behavioral-contract-matrix.md"
+        "docs/reference/lexicon.md"
       ]
     },
     {
       "paths": [
         "lexicon/src/adapters/**",
+        "lexicon/src/languages.rs",
         "lexicon/src/languages/**",
         "lexicon/adapters/**"
       ],
       "docs": [
-        "lexicon/adapters/**/README.md",
         "lexicon/adapters/README.md",
+        "lexicon/docs/ADAPTER_AUTHORING.md",
         "lexicon/docs/SEMANTIC_ACCEPTANCE.md",
-        "lexicon/docs/STATUS.md",
-        "lexicon/docs/RUST_MIGRATION.md",
-        "docs/reference/lexicon.md"
+        "lexicon/docs/STATUS.md"
       ]
     },
     {
@@ -157,20 +119,18 @@
       "docs": [
         "lexicon/docs/ARCHITECTURE.md",
         "lexicon/docs/DEPENDENCY_SEMANTICS.md",
-        "lexicon/docs/STATUS.md",
         "docs/reference/lexicon.md"
       ]
     },
     {
       "paths": [
         "lexicon/evaluation/**",
-        "lexicon/tools/**",
-        "scripts/workflow.py"
+        "lexicon/tools/**"
       ],
       "docs": [
         "lexicon/docs/DEVELOPMENT.md",
         "lexicon/docs/SEMANTIC_CORPUS_VALIDATION.md",
-        "lexicon/docs/RELEASE_PACKAGING.md"
+        "lexicon/tools/README.md"
       ]
     }
   ]

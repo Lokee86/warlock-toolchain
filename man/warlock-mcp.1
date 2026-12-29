@@ -26,7 +26,7 @@ warlock\-mcp \- stdio JSON-RPC MCP server for the Warlock Toolchain
 .SH DESCRIPTION
 .B warlock\-mcp
 exposes all Warlock Toolchain engines behind a single stdio JSON-RPC MCP
-server (Lexicon, Arcana, Pitlord, and Archivist tools plus the
+server (Arcana, Pitlord, and Archivist tools plus the
 .B warlock_status
 and
 .B warlock_help
@@ -39,7 +39,7 @@ Serve MCP requests on stdio for the authorized checkout.
 Omit the subcommand to start the server.
 .TP
 .BI doctor " [\-\-repo path] [\-\-bundle path] [\-\-json]"
-Check that all six toolchain binaries resolve (bundle, executable
+Check that the toolchain binaries resolve (bundle, executable
 directory, or
 .BR PATH )
 and report version parity, probe optional
@@ -58,6 +58,7 @@ and a data directory defaulting outside the checkout. Clients:
 .BR cursor ,
 .BR codex ,
 .BR devin ,
+.BR hermes ,
 .BR hermes ,
 .BR generic .
 .B \-\-write
@@ -122,9 +123,6 @@ Generate a Claude Code config:
 Write a Codex config:
 .B warlock\-mcp init \-\-repo . \-\-client codex \-\-write ~/.codex/config.toml
 .SH SEE ALSO
-.BR warlock (1),
-.BR lexicon (1),
 .BR arcana (1),
 .BR pitlord (1),
-.BR scribe (1),
-.BR warlock-ui (1)
+.BR scribe (1)

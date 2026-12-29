@@ -49,7 +49,10 @@ impl VerificationCapabilities {
 /// alias language name (`c`, `cpp`, `javascript`, `svelte` resolve to their
 /// owning adapters).
 pub fn verification_capabilities(language: &str) -> VerificationCapabilities {
-    match canonical_language(language) {
+    let Some(language) = crate::languages::adapter_for_alias(language) else {
+        return VerificationCapabilities::unsupported(language);
+    };
+    match language {
         "rust" => VerificationCapabilities {
             language: "rust".into(),
             declarations: CapabilityLevel::Complete,
@@ -87,7 +90,7 @@ pub fn verification_capabilities(language: &str) -> VerificationCapabilities {
             ],
         },
         "typescript" => VerificationCapabilities {
-            language: canonical_language(language).into(),
+            language: language.into(),
             declarations: CapabilityLevel::Partial,
             field_types: CapabilityLevel::Partial,
             visibility: CapabilityLevel::Partial,
@@ -99,7 +102,7 @@ pub fn verification_capabilities(language: &str) -> VerificationCapabilities {
         },
         "blood" | "csharp" | "gdscript" | "java" | "kotlin" | "lotusscript" | "python"
         | "ruby" => VerificationCapabilities {
-            language: canonical_language(language).into(),
+            language: language.into(),
             declarations: CapabilityLevel::Partial,
             field_types: CapabilityLevel::Unknown,
             visibility: CapabilityLevel::Partial,
@@ -110,23 +113,5 @@ pub fn verification_capabilities(language: &str) -> VerificationCapabilities {
             ],
         },
         _ => VerificationCapabilities::unsupported(language),
-    }
-}
-
-fn canonical_language(language: &str) -> &'static str {
-    match language.to_ascii_lowercase().as_str() {
-        "rust" => "rust",
-        "go" | "golang" => "go",
-        "c" | "cpp" | "c++" | "cxx" | "c-family" => "c-family",
-        "typescript" | "javascript" | "js" | "ts" | "tsx" | "jsx" | "svelte" => "typescript",
-        "csharp" | "c#" => "csharp",
-        "gdscript" => "gdscript",
-        "java" => "java",
-        "kotlin" => "kotlin",
-        "lotusscript" => "lotusscript",
-        "python" => "python",
-        "ruby" => "ruby",
-        "blood" => "blood",
-        _ => "",
     }
 }

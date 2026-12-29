@@ -110,6 +110,25 @@ fn verifies_codemap_targets_in_process_against_arcana_and_builds_reverse_index()
         archivist_codemap::CodeTarget::Symbol { symbol, .. } if symbol == "run_scan"
     )));
 
+    // An incomplete managed generation must never be treated as a loose import.
+    let graph = dir
+        .join("v2/generations")
+        .join("0".repeat(64))
+        .join("graph");
+    fs::create_dir_all(&graph).unwrap();
+    for entry in fs::read_dir(&dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            fs::copy(entry.path(), graph.join(entry.file_name())).unwrap();
+        }
+    }
+    for error in [
+        verify_against_arcana(&graph, &entries).unwrap_err(),
+        archivist_codemap::recommend_codemap_targets(&graph, "run_scan", 1).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("pin Arcana graph"), "{error}");
+    }
+
     // Managed codemap section rewrite prunes stale targets deterministically.
     let stale = vec![archivist_codemap::CodeTarget::Symbol {
         path: Some("src/missing.rs".into()),

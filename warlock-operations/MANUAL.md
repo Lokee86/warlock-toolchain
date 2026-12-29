@@ -1,9 +1,8 @@
-# Warlock 0.7.0 Operator Manual
+# Warlock 0.8.0 Operator Manual
 
-Warlock combines four deterministic repository tools behind one approval-gated MCP interface (`warlock-mcp` / `warlock-operations`):
+Warlock exposes three repository tools through the native Operations library and the stdio MCP server.
 
-- **Lexicon** parses source files and publishes immutable semantic snapshots (declarations, spans, calls, imports, type relationships, and unresolved evidence).
-- **Arcana** compiles a verified Lexicon snapshot into a packed forward/reverse repository graph for fast traversal, impact analysis, call chains, diffs, and architecture summaries.
+- **Arcana** indexes source with Lexicon language adapters and publishes a semantic index and traversal graph together. Use one generation for definitions, relationships, impact and diffs.
 - **Pitlord** evaluates architecture policies, detects structural/semantic issues (dependency cycles, boundary bypasses, hubs, swallowed errors, cyclomatic complexity with legacy ratchets), and compares snapshots.
 - **Archivist (`scribe`)** governs Markdown documentation: marker-preserving `INDEX.md` reconciliation, frontmatter/section validation, link/fragment repair, link-aware moves, hash-guarded undo, in-process Arcana codemap verification, and pure-Rust Okapi BM25 documentation search.
 
@@ -13,36 +12,36 @@ For the complete CLI + configuration guide, see `docs/reference/warlock-manual.m
 
 Open a repository root or authorized linked worktree. Opening a workspace binds a checkout grant and never writes state by itself.
 
-1. Call `warlock_status` to inspect component versions (`lexicon`, `arcana`, `pitlord`, `archivist`), adapter bundle discovery, published snapshots, and the recommended next setup step.
-2. Call `warlock_lexicon_doctor` to verify language adapters and registered consumers. If `warlock_status` reports a Lexicon read or decode error, inspect the existing configuration and snapshot before re-initializing.
-3. Call `warlock_lexicon_init` on a fresh checkout to publish the initial Lexicon snapshot and Arcana graph. Review the checkout path and declared effects before approving.
-4. Use `warlock_lexicon_languages` and `warlock_lexicon_set_languages` to inspect or change enabled language adapters.
+1. Call `warlock_status`. Inspect `analysis.freshness`, the configured adapters and `analysis.generation`. An empty checkout reports `uninitialized`.
+2. Approve `warlock_arcana_init` once to publish the first complete analysis. Use `warlock_arcana_doctor` to diagnose adapters or state. The host restricts state to `.warlock/arcana/v2/` in the selected checkout.
+3. Use `warlock_arcana_languages` and `warlock_arcana_set_languages` for language selection. A selection change triggers a publication. Rebuild explicitly with `warlock_arcana_rebuild` when needed.
+4. Read `analysis.snapshot_id` for the identity of the facts. Node IDs belong to the physical `generation`. New generations may have the same facts.
 
 ## Tool catalog, skills, and approval model
 
-Warlock exposes **67 typed tools** and **6 workflow skills**:
+Warlock exposes **66 typed tools** and **5 workflow skills**. Use `warlock_help` for discovery.
 
 - Call `warlock_help` with `{"topic": "tools"}` for the full tool list.
 - Call `warlock_help` with an exact tool name for its description, strict JSON input schema, and declared side effects.
-- Call `warlock_help` with a skill name (`warlock`, `lexicon`, `arcana`, `pitlord-diagnostics`, `pitlord-policy`, or `archivist`) for focused workflow instructions.
+- Supply a skill name to read workflow guidance for repository analysis, architecture, policy or documentation.
 
-Read-only tools run immediately. Effectful tools — indexing/scanning (`warlock_lexicon_init`, `warlock_lexicon_scan`, `warlock_arcana_sync`), saving policy/baseline files (`warlock_pitlord_save`), running Clippy (`warlock_pitlord_scan` with Clippy enabled), and modifying documentation (`warlock_archivist_sync`, `warlock_archivist_mv`, `warlock_archivist_undo`, `warlock_archivist_review` with `action: "clear"`) — present an explicit approval review and leave the checkout untouched if declined.
+Read-only calls need no additional prompt. Approve writes, analysis, command execution, consumer registrations, external requests and cleanup against the displayed checkout, arguments and effects. Failed approval or a changed grant prevents execution.
 
 MCP and native hosts using `bounded_result` expose a list under the `result` field. For example, read Archivist search hits from `result`. Direct Rust calls through `PreparedCall::execute` still return the original operation value.
 
 ## Investigating code and reviewing refactors
 
-1. Record the current Lexicon and Arcana snapshot IDs from `warlock_status`.
-2. Locate declarations with `warlock_lexicon_find` (for example `{"query": "dispatch", "limit": 10}`), inspect exact definitions with `warlock_lexicon_show`, and trace direct callers/callees with `warlock_lexicon_calls` or `warlock_lexicon_refs`.
+1. Read `analysis.generation` and `analysis.snapshot_id` from `warlock_status`.
+2. Locate declarations with `warlock_arcana_find` (for example `{"query": "dispatch", "limit": 10}`), inspect exact definitions with `warlock_arcana_show`, and trace direct callers/callees with `warlock_arcana_calls` or `warlock_arcana_refs`.
 3. Resolve the target symbol with `warlock_arcana_resolve_symbol`, then pass the returned `snapshot` ID and `node_id` to `warlock_arcana_impact`, `warlock_arcana_neighbors`, `warlock_arcana_paths`, or `warlock_arcana_shortest_call_chain`. Check `warlock_arcana_unresolved` to see where static analysis has incomplete edges.
-4. After making edits, approve `warlock_lexicon_scan` and record the new snapshot IDs. If Lexicon published but Arcana did not sync, run `warlock_arcana_sync` before querying the current graph.
+4. After editing, approve `warlock_arcana_scan`. Check `analysis.outcome`, `mode`, `warnings` and any delivery error. Re-resolve graph node IDs on a changed generation.
 5. Compare before and after states with `warlock_arcana_diff` (`other_snapshot`) and `warlock_pitlord_diff` (both snapshot IDs plus the policy path).
 
-Important snapshot rules: omitting `snapshot` selects the current publication; passing a retained ID reproduces earlier evidence without refreshing. Arcana `node_id` values are local to the graph generation that produced them — always pass the matching `snapshot` ID.
+The `snapshot` argument on MCP queries selects a physical generation. Graph calls also accept a returned standalone graph artifact ID where documented. Omit it for the current generation unless the tool requires a handle for graph-local IDs. A lookup never triggers a writer.
 
-A running scan can stop after discovery or analysis. Once Lexicon begins finalizing the new snapshot it completes publication even if the request is cancelled. A cancellation message identifies any snapshot recovered at startup. Warlock checks again before dispatching consumers and before starting graph sync. Check `warlock_status` after an interruption. When the graph trails the published facts, approve `warlock_arcana_sync` to recover without rescanning the checkout.
+Before publication, cancellation preserves the prior generation. After publication, a consumer or cleanup failure leaves the committed pair visible. Check status and retry a failed delivery with `warlock_arcana_consumer_run` and its generation. A no-op scan skips duplicate delivery.
 
-If `warlock_lexicon_set_languages` reports that the selection was saved before cancellation, run `warlock_lexicon_scan` to apply it. Even matching snapshot IDs can still reflect the previous selection.
+If `warlock_arcana_set_languages` reports that the selection was saved before cancellation, run `warlock_arcana_scan` to apply it. Even matching snapshot IDs can still reflect the previous selection.
 
 ## Architecture policies, complexity, and baselines
 
@@ -63,5 +62,5 @@ If `warlock_lexicon_set_languages` reports that the selection was saved before c
 
 - Generated exports and saved Pitlord reports live in the host profile's Warlock artifacts directory; reference them via `artifact:<id>/<file>` or a returned standalone graph artifact ID.
 - Narrow large queries with filters and pagination, or set `save_report: true` for full Pitlord reports.
-- Preview snapshot pruning with `warlock_lexicon_gc_preview` before approving `warlock_lexicon_gc_apply` with the matching `retain` count and preview token.
-- Start `warlock_lexicon_watch_start` only when a session needs continuous background scanning; prefer explicit `warlock_lexicon_scan` calls when gathering evidence for a specific edit.
+- Preview snapshot pruning with `warlock_arcana_gc_preview` before approving `warlock_arcana_gc_apply` with the matching `retain` count and preview token.
+- Start `warlock_arcana_watch_start` only when a session needs continuous background scanning; prefer explicit `warlock_arcana_scan` calls when gathering evidence for a specific edit.

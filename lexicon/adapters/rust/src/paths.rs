@@ -47,17 +47,42 @@ pub(crate) fn normalize_path(path: &Path) -> String {
 }
 
 pub(crate) fn comparable_path(path: &Path) -> String {
-    let value = path.to_string_lossy().replace('\\', "/");
+    let value = filesystem_path(path);
+    #[cfg(windows)]
+    let value = value.to_ascii_lowercase();
     value
-        .strip_prefix("//?/")
-        .unwrap_or(&value)
-        .to_ascii_lowercase()
+}
+
+pub(crate) fn filesystem_path(path: &Path) -> String {
+    let value = path
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    #[cfg(windows)]
+    {
+        if let Some(unc) = value
+            .strip_prefix("//?/UNC/")
+            .or_else(|| value.strip_prefix("//?/unc/"))
+        {
+            return format!("//{unc}");
+        }
+        value.strip_prefix("//?/").unwrap_or(&value).to_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        value
+    }
 }
 
 pub(crate) fn source_path_for(context: &Context, candidate: &Path) -> Option<PathBuf> {
+    source_path(&context.sources, candidate)
+}
+
+fn source_path(sources: &BTreeMap<PathBuf, SourceFile>, candidate: &Path) -> Option<PathBuf> {
+    if sources.contains_key(candidate) {
+        return Some(candidate.to_path_buf());
+    }
     let candidate = comparable_path(candidate);
-    context
-        .sources
+    sources
         .keys()
         .find(|path| comparable_path(path) == candidate)
         .cloned()
@@ -121,8 +146,54 @@ pub(crate) fn is_excluded(root: &Path, path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_excluded;
-    use std::path::Path;
+    use super::*;
+
+    fn source(path: &str) -> (PathBuf, SourceFile) {
+        let path = PathBuf::from(path);
+        (
+            path.clone(),
+            SourceFile {
+                path,
+                relative: String::new(),
+                content: Vec::new(),
+                syntax: syn::parse_file("").unwrap(),
+            },
+        )
+    }
+
+    #[test]
+    fn exact_source_wins_over_a_case_folded_match() {
+        let sources = BTreeMap::from([source("src/Lib.rs"), source("src/lib.rs")]);
+        assert_eq!(
+            source_path(&sources, Path::new("src/lib.rs")),
+            Some(PathBuf::from("src/lib.rs"))
+        );
+        assert_eq!(
+            source_path(&sources, Path::new("src/Lib.rs")),
+            Some(PathBuf::from("src/Lib.rs"))
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_source_matching_preserves_case_and_backslashes() {
+        let sources = BTreeMap::from([source("src/Lib.rs"), source(r"src\literal.rs")]);
+        assert!(source_path(&sources, Path::new("src/lib.rs")).is_none());
+        assert!(source_path(&sources, Path::new("src/literal.rs")).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_comparison_handles_extended_unc_and_drive_paths() {
+        assert_eq!(
+            comparable_path(Path::new(r"\\?\UNC\Server\Share\Repo")),
+            comparable_path(Path::new(r"\\server\share\repo"))
+        );
+        assert_eq!(
+            comparable_path(Path::new(r"\\?\C:\Repo\Src")),
+            comparable_path(Path::new(r"C:\repo\src"))
+        );
+    }
 
     #[test]
     fn excludes_complete_warlock_state_directory_set_and_preserves_vendor() {

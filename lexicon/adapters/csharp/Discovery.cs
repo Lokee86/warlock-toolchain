@@ -42,7 +42,7 @@ internal static class Discovery
         ProjectLoadingMode loadingMode,
         CancellationToken cancellationToken = default)
     {
-        var root = Path.GetFullPath(repositoryRoot);
+        var root = RepositoryPaths.FullPath(repositoryRoot);
         if (loadingMode != ProjectLoadingMode.Files)
         {
             try
@@ -75,13 +75,14 @@ internal static class Discovery
     }
 
     internal static bool IsStatePath(string root, string? path) =>
-        path is not null && Path.GetRelativePath(root, path)
+        path is not null && RepositoryPaths.IsInside(root, path) && Path.GetRelativePath(
+            RepositoryPaths.FullPath(root), RepositoryPaths.FullPath(path))
             .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Any(StateDirectories.Contains);
 
     internal static bool IsIgnoredPath(string root, string path)
     {
-        var relative = Path.GetRelativePath(root, path);
+        var relative = Path.GetRelativePath(RepositoryPaths.FullPath(root), RepositoryPaths.FullPath(path));
         return relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Any(IgnoredDirectories.Contains);
     }
@@ -200,12 +201,7 @@ internal static class Discovery
         return $"Lexicon.CSharp.Analysis.{Convert.ToHexString(hash.AsSpan(0, 8))}";
     }
 
-    private static bool IsInside(string root, string path)
-    {
-        var relative = Path.GetRelativePath(root, path);
-        return relative != ".." &&
-            !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
-    }
+    private static bool IsInside(string root, string path) => RepositoryPaths.IsInside(root, path);
 
     private static IEnumerable<string> DiscoverFiles(string root)
     {
@@ -256,5 +252,44 @@ internal static class Discovery
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .Select(path => MetadataReference.CreateFromFile(path))
             .ToArray();
+    }
+}
+
+// MSBuild uses file URIs internally and cannot parse Windows extended paths.
+// .NET file APIs support long ordinary absolute paths, so retain one spelling
+// for project evaluation, document lookup, and repository boundary checks.
+internal static class RepositoryPaths
+{
+    internal static string FullPath(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                path = @"\\" + path[8..];
+            }
+            else if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            {
+                var drivePath = path[4..];
+                if (drivePath.Length < 3 || !char.IsAsciiLetter(drivePath[0]) ||
+                    drivePath[1] != ':' || (drivePath[2] != '\\' && drivePath[2] != '/'))
+                {
+                    throw new ArgumentException("Unsupported Windows extended path", nameof(path));
+                }
+                path = drivePath;
+            }
+            else if (path.StartsWith(@"\\.\", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Windows device paths are not repository paths", nameof(path));
+            }
+        }
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    }
+
+    internal static bool IsInside(string root, string path)
+    {
+        var relative = Path.GetRelativePath(FullPath(root), FullPath(path));
+        return !Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
     }
 }

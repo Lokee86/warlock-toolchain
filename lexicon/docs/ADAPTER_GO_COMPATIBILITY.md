@@ -6,7 +6,7 @@ Primary guide: [Adapter authoring](ADAPTER_AUTHORING.md)
 
 ## Purpose
 
-**Historical reference (retired in `0.2.0`).** The legacy Go Lexicon engine (`cmd/`, `internal/`, `go.mod`) and standalone Go adapters were retired in `0.2.0`; the Rust `lexicon` library and `lexicon-cli` host are now the sole Lexicon runtime.
+**Historical reference (retired in `0.2.0`).** The legacy Go Lexicon engine (`cmd/`, `internal/`, `go.mod`) and standalone Go adapters were retired in `0.2.0`; the Rust `lexicon` library and `lexicon-cli` host replaced them for that release. See [Architecture](ARCHITECTURE.md) for the current boundary.
 
 This page is retained solely to document the historical facts-v1 process compatibility boundary of the pinned pre-retirement Go reference revision:
 

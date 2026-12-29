@@ -31,7 +31,7 @@ Legacy manifests, including interim Phase 2 incremental results, lack the index 
 
 ## Controlled production CLI measurements
 
-The production Rust CLI was built from the Phase 2 worktree and run through the disposable Git-backed 1,001-file Python fixture. The harness recorded its prior HEAD as `dc60d18`; the implementation had uncommitted Phase 2 changes, subsequently committed together with this report. The fixture and source revision are recorded in `lexicon/evaluation/performance/incremental-phase2-git1000-2026-10-01.json`. These are development-profile samples, not a controlled full-Hermes baseline.
+The production Rust CLI was built from the Phase 2 worktree and run through the disposable Git-backed 1,001-file Python fixture. The harness recorded its prior HEAD as `dc60d18`; the implementation had uncommitted Phase 2 changes, subsequently committed together with this report. The fixture and source revision are recorded in [lexicon/evaluation/performance/incremental-phase2-git1000-2026-10-01.json](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/evaluation/performance/incremental-phase2-git1000-2026-10-01.json). These are development-profile samples, not a controlled full-Hermes baseline.
 
 | Operation | CLI wall | Index scope | Fact objects decoded during scope | Notes |
 | --- | ---: | ---: | ---: | --- |
@@ -52,12 +52,12 @@ This is NOT the full delta-proportional scan repair yet. Until Phase 3, `build_i
 
 | Boundary | Files |
 | --- | --- |
-| Content-addressed schema and generation binding | `lexicon/src/storage/dependency_index_model.rs`, `lexicon/src/storage/dependency_index_store.rs` |
-| Full build from existing owned/shared records and legacy bootstrap writer | `lexicon/src/storage/dependency_index_build.rs` |
-| Narrow visited-partition query | `lexicon/src/storage/dependency_index_read.rs` |
-| Manifest lifecycle | `lexicon/src/storage/model.rs`, `lexicon/src/storage/materialize.rs`, `lexicon/src/storage/store.rs` |
-| Legacy once-only bootstrap | `lexicon/src/storage/dependency.rs` |
-| End-to-end parity, corruption and no-fact-read tests | `lexicon/tests/dependency_index.rs` |
+| Content-addressed schema and generation binding | [lexicon/src/storage/dependency_index_model.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_model.rs), [lexicon/src/storage/dependency_index_store.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_store.rs) |
+| Full build from existing owned/shared records and legacy bootstrap writer | [lexicon/src/storage/dependency_index_build.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_build.rs) |
+| Narrow visited-partition query | [lexicon/src/storage/dependency_index_read.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency_index_read.rs) |
+| Manifest lifecycle | [lexicon/src/storage/model.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/model.rs), [lexicon/src/storage/materialize.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/materialize.rs), [lexicon/src/storage/store.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/store.rs) |
+| Legacy once-only bootstrap | [lexicon/src/storage/dependency.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/src/storage/dependency.rs) |
+| End-to-end parity, corruption and no-fact-read tests | [lexicon/tests/dependency_index.rs](https://github.com/Lokee86/warlock-toolchain/blob/5fb4c3909f13dd526ffca5fb8237ad2a971fead7/lexicon/tests/dependency_index.rs) |
 
 ## Related docs
 

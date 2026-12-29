@@ -20,7 +20,7 @@ internal static class Program
             Console.Error.WriteLine($"error: {error.Message}");
             return 2;
         }
-        catch (Exception error) when (error is IOException or InvalidOperationException)
+        catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"error: {error.Message}");
             return 1;
@@ -65,7 +65,7 @@ internal static class Program
 
     private static string ResolveRepositoryRoot(string repositoryPath)
     {
-        var fullPath = Path.GetFullPath(repositoryPath);
+        var fullPath = RepositoryPaths.FullPath(repositoryPath);
         if (!Directory.Exists(fullPath))
         {
             throw new ArgumentException($"repository does not exist: {repositoryPath}");

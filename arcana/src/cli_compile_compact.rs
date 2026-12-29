@@ -23,9 +23,9 @@ pub(crate) fn write_compiled_compact_owned(
 
     let graph_started = Instant::now();
     let graph = compile_compact_repository_graph(&repository)?;
-    if std::env::var_os("ARCANA_SYNC_PROFILE").is_some() {
+    if std::env::var_os("ARCANA_GRAPH_PROFILE").is_some() {
         eprintln!(
-            "arcana sync profile: phase=compact-graph-compile elapsed_ms={:.3} nodes={} edges={} unresolved={}",
+            "arcana graph profile: phase=compact-graph-compile elapsed_ms={:.3} nodes={} edges={} unresolved={}",
             graph_started.elapsed().as_secs_f64() * 1000.0,
             graph.dataset.node_count,
             graph.dataset.edges.len(),
@@ -67,9 +67,9 @@ fn write_store(
 }
 
 fn profile(phase: &str, elapsed: std::time::Duration) {
-    if std::env::var_os("ARCANA_SYNC_PROFILE").is_some() {
+    if std::env::var_os("ARCANA_GRAPH_PROFILE").is_some() {
         eprintln!(
-            "arcana sync profile: phase={phase} elapsed_ms={:.3}",
+            "arcana graph profile: phase={phase} elapsed_ms={:.3}",
             elapsed.as_secs_f64() * 1000.0,
         );
     }

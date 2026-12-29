@@ -249,8 +249,7 @@ fn deliver(
         cancelled,
     )?;
     delivery.save(&success)?;
-    std::fs::remove_file(pending)?;
-    Ok(())
+    std::fs::remove_file(pending).map_err(Into::into)
 }
 
 fn prepare_delivery(

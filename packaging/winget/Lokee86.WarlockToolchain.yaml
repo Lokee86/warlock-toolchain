@@ -1,19 +1,17 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: Lokee86.WarlockToolchain
-PackageVersion: 0.7.3
+PackageVersion: 0.8.0
 PackageLocale: en-US
 PackageName: Warlock Toolchain
 Publisher: Lokee86
 PackageUrl: https://github.com/Lokee86/warlock-toolchain
 License: Apache-2.0
-ShortDescription: "Fast, honest repository intelligence: Lexicon, Arcana, Pitlord, Archivist, and Warlock MCP"
+ShortDescription: "Repository analysis, review and documentation with Arcana, Pitlord and Scribe"
 Installers:
   - Architecture: x64
     InstallerType: zip
     NestedInstallerType: portable
     NestedInstallerFiles:
-      - RelativeFilePath: bin/lexicon.exe
-        PortableCommandAlias: lexicon
       - RelativeFilePath: bin/arcana.exe
         PortableCommandAlias: arcana
       - RelativeFilePath: bin/pitlord.exe
@@ -22,7 +20,7 @@ Installers:
         PortableCommandAlias: scribe
       - RelativeFilePath: bin/warlock-mcp.exe
         PortableCommandAlias: warlock-mcp
-    InstallerUrl: https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.3/lexicon-arcana-bundle-0.7.3-windows-x86_64.zip
-    InstallerSha256: B89E45309D919D300F802E77FE06E82AF29823E659229810FC3269BFF91CD192
+    InstallerUrl: https://github.com/Lokee86/warlock-toolchain/releases/download/v0.8.0/warlock-bundle-0.8.0-windows-x86_64.zip
+    InstallerSha256: C0A7E9F2905AE76653A744986B232C8F832C3AD7CF926D22BF4801B1ACBBD518
 ManifestType: singleton
 ManifestVersion: 1.6.0

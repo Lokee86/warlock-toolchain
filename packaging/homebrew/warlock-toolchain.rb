@@ -1,30 +1,29 @@
 class WarlockToolchain < Formula
-  desc "Repository intelligence toolchain: Lexicon, Arcana, Pitlord, Scribe, and the Warlock MCP server"
+  desc "Repository analysis, review and documentation with Arcana, Pitlord and Scribe"
   homepage "https://github.com/Lokee86/warlock-toolchain"
-  version "0.7.3"
+  version "0.8.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.3/lexicon-arcana-bundle-0.7.3-darwin-aarch64.zip"
-      sha256 "f27b9bc5e6316e116a40abe3a2f9b6663775ee77dd937d849ca19e98abf041d5"
+      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.8.0/warlock-bundle-0.8.0-darwin-aarch64.zip"
+      sha256 "9be8c19877fb9548a299b79f82c860b99162ecfdacc6f053d1dfdbd34baaa2c1"
     end
     on_intel do
-      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.3/lexicon-arcana-bundle-0.7.3-darwin-x86_64.zip"
-      sha256 "8db9348440a662d0daf112899c479082120beec09890e33be232ddc9fbd51e17"
+      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.8.0/warlock-bundle-0.8.0-darwin-x86_64.zip"
+      sha256 "efde1d5354774e101f68fd32765e1bbd89735688196ac0f9f095af2bf11a32e6"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.7.3/lexicon-arcana-bundle-0.7.3-linux-x86_64.zip"
-      sha256 "144ed93171ec0a202bd7cc006c24d706f1a24769a7933ee0dd9a1352f4abcec8"
+      url "https://github.com/Lokee86/warlock-toolchain/releases/download/v0.8.0/warlock-bundle-0.8.0-linux-x86_64.zip"
+      sha256 "4caa1c1d5ff24dba7737c219230b5e6756549e4b05d17969ef32f4de10ec99db"
     end
   end
 
   def install
     libexec.install "bin", "adapters"
-    (bin/"lexicon").write_env_script libexec/"bin/lexicon", {}
     (bin/"arcana").write_env_script libexec/"bin/arcana", {}
     (bin/"pitlord").write_env_script libexec/"bin/pitlord", {}
     (bin/"scribe").write_env_script libexec/"bin/scribe", {}
@@ -34,6 +33,6 @@ class WarlockToolchain < Formula
 
   test do
     assert_match version.to_s, shell_output("#{bin}/warlock-mcp --version")
-    assert_match version.to_s, shell_output("#{bin}/lexicon version")
+    assert_match version.to_s, shell_output("#{bin}/arcana --version")
   end
 end

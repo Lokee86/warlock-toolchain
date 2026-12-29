@@ -214,6 +214,30 @@ fn final_grant_callback_cannot_clobber_an_intervening_save() {
 }
 
 #[test]
+fn cancellation_after_inspection_prevents_existing_file_write() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("old");
+    fs::write(&path, "a").unwrap();
+    let args = json!({"edits":[{"path":"old","old":"a","new":"b"}],"verify_write":true});
+    // cancelled() calls: 1 validate + 1 apply-loop guard + 1 pre-read
+    // Pass::Replace guard + 1 pre-write check; flip on that final check.
+    let calls = std::cell::Cell::new(0);
+    let error = prepare(root.path(), &args)
+        .unwrap()
+        .execute(
+            || true,
+            || {
+                calls.set(calls.get() + 1);
+                calls.get() >= 4
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "cancelled");
+    assert_eq!(error.result["write"], "none");
+    assert_eq!(fs::read_to_string(path).unwrap(), "a");
+}
+
+#[test]
 fn revoked_grant_between_inspection_and_write_keeps_the_original_file() {
     let root = tempdir().unwrap();
     let old = root.path().join("old");

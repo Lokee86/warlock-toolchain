@@ -191,6 +191,16 @@ impl Prepared {
             let created = target.original.is_none();
             checkout::prepare_write(&target.path, &mut file)
                 .map_err(|e| self.write_failure(e, idx, created, "apply"))?;
+            // Callback-free check: do not invoke authorized() here so a final
+            // grant callback cannot clobber an intervening save.
+            if !created && cancelled() {
+                return Err(self.write_failure(
+                    Failure::new("cancelled", "Call cancelled.".into()),
+                    idx,
+                    false,
+                    "apply",
+                ));
+            }
             checkout::write(&target.path, file, &target.text)
                 .map_err(|e| self.write_failure(e, idx, true, "apply"))?;
         }

@@ -245,29 +245,30 @@ fn collect(
             Err(mut e) => {
                 if !stop(&mut *child) {
                     e.result["cleanup_uncertain"] = json!(true);
-                    // KillOnDrop::drop can wait indefinitely on a wedged child, so
-                    // hand it to a detached reaper thread instead of blocking here.
-                    let (send, receive) = mpsc::sync_channel::<Box<dyn ChildWrapper>>(1);
-                    if std::thread::Builder::new()
-                        .name("cerberus-reaper".into())
-                        .spawn(move || {
-                            if let Ok(child) = receive.recv() {
-                                drop(child);
-                            }
-                        })
-                        .is_err()
-                    {
-                        // Leak rather than risk an unbounded drop on this thread.
-                        std::mem::forget(child);
-                    } else if let Err(mpsc::SendError(child)) = send.send(child) {
-                        std::mem::forget(child);
-                    }
+                    reap_in_background(child);
                 }
                 return Err(e);
             }
         };
     // KillOnDrop closes helpers that inherited the pipe before waiting for EOF.
-    drop(child);
+    // Bound the group/job cleanup so a wedged descendant cannot block drain.
+    match cleanup_group(&mut *child, start, guard, timeout) {
+        Ok(true) => drop(child),
+        Ok(false) => {
+            reap_in_background(child);
+            let mut e = Failure::new(
+                "cleanup_error",
+                "Check descendants did not exit during cleanup.".into(),
+            );
+            e.result["cleanup_uncertain"] = json!(true);
+            return Err(e);
+        }
+        Err(mut e) => {
+            reap_in_background(child);
+            e.result["cleanup_uncertain"] = json!(true);
+            return Err(e);
+        }
+    }
     let output = drain_output(&receive, guard, timeout, start).map_err(|mut e| {
         e.result["cleanup_uncertain"] = json!(true);
         e
@@ -332,9 +333,59 @@ fn wait(
     }
 }
 
+fn cleanup_group(
+    child: &mut dyn ChildWrapper,
+    start: Instant,
+    guard: &dyn Fn() -> Result<()>,
+    timeout: Duration,
+) -> Result<bool> {
+    if child.start_kill().is_err() {
+        return Ok(matches!(child.try_wait(), Ok(Some(_))));
+    }
+    let cleanup_start = Instant::now();
+    loop {
+        guard()?;
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(true),
+            Ok(None) => {}
+            Err(_) => return Ok(false),
+        }
+        let time_left = timeout.saturating_sub(start.elapsed());
+        if time_left.is_zero() {
+            return Err(Failure::new("timeout", "Check timed out.".into()));
+        }
+        let cleanup_left = CLEANUP.saturating_sub(cleanup_start.elapsed());
+        if cleanup_left.is_zero() {
+            return Ok(false);
+        }
+        thread::sleep(POLL.min(time_left).min(cleanup_left));
+    }
+}
+
+fn reap_in_background(child: Box<dyn ChildWrapper>) {
+    // KillOnDrop::drop can wait indefinitely on a wedged child, so hand it to
+    // a detached reaper thread instead of blocking the caller.
+    let (send, receive) = mpsc::sync_channel::<Box<dyn ChildWrapper>>(1);
+    if thread::Builder::new()
+        .name("cerberus-reaper".into())
+        .spawn(move || {
+            if let Ok(child) = receive.recv() {
+                drop(child);
+            }
+        })
+        .is_err()
+    {
+        // Leak rather than risk an unbounded drop on this thread.
+        std::mem::forget(child);
+    } else if let Err(mpsc::SendError(child)) = send.send(child) {
+        std::mem::forget(child);
+    }
+}
+
 fn stop(child: &mut dyn ChildWrapper) -> bool {
     if child.start_kill().is_err() {
-        return false;
+        // An already-empty process group can fail start_kill on Unix.
+        return matches!(child.try_wait(), Ok(Some(_)));
     }
     let start = Instant::now();
     while start.elapsed() < CLEANUP {

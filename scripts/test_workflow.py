@@ -44,7 +44,12 @@ class WorkflowSmokeTests(unittest.TestCase):
     def test_nix_sources_include_workspace_members(self) -> None:
         manifest = tomllib.loads((workflow.ROOT / "Cargo.toml").read_text(encoding="utf-8"))
         package = (workflow.ROOT / "nix/package.nix").read_text(encoding="utf-8")
-        sources = package.split("fileset = lib.fileset.unions [", 1)[1].split("];", 1)[0].split()
+        block = package.split("fileset = lib.fileset.unions [", 1)[1].split("];", 1)[0]
+        sources = [
+            token
+            for line in block.splitlines()
+            for token in line.split("#", 1)[0].split()
+        ]
         for member in manifest["workspace"]["members"]:
             self.assertIn(f"../{Path(member).parts[0]}", sources)
 

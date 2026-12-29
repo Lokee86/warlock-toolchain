@@ -333,6 +333,7 @@ fn wait(
     }
 }
 
+#[cfg(windows)]
 fn cleanup_group(
     child: &mut dyn ChildWrapper,
     start: Instant,
@@ -349,6 +350,39 @@ fn cleanup_group(
             Ok(Some(_)) => return Ok(true),
             Ok(None) => {}
             Err(_) => return Ok(false),
+        }
+        let time_left = timeout.saturating_sub(start.elapsed());
+        if time_left.is_zero() {
+            return Err(Failure::new("timeout", "Check timed out.".into()));
+        }
+        let cleanup_left = CLEANUP.saturating_sub(cleanup_start.elapsed());
+        if cleanup_left.is_zero() {
+            return Ok(false);
+        }
+        thread::sleep(POLL.min(time_left).min(cleanup_left));
+    }
+}
+
+#[cfg(unix)]
+fn cleanup_group(
+    child: &mut dyn ChildWrapper,
+    start: Instant,
+    guard: &dyn Fn() -> Result<()>,
+    timeout: Duration,
+) -> Result<bool> {
+    // Once the leader was reaped directly, ProcessGroup::try_wait() returns
+    // Ok(None) on ECHILD. Poll killpg(pgid, SIGKILL) until ESRCH confirms the
+    // process group is empty.
+    let esrch = rustix::io::Errno::SRCH.raw_os_error();
+    let cleanup_start = Instant::now();
+    loop {
+        guard()?;
+        match child.start_kill() {
+            Err(e) if e.raw_os_error() == Some(esrch) => return Ok(true),
+            Err(_) => return Ok(false),
+            Ok(()) => {
+                let _ = child.try_wait();
+            }
         }
         let time_left = timeout.saturating_sub(start.elapsed());
         if time_left.is_zero() {

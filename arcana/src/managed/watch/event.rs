@@ -5,6 +5,19 @@ use notify::{Event, EventKind};
 
 use arcana_index::lexicon::{IgnorePolicy, languages};
 
+// FSEvents reports canonical paths even when the checkout uses /var or /tmp.
+// Translate the root only. Removed and renamed paths may no longer exist.
+pub(super) fn rebase_paths(event: &mut Event, canonical: &Path, repository: &Path) {
+    if canonical == repository {
+        return;
+    }
+    for path in &mut event.paths {
+        if let Ok(relative) = path.strip_prefix(canonical) {
+            *path = repository.join(relative);
+        }
+    }
+}
+
 pub(super) fn is_ignore_file(repository: &Path, path: &Path) -> bool {
     path.strip_prefix(repository)
         .is_ok_and(IgnorePolicy::is_ignore_file)
@@ -43,6 +56,25 @@ mod tests {
 
     use super::*;
     use arcana_index::lexicon::IGNORE_FILE_NAME;
+
+    #[test]
+    fn canonical_watch_events_use_the_checkout_root_before_filtering() {
+        let root = TestDir::new();
+        let repo = root.path();
+        let policy = IgnorePolicy::load(repo).unwrap();
+        let canonical = Path::new("/private/var/example");
+        let outside = Path::new("/private/var/example-other/a.py");
+        let mut event = Event::new(EventKind::Remove(RemoveKind::File))
+            .add_path(canonical.join(IGNORE_FILE_NAME))
+            .add_path(canonical.join("removed.py"))
+            .add_path(outside.to_owned());
+        rebase_paths(&mut event, canonical, repo);
+        assert!(is_ignore_file(repo, &event.paths[0]));
+        assert_eq!(event.paths[1], repo.join("removed.py"));
+        assert!(!ignored(&policy, &event.paths[1]));
+        assert_eq!(event.paths[2], outside);
+        assert!(ignored(&policy, outside));
+    }
 
     #[test]
     fn ignore_filter_uses_loaded_policy_until_reload() {

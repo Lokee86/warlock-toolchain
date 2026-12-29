@@ -84,6 +84,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | Active release surfaces do not build, install, or publish Grimoire | Pitlord repository policy and workflow smoke tests |
 | Root, Lexicon, and Arcana documentation trees pass without baselines | shared documentation policy and `scripts/check_docs.py` |
 | Historical Grimoire benchmark artifacts remain evidence, not current product contracts | ADR 0006 and documentation ownership rules |
+| Watch events use checkout-relative identity even when the platform reports a canonical root. Ignore-file changes and removed paths must survive that translation. | [Watch event tests](../../arcana/src/managed/watch/event.rs), [watch daemon](../../arcana/tests/managed_watch_daemon.rs) |
 | Registry and delivery locks exclude competing access until guard drop, even when a duplicate descriptor remains open. | [Lock lifetime test](../../arcana/src/managed/lock.rs), [consumer execution](../../arcana/tests/managed_consumer_execution.rs) |
 | A delayed automatic delivery cannot replace a newer consumer result. Superseded intents remain available for explicit replay. | [Consumer outbox tests](../../arcana/tests/consumer_outbox.rs) |
 | Warlock MCP publishes all shared schemas and returns matching structured and text results. Declined, cancelled, and unsupported consent leave the checkout unapplied | [Stdio contract fixture](../../warlock-mcp/tests/stdio.rs) |

@@ -13,7 +13,7 @@ use crate::managed::{
     report::{ScanOutcome, ScanReport},
 };
 
-use super::event::{ignored, is_ignore_file, relevant};
+use super::event::{ignored, is_ignore_file, rebase_paths, relevant};
 use super::model::{WatchNotice, WatchOptions, WatchSource, WatchStop};
 
 impl Arcana {
@@ -52,6 +52,7 @@ impl Arcana {
             .watch(self.repository(), RecursiveMode::Recursive)
             .map_err(watch_error)?;
 
+        let canonical = self.repository().canonicalize()?;
         let mut policy = IgnorePolicy::load(self.repository())?;
         scan_on_startup(stop, &mut scan, &mut notice)?;
 
@@ -62,7 +63,8 @@ impl Arcana {
         while !stop.is_stopped() {
             let timeout = wait_duration(debounce_at, reconcile_at);
             match receiver.recv_timeout(timeout) {
-                Ok(Ok(event)) => {
+                Ok(Ok(mut event)) => {
+                    rebase_paths(&mut event, &canonical, self.repository());
                     if self.collect_paths(&policy, &event, &mut pending) {
                         debounce_at = Some(Instant::now() + options.debounce);
                     }

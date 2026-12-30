@@ -26,7 +26,22 @@ pub(crate) struct Locations {
     pub objects: Vec<u32>,
     pub original: BTreeMap<usize, Original>,
     pub duplicates: bool,
-    pub conflicts: Vec<usize>,
+    pub languages: BTreeMap<usize, Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct LocationsRecordRef<'a> {
+    duplicates: bool,
+    original: &'a BTreeMap<usize, Original>,
+    languages: &'a BTreeMap<usize, Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LocationsRecord {
+    duplicates: bool,
+    original: BTreeMap<usize, Original>,
+    #[serde(default)]
+    languages: BTreeMap<usize, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -47,7 +62,11 @@ impl Locations {
         }
         serde_json::to_writer(
             &mut bytes,
-            &(self.duplicates, &self.original, &self.conflicts),
+            &LocationsRecordRef {
+                duplicates: self.duplicates,
+                original: &self.original,
+                languages: &self.languages,
+            },
         )?;
         if bytes.len() as u64 > LIMIT {
             return Err(invalid("Arcana lookup map exceeds size limit"));
@@ -82,7 +101,7 @@ impl Binding {
             return Err(invalid("truncated lookup map"));
         }
         let (rows, extra) = data.split_at(length as usize);
-        let (duplicates, original, conflicts) = serde_json::from_slice(extra)?;
+        let record = decode_record(extra)?;
         let objects = rows
             .as_chunks::<4>()
             .0
@@ -91,9 +110,9 @@ impl Binding {
             .collect();
         Ok(Locations {
             objects,
-            original,
-            duplicates,
-            conflicts,
+            original: record.original,
+            duplicates: record.duplicates,
+            languages: record.languages,
         })
     }
 
@@ -109,6 +128,30 @@ impl Binding {
     }
 }
 
+fn decode_record(extra: &[u8]) -> io::Result<LocationsRecord> {
+    let value: serde_json::Value = serde_json::from_slice(extra)?;
+    if matches!(value, serde_json::Value::Object(_)) {
+        return Ok(serde_json::from_value(value)?);
+    }
+    let serde_json::Value::Array(mut fields) = value else {
+        return Err(invalid("invalid Arcana lookup map metadata"));
+    };
+    if fields.len() != 3 {
+        return Err(invalid("invalid Arcana lookup map metadata"));
+    }
+    let conflicts: Vec<usize> = serde_json::from_value(fields.remove(2))?;
+    if !conflicts.is_empty() {
+        return Err(invalid(
+            "Arcana lookup map requires rebuild for shared language labels",
+        ));
+    }
+    Ok(LocationsRecord {
+        duplicates: serde_json::from_value(fields.remove(0))?,
+        original: serde_json::from_value(fields.remove(0))?,
+        languages: BTreeMap::new(),
+    })
+}
+
 impl Head {
     pub(crate) fn locations(&self) -> io::Result<Locations> {
         let dir = self
@@ -116,5 +159,28 @@ impl Head {
             .parent()
             .ok_or_else(|| invalid("missing generation directory"))?;
         Manifest::read(dir, &self.generation)?.binding()?.read(dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_current_and_legacy_lookup_metadata() {
+        let current = decode_record(
+            br#"{"duplicates":true,"original":{},"languages":{"1":["gdscript","typescript"]}}"#,
+        )
+        .unwrap();
+        assert!(current.duplicates);
+        assert_eq!(
+            current.languages.get(&1).unwrap(),
+            &vec!["gdscript".to_owned(), "typescript".to_owned()]
+        );
+        let legacy = decode_record(br#"[false,{},[]]"#).unwrap();
+        assert!(!legacy.duplicates);
+        assert!(legacy.languages.is_empty());
+        let error = decode_record(br#"[true,{},[3]]"#).unwrap_err();
+        assert!(error.to_string().contains("requires rebuild"));
     }
 }

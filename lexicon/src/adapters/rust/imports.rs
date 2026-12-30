@@ -54,6 +54,11 @@ pub(crate) fn record(
         owner_id: owner.into(),
         module_qn: module.into(),
         crate_qn: crate_qn.into(),
+        source_file_id: crate::adapters::rust::contract::stable_id(
+            "rust",
+            "file",
+            &source.relative,
+        ),
         item: NodeRef::new(&source.syntax, argument),
         visibility: resolve::visibility_scope(item, module, crate_qn),
         expression,
@@ -238,23 +243,31 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                     context
                         .facts
                         .add_edge(&item.owner_id, &id, "imports", item.span.clone());
-                    if let (Some(source_module), Some(target_module)) = (
-                        context.modules.get(&item.module_qn),
-                        context.modules.get(&qn),
-                    ) {
-                        context.facts.add_edge_with_attributes(
-                            source_module,
-                            target_module,
-                            "depends-on",
-                            item.span.clone(),
-                            dependency_attributes("local", &item.expression, "", false, true),
-                        );
-                    }
+                    record_local_module_dependency(context, item, &qn);
                 }
             }
         }
     }
     changed
+}
+
+fn record_local_module_dependency(context: &mut Context, item: &PendingImport, qn: &str) {
+    let Some(target_module) = context.modules.get(qn) else {
+        return;
+    };
+    let target_implementation = context.module_files.get(qn).unwrap_or(target_module);
+    // An import of an inline module declared in the same file is not a
+    // file-level dependency.
+    if target_implementation == &item.source_file_id {
+        return;
+    }
+    context.facts.add_edge_with_attributes(
+        &item.source_file_id,
+        target_implementation,
+        "depends-on",
+        item.span.clone(),
+        dependency_attributes("local", &item.expression, "", false, true),
+    );
 }
 
 /// Block-local aliases are not installed in the surrounding module.

@@ -36,7 +36,7 @@ fn fits(lookup: &SnapshotLookup, root: &Path, budget: usize) -> bool {
     let mut total = table + root.as_os_str().len() + lookup.snapshot_id.capacity();
     for item in lookup.nodes.iter() {
         let n = &item.node;
-        total += item.language.capacity()
+        total += item.languages.capacity() * size_of::<String>()
             + n.id.capacity()
             + n.kind.capacity()
             + n.name.capacity()
@@ -45,6 +45,9 @@ fn fits(lookup: &SnapshotLookup, root: &Path, budget: usize) -> bool {
             + n.content_id.as_ref().map_or(0, String::capacity)
             + n.owner.as_ref().map_or(0, String::capacity)
             + n.span.as_ref().map_or(0, |s| s.path.capacity());
+        for language in &item.languages {
+            total = total.saturating_add(language.capacity());
+        }
         total = total.saturating_add(n.attributes.as_ref().map_or(0, attribute_cost));
         if total > budget {
             return false;
@@ -92,7 +95,7 @@ mod tests {
         let mut attributes = serde_json::json!({"tags":[]});
         attributes["tags"] = Value::Array(vec![Value::String(reserved)]);
         Arc::get_mut(&mut lookup.nodes).unwrap().push(LookupNode {
-            language: "python".into(),
+            languages: vec!["python".into()],
             node: crate::NodeRecord {
                 attributes: Some(attributes),
                 content_id: None,

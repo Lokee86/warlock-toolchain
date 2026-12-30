@@ -2444,3 +2444,127 @@ fn rust_path_dependency_targets_only_the_importable_library() {
             if edge.relation == "depends-on" && edge.target == custom_tests.id
     )));
 }
+
+#[test]
+fn rust_module_dependencies_use_implementation_files_and_keep_declarations() {
+    let repo = TempRepository::new("rust-module-dependencies");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        "use self::inline_target;\n\
+         pub mod parent;\n\
+         pub mod inline_owner;\n\
+         pub mod consumer;\n\
+         pub mod inline_target { pub mod nested {} }\n\
+         #[path = \"relocated.rs\"]\n\
+         pub mod relocated;\n",
+    );
+    repo.write(
+        "src/parent/mod.rs",
+        "pub mod a;\npub mod grouped;\npub mod direct;\npub mod aliased;\n",
+    );
+    repo.write("src/parent/a.rs", "pub struct Value;\n");
+    repo.write(
+        "src/parent/grouped.rs",
+        "use crate::parent::{a, a::Value};\n",
+    );
+    repo.write("src/parent/direct.rs", "use crate::parent::a;\n");
+    repo.write("src/parent/aliased.rs", "use super::a as sibling;\n");
+    repo.write(
+        "src/inline_owner.rs",
+        "pub mod inner { use crate::parent::a; }\n",
+    );
+    repo.write(
+        "src/consumer.rs",
+        "use crate::inline_target;\nuse crate::relocated;\n",
+    );
+    repo.write("src/relocated.rs", "use crate::parent::a;\n");
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let node_path = |id: &str| {
+        analysis.records.iter().find_map(|record| match record {
+            FactRecord::Node(node) if node.id == id => {
+                Some((node.kind.as_str(), node.path.as_str()))
+            }
+            _ => None,
+        })
+    };
+    let local_dependencies: BTreeSet<(String, String)> = analysis
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Edge(edge)
+                if edge.relation == "depends-on"
+                    && edge
+                        .attributes
+                        .as_ref()
+                        .and_then(|value| value.get("category"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("local") =>
+            {
+                let (source_kind, source_path) = node_path(&edge.source)?;
+                let (target_kind, target_path) = node_path(&edge.target)?;
+                assert_eq!(source_kind, "file");
+                assert_eq!(target_kind, "file");
+                Some((source_path.to_string(), target_path.to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+    let expected: BTreeSet<(String, String)> = [
+        ("src/parent/grouped.rs", "src/parent/a.rs"),
+        ("src/parent/direct.rs", "src/parent/a.rs"),
+        ("src/parent/aliased.rs", "src/parent/a.rs"),
+        ("src/inline_owner.rs", "src/parent/a.rs"),
+        ("src/relocated.rs", "src/parent/a.rs"),
+        ("src/consumer.rs", "src/lib.rs"),
+        ("src/consumer.rs", "src/relocated.rs"),
+    ]
+    .into_iter()
+    .map(|(source, target)| (source.to_string(), target.to_string()))
+    .collect();
+    assert_eq!(local_dependencies, expected);
+    // Importing an inline module declared in the same file emits no self-edge.
+    assert!(!local_dependencies.contains(&("src/lib.rs".to_string(), "src/lib.rs".to_string())));
+    let lib_file = node(&analysis.records, "src/lib.rs");
+    let inline_target = node(&analysis.records, "demo::demo::inline_target");
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "imports"
+                && edge.source == lib_file.id
+                && edge.target == inline_target.id
+    )));
+
+    let module_a = node(&analysis.records, "demo::demo::parent::a");
+    assert_eq!(
+        module_a.id,
+        lexicon::node_id("rust", "module", "demo::demo::parent::a")
+    );
+    assert_eq!(module_a.path, "src/parent/mod.rs");
+    let span = module_a.span.as_ref().expect("module declaration span");
+    assert_eq!(span.path, "src/parent/mod.rs");
+    assert_eq!(span.start_line, 1);
+
+    let aliased_file = node(&analysis.records, "src/parent/aliased.rs");
+    let grouped_file = node(&analysis.records, "src/parent/grouped.rs");
+    let value = node(&analysis.records, "demo::demo::parent::a::Value");
+    assert_eq!(value.path, "src/parent/a.rs");
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "imports"
+                && edge.source == aliased_file.id
+                && edge.target == module_a.id
+    )));
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "imports"
+                && edge.source == grouped_file.id
+                && edge.target == value.id
+    )));
+}

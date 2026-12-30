@@ -40,7 +40,7 @@ Arcana owns repository analysis and publication. Lexicon provides reusable langu
 | Architecture enforcement | `tools/pitlord/` | [Architecture verification](architecture-verification.md) |
 | Repository-analysis benchmark evidence | `evaluation/` | [Testing and benchmarks](testing-and-benchmarks.md), [Agent benchmark findings](agent-benchmark-findings.md) |
 | Documentation governance | `.standards/`, `docs-standard*.json`, `scripts/check_docs.py` | [Documentation policy](../documentation-policy.md), [Documentation procedure](../documentation-procedure.md) |
-| Archivist documentation engine and `scribe` CLI including `check --no-write-cache`, subsystem selectors, `--changed-from` staleness, codemap path/coverage drift gates, managed codemap blocks, review decisions, and `init`/`new`/`config`/`schema` setup | `archivist/` (`archivist-core`, `archivist-policy`, `archivist-links`, `archivist-codemap`, `archivist-search`, `archivist-watch`, `archivist-cli`) | [Archivist documentation](../../archivist/docs/README.md) |
+| Archivist documentation engine and `scribe` CLI including `check --no-write-cache`, subsystem selectors, `--changed-from` staleness, codemap path/coverage drift gates (workspace coverage honors Cargo `[workspace].exclude` for glob-expanded members while `ignore_members` stays additive), managed codemap blocks, review decisions, and `init`/`new`/`config`/`schema` setup | `archivist/` (`archivist-core`, `archivist-policy`, `archivist-links`, `archivist-codemap`, `archivist-search`, `archivist-watch`, `archivist-cli`) | [Archivist documentation](../../archivist/docs/README.md) |
 
 ## Machine-readable contracts
 

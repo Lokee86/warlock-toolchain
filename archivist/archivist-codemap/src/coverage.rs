@@ -73,13 +73,13 @@ fn workspace_members(repo_root: &Path, document: &toml::Value) -> Vec<String> {
                     .filter(|entry| entry.path().is_dir())
                     .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
                     .map(|name| normalize_member(&format!("{dir}/{name}")))
+                    .filter(|child| !member_excluded(child, &excludes))
                     .collect();
                 children.sort();
                 resolved.extend(children);
             }
         }
     }
-    resolved.retain(|member| !member_excluded(member, &excludes));
     resolved.sort();
     resolved.dedup();
     resolved
@@ -101,14 +101,11 @@ fn workspace_excludes(document: &toml::Value) -> Vec<String> {
 
 fn member_excluded(member: &str, excludes: &[String]) -> bool {
     excludes.iter().any(|exclude| {
-        if let Some(dir) = exclude.strip_suffix("/*") {
-            member
-                .strip_prefix(dir)
-                .and_then(|rest| rest.strip_prefix('/'))
-                .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
-        } else {
-            member == exclude
-        }
+        !exclude.is_empty()
+            && (member == exclude
+                || member
+                    .strip_prefix(exclude.as_str())
+                    .is_some_and(|rest| rest.starts_with('/')))
     })
 }
 

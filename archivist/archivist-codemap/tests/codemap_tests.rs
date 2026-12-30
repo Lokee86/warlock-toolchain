@@ -214,6 +214,116 @@ fn verify_codemap_paths_on_disk_and_workspace_coverage_gate() {
 }
 
 #[test]
+fn workspace_coverage_keeps_explicit_members_listed_in_exclude() {
+    let dir = std::env::temp_dir().join(format!(
+        "archivist-codemap-explicit-exclude-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("crates/explicit")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]
+members = [\"crates/explicit\"]
+exclude = [\"crates/explicit\"]
+",
+    )
+    .unwrap();
+
+    // Cargo precedence keeps the literal member; coverage still gates it.
+    let entries = extract_codemap_entries(
+        Path::new("docs/map.md"),
+        "# Map
+",
+        &CodemapConfig::default(),
+    );
+    let config = archivist_core::config::CoverageConfig {
+        enabled: true,
+        manifest: "Cargo.toml".into(),
+        ignore_members: Vec::new(),
+    };
+    let cov = archivist_codemap::check_workspace_coverage(&dir, &entries, &config).unwrap();
+    assert_eq!(cov.len(), 1, "{cov:?}");
+    assert!(cov[0].message.contains("crates/explicit"));
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn workspace_coverage_exclude_wildcards_do_not_drop_glob_children() {
+    let dir = std::env::temp_dir().join(format!(
+        "archivist-codemap-wildcard-exclude-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("crates/child")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]
+members = [\"crates/*\"]
+exclude = [\"crates/*\"]
+",
+    )
+    .unwrap();
+
+    // Wildcards in exclude match nothing literally; the child is still a member.
+    let entries = extract_codemap_entries(
+        Path::new("docs/map.md"),
+        "# Map
+",
+        &CodemapConfig::default(),
+    );
+    let config = archivist_core::config::CoverageConfig {
+        enabled: true,
+        manifest: "Cargo.toml".into(),
+        ignore_members: Vec::new(),
+    };
+    let cov = archivist_codemap::check_workspace_coverage(&dir, &entries, &config).unwrap();
+    assert_eq!(cov.len(), 1, "{cov:?}");
+    assert!(cov[0].message.contains("crates/child"));
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn workspace_coverage_exclude_matches_literal_path_prefixes() {
+    let dir = std::env::temp_dir().join(format!(
+        "archivist-codemap-prefix-exclude-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("crates/group/child")).unwrap();
+    fs::create_dir_all(dir.join("crates/group2")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]
+members = [\"crates/group/*\", \"crates/group2\"]
+exclude = [\"crates/group\"]
+",
+    )
+    .unwrap();
+
+    // crates/group is a literal prefix of crates/group/child (excluded) but not
+    // of the sibling crates/group2 (preserved).
+    let entries = extract_codemap_entries(
+        Path::new("docs/map.md"),
+        "# Map
+",
+        &CodemapConfig::default(),
+    );
+    let config = archivist_core::config::CoverageConfig {
+        enabled: true,
+        manifest: "Cargo.toml".into(),
+        ignore_members: Vec::new(),
+    };
+    let cov = archivist_codemap::check_workspace_coverage(&dir, &entries, &config).unwrap();
+    assert_eq!(cov.len(), 1, "{cov:?}");
+    assert!(cov[0].message.contains("crates/group2"));
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn workspace_coverage_glob_honors_cargo_exclude_and_keeps_configured_ignores() {
     let dir =
         std::env::temp_dir().join(format!("archivist-codemap-exclude-{}", std::process::id()));

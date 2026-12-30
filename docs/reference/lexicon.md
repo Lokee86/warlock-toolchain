@@ -28,6 +28,8 @@ let analysis = host.analyze(&AdapterRequest {
 
 The [C# adapter](../../lexicon/adapters/csharp/README.md#project-loading) excludes Warlock state and installed bundles during discovery. Packaged MSBuild analysis needs the Roslyn `BuildHost-*` directories beside the executable. CI runs the packaged adapter on restored projects and checks cross-project references.
 
+The [Blood adapter](../../lexicon/adapters/blood/README.md) preserves explicit `workspace.blood` member package boundaries, including members without local `package.blood` manifests, at repository root and nested workspace paths.
+
 The library preserves unresolved evidence and possible edges. Rust path dependencies target importable library targets. Rust call analysis can emit possible calls from callers to known-method callback targets. Kotlin Maven dependency scanning skips declarations within XML comments and CDATA. Ruby accepts single- and double-quoted `gem` calls in a `Gemfile`, ignores comment lines, and classifies gems in `group :test` as test dependencies. The [Rust adapter](../../lexicon/adapters/rust/README.md) and [dependency semantics](../../lexicon/docs/DEPENDENCY_SEMANTICS.md) describe supported evidence.
 
 The [Python adapter](../../lexicon/src/adapters/python/scope.rs) uses RustPython to identify import statements, including multiline and relative imports. It follows local imports and package initializers and keeps competing module suffixes available to the resolver. A partial scan must preserve an ambiguous import when neither candidate has priority.

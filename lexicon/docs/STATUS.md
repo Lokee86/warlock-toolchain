@@ -10,7 +10,7 @@ Record the implemented library surface and its limits.
 
 Lexicon ships language routing, artifact inspection, native analysis and explicit helper protocols. [Supported adapters](../README.md#supported-adapters)
 
-Rust, Python, Go, Blood, Java, Kotlin, Ruby, GDScript, LotusScript, C and C++ have native adapter entry points. Rust and Go can call compiler tooling. JavaScript, TypeScript and Svelte share the TypeScript frontend. C# uses Roslyn. Generic analysis reports conservative structure for registered fallback languages. Each adapter documents the dependency and semantic evidence it can produce. [Adapter index](../adapters/README.md)
+Rust, Python, Go, Blood, Java, Kotlin, Ruby, GDScript, LotusScript, C and C++ have native adapter entry points. Rust and Go can call compiler tooling. JavaScript, TypeScript and Svelte share the TypeScript frontend. C# uses Roslyn. Generic analysis reports conservative structure for registered fallback languages. The [Blood adapter](../adapters/blood/README.md) preserves explicit `workspace.blood` member package boundaries, including members without local `package.blood` manifests, at repository root and nested workspace paths. Each adapter documents the dependency and semantic evidence it can produce. [Adapter index](../adapters/README.md)
 
 Arcana owns managed analysis, persistence, readers, publication and consumers. Use Arcana's diagnostics for installed helper and repository state. [Arcana status](../../arcana/docs/STATUS.md)
 

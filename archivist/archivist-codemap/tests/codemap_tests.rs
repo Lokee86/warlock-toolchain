@@ -212,3 +212,46 @@ fn verify_codemap_paths_on_disk_and_workspace_coverage_gate() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn workspace_coverage_glob_honors_cargo_exclude_and_keeps_configured_ignores() {
+    let dir =
+        std::env::temp_dir().join(format!("archivist-codemap-exclude-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("crates/keep")).unwrap();
+    fs::create_dir_all(dir.join("crates/skip")).unwrap();
+    fs::create_dir_all(dir.join("crates/also-skip")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"./crates/skip/\", \"crates/also-skip\"]\n",
+    )
+    .unwrap();
+
+    let doc = "# Map\n\n## Code map\n\n- `crates/keep/`\n";
+    let entries = extract_codemap_entries(Path::new("docs/map.md"), doc, &CodemapConfig::default());
+    let config = archivist_core::config::CoverageConfig {
+        enabled: true,
+        manifest: "Cargo.toml".into(),
+        ignore_members: Vec::new(),
+    };
+    let cov = archivist_codemap::check_workspace_coverage(&dir, &entries, &config).unwrap();
+    assert!(cov.is_empty(), "{cov:?}");
+
+    // Configured ignore_members still apply to non-excluded members.
+    fs::create_dir_all(dir.join("crates/unmapped")).unwrap();
+    let cov = archivist_codemap::check_workspace_coverage(&dir, &entries, &config).unwrap();
+    assert_eq!(cov.len(), 1, "{cov:?}");
+    assert!(cov[0].message.contains("crates/unmapped"));
+    let config = archivist_core::config::CoverageConfig {
+        enabled: true,
+        manifest: "Cargo.toml".into(),
+        ignore_members: vec!["crates/unmapped".into()],
+    };
+    assert!(
+        archivist_codemap::check_workspace_coverage(&dir, &entries, &config)
+            .unwrap()
+            .is_empty()
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}

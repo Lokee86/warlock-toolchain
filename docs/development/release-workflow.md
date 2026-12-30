@@ -184,9 +184,17 @@ The `publish` job in `release.yml` checks out `scripts/`, runs `sync_distributio
 
 ### Post-release distribution sync
 
-After a stable release, `sync-distribution` checks out `main`, downloads the published checksums and runs the automatic sync and read-only check above. When files change, the job pushes `chore/sync-distribution-<tag>` and opens or reuses a Warlock PR. A retry reuses an identical branch. Inspect any different existing branch before reconciling it, as the job refuses to overwrite it.
+After a stable release, `sync-distribution` checks out `main`, downloads the published checksums and runs the automatic sync and read-only check above. When files change, the job pushes `chore/sync-distribution-<tag>` and opens or reuses a Warlock PR through `scripts/open_sync_pr.py`. The branch updates the `packaging/` manifests, `packaging/hermes/release.json`, `integrations/hermes/launch.py`, `integrations/hermes/plugin.json`, `integrations/hermes/README.md` and `tests/test_hermes_warlock.py`. Review that file list before merging. The optional unified `warlock` CLI and GUI stay separate source builds, and Cerberus is not a release package input; the generated manifests exclude them (including the `warlock` entry removed for the 0.7.2 re-cut). A retry reuses an identical branch. Inspect any different existing branch before reconciling it, as the job refuses to overwrite it.
 
-The built-in token needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**. Alternatively set the `WARLOCK_RELEASE_TOKEN` Actions secret to a credential with read access to Warlock and permission to create pull requests. A dedicated credential lets the PR trigger CI. The checkout still uses the built-in token for the branch push. If PR creation fails, use the comparison link in the job summary and check the credential or setting before retrying. A successful upload alone does not update the checked-in pins.
+The sync job requests `contents: write` and `pull-requests: write` and sets `GH_TOKEN` for `scripts/open_sync_pr.py` to `secrets.WARLOCK_RELEASE_TOKEN || github.token`. The built-in token needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**; without that repository setting GitHub rejects `gh pr create` even when the job declares `pull-requests: write`. Alternatively set the `WARLOCK_RELEASE_TOKEN` Actions secret to a credential with read access to Warlock and permission to create pull requests. A dedicated credential also lets the opened PR trigger CI. The checkout still uses the built-in token for the branch push. A successful asset upload alone does not update the checked-in pins.
+
+If PR creation is denied, the job fails after the branch push and writes the comparison link and the exact manual `gh pr create` command to the job summary. The pushed branch remains available for review. After reviewing the diff, open or reuse the PR without republishing artifacts by running the same script locally with an authenticated `gh` CLI (`gh auth login` or `GH_TOKEN`):
+
+```bash
+python scripts/open_sync_pr.py --tag v0.8.0
+```
+
+The script reuses an existing open PR for the branch, or creates the PR against `main` when none exists. Alternatively run the `gh pr create` command from the job summary. After fixing the repository setting or `WARLOCK_RELEASE_TOKEN`, re-run the failed `sync-distribution` job instead of rebuilding or republishing the release; the retry reuses an identical branch and opens the PR. Do not dispatch a new release run or republish artifacts just to retry manifest sync.
 
 After merge, the [Hermes catalogue handoff](hermes-plugin.md#catalogue-submission) runs on `main` after the platform tests pass. The upstream project reviews the separate submission.
 
@@ -219,7 +227,7 @@ GitHub releases are titled `Warlock Toolchain <version>`.
 
 The `hermes-plugin.yml` workflow verifies the pinned Warlock archive digest from `packaging/hermes/release.json` on Windows and Linux x86-64, Apple Silicon, and Intel Mac. The smoke suite exercises the bundled stdio server in stock Hermes and tests form approval. The catalogue validator runs on Linux. [Hermes Warlock plugin](hermes-plugin.md)
 
-`scripts/test_distribution.py` additionally verifies that the committed `packaging/` manifests byte-for-byte match the `sync_distribution.manifests()` renderer at the version and SHA-256 digests extracted from the committed manifests themselves, so release bumps do not require manual test edits.
+`scripts/test_distribution.py` additionally verifies that the committed `packaging/` manifests byte-for-byte match the `sync_distribution.manifests()` renderer at the version and SHA-256 digests extracted from the committed manifests themselves, so release bumps do not require manual test edits. It also covers `scripts/open_sync_pr.py` PR reuse, creation, permission-failure fallback output, and the `release.yml` sync PR wiring.
 
 ## Release verification
 
@@ -233,7 +241,7 @@ Before publishing, inspect `release-manifest.json` and verify `SHA256SUMS.txt`. 
 | Bundle installer | `scripts/install.py` | workflow smoke checks |
 | One-command installers and package manifests | `install.sh`, `install.ps1`, `scripts/sync_distribution.py`, `packaging/` | `scripts/test_distribution.py` |
 | Pull request checks | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | Root smoke and component tests on all four release targets |
-| GitHub release and post-release distribution sync | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish`, `sync-distribution` jobs) | release tag; `chore/sync-distribution-<tag>` PR |
+| GitHub release and post-release distribution sync | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish`, `sync-distribution` jobs), `scripts/open_sync_pr.py` | release tag; `chore/sync-distribution-<tag>` PR; `scripts/test_distribution.py` |
 | Provenance attestations and optional macOS/Windows signing | [.github/workflows/release.yml](../../.github/workflows/release.yml) (`publish` attest step, `build` signing hooks) | `gh attestation verify` on published bundles |
 | Repository policy/docs | [tools/pitlord](../../tools/pitlord), `scripts/check_docs.py` | root test workflow |
 | Bundle and adapter packaging | `scripts/workflow.py` | `scripts/test_workflow.py` |

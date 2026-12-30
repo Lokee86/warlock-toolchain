@@ -167,6 +167,44 @@ fn codemap_path_check_and_workspace_coverage_gate_boundaries() {
 }
 
 #[test]
+fn workspace_coverage_glob_respects_cargo_exclude() {
+    let root = temp_repo("coverage-exclude");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::create_dir_all(root.join("crates/keep")).unwrap();
+    fs::create_dir_all(root.join("crates/skip")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/skip\"]\n",
+    )
+    .unwrap();
+    write_config(&root, "[coverage]\nenabled = true\n");
+    fs::write(root.join("docs/INDEX.md"), "# Index\n\n- [Arch](arch.md)\n").unwrap();
+    fs::write(
+        root.join("docs/arch.md"),
+        "# Arch\n\n## Code map\n\n- `crates/keep/`\n",
+    )
+    .unwrap();
+    let repo = root.to_str().unwrap();
+
+    let (code, out, err) = invoke(&["check", "--repo", repo, "--coverage", "--json"]);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(!out.contains("COV_UNMAPPED_BOUNDARY"), "{out}");
+
+    // Without the Cargo exclusion the glob child is still gated.
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n",
+    )
+    .unwrap();
+    let (code, out, _) = invoke(&["check", "--repo", repo, "--coverage", "--json"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("COV_UNMAPPED_BOUNDARY"), "{out}");
+    assert!(out.contains("crates/skip"), "{out}");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn drift_retired_pattern_and_changed_from_staleness() {
     let root = temp_repo("drift");
     fs::create_dir_all(root.join("docs/decisions")).unwrap();

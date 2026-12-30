@@ -83,6 +83,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | CI rejects formatting differences on Linux and Rust warnings on each platform, including the standalone Rust adapter. | [Platform jobs](../../.github/workflows/ci.yml), [verification commands](../../CONTRIBUTING.md#verification-before-submitting-a-pull-request) |
 | Checkout and bundle installs preflight runtimes and preserve command links, source trees and unrelated adapter directories | `scripts/test_workflow.py` |
 | One-command installers fail closed on a missing or mismatched `SHA256SUMS.txt` digest before extraction, and unsupported platforms exit without changes. Generated package manifests carry the exact release digests and `--check` detects drift | `scripts/test_distribution.py` |
+| Post-release distribution sync pushes `chore/sync-distribution-<tag>`, reuses or opens the PR through the release token fallback, and on PR creation denial reports the branch comparison link and exact manual fallback command without republishing artifacts | `scripts/open_sync_pr.py`, `scripts/test_distribution.py` |
 | The production L+A skill uses installed repository state and contains no benchmark-only environment contract | Pitlord repository policy and workflow smoke tests |
 | Active release surfaces do not build, install, or publish Grimoire | Pitlord repository policy and workflow smoke tests |
 | Root, Lexicon, and Arcana documentation trees pass without baselines | shared documentation policy and `scripts/check_docs.py` |

@@ -126,13 +126,13 @@ fn indexes_rust_declarations_imports_traits_and_local_macros() {
     assert!(records
         .iter()
         .any(|record| record["record"] == "edge" && record["relation"] == "imports"));
-    let root_module = node_id(&records, "lexicon_fixture::lexicon_fixture");
-    let child_module = node_id(&records, "lexicon_fixture::lexicon_fixture::child");
+    let root_file = node_id(&records, "src/lib.rs");
+    let child_file = node_id(&records, "src/child.rs");
     assert!(records.iter().any(|record| {
         record["record"] == "edge"
             && record["relation"] == "depends-on"
-            && record["source"] == root_module
-            && record["target"] == child_module
+            && record["source"] == root_file
+            && record["target"] == child_file
             && record["attributes"]["category"] == "local"
             && record["attributes"]["path"] == true
     }));
@@ -927,4 +927,92 @@ fn unreferenced_file_keeps_library_identity_when_test_targets_change() {
     let second = analyze();
     assert_eq!(node_id(&second, "stable-owner::stable_owner::orphan"), id);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn module_imports_project_implementation_file_dependencies() {
+    let dir = std::env::temp_dir().join(format!(
+        "lexicon-rust-module-deps-{}-{}",
+        std::process::id(),
+        "forms"
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |relative: &str, contents: &str| {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        "src/lib.rs",
+        "use self::inline_target;\npub mod parent;\npub mod inline_owner;\npub mod consumer;\npub mod inline_target { pub mod nested {} }\n",
+    );
+    write(
+        "src/parent/mod.rs",
+        "pub mod a;\npub mod grouped;\npub mod direct;\npub mod aliased;\n",
+    );
+    write("src/parent/a.rs", "pub struct Value;\n");
+    write(
+        "src/parent/grouped.rs",
+        "use crate::parent::{a, a::Value};\n",
+    );
+    write("src/parent/direct.rs", "use crate::parent::a;\n");
+    write("src/parent/aliased.rs", "use super::a as sibling;\n");
+    write(
+        "src/inline_owner.rs",
+        "pub mod inner { use crate::parent::a; }\n",
+    );
+    write("src/consumer.rs", "use crate::inline_target;\n");
+    let repo = dir.canonicalize().unwrap();
+    let records: Vec<Value> = orchestrator::generate(&repo, None, None)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    for (source, target) in [
+        ("src/parent/grouped.rs", "src/parent/a.rs"),
+        ("src/parent/direct.rs", "src/parent/a.rs"),
+        ("src/parent/aliased.rs", "src/parent/a.rs"),
+        ("src/inline_owner.rs", "src/parent/a.rs"),
+        ("src/consumer.rs", "src/lib.rs"),
+    ] {
+        assert!(
+            has_edge(
+                &records,
+                node_id(&records, source),
+                node_id(&records, target),
+                "depends-on"
+            ),
+            "missing local dependency {source} -> {target}"
+        );
+    }
+    // Importing an inline module declared in the same file emits no self-edge.
+    assert!(!has_edge(
+        &records,
+        node_id(&records, "src/lib.rs"),
+        node_id(&records, "src/lib.rs"),
+        "depends-on"
+    ));
+    assert!(has_edge(
+        &records,
+        node_id(&records, "src/lib.rs"),
+        node_id(&records, "demo::demo::inline_target"),
+        "imports"
+    ));
+    let module_a = node_id(&records, "demo::demo::parent::a");
+    assert!(records.iter().any(|record| {
+        record["record"] == "node"
+            && record["id"] == module_a
+            && record["path"] == "src/parent/mod.rs"
+    }));
+    assert!(has_edge(
+        &records,
+        node_id(&records, "src/parent/aliased.rs"),
+        module_a,
+        "imports"
+    ));
 }

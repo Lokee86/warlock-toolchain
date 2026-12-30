@@ -578,6 +578,126 @@ fn rust_add_rename_delete_stay_incremental_and_match_full() {
 }
 
 #[test]
+fn rust_module_dependency_forms_match_clean_full_scan() {
+    let root = TestDirectory::new("rust-module-dependencies");
+    let inc = root.path.join("inc/repo");
+    let oracle = root.path.join("oracle/repo");
+    let inc_adapters = root.path.join("inc-adapters");
+    let oracle_adapters = root.path.join("oracle-adapters");
+    for repo in [&inc, &oracle] {
+        write(
+            repo,
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            repo,
+            "src/lib.rs",
+            "pub mod parent;\n\
+             pub mod inline_owner;\n\
+             pub mod consumer;\n\
+             pub mod inline_target { pub mod nested {} }\n\
+             #[path = \"relocated.rs\"]\n\
+             pub mod relocated;\n",
+        );
+        write(
+            repo,
+            "src/parent/mod.rs",
+            "pub mod a;\npub mod grouped;\npub mod direct;\npub mod aliased;\n",
+        );
+        write(repo, "src/parent/a.rs", "pub struct Value;\n");
+        write(
+            repo,
+            "src/parent/grouped.rs",
+            "use crate::parent::{a, a::Value};\n",
+        );
+        write(repo, "src/parent/direct.rs", "use crate::parent::a;\n");
+        write(repo, "src/parent/aliased.rs", "use super::a as sibling;\n");
+        write(
+            repo,
+            "src/inline_owner.rs",
+            "pub mod inner { use crate::parent::a; }\n",
+        );
+        write(
+            repo,
+            "src/consumer.rs",
+            "use crate::inline_target;\nuse crate::relocated;\n",
+        );
+        write(repo, "src/relocated.rs", "use crate::parent::a;\n");
+    }
+    let (arcana, requests) = init_incremental(&inc, &inc_adapters, "rust");
+    assert_incremental_parity(
+        &arcana,
+        &oracle,
+        &oracle_adapters,
+        "rust",
+        "module-forms-init",
+    );
+
+    write_both(
+        &inc,
+        &oracle,
+        "src/parent/a.rs",
+        "pub struct Value;\npub struct Extra;\n",
+    );
+    arcana.scan().unwrap();
+    let taken = requests.take();
+    assert!(!taken.is_empty(), "module target edit: expected request");
+    for request in &taken {
+        assert_eq!(request.mode, AdapterMode::Incremental);
+    }
+    let changed: BTreeSet<String> = taken
+        .iter()
+        .flat_map(|request| request.changed_files.iter().cloned())
+        .collect();
+    for path in [
+        "src/parent/grouped.rs",
+        "src/parent/direct.rs",
+        "src/parent/aliased.rs",
+        "src/inline_owner.rs",
+        "src/relocated.rs",
+    ] {
+        assert!(
+            changed.contains(path),
+            "module target edit missed dependent {path}: {changed:?}"
+        );
+    }
+    assert_incremental_parity(
+        &arcana,
+        &oracle,
+        &oracle_adapters,
+        "rust",
+        "module-target-edit",
+    );
+
+    write_both(
+        &inc,
+        &oracle,
+        "src/parent/aliased.rs",
+        "use super::a as sibling;\npub fn alias() {}\n",
+    );
+    write_both(
+        &inc,
+        &oracle,
+        "src/relocated.rs",
+        "use crate::parent::a;\npub fn moved() {}\n",
+    );
+    arcana.scan().unwrap();
+    let taken = requests.take();
+    assert!(!taken.is_empty(), "module importer edit: expected request");
+    for request in &taken {
+        assert_eq!(request.mode, AdapterMode::Incremental);
+    }
+    assert_incremental_parity(
+        &arcana,
+        &oracle,
+        &oracle_adapters,
+        "rust",
+        "module-importer-edit",
+    );
+}
+
+#[test]
 fn blood_add_rename_delete_stay_incremental_and_match_full() {
     let root = TestDirectory::new("structural-blood");
     let inc = root.path.join("inc").join("repo");

@@ -97,6 +97,10 @@ pub(crate) fn process_file(
         return;
     };
     let file_id = stable_id("rust", "file", &source.relative);
+    context
+        .module_files
+        .entry(module.to_string())
+        .or_insert_with(|| file_id.clone());
     context.facts.add_edge(owner, &file_id, "contains", None);
     let items = source.syntax.items.clone();
     crate::items::process_items(context, &items, &file_id, module, &source, crate_context);

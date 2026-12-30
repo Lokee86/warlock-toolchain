@@ -5,6 +5,8 @@ import (
 	"go/token"
 	"path"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 func packageIdentity(importPath, packageName string) string {
@@ -16,10 +18,22 @@ func declarationIdentity(importPath, owner string, declaration *ast.FuncDecl) (s
 	if declaration.Recv != nil {
 		return "method", "method:" + importPath + ":" + receiverName(declaration.Recv) + "." + name
 	}
-	if strings.HasSuffix(owner, "_test.go") && strings.HasPrefix(name, "Test") {
+	if strings.HasSuffix(owner, "_test.go") && isTestName(name) {
 		return "test", "test:" + importPath + ":" + name
 	}
 	return "function", "function:" + importPath + ":" + name
+}
+
+func isTestName(name string) bool {
+	const prefix = "Test"
+	if !strings.HasPrefix(name, prefix) {
+		return false
+	}
+	if len(name) == len(prefix) {
+		return true
+	}
+	first, _ := utf8.DecodeRuneInString(name[len(prefix):])
+	return !unicode.IsLower(first)
 }
 
 func interfaceMethodIdentity(importPath, interfaceName, methodName string) string {

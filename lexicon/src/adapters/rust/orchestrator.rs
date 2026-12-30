@@ -63,6 +63,7 @@ pub(crate) fn analyze(
         crates: Vec::new(),
         crate_index: Default::default(),
         modules: BTreeMap::new(),
+        module_files: BTreeMap::new(),
         symbols: BTreeMap::new(),
         short_names: Default::default(),
         visible_crates: Default::default(),

@@ -24,7 +24,7 @@ The adapter does not invoke `restore`, a normal build, or analyzed application c
 
 If project loading is unavailable or fails completely, `auto` falls back to bounded file compilations grouped by the nearest project directory and capped at 512 files each. If only some source files are absent from loaded projects, only those files use the conservative sharded fallback while project-owned files retain project semantics. This prevents a failed project load from creating one repository-wide Roslyn compilation that retains semantic state for every source file.
 
-On Windows, the Rust host waits for the C# adapter and closes its worker processes on exit. If local permissions block the Roslyn named pipe, `auto` can return file-based evidence with an MSBuild diagnostic. Use the recorded analysis mode and workspace diagnostics to distinguish this case from a successful project load.
+On Windows, the adapter keeps its child processes in a kill-on-close job object, so a Roslyn `BuildHost` worker left behind by a failed pipe connection terminates when the adapter exits. The Rust host also waits for the C# adapter and closes its worker processes on exit. If local permissions block the Roslyn named pipe, `--project-loading msbuild` returns a concise error promptly without a stranded worker, while `auto` returns file-based evidence with an MSBuild diagnostic. Use the recorded analysis mode and workspace diagnostics to distinguish this case from a successful project load.
 
 Use `--project-loading msbuild` to require a project graph and fail when none can be loaded. Use `--project-loading files` to force bounded project-directory/file-shard compilation. The repository node records the selected mode, compilation count, loaded-project count, fallback-file count, selected target framework, and bounded workspace diagnostics.
 
@@ -49,7 +49,7 @@ Incremental scope uses repeated `--changed-file` and `--removed-file` arguments 
 
 | Concern | Primary implementation | Verification |
 | --- | --- | --- |
-| CLI and project-loading selection | `Program.cs`, `Discovery.cs`, `MsBuildDiscovery.cs` | `tests/test_adapter.py` |
+| CLI and project-loading selection | `Program.cs`, `Discovery.cs`, `MsBuildDiscovery.cs`, `ProcessJob.cs` | `tests/test_adapter.py` |
 | Roslyn declarations and symbols | `Analysis.cs`, `AnalysisSymbols.cs`, `Facts.cs` | smoke and project-graph fixtures |
 | Calls, inheritance, overrides, reads, and writes | `AnalysisRelations.cs`, `AnalysisDataflow.cs` | relation and endpoint assertions |
 | `semantic-facts-v1` protocol nodes | `AnalysisSemanticFacts.cs` | `testdata/semantic/` fixture + `tests/test_adapter.py` |
@@ -63,5 +63,7 @@ python adapters/csharp/tests/test_adapter.py
 ```
 
 The permanent fixture verifies file mode, restored project loading, cross-project call resolution, duplicate qualified names in separate assemblies, repository-relative paths, valid edge endpoints, incremental headers, and byte determinism.
+
+On Windows, the tests also simulate a denied BuildHost pipe to verify prompt explicit-mode failure, worker cleanup, and the automatic-mode fallback diagnostic. The test driver reads adapter output after exit without waiting for inherited pipe handles, so a failed launch still reports the actual process error.
 
 On Unix hosts, the Rust bridge retries transient `ETXTBSY` subprocess startup races when parallel tests or installations invoke a newly materialized adapter binary.

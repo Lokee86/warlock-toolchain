@@ -23,6 +23,7 @@ pub(crate) fn generate(
         facts: Facts::new(),
         crates: Vec::new(),
         modules: BTreeMap::new(),
+        module_files: BTreeMap::new(),
         symbols: BTreeMap::new(),
         types: BTreeMap::new(),
         traits: BTreeMap::new(),

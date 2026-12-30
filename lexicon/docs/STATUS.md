@@ -25,4 +25,8 @@ Arcana owns managed analysis, persistence, readers, publication and consumers. U
 
 Coverage varies by language and analysis setup. Dynamic behavior can remain unresolved. Dated measurements record known inputs and tool versions.
 
+<<<<<<< HEAD
 - Rust local module `depends-on` edges connect the importing file to the implementation file that owns the target module; importing an inline module declared in the same file emits no file self-dependency.
+=======
+- Go semantic helper `0.17.3` applies Go's `Test` naming rule in `*_test.go` files so lowercase helpers such as `Testhelper` remain functions.
+>>>>>>> origin/main

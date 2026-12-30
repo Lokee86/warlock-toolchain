@@ -1,6 +1,6 @@
 mod support;
 use arcana_index::{
-    ANALYSIS_CONFIG_ID, EdgeRecord, FactObject, FactRecord, FileEntry, LanguageEntry,
+    ANALYSIS_CONFIG_ID, EdgeRecord, FactObject, FactRecord, FileEntry, FindFilter, LanguageEntry,
     LookupDirection, LookupError, LookupReference, NodeRecord, SnapshotLookup, SnapshotManifest,
     StorageError, Store, UnresolvedRecord, content_id, node_id, reader::SnapshotMetadata,
 };
@@ -210,6 +210,80 @@ fn warm_lookup_rejects_redirected_object_ancestors() {
 }
 
 #[test]
+fn shared_nodes_merge_adapter_labels_and_filter_by_any_label() {
+    let root = TestDirectory::new("lookup-shared-labels");
+    let mut store = Store::new(root.path.join("state"));
+    let shared = id("shared");
+    let shared_node = node(&shared, "shared", "pkg.shared", ".lexicon-repository");
+    let gdscript_only = id("gdscript-only");
+    let gdscript = write_shared_object(
+        &store,
+        "gdscript",
+        vec![
+            shared_node.clone(),
+            node(&gdscript_only, "only", "pkg.only", "src/player.gd"),
+        ],
+    );
+    let typescript = write_shared_object(&store, "typescript", vec![shared_node]);
+    publish_languages(
+        &mut store,
+        vec![
+            language_entry("gdscript", gdscript),
+            language_entry("typescript", typescript),
+        ],
+    );
+
+    let nodes = SnapshotLookup::load_nodes(&store, "CURRENT").unwrap();
+    let resolved = nodes.resolve(&shared).unwrap();
+    assert_eq!(resolved.languages, vec!["gdscript", "typescript"]);
+    assert_eq!(resolved.node.id, shared);
+    for language in ["gdscript", "typescript", "GDSCRIPT"] {
+        let filter = FindFilter {
+            language: Some(language.into()),
+            ..Default::default()
+        };
+        let found = nodes.find_filtered("pkg.shared", &filter, 10);
+        assert_eq!(found.len(), 1, "{language}");
+        assert_eq!(found[0].node.id, shared);
+    }
+    let python = FindFilter {
+        language: Some("python".into()),
+        ..Default::default()
+    };
+    assert!(nodes.find_filtered("pkg.shared", &python, 10).is_empty());
+    assert_eq!(
+        nodes.resolve(&gdscript_only).unwrap().languages,
+        vec!["gdscript"]
+    );
+}
+
+#[test]
+fn shared_nodes_reject_conflicting_records_across_adapters() {
+    let root = TestDirectory::new("lookup-shared-conflict");
+    let mut store = Store::new(root.path.join("state"));
+    let shared = id("shared");
+    let gdscript = write_shared_object(
+        &store,
+        "gdscript",
+        vec![node(&shared, "shared", "pkg.shared", ".lexicon-repository")],
+    );
+    let typescript = write_shared_object(
+        &store,
+        "typescript",
+        vec![node(&shared, "other", "pkg.other", ".lexicon-repository")],
+    );
+    publish_languages(
+        &mut store,
+        vec![
+            language_entry("gdscript", gdscript),
+            language_entry("typescript", typescript),
+        ],
+    );
+    let err = SnapshotLookup::load_nodes(&store, "CURRENT").unwrap_err();
+    assert!(err.to_string().contains("conflicting lookup node identity"));
+}
+
+#[test]
 fn sorted_nodes_reject_conflicting_ids() {
     let root = TestDirectory::new("lookup-duplicate-id");
     let mut store = Store::new(root.path.join("state"));
@@ -343,6 +417,44 @@ fn write_object(store: &Store, path: &str, records: Vec<FactRecord>) -> FileEntr
         content_id: source_content_id,
         object_id,
     }
+}
+
+fn write_shared_object(store: &Store, language: &str, records: Vec<FactRecord>) -> String {
+    let object = FactObject {
+        version: 1,
+        language: language.into(),
+        owner: String::new(),
+        source_content_id: String::new(),
+        adapter_version: "test".into(),
+        schema_version: 1,
+        analysis_config_id: ANALYSIS_CONFIG_ID.into(),
+        records,
+    };
+    store.write_object(&object).unwrap()
+}
+
+fn language_entry(language: &str, shared_object_id: String) -> LanguageEntry {
+    LanguageEntry {
+        language: language.into(),
+        adapter_version: "test".into(),
+        adapter_fingerprint: String::new(),
+        schema_version: 1,
+        repository: "repo".into(),
+        analysis_config_id: ANALYSIS_CONFIG_ID.into(),
+        shared_object_id,
+        dependency_index_id: String::new(),
+        files: Some(Vec::new()),
+    }
+}
+
+fn publish_languages(store: &mut Store, languages: Vec<LanguageEntry>) -> String {
+    store
+        .stage(&SnapshotManifest {
+            version: 1,
+            state_commit: "state".into(),
+            languages: Some(languages),
+        })
+        .unwrap()
 }
 
 fn publish(store: &mut Store, files: Vec<FileEntry>) -> String {

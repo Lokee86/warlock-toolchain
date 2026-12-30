@@ -138,7 +138,11 @@ fn show(
 
 fn write_node_details(stdout: &mut dyn Write, node: &LookupNode) -> Result<(), String> {
     writeln!(stdout, "id: {}", node.node.id).map_err(io_error)?;
-    writeln!(stdout, "language: {}", node.language).map_err(io_error)?;
+    if node.languages.len() == 1 {
+        writeln!(stdout, "language: {}", node.languages[0]).map_err(io_error)?;
+    } else {
+        writeln!(stdout, "languages: {}", node.languages.join(", ")).map_err(io_error)?;
+    }
     writeln!(stdout, "kind: {}", node.node.kind).map_err(io_error)?;
     writeln!(stdout, "name: {}", node.node.name).map_err(io_error)?;
     writeln!(stdout, "qualified_name: {}", node.node.qualified_name).map_err(io_error)?;
@@ -435,7 +439,11 @@ fn write_node_line(output: &mut dyn Write, node: &LookupNode) -> Result<(), Stri
     writeln!(
         output,
         "{}\t{}\t{}\t{}\t{}",
-        node.node.id, node.language, node.node.kind, node.node.qualified_name, location
+        node.node.id,
+        node.languages.join(","),
+        node.node.kind,
+        node.node.qualified_name,
+        location
     )
     .map_err(io_error)
 }
@@ -443,7 +451,8 @@ fn write_node_line(output: &mut dyn Write, node: &LookupNode) -> Result<(), Stri
 fn node_json(entry: &LookupNode) -> serde_json::Value {
     serde_json::json!({
         "id": entry.node.id,
-        "language": entry.language,
+        "language": entry.primary_language(),
+        "languages": entry.languages,
         "kind": entry.node.kind,
         "name": entry.node.name,
         "qualified_name": entry.node.qualified_name,

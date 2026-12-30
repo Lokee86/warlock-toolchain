@@ -6,7 +6,7 @@ use super::FindFilter;
 pub struct FindCandidate<'a, Id> {
     pub index: usize,
     pub id: Id,
-    pub language: &'a str,
+    pub languages: &'a [String],
     pub kind: &'a str,
     pub name: &'a str,
     pub qualified_name: &'a str,
@@ -60,10 +60,12 @@ impl<'a, Id: Ord> FindMatches<'a, Id> {
         if self.limit == 0
             || self.query.is_empty()
             || (!self.include_locals && is_local_noise_kind(candidate.kind))
-            || self
-                .language
-                .as_deref()
-                .is_some_and(|language| !eq_lower(candidate.language, language))
+            || self.language.as_deref().is_some_and(|language| {
+                !candidate
+                    .languages
+                    .iter()
+                    .any(|label| eq_lower(label, language))
+            })
             || self
                 .kind
                 .as_deref()
@@ -265,13 +267,14 @@ mod tests {
             (16, 1, "function", "needle", "mod.needle", "src/b.rs"),
         ];
         let expected = [13, 12, 20, 16, 11, 10, 15, 7, 8, 6, 5, 2, 4, 3, 1, 0];
+        let rust = "rust".to_owned();
         for limit in (0..=rows.len()).chain([usize::MAX]) {
             let mut matches = FindMatches::new("  needle  ", &FindFilter::default(), limit);
             for &(index, id, kind, name, qualified_name, path) in &rows {
                 matches.consider(FindCandidate {
                     index,
                     id: [id; 32],
-                    language: "rust",
+                    languages: std::slice::from_ref(&rust),
                     kind,
                     name,
                     qualified_name,
@@ -296,13 +299,17 @@ mod tests {
             ("6", "K", "function", "CAFÉ", "src/api/lib.rs"),
             ("7", "rust", "function", "CAFÉ", "vendor/lib.rs"),
         ];
+        let languages = rows
+            .iter()
+            .map(|(_, language, _, _, _)| (*language).to_owned())
+            .collect::<Vec<_>>();
         let find = |query: &str, filter: &FindFilter| {
             let mut matches = FindMatches::new(query, filter, usize::MAX);
-            for (index, &(id, language, kind, name, path)) in rows.iter().enumerate() {
+            for (index, &(id, _, kind, name, path)) in rows.iter().enumerate() {
                 matches.consider(FindCandidate {
                     index,
                     id,
-                    language,
+                    languages: std::slice::from_ref(&languages[index]),
                     kind,
                     name,
                     qualified_name: name,

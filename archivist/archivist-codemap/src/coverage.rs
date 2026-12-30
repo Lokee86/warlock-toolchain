@@ -55,6 +55,7 @@ fn workspace_members(repo_root: &Path, document: &toml::Value) -> Vec<String> {
     else {
         return Vec::new();
     };
+    let excludes = workspace_excludes(document);
     let mut resolved = Vec::new();
     for member in members {
         let Some(raw) = member.as_str() else { continue };
@@ -72,6 +73,7 @@ fn workspace_members(repo_root: &Path, document: &toml::Value) -> Vec<String> {
                     .filter(|entry| entry.path().is_dir())
                     .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
                     .map(|name| normalize_member(&format!("{dir}/{name}")))
+                    .filter(|child| !member_excluded(child, &excludes))
                     .collect();
                 children.sort();
                 resolved.extend(children);
@@ -81,6 +83,30 @@ fn workspace_members(repo_root: &Path, document: &toml::Value) -> Vec<String> {
     resolved.sort();
     resolved.dedup();
     resolved
+}
+
+fn workspace_excludes(document: &toml::Value) -> Vec<String> {
+    document
+        .get("workspace")
+        .and_then(|w| w.get("exclude"))
+        .and_then(|e| e.as_array())
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| entry.as_str().map(normalize_member))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn member_excluded(member: &str, excludes: &[String]) -> bool {
+    excludes.iter().any(|exclude| {
+        !exclude.is_empty()
+            && (member == exclude
+                || member
+                    .strip_prefix(exclude.as_str())
+                    .is_some_and(|rest| rest.starts_with('/')))
+    })
 }
 
 fn normalize_member(member: &str) -> String {

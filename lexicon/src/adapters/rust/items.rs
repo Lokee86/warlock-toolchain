@@ -185,6 +185,11 @@ fn module_item(
     let file_name = name.trim_start_matches("r#");
     let path_override = module_path_override(item);
     if let Some(nested) = item.field("body") {
+        let file_id = super::contract::stable_id("rust", "file", &source.relative);
+        context
+            .module_files
+            .entry(child_qn.clone())
+            .or_insert(file_id);
         let nested_scope = scope.inline(file_name, path_override.as_deref());
         process_items(context, nested, &id, &child_qn, &nested_scope, active);
     } else if let Some(path) = scope.resolve_external(context, file_name, path_override.as_deref())

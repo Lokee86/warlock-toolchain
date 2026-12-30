@@ -2551,6 +2551,160 @@ fn rust_same_named_library_and_binary_targets_keep_distinct_identities() {
 }
 
 #[test]
+fn rust_same_named_library_dependency_chain_stays_connected_through_library() {
+    let repo = TempRepository::new("rust-same-named-dependency-chain");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/foo\", \"crates/bar\", \"crates/consumer\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "crates/bar/Cargo.toml",
+        "[package]\nname = \"bar\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("crates/bar/src/lib.rs", "pub fn leaf() -> i32 { 1 }\n");
+    repo.write(
+        "crates/foo/Cargo.toml",
+        "[package]\nname = \"foo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nbar = { path = \"../bar\" }\n",
+    );
+    repo.write(
+        "crates/foo/src/lib.rs",
+        "pub fn mid() -> i32 { bar::leaf() }\n",
+    );
+    repo.write("crates/foo/src/main.rs", "fn main() {}\n");
+    repo.write(
+        "crates/consumer/Cargo.toml",
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nfoo = { path = \"../foo\" }\n",
+    );
+    repo.write(
+        "crates/consumer/src/lib.rs",
+        "pub fn top() -> i32 { foo::mid() }\n",
+    );
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let target_nodes = |package: &str| -> Vec<&lexicon::NodeRecord> {
+        analysis
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                FactRecord::Node(node)
+                    if node.kind == "module"
+                        && node.path == format!("crates/{package}/Cargo.toml") =>
+                {
+                    Some(node)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    fn target_kind(node: &lexicon::NodeRecord) -> Option<&str> {
+        node.attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get("target_kind"))
+            .and_then(|kind| kind.as_str())
+    }
+    let foo_targets = target_nodes("foo");
+    assert_eq!(foo_targets.len(), 2);
+    let foo_lib = foo_targets
+        .iter()
+        .find(|node| target_kind(node) == Some("lib"))
+        .copied()
+        .expect("missing foo library target");
+    let foo_bin = foo_targets
+        .iter()
+        .find(|node| target_kind(node) == Some("bin"))
+        .copied()
+        .expect("missing foo binary target");
+    assert_eq!(foo_lib.qualified_name, "foo::foo");
+    assert_eq!(foo_bin.qualified_name, "foo::foo@bin");
+    assert!(
+        foo_bin.id < foo_lib.id,
+        "fixture must sort the binary before the library by node id"
+    );
+    let bar_targets = target_nodes("bar");
+    assert_eq!(bar_targets.len(), 1);
+    let bar_lib = bar_targets[0];
+    let consumer = node(&analysis.records, "consumer::consumer");
+    let depends_on = |source: &str, target: &str| -> bool {
+        analysis.records.iter().any(|record| {
+            matches!(
+                record,
+                FactRecord::Edge(edge)
+                    if edge.relation == "depends-on"
+                        && edge.source == source
+                        && edge.target == target
+            )
+        })
+    };
+    assert!(depends_on(&consumer.id, &foo_lib.id));
+    assert!(depends_on(&foo_lib.id, &bar_lib.id));
+    assert!(!analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "depends-on" && edge.source == foo_bin.id
+    )));
+}
+
+#[test]
+fn rust_cdylib_library_and_binary_targets_keep_library_base_identity() {
+    let repo = TempRepository::new("rust-cdylib-targets");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"plugin\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n",
+    );
+    repo.write("src/lib.rs", "pub fn exported() {}\n");
+    repo.write("src/main.rs", "fn main() {}\n");
+
+    let analysis = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2);
+    let targets: Vec<&lexicon::NodeRecord> = analysis
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.kind == "module" && node.path == "Cargo.toml" => {
+                Some(node)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets.len(), 2);
+    fn target_kind(node: &lexicon::NodeRecord) -> Option<&str> {
+        node.attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get("target_kind"))
+            .and_then(|kind| kind.as_str())
+    }
+    let library = targets
+        .iter()
+        .find(|node| target_kind(node) == Some("cdylib"))
+        .copied()
+        .expect("missing cdylib library target");
+    let binary = targets
+        .iter()
+        .find(|node| target_kind(node) == Some("bin"))
+        .copied()
+        .expect("missing binary target");
+    assert_eq!(library.qualified_name, "plugin::plugin");
+    assert_eq!(binary.qualified_name, "plugin::plugin@bin");
+    assert_ne!(library.id, binary.id);
+    let contains = |source: &str, target: &str| -> bool {
+        analysis.records.iter().any(|record| {
+            matches!(
+                record,
+                FactRecord::Edge(edge)
+                    if edge.relation == "contains"
+                        && edge.source == source
+                        && edge.target == target
+            )
+        })
+    };
+    let lib_file = node(&analysis.records, "src/lib.rs");
+    let main_file = node(&analysis.records, "src/main.rs");
+    assert!(contains(&library.id, &lib_file.id));
+    assert!(contains(&binary.id, &main_file.id));
+    assert!(!contains(&library.id, &main_file.id));
+    assert!(!contains(&binary.id, &lib_file.id));
+}
+
+#[test]
 fn rust_path_dependency_targets_only_the_importable_library() {
     let repo = TempRepository::new("rust-multi-target-dependency");
     repo.write(

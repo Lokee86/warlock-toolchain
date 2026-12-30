@@ -55,7 +55,12 @@ pub(crate) fn add_dependencies(context: &mut Context, metadata: &[Metadata]) {
     for package in crate::discovery::metadata_packages(metadata) {
         let Some(source_id) = package_targets
             .get(&package.name)
-            .and_then(|values| values.first())
+            .and_then(|values| {
+                values
+                    .iter()
+                    .find(|(_, is_library)| *is_library)
+                    .or_else(|| values.first())
+            })
             .map(|(node_id, _)| node_id)
         else {
             continue;

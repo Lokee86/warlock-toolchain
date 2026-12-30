@@ -103,6 +103,22 @@ fn fallback_rank(target: &Target) -> u8 {
     }
 }
 
+fn identity_priority(target: &Target) -> u8 {
+    let library = |kind: &String| {
+        matches!(
+            kind.as_str(),
+            "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro"
+        )
+    };
+    if target.kind.iter().any(library) && target.crate_types.iter().any(library) {
+        0
+    } else if target.is_bin() {
+        1
+    } else {
+        2
+    }
+}
+
 fn target_kind_key(target: &Target) -> String {
     let mut kinds: Vec<String> = target
         .kind
@@ -133,7 +149,7 @@ fn target_identities(package: &Package) -> Vec<(String, Target)> {
     targets.sort_by(|left, right| {
         left.name
             .cmp(&right.name)
-            .then_with(|| fallback_rank(left).cmp(&fallback_rank(right)))
+            .then_with(|| identity_priority(left).cmp(&identity_priority(right)))
             .then_with(|| target_kind_key(left).cmp(&target_kind_key(right)))
             .then_with(|| left.src_path.as_str().cmp(right.src_path.as_str()))
             .then_with(|| left.kind.cmp(&right.kind))

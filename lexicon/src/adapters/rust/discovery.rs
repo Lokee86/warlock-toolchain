@@ -316,6 +316,16 @@ fn is_importable_library(target: &Target) -> bool {
     target.kind.iter().any(library_kind) && target.crate_types.iter().any(library_kind)
 }
 
+fn is_library_target(target: &Target) -> bool {
+    let library_kind = |kind: &String| {
+        matches!(
+            kind.as_str(),
+            "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro"
+        )
+    };
+    target.kind.iter().any(library_kind) && target.crate_types.iter().any(library_kind)
+}
+
 fn target_kind_key(target: &Target) -> String {
     let mut kinds: Vec<String> = target
         .kind
@@ -332,7 +342,7 @@ fn target_kind_key(target: &Target) -> String {
 }
 
 fn target_priority(target: &Target) -> u8 {
-    if is_importable_library(target) {
+    if is_library_target(target) {
         0
     } else if target.is_bin() {
         1

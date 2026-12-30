@@ -79,6 +79,11 @@ fn module_item(
     context.modules.insert(child_qn.clone(), id.clone());
     crate::relationships::define_and_contain(context, owner, &id, item.span(), &source.relative);
     if let Some((_, nested)) = &item.content {
+        let file_id = crate::contract::stable_id("rust", "file", &source.relative);
+        context
+            .module_files
+            .entry(child_qn.clone())
+            .or_insert(file_id);
         process_items(context, nested, &id, &child_qn, source, crate_context);
     } else if let Some(path) =
         crate::paths::resolve_module_file(&context.sources, &source.path, &name)

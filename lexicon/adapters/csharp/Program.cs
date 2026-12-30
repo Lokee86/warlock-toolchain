@@ -5,6 +5,7 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        ProcessJob.EnsureChildProcessesTerminateOnExit();
         try
         {
             var options = CommandLineOptions.Parse(args);

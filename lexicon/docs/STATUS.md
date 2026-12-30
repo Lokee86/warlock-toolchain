@@ -24,3 +24,5 @@ Arcana owns managed analysis, persistence, readers, publication and consumers. U
 ## Notes
 
 Coverage varies by language and analysis setup. Dynamic behavior can remain unresolved. Dated measurements record known inputs and tool versions.
+
+- On Windows, the C# adapter places child processes in a kill-on-close job object so failed MSBuild named-pipe launches terminate stranded Roslyn `BuildHost` workers on exit.

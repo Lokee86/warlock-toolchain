@@ -19,7 +19,7 @@ Binary v2 is the normal object encoding. The existing v1 binary and JSON object 
 
 Lexicon owns SHA-256 fact identities. Arcana stores the full node identity, compacts it to a 64-bit `NodeKey` and rejects collisions. Dense `NodeId` values belong to one graph generation. The semantic snapshot hash retains the `lexicon:snapshot:v1` domain and its terminating zero byte. Physical generation identity uses a separate domain and covers the publication manifest.
 
-The index records which adapter emitted each file. Where a file fact gives a concrete language, projection records it for that source path. Graph export includes `language` on nodes with an unambiguous source label. For example, a C-family file may report `c` or `cpp` even for a header. Consumers can mark unlabeled nodes as unknown or explicitly inferred.
+The index records which adapter emitted each file. Where a file fact gives a concrete language, projection records it for that source path. Graph export includes `language` on nodes with an unambiguous source label. For example, a C-family file may report `c` or `cpp` even for a header. Consumers can mark unlabeled nodes as unknown or explicitly inferred. A node identity emitted by multiple adapters must carry an identical `NodeRecord`; projection coalesces it, and lookup exposes all emitting adapter labels and matches language filters against any label. Conflicting records for one identity fail projection.
 
 ## Preserved semantics
 

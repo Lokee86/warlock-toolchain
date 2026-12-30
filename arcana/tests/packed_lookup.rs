@@ -69,7 +69,8 @@ fn cli(
 
 fn node_json(entry: &LookupNode) -> Value {
     json!({
-        "id": entry.node.id, "language": entry.language, "kind": entry.node.kind,
+        "id": entry.node.id, "language": entry.primary_language(),
+        "languages": entry.languages, "kind": entry.node.kind,
         "name": entry.node.name, "qualified_name": entry.node.qualified_name,
         "path": entry.node.path, "owner": entry.node.owner, "span": entry.node.span,
     })

@@ -13,8 +13,17 @@ pub struct FindFilter {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LookupNode {
-    pub language: String,
+    pub languages: Vec<String>,
     pub node: NodeRecord,
+}
+
+impl LookupNode {
+    pub fn primary_language(&self) -> &str {
+        self.languages
+            .first()
+            .map(String::as_str)
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

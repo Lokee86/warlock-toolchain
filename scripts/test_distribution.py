@@ -4,9 +4,11 @@ one-command installers (live local HTTP server, synthetic bundle)."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import http.server
+import io
 import json
 import os
 import platform
@@ -23,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sync_distribution as sd  # noqa: E402
+import open_sync_pr as osp  # noqa: E402
 import submit_hermes_catalog as catalog  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -252,6 +255,133 @@ class ManifestTests(unittest.TestCase):
             self.assertNotIn("lexicon", sd.bundle_tools(version))
             self.assertNotIn("cerberus", sd.bundle_tools(version))
             self.assertTrue(sd.bundle_name(version, "linux-x86_64").startswith("warlock-bundle-"))
+
+
+class SyncPullRequestTests(unittest.TestCase):
+    def setUp(self):
+        self.summary = tempfile.NamedTemporaryFile(
+            delete=False, mode="w", encoding="utf-8"
+        )
+        self.summary.close()
+        self.addCleanup(lambda: Path(self.summary.name).unlink(missing_ok=True))
+        environment = patch.dict(
+            os.environ,
+            {
+                "GITHUB_STEP_SUMMARY": self.summary.name,
+                "GITHUB_SERVER_URL": "https://github.com",
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def summary_text(self) -> str:
+        return Path(self.summary.name).read_text(encoding="utf-8")
+
+    @patch.object(osp, "gh")
+    def test_existing_open_pr_is_reused(self, gh):
+        gh.return_value = subprocess.CompletedProcess(
+            ["gh"], 0,
+            stdout='[{"number": 12, "url": "https://github.com/Lokee86/warlock-toolchain/pull/12"}]',
+            stderr="",
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(osp.open_pr(sd.DEFAULT_REPO, "0.8.0"), 0)
+        gh.assert_called_once()
+        self.assertEqual(gh.call_args.args[:2], ("pr", "list"))
+        self.assertIn("pull/12", output.getvalue())
+        self.assertEqual(self.summary_text(), "")
+
+    @patch.object(osp, "gh")
+    def test_creates_pr_and_writes_summary(self, gh):
+        gh.side_effect = [
+            subprocess.CompletedProcess(["gh"], 0, stdout="[]", stderr=""),
+            subprocess.CompletedProcess(
+                ["gh"], 0,
+                stdout="https://github.com/Lokee86/warlock-toolchain/pull/200\n",
+                stderr="",
+            ),
+        ]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(osp.open_pr(sd.DEFAULT_REPO, "v0.8.0"), 0)
+        create = gh.call_args_list[1].args
+        self.assertEqual(
+            create[:6],
+            ("pr", "create", "--repo", sd.DEFAULT_REPO, "--base", "main"),
+        )
+        self.assertIn("chore/sync-distribution-v0.8.0", create)
+        self.assertIn("Sync distribution manifests and Hermes pin to v0.8.0", create)
+        body = create[create.index("--body") + 1]
+        self.assertIn("Automated post-release sync for `v0.8.0`", body)
+        self.assertIn("pull/200", output.getvalue())
+        summary = self.summary_text()
+        self.assertIn(
+            "compare/main...chore/sync-distribution-v0.8.0?expand=1", summary
+        )
+        self.assertIn("pull/200", summary)
+
+    @patch.object(osp, "gh")
+    def test_failed_creation_reports_permission_and_manual_fallback(self, gh):
+        failure = subprocess.CalledProcessError(
+            1,
+            ["gh", "pr", "create"],
+            stderr="GitHub Actions is not permitted to create or approve pull requests",
+        )
+        gh.side_effect = [
+            subprocess.CompletedProcess(["gh"], 0, stdout="[]", stderr=""),
+            failure,
+        ]
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(osp.open_pr(sd.DEFAULT_REPO, "v0.8.0"), 1)
+        message = error.getvalue()
+        self.assertIn("not permitted", message)
+        self.assertIn("WARLOCK_RELEASE_TOKEN", message)
+        self.assertIn(
+            "gh pr create --repo Lokee86/warlock-toolchain --base main "
+            "--head chore/sync-distribution-v0.8.0",
+            message,
+        )
+        summary = self.summary_text()
+        self.assertIn(
+            "compare/main...chore/sync-distribution-v0.8.0?expand=1", summary
+        )
+        self.assertIn(
+            "gh pr create --repo Lokee86/warlock-toolchain --base main "
+            "--head chore/sync-distribution-v0.8.0",
+            summary,
+        )
+        self.assertIn("Allow GitHub Actions", summary)
+
+    def test_tag_validation_and_naming(self):
+        self.assertEqual(osp.branch_name("0.8.0"), "chore/sync-distribution-v0.8.0")
+        self.assertEqual(osp.branch_name("v0.8.0"), "chore/sync-distribution-v0.8.0")
+        self.assertEqual(
+            osp.pr_title("0.8.0"),
+            "Sync distribution manifests and Hermes pin to v0.8.0",
+        )
+        self.assertIn("`v0.8.0`", osp.pr_body("0.8.0"))
+        with self.assertRaises(ValueError):
+            osp.branch_name("0.8.0-rc1")
+        with self.assertRaises(ValueError):
+            osp.normalize_tag("v0.8")
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(osp.main(["--tag", "v0.8.0-rc1"]), 1)
+        self.assertIn("stable three-part version", error.getvalue())
+
+    def test_release_workflow_wires_sync_pr_path(self):
+        workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(
+            encoding="utf-8"
+        )
+        sync = workflow.split("  sync-distribution:", 1)[1]
+        self.assertIn("contents: write", sync)
+        self.assertIn("pull-requests: write", sync)
+        self.assertIn("secrets.WARLOCK_RELEASE_TOKEN || github.token", sync)
+        self.assertIn(
+            'python scripts/open_sync_pr.py --tag "${TAG}" --branch "${BRANCH}"',
+            sync,
+        )
+        self.assertLess(
+            sync.index("git push origin"), sync.index("scripts/open_sync_pr.py")
+        )
 
 
 class CheckModeTests(unittest.TestCase):

@@ -129,7 +129,7 @@ impl SnapshotLookup {
                 }
                 LoadedObject::NodesOnly { language, nodes } => {
                     all_nodes.extend(nodes.into_iter().map(|node| LookupNode {
-                        language: language.clone(),
+                        languages: vec![language.clone()],
                         node,
                     }))
                 }
@@ -147,7 +147,7 @@ impl SnapshotLookup {
         for record in records {
             match record {
                 FactRecord::Node(node) => nodes.push(LookupNode {
-                    language: language.to_owned(),
+                    languages: vec![language.to_owned()],
                     node,
                 }),
                 FactRecord::Edge(record) => self.edges.push(StoredEdge {
@@ -165,19 +165,32 @@ impl SnapshotLookup {
 
 // Keep the original ID iteration order without duplicating each ID as a map key.
 fn sorted_nodes(mut nodes: Vec<LookupNode>) -> Result<Arc<Vec<LookupNode>>, LookupError> {
-    nodes.sort_unstable_by(|a, b| a.node.id.cmp(&b.node.id));
-    nodes.dedup();
-    if let Some(conflict) = nodes
-        .windows(2)
-        .find(|pair| pair[0].node.id == pair[1].node.id)
-    {
-        return Err(operation(format!(
-            "conflicting lookup node identity {}",
-            conflict[0].node.id
-        ))
-        .into());
+    nodes.sort_unstable_by(|left, right| {
+        left.node
+            .id
+            .cmp(&right.node.id)
+            .then_with(|| left.languages.cmp(&right.languages))
+    });
+    let mut merged: Vec<LookupNode> = Vec::with_capacity(nodes.len());
+    for entry in nodes {
+        if let Some(last) = merged.last_mut()
+            && last.node.id == entry.node.id
+        {
+            if last.node != entry.node {
+                return Err(operation(format!(
+                    "conflicting lookup node identity {}",
+                    entry.node.id
+                ))
+                .into());
+            }
+            last.languages.extend(entry.languages);
+            last.languages.sort_unstable();
+            last.languages.dedup();
+            continue;
+        }
+        merged.push(entry);
     }
-    Ok(Arc::new(nodes))
+    Ok(Arc::new(merged))
 }
 
 fn load_objects_parallel<T: Send>(

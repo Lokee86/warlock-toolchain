@@ -70,20 +70,21 @@ impl SymbolLookup {
         })
     }
 
-    fn sources(&self) -> Result<Vec<ObjectSource<'_>>, StorageError> {
-        // The strict lookup sorts by full ID before reporting the first conflict.
-        let mut first = None;
-        for &i in &self.locations.conflicts {
-            let id = self.symbols.get(i)?.id;
-            first = Some(first.map_or(id, |current: [u8; 32]| current.min(id)));
+    fn sources(&self) -> Vec<ObjectSource<'_>> {
+        self.input.objects().collect()
+    }
+
+    fn languages<'a>(
+        &'a self,
+        sources: &[ObjectSource<'a>],
+        row: usize,
+    ) -> io::Result<&'a [String]> {
+        if let Some(labels) = self.locations.languages.get(&row) {
+            return Ok(labels);
         }
-        if let Some(id) = first {
-            return Err(StorageError::Operation(format!(
-                "conflicting lookup node identity {}",
-                SourceIdentity::from_digest(id).canonical_string()
-            )));
-        }
-        Ok(self.input.objects().collect())
+        let source = self.source(sources, row)?;
+        let language = &source.language.language;
+        Ok(std::slice::from_ref(language))
     }
 
     fn source<'a>(&self, sources: &[ObjectSource<'a>], row: usize) -> io::Result<ObjectSource<'a>> {
@@ -103,7 +104,7 @@ impl SymbolLookup {
         Ok(FindCandidate {
             index: row,
             id: symbol.id,
-            language: &self.source(sources, row)?.language.language,
+            languages: self.languages(sources, row)?,
             kind: raw.map_or(symbol.kind, |r| &r.kind),
             path: raw.map_or(symbol.path, |r| &r.path),
             name: symbol.name,
@@ -117,7 +118,7 @@ impl SymbolLookup {
         filter: &FindFilter,
         limit: usize,
     ) -> Result<Vec<LookupNode>, LookupError> {
-        let sources = self.sources()?;
+        let sources = self.sources();
         let mut matches = FindMatches::new(query, filter, limit);
         for i in 0..self.symbols.len() {
             matches.consider(self.candidate(&sources, i).map_err(StorageError::from)?);
@@ -126,7 +127,7 @@ impl SymbolLookup {
     }
 
     pub fn resolve(&self, selector: &str) -> Result<LookupNode, LookupError> {
-        let sources = self.sources()?;
+        let sources = self.sources();
         let mut matches = BTreeMap::new();
         let id = SourceIdentity::parse(selector).ok().map(|s| s.digest());
         for i in 0..self.symbols.len() {
@@ -151,33 +152,43 @@ impl SymbolLookup {
         }
     }
 
-    fn one(&self, sources: &[ObjectSource<'_>], row: usize) -> Result<LookupNode, LookupError> {
+    fn one<'a>(
+        &'a self,
+        sources: &[ObjectSource<'a>],
+        row: usize,
+    ) -> Result<LookupNode, LookupError> {
         self.hydrate(sources, vec![row])?
             .pop()
             .ok_or_else(|| StorageError::InvalidObject("missing packed result").into())
     }
 
     // Read each winning fact object once and restore the caller's rank order.
-    fn hydrate(
-        &self,
-        sources: &[ObjectSource<'_>],
+    fn hydrate<'a>(
+        &'a self,
+        sources: &[ObjectSource<'a>],
         rows: Vec<usize>,
     ) -> Result<Vec<LookupNode>, LookupError> {
-        let mut groups = BTreeMap::<u32, BTreeMap<String, usize>>::new();
+        let mut groups = BTreeMap::<u32, BTreeMap<String, (usize, usize)>>::new();
         let mut result = vec![None; rows.len()];
         for (rank, row) in rows.into_iter().enumerate() {
             let id = self.symbols.get(row).map_err(StorageError::from)?.id;
             groups
                 .entry(self.locations.objects[row])
                 .or_default()
-                .insert(SourceIdentity::from_digest(id).canonical_string(), rank);
+                .insert(
+                    SourceIdentity::from_digest(id).canonical_string(),
+                    (rank, row),
+                );
         }
         for (ordinal, mut winners) in groups {
             let source = sources[ordinal as usize];
             for node in source.load_nodes(&self.store)? {
-                if let Some(rank) = winners.remove(&node.id) {
+                if let Some((rank, row)) = winners.remove(&node.id) {
                     result[rank] = Some(LookupNode {
-                        language: source.language.language.clone(),
+                        languages: self
+                            .languages(sources, row)
+                            .map_err(StorageError::from)?
+                            .to_vec(),
                         node,
                     });
                 }

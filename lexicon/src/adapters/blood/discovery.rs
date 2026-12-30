@@ -12,7 +12,7 @@ use crate::IgnorePolicy;
 
 use super::facts::{Facts, stable_id};
 use super::manifest::{self, Manifest};
-use super::model::{PackageManifest, WorkspaceManifest};
+use super::model::{DependencySource, ManifestDependencyEntry, PackageManifest, WorkspaceManifest};
 use super::paths::{normalize_path, relative_path};
 
 #[derive(Debug)]
@@ -352,9 +352,13 @@ pub(crate) fn emit_structure(
 /// Emits package module nodes, file membership, and depends-on edges.
 fn emit_packages(facts: &mut Facts, discovery: &Discovery, repo_id: &str) {
     let mut package_by_name: BTreeMap<&str, &Package> = BTreeMap::new();
+    let mut package_by_dir: BTreeMap<&str, &Package> = BTreeMap::new();
     for package in &discovery.packages {
         package_by_name
             .entry(package.name.as_str())
+            .or_insert(package);
+        package_by_dir
+            .entry(package.dir.as_str())
             .or_insert(package);
     }
     for package in &discovery.packages {
@@ -383,9 +387,22 @@ fn emit_packages(facts: &mut Facts, discovery: &Discovery, repo_id: &str) {
             facts.add_edge(&module_id, &file_id, "contains", None, None);
         }
         if let Some(manifest) = &package.manifest {
-            emit_dep_edges(facts, package, manifest, &module_id, &package_by_name);
+            emit_dep_edges(
+                facts,
+                package,
+                manifest,
+                &module_id,
+                &package_by_name,
+                &package_by_dir,
+            );
         }
     }
+}
+
+struct DepTarget {
+    id: String,
+    local: bool,
+    path: bool,
 }
 
 /// Emits `depends-on` edges for a package manifest's `deps`/`test_deps`,
@@ -396,23 +413,70 @@ fn emit_dep_edges(
     manifest: &PackageManifest,
     module_id: &str,
     package_by_name: &BTreeMap<&str, &Package>,
+    package_by_dir: &BTreeMap<&str, &Package>,
 ) {
     let owner = package.manifest_rel.as_deref();
-    for (deps, section, category) in [
+    for (entries, section, category) in [
         (&manifest.deps, "deps", "runtime"),
         (&manifest.test_deps, "test_deps", "test"),
     ] {
-        for dep in deps {
-            let local = package_by_name
-                .get(dep.as_str())
-                .map(|pkg| pkg.node_id.clone());
-            let target = local
-                .clone()
-                .unwrap_or_else(|| external_package(facts, dep));
+        for entry in entries {
+            let dependency = match entry {
+                ManifestDependencyEntry::Declared(dependency) => dependency,
+                ManifestDependencyEntry::Unsupported {
+                    expression,
+                    candidate_name,
+                } => {
+                    facts.add_unresolved(
+                        module_id,
+                        "depends-on",
+                        expression,
+                        "unsupported-form",
+                        None,
+                        owner,
+                        candidate_name.clone(),
+                        None,
+                    );
+                    continue;
+                }
+            };
+            let resolved = match &dependency.source {
+                None => match package_by_name.get(dependency.name.as_str()) {
+                    Some(target) => DepTarget {
+                        id: target.node_id.clone(),
+                        local: true,
+                        path: false,
+                    },
+                    None => DepTarget {
+                        id: external_package(facts, &dependency.name),
+                        local: false,
+                        path: false,
+                    },
+                },
+                Some(DependencySource::Blood | DependencySource::Git) => DepTarget {
+                    id: external_package(facts, &dependency.name),
+                    local: false,
+                    path: false,
+                },
+                Some(DependencySource::Path(path)) => {
+                    match local_path_target(
+                        facts,
+                        package,
+                        &dependency.name,
+                        path,
+                        package_by_dir,
+                        module_id,
+                        owner,
+                    ) {
+                        Some(target) => target,
+                        None => continue,
+                    }
+                }
+            };
             let mut attributes = BTreeMap::new();
             attributes.insert(
                 "category".into(),
-                Value::String(if local.is_some() { "local" } else { category }.into()),
+                Value::String(if resolved.local { "local" } else { category }.into()),
             );
             attributes.insert("constraint".into(), Value::String(String::new()));
             attributes.insert("source".into(), Value::String(section.into()));
@@ -420,10 +484,10 @@ fn emit_dep_edges(
             attributes.insert("dev".into(), Value::Bool(section == "test_deps"));
             attributes.insert("build".into(), Value::Bool(false));
             attributes.insert("peer".into(), Value::Bool(false));
-            attributes.insert("path".into(), Value::Bool(false));
+            attributes.insert("path".into(), Value::Bool(resolved.path));
             facts.add_edge_with_attributes(
                 module_id,
-                &target,
+                &resolved.id,
                 "depends-on",
                 None,
                 owner,
@@ -431,6 +495,77 @@ fn emit_dep_edges(
             );
         }
     }
+}
+
+fn local_path_target(
+    facts: &mut Facts,
+    package: &Package,
+    name: &str,
+    path: &str,
+    package_by_dir: &BTreeMap<&str, &Package>,
+    module_id: &str,
+    owner: Option<&str>,
+) -> Option<DepTarget> {
+    let Some(dir) = resolve_local_path(&package.dir, path) else {
+        facts.add_unresolved(
+            module_id,
+            "depends-on",
+            path,
+            "unsupported-form",
+            None,
+            owner,
+            Some(name.to_string()),
+            None,
+        );
+        return None;
+    };
+    match package_by_dir.get(dir.as_str()) {
+        Some(target) => Some(DepTarget {
+            id: target.node_id.clone(),
+            local: true,
+            path: true,
+        }),
+        None => {
+            facts.add_unresolved(
+                module_id,
+                "depends-on",
+                path,
+                "missing-target",
+                None,
+                owner,
+                Some(name.to_string()),
+                None,
+            );
+            None
+        }
+    }
+}
+
+/// Lexically resolves a package-relative `.Path` source against the package
+/// directory, rejecting absolute paths and paths escaping the repository.
+fn resolve_local_path(package_dir: &str, path: &str) -> Option<String> {
+    let path = path.replace('\\', "/");
+    if path.is_empty() || path.starts_with('/') || path.contains(':') {
+        return None;
+    }
+    let mut components: Vec<&str> = Vec::new();
+    if package_dir != "." && !package_dir.is_empty() {
+        components.extend(package_dir.split('/').filter(|part| !part.is_empty()));
+    }
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                components.pop()?;
+            }
+            part => components.push(part),
+        }
+    }
+    Some(if components.is_empty() {
+        ".".to_string()
+    } else {
+        components.join("/")
+    })
 }
 
 /// Synthetic external package target, following the shared

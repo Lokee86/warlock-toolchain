@@ -266,8 +266,37 @@ pub(crate) struct Access {
 pub(crate) struct PackageManifest {
     pub(crate) name: Option<String>,
     pub(crate) entry: Option<String>,
-    pub(crate) deps: Vec<String>,
-    pub(crate) test_deps: Vec<String>,
+    pub(crate) deps: Vec<ManifestDependencyEntry>,
+    pub(crate) test_deps: Vec<ManifestDependencyEntry>,
+}
+
+/// A statically declared manifest dependency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ManifestDependency {
+    pub(crate) name: String,
+    /// Explicit structured source (`source: ...`); absent for bare entries.
+    pub(crate) source: Option<DependencySource>,
+}
+
+/// Explicit dependency origin written in a structured `Dep` record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DependencySource {
+    /// `.Blood` — fetched from the official package repository (external).
+    Blood,
+    /// `.Path { path: "..." }` — workspace folder relative to the package.
+    Path(String),
+    /// `.Git { url, ... }` — external git repository.
+    Git,
+}
+
+/// One entry in a manifest `deps` or `test_deps` list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ManifestDependencyEntry {
+    Declared(ManifestDependency),
+    Unsupported {
+        expression: String,
+        candidate_name: Option<String>,
+    },
 }
 
 /// Statically parsed `workspace.blood`.

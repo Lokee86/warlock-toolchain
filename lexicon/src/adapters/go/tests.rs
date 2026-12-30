@@ -64,6 +64,57 @@ fn local_type_conversion_materializes_a_distinct_target() {
 }
 
 #[test]
+fn go_test_naming_rule_classifies_lowercase_helpers_as_functions() {
+    use crate::FactRecord;
+
+    let root = TempDirectory::new("go-test-naming");
+    fs::write(
+        root.path.join("go.mod"),
+        "module example.com/math\n\ngo 1.22\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path.join("math.go"),
+        "package math\nfunc Add(a, b int) int { return a + b }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path.join("math_test.go"),
+        "package math\n\nimport \"testing\"\n\nfunc TestPlus(t *testing.T) {}\nfunc Testhelper() {}\nfunc Test\u{00e9}() {}\nfunc Test\u{0394}() {}\n",
+    )
+    .unwrap();
+
+    let analysis = GoAdapter::with_frontend(real_helper())
+        .analyze(&AdapterRequest {
+            language: "go".into(),
+            repository: root.path.clone(),
+            ..AdapterRequest::default()
+        })
+        .unwrap();
+    analysis.validate().unwrap();
+
+    let kind = |name: &str| {
+        analysis
+            .records
+            .iter()
+            .find_map(|record| match record {
+                FactRecord::Node(node)
+                    if node.name == name && node.owner.as_deref() == Some("math_test.go") =>
+                {
+                    Some(node.kind.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing test-file node {name}"))
+    };
+
+    assert_eq!(kind("TestPlus"), "test");
+    assert_eq!(kind("TestΔ"), "test");
+    assert_eq!(kind("Testhelper"), "function");
+    assert_eq!(kind("Testé"), "function");
+}
+
+#[test]
 fn minimal_helper_response_produces_valid_native_analysis() {
     let root = TempDirectory::new("analysis");
     fs::write(

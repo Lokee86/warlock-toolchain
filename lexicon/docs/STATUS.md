@@ -24,3 +24,5 @@ Arcana owns managed analysis, persistence, readers, publication and consumers. U
 ## Notes
 
 Coverage varies by language and analysis setup. Dynamic behavior can remain unresolved. Dated measurements record known inputs and tool versions.
+
+- Go semantic helper `0.17.3` applies Go's `Test` naming rule in `*_test.go` files so lowercase helpers such as `Testhelper` remain functions.

@@ -292,6 +292,7 @@ fn find_supports_filters_json_and_live_pre_query_refresh() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["kind"], "function");
     assert_eq!(items[0]["language"], "python");
+    assert_eq!(items[0]["languages"], serde_json::json!(["python"]));
 
     // Edit source without running `scan`; `find` must auto-refresh and surface the new symbol.
     fs::write(

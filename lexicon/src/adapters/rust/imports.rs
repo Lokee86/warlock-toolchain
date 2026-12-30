@@ -54,6 +54,11 @@ pub(crate) fn record(
         owner_id: owner.into(),
         module_qn: module.into(),
         crate_qn: crate_qn.into(),
+        source_file_id: crate::adapters::rust::contract::stable_id(
+            "rust",
+            "file",
+            &source.relative,
+        ),
         item: NodeRef::new(&source.syntax, argument),
         visibility: resolve::visibility_scope(item, module, crate_qn),
         expression,
@@ -238,13 +243,12 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                     context
                         .facts
                         .add_edge(&item.owner_id, &id, "imports", item.span.clone());
-                    if let (Some(source_module), Some(target_module)) = (
-                        context.modules.get(&item.module_qn),
-                        context.modules.get(&qn),
-                    ) {
+                    if let Some(target_module) = context.modules.get(&qn) {
+                        let target_implementation =
+                            context.module_files.get(&qn).unwrap_or(target_module);
                         context.facts.add_edge_with_attributes(
-                            source_module,
-                            target_module,
+                            &item.source_file_id,
+                            target_implementation,
                             "depends-on",
                             item.span.clone(),
                             dependency_attributes("local", &item.expression, "", false, true),

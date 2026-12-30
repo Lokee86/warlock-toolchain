@@ -16,6 +16,7 @@ The matrix protects independently usable component boundaries, immutable publica
 | --- | --- |
 | Rust callbacks passed to known higher-order methods emit `possible-calls` from the enclosing function. Storing a callable alone adds no invocation edge. | `lexicon/tests/rust_adapter.rs` and `lexicon/adapters/rust/src/tests.rs` |
 | Rust path dependencies target importable library and proc-macro targets. Binaries, tests, benches and examples stay indexed. | `lexicon/tests/rust_adapter.rs` and `lexicon/adapters/rust/src/tests.rs` |
+| Rust local module `depends-on` edges connect resolved implementation files instead of collapsing into declaring `mod.rs` nodes. Declaration nodes and `imports` evidence keep their declaring locations and identities across grouped, direct, aliased, inline and `#[path]` modules, and incremental scans match clean full scans. | `lexicon/tests/rust_adapter.rs`, `lexicon/adapters/rust/src/tests.rs`, and `arcana/tests/managed_incremental_structural.rs` |
 | Kotlin Maven dependency discovery skips XML comments and CDATA. | `lexicon/tests/kotlin_adapter.rs` |
 | Ruby reads both quote styles in Gemfiles, classifies test groups and ignores comment lines. | `lexicon/tests/ruby_adapter.rs` |
 | An installed Windows adapter can index a restored, unbuilt C# project without generating checkout sources. The next scan reuses that generation. The Rust host releases stranded worker handles. | `lexicon/adapters/csharp/tests/test_adapter.py` and `lexicon/src/adapters/csharp/tests.rs` |

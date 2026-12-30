@@ -790,7 +790,7 @@ fn module_imports_project_implementation_file_dependencies() {
     );
     write(
         "src/lib.rs",
-        "pub mod parent;\npub mod inline_owner;\npub mod consumer;\npub mod inline_target { pub mod nested {} }\n",
+        "use self::inline_target;\npub mod parent;\npub mod inline_owner;\npub mod consumer;\npub mod inline_target { pub mod nested {} }\n",
     );
     write(
         "src/parent/mod.rs",
@@ -832,6 +832,19 @@ fn module_imports_project_implementation_file_dependencies() {
             "missing local dependency {source} -> {target}"
         );
     }
+    // Importing an inline module declared in the same file emits no self-edge.
+    assert!(!has_edge(
+        &records,
+        node_id(&records, "src/lib.rs"),
+        node_id(&records, "src/lib.rs"),
+        "depends-on"
+    ));
+    assert!(has_edge(
+        &records,
+        node_id(&records, "src/lib.rs"),
+        node_id(&records, "demo::demo::inline_target"),
+        "imports"
+    ));
     let module_a = node_id(&records, "demo::demo::parent::a");
     assert!(records.iter().any(|record| {
         record["record"] == "node"

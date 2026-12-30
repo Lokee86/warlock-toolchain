@@ -24,3 +24,5 @@ Arcana owns managed analysis, persistence, readers, publication and consumers. U
 ## Notes
 
 Coverage varies by language and analysis setup. Dynamic behavior can remain unresolved. Dated measurements record known inputs and tool versions.
+
+- Rust local module `depends-on` edges connect the importing file to the implementation file that owns the target module; importing an inline module declared in the same file emits no file self-dependency.

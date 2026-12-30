@@ -146,13 +146,17 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                     if let Some(target_module) = context.modules.get(&qn) {
                         let target_implementation =
                             context.module_files.get(&qn).unwrap_or(target_module);
-                        context.facts.add_edge_with_attributes(
-                            &item.source_file_id,
-                            target_implementation,
-                            "depends-on",
-                            item.span.clone(),
-                            dependency_attributes("local", &item.expression, "", false, true),
-                        );
+                        // An import of an inline module declared in the same
+                        // file is not a file-level dependency.
+                        if target_implementation != &item.source_file_id {
+                            context.facts.add_edge_with_attributes(
+                                &item.source_file_id,
+                                target_implementation,
+                                "depends-on",
+                                item.span.clone(),
+                                dependency_attributes("local", &item.expression, "", false, true),
+                            );
+                        }
                     }
                 }
             }

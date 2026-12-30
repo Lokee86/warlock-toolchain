@@ -2454,7 +2454,8 @@ fn rust_module_dependencies_use_implementation_files_and_keep_declarations() {
     );
     repo.write(
         "src/lib.rs",
-        "pub mod parent;\n\
+        "use self::inline_target;\n\
+         pub mod parent;\n\
          pub mod inline_owner;\n\
          pub mod consumer;\n\
          pub mod inline_target { pub mod nested {} }\n\
@@ -2526,6 +2527,17 @@ fn rust_module_dependencies_use_implementation_files_and_keep_declarations() {
     .map(|(source, target)| (source.to_string(), target.to_string()))
     .collect();
     assert_eq!(local_dependencies, expected);
+    // Importing an inline module declared in the same file emits no self-edge.
+    assert!(!local_dependencies.contains(&("src/lib.rs".to_string(), "src/lib.rs".to_string())));
+    let lib_file = node(&analysis.records, "src/lib.rs");
+    let inline_target = node(&analysis.records, "demo::demo::inline_target");
+    assert!(analysis.records.iter().any(|record| matches!(
+        record,
+        FactRecord::Edge(edge)
+            if edge.relation == "imports"
+                && edge.source == lib_file.id
+                && edge.target == inline_target.id
+    )));
 
     let module_a = node(&analysis.records, "demo::demo::parent::a");
     assert_eq!(

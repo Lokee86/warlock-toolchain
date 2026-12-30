@@ -316,6 +316,70 @@ fn is_importable_library(target: &Target) -> bool {
     target.kind.iter().any(library_kind) && target.crate_types.iter().any(library_kind)
 }
 
+fn target_kind_key(target: &Target) -> String {
+    let mut kinds: Vec<String> = target
+        .kind
+        .iter()
+        .map(|kind| kind.to_ascii_lowercase())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    if kinds.is_empty() {
+        "crate".into()
+    } else {
+        kinds.join("+")
+    }
+}
+
+fn target_priority(target: &Target) -> u8 {
+    if is_importable_library(target) {
+        0
+    } else if target.is_bin() {
+        1
+    } else {
+        2
+    }
+}
+
+fn target_identities(package: &Package) -> Vec<(String, Target)> {
+    let mut targets: Vec<Target> = package
+        .targets
+        .iter()
+        .filter(|target| {
+            target
+                .kind
+                .iter()
+                .any(|kind| is_analyzable_target_kind(kind.as_str()))
+        })
+        .cloned()
+        .collect();
+    targets.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then_with(|| target_priority(left).cmp(&target_priority(right)))
+            .then_with(|| target_kind_key(left).cmp(&target_kind_key(right)))
+            .then_with(|| left.src_path.as_str().cmp(right.src_path.as_str()))
+            .then_with(|| left.kind.cmp(&right.kind))
+    });
+    let mut used = BTreeSet::new();
+    let mut identities = Vec::with_capacity(targets.len());
+    for target in targets {
+        let base = format!("{}::{}", package.name, target.name);
+        let mut qn = base.clone();
+        if !used.insert(qn.clone()) {
+            let kind = target_kind_key(&target);
+            qn = format!("{base}@{kind}");
+            let mut ordinal = 2usize;
+            while !used.insert(qn.clone()) {
+                qn = format!("{base}@{kind}-{ordinal}");
+                ordinal += 1;
+            }
+        }
+        identities.push((qn, target));
+    }
+    identities
+}
+
 pub(crate) fn repository_identity(repo: &Path, metadata: &[Metadata]) -> String {
     let packages = metadata_packages(metadata);
     if packages.len() == 1 {
@@ -420,32 +484,29 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) -> Vec<Pa
                 .parent()
                 .unwrap_or(Path::new("."))
                 .to_path_buf();
-            (package, package_root)
+            let targets = target_identities(&package);
+            (package, package_root, targets)
         })
         .collect();
     let mut libraries = BTreeMap::new();
-    for (package, package_root) in &packages {
-        if let Some(target) = package
-            .targets
+    for (_, package_root, targets) in &packages {
+        if let Some((target_qn, target)) = targets
             .iter()
-            .find(|target| is_importable_library(target))
+            .find(|(_, target)| is_importable_library(target))
         {
             let root = target.src_path.as_std_path();
             let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
             if source_path_for(context, &root).is_some() {
                 libraries.insert(
                     package_root.clone(),
-                    (
-                        target.name.clone(),
-                        format!("{}::{}", package.name, target.name),
-                    ),
+                    (target.name.clone(), target_qn.clone()),
                 );
             }
         }
     }
     // Loaded packages remain boundaries even when every target source is ignored.
     let mut package_roots = Vec::with_capacity(packages.len());
-    for (package, package_root) in packages {
+    for (package, package_root, targets) in packages {
         package_roots.push(package_root.clone());
         let mut local_crates = BTreeMap::<String, BTreeSet<String>>::new();
         let mut external_crates = BTreeSet::new();
@@ -465,16 +526,7 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) -> Vec<Pa
                 external_crates.insert(name.replace('-', "_"));
             }
         }
-        let mut targets = package.targets;
-        targets.sort_by(|left, right| left.name.cmp(&right.name));
-        for target in targets {
-            if !target
-                .kind
-                .iter()
-                .any(|kind| is_analyzable_target_kind(kind.to_string().as_str()))
-            {
-                continue;
-            }
+        for (qn, target) in targets {
             let root_path = PathBuf::from(target.src_path.as_std_path());
             let root = fs::canonicalize(&root_path).unwrap_or(root_path);
             let Some(root) = source_path_for(context, &root) else {
@@ -482,7 +534,6 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) -> Vec<Pa
             };
             let is_library = is_importable_library(&target);
             let is_binary = target.is_bin();
-            let qn = format!("{}::{}", package.name, target.name);
             let path = relative_path(&context.repo, package_root.join("Cargo.toml"));
             let mut attributes = std::collections::BTreeMap::new();
             attributes.insert("package".into(), Value::String(package.name.clone()));

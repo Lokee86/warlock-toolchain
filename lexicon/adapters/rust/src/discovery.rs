@@ -103,6 +103,60 @@ fn fallback_rank(target: &Target) -> u8 {
     }
 }
 
+fn target_kind_key(target: &Target) -> String {
+    let mut kinds: Vec<String> = target
+        .kind
+        .iter()
+        .map(|kind| kind.to_ascii_lowercase())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    if kinds.is_empty() {
+        "crate".into()
+    } else {
+        kinds.join("+")
+    }
+}
+
+fn target_identities(package: &Package) -> Vec<(String, Target)> {
+    let mut targets: Vec<Target> = package
+        .targets
+        .iter()
+        .filter(|target| {
+            target
+                .kind
+                .iter()
+                .any(|kind| is_analyzable_target_kind(kind.as_str()))
+        })
+        .cloned()
+        .collect();
+    targets.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then_with(|| fallback_rank(left).cmp(&fallback_rank(right)))
+            .then_with(|| target_kind_key(left).cmp(&target_kind_key(right)))
+            .then_with(|| left.src_path.as_str().cmp(right.src_path.as_str()))
+            .then_with(|| left.kind.cmp(&right.kind))
+    });
+    let mut used = BTreeSet::new();
+    let mut identities = Vec::with_capacity(targets.len());
+    for target in targets {
+        let base = format!("{}::{}", package.name, target.name);
+        let mut qn = base.clone();
+        if !used.insert(qn.clone()) {
+            let kind = target_kind_key(&target);
+            qn = format!("{base}@{kind}");
+            let mut ordinal = 2usize;
+            while !used.insert(qn.clone()) {
+                qn = format!("{base}@{kind}-{ordinal}");
+                ordinal += 1;
+            }
+        }
+        identities.push((qn, target));
+    }
+    identities
+}
+
 pub(crate) fn repository_identity(repo: &Path, metadata: &[Metadata]) -> String {
     let packages = metadata_packages(metadata);
     if packages.len() == 1 {
@@ -205,22 +259,13 @@ pub(crate) fn add_crates(context: &mut Context, metadata: &[Metadata]) {
             .parent()
             .unwrap_or(Path::new("."))
             .to_path_buf();
-        let mut targets = package.targets.clone();
-        targets.sort_by(|left, right| left.name.cmp(&right.name));
-        for target in targets {
-            if !target
-                .kind
-                .iter()
-                .any(|kind| is_analyzable_target_kind(kind.to_string().as_str()))
-            {
-                continue;
-            }
+        let targets = target_identities(&package);
+        for (qn, target) in targets {
             let root_path = PathBuf::from(target.src_path.as_std_path());
             let root = fs::canonicalize(&root_path).unwrap_or(root_path);
             let Some(root) = source_path_for(context, &root) else {
                 continue;
             };
-            let qn = format!("{}::{}", package.name, target.name);
             let path = relative_path(&context.repo, package_root.join("Cargo.toml"));
             let mut attributes = std::collections::BTreeMap::new();
             attributes.insert("package".into(), Value::String(package.name.clone()));

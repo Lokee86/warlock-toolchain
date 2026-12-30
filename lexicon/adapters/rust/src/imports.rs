@@ -143,26 +143,31 @@ fn install(context: &mut Context, item: &PendingImport, binding: &Binding, emit:
                     context
                         .facts
                         .add_edge(&item.owner_id, &id, "imports", item.span.clone());
-                    if let Some(target_module) = context.modules.get(&qn) {
-                        let target_implementation =
-                            context.module_files.get(&qn).unwrap_or(target_module);
-                        // An import of an inline module declared in the same
-                        // file is not a file-level dependency.
-                        if target_implementation != &item.source_file_id {
-                            context.facts.add_edge_with_attributes(
-                                &item.source_file_id,
-                                target_implementation,
-                                "depends-on",
-                                item.span.clone(),
-                                dependency_attributes("local", &item.expression, "", false, true),
-                            );
-                        }
-                    }
+                    record_local_module_dependency(context, item, &qn);
                 }
             }
         }
     }
     changed
+}
+
+fn record_local_module_dependency(context: &mut Context, item: &PendingImport, qn: &str) {
+    let Some(target_module) = context.modules.get(qn) else {
+        return;
+    };
+    let target_implementation = context.module_files.get(qn).unwrap_or(target_module);
+    // An import of an inline module declared in the same file is not a
+    // file-level dependency.
+    if target_implementation == &item.source_file_id {
+        return;
+    }
+    context.facts.add_edge_with_attributes(
+        &item.source_file_id,
+        target_implementation,
+        "depends-on",
+        item.span.clone(),
+        dependency_attributes("local", &item.expression, "", false, true),
+    );
 }
 
 fn flatten(tree: &UseTree, prefix: &mut Vec<String>, output: &mut Vec<Binding>) {

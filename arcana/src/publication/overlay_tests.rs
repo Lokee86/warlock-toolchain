@@ -676,7 +676,7 @@ fn graph_export_uses_reported_file_languages_across_overlay_updates() {
         let strict = crate::SnapshotLookup::load_nodes(&store, "CURRENT").unwrap();
         let packed = store.resolve("CURRENT", "next.h").unwrap();
         assert_eq!(packed, strict.resolve("next.h").unwrap());
-        assert_eq!(packed.language, "go"); // File labels do not change the adapter.
+        assert_eq!(packed.languages, vec!["go".to_owned()]); // File labels do not change the adapter.
         let graph = selected
             .protocol()
             .unwrap()

@@ -30,7 +30,7 @@ impl SnapshotLookup {
             matches.consider(FindCandidate {
                 index,
                 id: entry.node.id.as_str(),
-                language: &entry.language,
+                languages: &entry.languages,
                 kind: &entry.node.kind,
                 name: &entry.node.name,
                 qualified_name: &entry.node.qualified_name,
@@ -107,7 +107,7 @@ impl SnapshotLookup {
             .iter()
             .filter(|stored| {
                 (!calls_only || is_call_relation(&stored.record.relation))
-                    && stored.language == node.language
+                    && node.languages.contains(&stored.language)
                     && stored.record.source != node.node.id
                     && stored
                         .record

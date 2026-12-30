@@ -299,7 +299,7 @@ jobs:
         run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --sync-hermes --hermes-plugin-version auto
       - name: Verify manifests are in sync
         run: python scripts/sync_distribution.py --version "${VERSION}" --checksums dist/SHA256SUMS.txt --check --sync-hermes --hermes-plugin-version auto
-      - name: Open sync pull request
+      - name: Open or reuse sync pull request
         env:
           GH_TOKEN: ${{ secrets.WARLOCK_RELEASE_TOKEN || github.token }}
           BRANCH: chore/sync-distribution-${{ needs.publish.outputs.tag }}
@@ -324,13 +324,4 @@ jobs:
           else
             git push origin "HEAD:$ref"
           fi
-          open=$(gh pr list --head "${BRANCH}" --state open --json number --jq 'length')
-          if [[ "$open" == "0" ]]; then
-            echo "Review [the sync branch]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...${BRANCH}?expand=1)." >> "$GITHUB_STEP_SUMMARY"
-            gh pr create --base main --head "${BRANCH}" \
-              --title "Sync distribution manifests and Hermes pin to ${TAG}" \
-              --body "Automated post-release sync for \`${TAG}\`. Refresh package manifests, Hermes plugin and verified CI bundle hashes from the published checksums." || {
-                echo "::error::The sync branch was pushed. Check PR permissions for WARLOCK_RELEASE_TOKEN or the Actions PR setting. See the job summary to open the PR manually."
-                exit 1
-              }
-          fi
+          python scripts/open_sync_pr.py --tag "${TAG}" --branch "${BRANCH}"

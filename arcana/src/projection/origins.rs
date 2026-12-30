@@ -55,15 +55,20 @@ impl Origins {
             .map(|o| o.language.language.as_str())
             .collect::<Vec<_>>();
         let mut locations = Locations::default();
-        let mut previous = None;
+        let mut previous: Option<(NodeKey, usize, &str)> = None;
         for (key, ordinal) in self.rows {
-            if let Some((last, source)) = previous
+            let language = languages[ordinal as usize];
+            if let Some((last, row, first_language)) = previous
                 && key == last
             {
-                // Graph publication can merge shared records across adapters.
-                // Only lookup treats differing language labels as a conflict.
-                if languages[source as usize] != languages[ordinal as usize] {
-                    locations.conflicts.push(locations.objects.len() - 1);
+                if first_language != language {
+                    let labels = locations
+                        .languages
+                        .entry(row)
+                        .or_insert_with(|| vec![first_language.to_owned()]);
+                    if !labels.iter().any(|label| label == language) {
+                        labels.push(language.to_owned());
+                    }
                 }
                 locations.duplicates = true;
                 continue;
@@ -71,8 +76,12 @@ impl Origins {
             if let Some(original) = self.original.remove(&key) {
                 locations.original.insert(locations.objects.len(), original);
             }
+            let row = locations.objects.len();
             locations.objects.push(ordinal);
-            previous = Some((key, ordinal));
+            previous = Some((key, row, language));
+        }
+        for labels in locations.languages.values_mut() {
+            labels.sort_unstable();
         }
         Ok(locations)
     }

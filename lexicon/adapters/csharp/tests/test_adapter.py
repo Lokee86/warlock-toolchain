@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 ADAPTER = Path(__file__).resolve().parents[1]
@@ -38,16 +41,29 @@ def adapter_env() -> dict[str, str]:
     return env
 
 
+def run_logged(
+    command: list[str], *, cwd: Path, env: dict[str, str],
+) -> subprocess.CompletedProcess[str]:
+    # A failed MSBuild launch can leave a worker holding inherited pipe
+    # handles. Read the log after the process exits, without waiting for EOF.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
+        completed = subprocess.run(
+            command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
+        )
+        log.seek(0)
+        return subprocess.CompletedProcess(
+            completed.args, completed.returncode, log.read(), None,
+        )
+
+
 def prepare_adapter() -> None:
-    completed = subprocess.run(
+    completed = run_logged(
         [dotnet(), "build", str(PROJECT), "--nologo"],
         cwd=ADAPTER,
         env=adapter_env(),
-        text=True,
-        capture_output=True,
     )
     if completed.returncode != 0:
-        raise RuntimeError(completed.stdout + completed.stderr)
+        raise RuntimeError(completed.stdout)
 
 
 def prepare_project_fixture() -> None:
@@ -55,15 +71,13 @@ def prepare_project_fixture() -> None:
         PROJECT_FIXTURE / "App" / "App.csproj",
         PROJECT_FIXTURE / "Other" / "Other.csproj",
     ):
-        completed = subprocess.run(
+        completed = run_logged(
             [dotnet(), "restore", str(project), "--nologo"],
             cwd=PROJECT_FIXTURE,
             env=adapter_env(),
-            text=True,
-            capture_output=True,
         )
         if completed.returncode != 0:
-            raise RuntimeError(completed.stdout + completed.stderr)
+            raise RuntimeError(completed.stdout)
 
 
 def run_adapter(
@@ -71,21 +85,88 @@ def run_adapter(
     output: Path,
     *scope: str,
     executable: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
     command = [str(executable)] if executable is not None else [
         dotnet(), "run", "--no-build", "--no-restore", "--project", str(PROJECT), "--",
     ]
     command.extend(["--repo", str(repository), "--output", str(output), *scope])
-    # A failed MSBuild launch can leave a worker holding inherited pipe
-    # handles. Read the log after the adapter exits, without waiting for EOF.
-    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
-        completed = subprocess.run(
-            command, cwd=ADAPTER, env=adapter_env(), stdout=log, stderr=subprocess.STDOUT,
-        )
-        if completed.returncode != 0:
-            log.seek(0)
-            raise RuntimeError(log.read())
+    completed = run_logged(command, cwd=ADAPTER, env=env or adapter_env())
+    if completed.returncode != 0:
+        raise RuntimeError(completed.stdout)
     return [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines() if line]
+
+
+def process_exists(pid: int) -> bool:
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(0x1000, 0, pid)
+    if not handle:
+        return False
+    try:
+        exit_code = ctypes.c_uint32()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            return False
+        return exit_code.value == 259
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def terminate_process(pid: int) -> None:
+    if os.name != "nt":
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+        return
+    subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+
+
+def wait_for_process_exit(pid: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not process_exists(pid):
+            return True
+        time.sleep(0.05)
+    return not process_exists(pid)
+
+
+def assert_run_logged_surfaces_error_with_orphaned_handle_holder() -> None:
+    with tempfile.TemporaryDirectory(prefix="lexicon-csharp-log-") as folder:
+        pid_file = Path(folder) / "worker.pid"
+        script = (
+            "import subprocess, sys\n"
+            "worker = subprocess.Popen(\n"
+            "    [sys.executable, '-c', 'import time; time.sleep(5)'],\n"
+            "    stdout=sys.stdout, stderr=sys.stderr,\n"
+            ")\n"
+            "open(sys.argv[1], 'w').write(str(worker.pid))\n"
+            "sys.stderr.write('adapter failed\\n')\n"
+            "sys.exit(23)\n"
+        )
+        started = time.monotonic()
+        try:
+            completed = run_logged(
+                [sys.executable, "-c", script, str(pid_file)],
+                cwd=ADAPTER,
+                env=os.environ.copy(),
+            )
+            elapsed = time.monotonic() - started
+            assert completed.returncode == 23, completed.returncode
+            assert "adapter failed" in completed.stdout, completed.stdout
+            assert elapsed < 2.5, elapsed
+        finally:
+            if pid_file.is_file():
+                terminate_process(int(pid_file.read_text()))
 
 
 def assert_valid(records: list[dict[str, object]]) -> None:
@@ -243,6 +324,157 @@ def assert_windows_repository_paths(directory: Path, installed_bin: Path | None 
     assert not list((repo / "obj").rglob("*.cs"))
 
 
+FAKE_BUILD_HOST_PROGRAM = """using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+
+var pipeName = string.Empty;
+for (var index = 0; index < args.Length - 1; index++)
+{
+    if (args[index] == "--pipe")
+    {
+        pipeName = args[index + 1];
+    }
+}
+
+var pidFile = Environment.GetEnvironmentVariable("LEXICON_TEST_FAKE_HOST_PID_FILE");
+if (!string.IsNullOrEmpty(pidFile))
+{
+    File.WriteAllText(pidFile, Environment.ProcessId.ToString());
+}
+
+if (string.IsNullOrEmpty(pipeName))
+{
+    return 2;
+}
+
+var security = new PipeSecurity();
+security.AddAccessRule(new PipeAccessRule(
+    new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+    PipeAccessRights.FullControl,
+    AccessControlType.Deny));
+using var server = NamedPipeServerStreamAcl.Create(
+    pipeName,
+    PipeDirection.InOut,
+    1,
+    PipeTransmissionMode.Byte,
+    PipeOptions.Asynchronous,
+    4096,
+    4096,
+    security);
+Console.Error.WriteLine("fake build host holding denied pipe");
+Console.Error.Flush();
+Thread.Sleep(TimeSpan.FromMinutes(2));
+return 0;
+"""
+
+
+def build_fake_build_host(directory: Path) -> Path:
+    directory.mkdir(parents=True)
+    project = directory / "FakeBuildHost.csproj"
+    project.write_text(
+        """<Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup>
+          <OutputType>Exe</OutputType>
+          <TargetFramework>net8.0</TargetFramework>
+          <AssemblyName>dotnet</AssemblyName>
+          <ImplicitUsings>enable</ImplicitUsings>
+          <Nullable>enable</Nullable>
+          <NoWarn>CA1416</NoWarn>
+        </PropertyGroup>
+        </Project>""",
+        encoding="utf-8",
+    )
+    (directory / "Program.cs").write_text(FAKE_BUILD_HOST_PROGRAM, encoding="utf-8")
+    output = directory / "bin"
+    completed = run_logged(
+        [dotnet(), "build", str(project), "-c", "Release", "-o", str(output), "--nologo"],
+        cwd=directory,
+        env=adapter_env(),
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(completed.stdout)
+    return output
+
+
+def assert_windows_denied_msbuild_pipe(
+    directory: Path, executable: Path | None = None,
+) -> None:
+    if os.name != "nt":
+        return
+    binary = executable or ADAPTER / "bin" / "Debug" / "net8.0" / "lexicon-csharp.exe"
+    assert binary.is_file(), binary
+    fake_dotnet = build_fake_build_host(directory / "fake-build-host")
+    repo = directory / "denied-pipe"
+    repo.mkdir()
+    project = repo / "Sample.csproj"
+    project.write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+        '<TargetFramework>net8.0</TargetFramework>'
+        '</PropertyGroup></Project>',
+        encoding="utf-8",
+    )
+    (repo / "Class1.cs").write_text("public class Example {}\n", encoding="utf-8")
+    subprocess.run(
+        [dotnet(), "restore", str(project), "--nologo"],
+        cwd=repo, env=adapter_env(), check=True,
+    )
+    env = adapter_env()
+    env["PATH"] = str(fake_dotnet) + os.pathsep + env.get("PATH", "")
+
+    explicit_pid_file = directory / "denied-pipe-explicit.pid"
+    explicit_env = {**env, "LEXICON_TEST_FAKE_HOST_PID_FILE": str(explicit_pid_file)}
+    command = [
+        str(binary),
+        "--repo",
+        str(repo),
+        "--output",
+        str(directory / "denied-pipe-explicit.jsonl"),
+        "--project-loading",
+        "msbuild",
+    ]
+    started = time.monotonic()
+    completed = run_logged(command, cwd=ADAPTER, env=explicit_env)
+    elapsed = time.monotonic() - started
+    worker_pid = int(explicit_pid_file.read_text()) if explicit_pid_file.is_file() else None
+    try:
+        assert completed.returncode != 0, completed.stdout
+        assert "error:" in completed.stdout, completed.stdout
+        assert "Unhandled exception" not in completed.stdout, completed.stdout
+        assert elapsed < 15, elapsed
+        assert not (directory / "denied-pipe-explicit.jsonl").exists()
+        assert worker_pid is not None, "fake BuildHost did not start"
+        assert wait_for_process_exit(worker_pid), f"stranded BuildHost worker {worker_pid}"
+    finally:
+        if worker_pid is not None:
+            terminate_process(worker_pid)
+
+    auto_pid_file = directory / "denied-pipe-auto.pid"
+    auto_env = {**env, "LEXICON_TEST_FAKE_HOST_PID_FILE": str(auto_pid_file)}
+    records = run_adapter(
+        repo,
+        directory / "denied-pipe-auto.jsonl",
+        "--project-loading",
+        "auto",
+        executable=binary,
+        env=auto_env,
+    )
+    auto_worker = int(auto_pid_file.read_text()) if auto_pid_file.is_file() else None
+    try:
+        assert_valid(records)
+        attributes = repository_node(records)["attributes"]
+        assert attributes["analysis_mode"] == "files", attributes
+        assert attributes["workspace_diagnostic_count"] == 1, attributes
+        assert attributes["workspace_diagnostic_sample"] == [
+            "MSBuild project loading failed: System.UnauthorizedAccessException"
+        ], attributes
+        assert auto_worker is not None, "fake BuildHost did not start"
+        assert wait_for_process_exit(auto_worker), f"stranded BuildHost worker {auto_worker}"
+    finally:
+        if auto_worker is not None:
+            terminate_process(auto_worker)
+
+
 def nodes_named(nodes: list[dict[str, object]], name: str) -> list[dict[str, object]]:
     return [node for node in nodes if node["name"] == name]
 
@@ -328,17 +560,26 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--installed-bin", type=Path)
     args = parser.parse_args()
+    assert_run_logged_surfaces_error_with_orphaned_handle_holder()
     if args.installed_bin:
         if os.name != "nt":
             parser.error("--installed-bin is a Windows MSBuild smoke test")
         with tempfile.TemporaryDirectory(prefix="msbuild-smoke-") as folder:
-            assert_windows_repository_paths(Path(folder), args.installed_bin.resolve())
+            directory = Path(folder)
+            installed = args.installed_bin.resolve()
+            assert_windows_repository_paths(directory, installed)
+            assert_windows_denied_msbuild_pipe(
+                directory, installed / "adapters/csharp/lexicon-csharp.exe",
+            )
         print("Installed C# adapter and Arcana loaded a real MSBuild project")
         return 0
     if packaged := os.environ.get("LEXICON_CSHARP_EXE"):
         prepare_project_fixture()
+        packaged_executable = Path(packaged).resolve(strict=True)
         with tempfile.TemporaryDirectory(prefix="lexicon-csharp-packaged-") as temporary:
-            assert_msbuild_project(Path(temporary) / "msbuild.jsonl", Path(packaged).resolve(strict=True))
+            directory = Path(temporary)
+            assert_msbuild_project(directory / "msbuild.jsonl", packaged_executable)
+            assert_windows_denied_msbuild_pipe(directory, packaged_executable)
         print("Packaged C# adapter resolved MSBuild project references")
         return 0
     prepare_adapter()
@@ -347,6 +588,7 @@ def main() -> int:
         directory = Path(temporary)
         assert_hidden_compile_input_is_excluded(directory)
         assert_windows_repository_paths(directory)
+        assert_windows_denied_msbuild_pipe(directory)
         first_path = directory / "first.jsonl"
         second_path = directory / "second.jsonl"
         incremental_path = directory / "incremental.jsonl"

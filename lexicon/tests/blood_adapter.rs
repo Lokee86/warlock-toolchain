@@ -163,6 +163,61 @@ fn node_id(records: &[FactRecord], kind: &str, qualified_name: &str) -> String {
     ids.into_iter().next().unwrap()
 }
 
+fn package_module_id(records: &[FactRecord], name: &str, dir: &str) -> String {
+    let ids: Vec<String> = records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node)
+                if node.kind == "module"
+                    && node.qualified_name == name
+                    && node.path == dir
+                    && node
+                        .attributes
+                        .as_ref()
+                        .and_then(|attrs| attrs.get("blood_kind"))
+                        .and_then(|value| value.as_str())
+                        == Some("package") =>
+            {
+                Some(node.id.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ids.len(),
+        1,
+        "expected one package module {name:?} at {dir:?}, found {ids:?}"
+    );
+    ids.into_iter().next().unwrap()
+}
+
+fn external_module_id(records: &[FactRecord], name: &str) -> String {
+    let ids: Vec<String> = records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node)
+                if node.kind == "module"
+                    && node.qualified_name == name
+                    && node
+                        .attributes
+                        .as_ref()
+                        .and_then(|attrs| attrs.get("external"))
+                        .and_then(|value| value.as_bool())
+                        == Some(true) =>
+            {
+                Some(node.id.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ids.len(),
+        1,
+        "expected one external module {name:?}, found {ids:?}"
+    );
+    ids.into_iter().next().unwrap()
+}
+
 fn has_edge(records: &[FactRecord], source: &str, target: &str, relation: &str) -> bool {
     records.iter().any(|record| {
         matches!(
@@ -402,6 +457,316 @@ fn package_deps_emit_depends_on_edges() {
     assert!(categories.iter().any(|kind| kind == "test"));
     assert!(sources.iter().any(|kind| kind == "deps"));
     assert!(sources.iter().any(|kind| kind == "test_deps"));
+}
+
+#[test]
+fn structured_test_dep_preserves_test_provenance() {
+    let root = TestDirectory::new("blood-structured-test-dep");
+    write(
+        &root.path,
+        "workspace.blood",
+        "Workspace { members: [\"pkg/widget\",\"pkg/helpers\"] }\n",
+    );
+    write(
+        &root.path,
+        "pkg/widget/main.blood",
+        "namespace demo.core;\nfn plus(x: i32) -> i32 { x + 1 }\n",
+    );
+    write(
+        &root.path,
+        "pkg/helpers/helpers.blood",
+        "namespace helpers;\nfn data() -> i32 { 1 }\n",
+    );
+    write(
+        &root.path,
+        "pkg/widget/package.blood",
+        "Package {\n  name: \"sample-widget\",\n  entry: \"main.blood\",\n  test_deps: [Dep { name: \"verify\", source: .Blood }],\n}\n",
+    );
+    write(
+        &root.path,
+        "pkg/helpers/package.blood",
+        "Package {\n name: \"helpers\",\n entry: \"helpers.blood\",\n}\n",
+    );
+    let analysis = analyze(&root, 1, 1);
+    let records = &analysis.records;
+
+    let widget = package_module_id(records, "sample-widget", "pkg/widget");
+    package_module_id(records, "helpers", "pkg/helpers");
+    let verify = external_module_id(records, "verify");
+    let edges = edges_from(records, &widget, "depends-on");
+    assert_eq!(edges.len(), 1, "structured test dep edges: {edges:?}");
+    let edge = edges[0];
+    assert_eq!(edge.target, verify);
+    let attrs = edge.attributes.as_ref().unwrap();
+    assert_eq!(attrs["category"], "test");
+    assert_eq!(attrs["source"], "test_deps");
+    assert_eq!(attrs["dev"], true);
+    assert_eq!(attrs["path"], false);
+    assert_eq!(edge.owner.as_deref(), Some("pkg/widget/package.blood"));
+
+    let verify_node = records
+        .iter()
+        .find_map(|record| match record {
+            FactRecord::Node(node) if node.id == verify => Some(node),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(verify_node.path, "@dependencies/blood/verify");
+    assert_eq!(
+        verify_node.attributes.as_ref().unwrap()["blood_kind"],
+        "external-package"
+    );
+
+    let test_dependencies = analysis
+        .project_facts()
+        .filter(|fact| matches!(fact, lexicon::languages::ProjectFact::TestDependency(_)))
+        .count();
+    assert_eq!(test_dependencies, 1);
+}
+
+#[test]
+fn structured_sources_distinguish_local_and_external_origins() {
+    let root = TestDirectory::new("blood-structured-origins");
+    write(
+        &root.path,
+        "workspace.blood",
+        "Workspace { members: [\"pkg/widget\",\"pkg/helpers\",\"pkg/verify\",\"pkg/bare\"] }\n",
+    );
+    for (dir, name) in [
+        ("pkg/widget", "sample-widget"),
+        ("pkg/helpers", "helpers"),
+        ("pkg/verify", "verify"),
+        ("pkg/bare", "bare"),
+    ] {
+        write(
+            &root.path,
+            &format!("{dir}/main.blood"),
+            &format!("namespace {name};\nfn run() -> i32 {{ 1 }}\n"),
+        );
+        write(
+            &root.path,
+            &format!("{dir}/package.blood"),
+            &format!("Package {{\n  name: \"{name}\",\n  entry: \"main.blood\",\n}}\n"),
+        );
+    }
+    write(
+        &root.path,
+        "pkg/widget/package.blood",
+        concat!(
+            "Package {\n",
+            "  name: \"sample-widget\",\n",
+            "  entry: \"main.blood\",\n",
+            "  deps: [\n",
+            "    \"helpers\",\n",
+            "    Dep { name: \"bare\" },\n",
+            "    // Use the local checkout here.\n",
+            "    Dep { name: \"verify\", // local alias\n",
+            "      source: .Path { // package-relative path\n",
+            "        path: \"../verify\" } },\n",
+            "  ],\n",
+            "  test_deps: [\n",
+            "    Dep { name: \"verify\", source: .Blood },\n",
+            "    Dep { name: \"helpers\", source: .Git { url: \"https://example.com/helpers.git\", tag: \"v1.0.0\" } },\n",
+            "  ],\n",
+            "}\n",
+        ),
+    );
+    let analysis = analyze(&root, 1, 1);
+    let records = &analysis.records;
+
+    let widget = package_module_id(records, "sample-widget", "pkg/widget");
+    let local_helpers = package_module_id(records, "helpers", "pkg/helpers");
+    let local_bare = package_module_id(records, "bare", "pkg/bare");
+    let local_verify = package_module_id(records, "verify", "pkg/verify");
+    let external_helpers = external_module_id(records, "helpers");
+    let external_verify = external_module_id(records, "verify");
+    assert_ne!(local_helpers, external_helpers);
+    assert_ne!(local_verify, external_verify);
+
+    let edges = edges_from(records, &widget, "depends-on");
+    assert_eq!(edges.len(), 5, "dependency edges: {edges:?}");
+    assert!(!has_unresolved(
+        records,
+        &widget,
+        "depends-on",
+        "unsupported-form"
+    ));
+    let edge = |target: &str, source: &str| {
+        edges
+            .iter()
+            .find(|edge| {
+                edge.target == target && edge.attributes.as_ref().unwrap()["source"] == source
+            })
+            .copied()
+            .unwrap_or_else(|| panic!("missing {source} edge to {target}"))
+    };
+
+    let string_local = edge(&local_helpers, "deps");
+    assert_eq!(
+        string_local.attributes.as_ref().unwrap()["category"],
+        "local"
+    );
+    assert_eq!(string_local.attributes.as_ref().unwrap()["path"], false);
+
+    let path_local = edge(&local_verify, "deps");
+    assert_eq!(path_local.attributes.as_ref().unwrap()["category"], "local");
+    assert_eq!(path_local.attributes.as_ref().unwrap()["path"], true);
+    assert_eq!(path_local.attributes.as_ref().unwrap()["dev"], false);
+
+    let bare_local = edge(&local_bare, "deps");
+    assert_eq!(bare_local.attributes.as_ref().unwrap()["category"], "local");
+    assert_eq!(bare_local.attributes.as_ref().unwrap()["path"], false);
+    assert_eq!(bare_local.attributes.as_ref().unwrap()["dev"], false);
+
+    let blood_external = edge(&external_verify, "test_deps");
+    assert_eq!(
+        blood_external.attributes.as_ref().unwrap()["category"],
+        "test"
+    );
+    assert_eq!(blood_external.attributes.as_ref().unwrap()["path"], false);
+    assert_eq!(blood_external.attributes.as_ref().unwrap()["dev"], true);
+
+    let git_external = edge(&external_helpers, "test_deps");
+    assert_eq!(
+        git_external.attributes.as_ref().unwrap()["category"],
+        "test"
+    );
+    assert_eq!(git_external.attributes.as_ref().unwrap()["path"], false);
+    assert_eq!(git_external.attributes.as_ref().unwrap()["dev"], true);
+
+    assert!(
+        edges.iter().all(|edge| edge.target != local_verify
+            || edge.attributes.as_ref().unwrap()["source"] == "deps")
+    );
+    assert!(edges.iter().all(|edge| edge.target != local_helpers
+        || edge.attributes.as_ref().unwrap()["source"] == "deps"));
+    assert!(edges.iter().all(|edge| edge.target != external_verify
+        || edge.attributes.as_ref().unwrap()["source"] == "test_deps"));
+    assert!(edges.iter().all(|edge| edge.target != external_helpers
+        || edge.attributes.as_ref().unwrap()["source"] == "test_deps"));
+}
+
+#[test]
+fn ambiguous_names_need_an_explicit_path_and_escapes_resolve_before_lookup() {
+    let root = TestDirectory::new("blood-ambiguous-names");
+    for (dir, name) in [("a", "helpers"), ("b", "helpers"), ("x62", "wrong")] {
+        write(
+            &root.path,
+            &format!("pkg/{dir}/package.blood"),
+            &format!("Package {{ name: \"{name}\", entry: \"main.blood\" }}\n"),
+        );
+        write(
+            &root.path,
+            &format!("pkg/{dir}/main.blood"),
+            "fn data() {}\n",
+        );
+    }
+    write(&root.path, "pkg/widget/main.blood", "fn run() {}\n");
+    let manifest = "pkg/widget/package.blood";
+    for name in [r#""helpers""#, r#"Dep { name: "help\u{65}rs" }"#] {
+        write(
+            &root.path,
+            manifest,
+            &format!("Package {{ name: \"widget\", entry: \"main.blood\", deps: [{name}] }}\n"),
+        );
+        let records = analyze(&root, 1, 1).records;
+        let widget = package_module_id(&records, "widget", "pkg/widget");
+        assert!(edges_from(&records, &widget, "depends-on").is_empty());
+        assert!(has_unresolved(
+            &records,
+            &widget,
+            "depends-on",
+            "ambiguous-target"
+        ));
+    }
+    write(
+        &root.path,
+        manifest,
+        r#"Package { name: "widget", entry: "main.blood",
+            deps: [Dep { name: "helpers", source: .Path { path: "../\x62" } }]
+        }"#,
+    );
+    let records = analyze(&root, 1, 1).records;
+    let widget = package_module_id(&records, "widget", "pkg/widget");
+    let target = package_module_id(&records, "helpers", "pkg/b");
+    let edges = edges_from(&records, &widget, "depends-on");
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].target, target);
+}
+
+#[test]
+fn unsupported_dep_forms_emit_unresolved_evidence() {
+    let root = TestDirectory::new("blood-unsupported-deps");
+    write(
+        &root.path,
+        "pkg/widget/main.blood",
+        "namespace demo.core;\nfn plus(x: i32) -> i32 { x + 1 }\n",
+    );
+    write(
+        &root.path,
+        "pkg/widget/package.blood",
+        concat!(
+            "Package {\n",
+            "  name: \"bad-deps\",\n",
+            "  entry: \"main.blood\",\n",
+            "  deps: [\n",
+            "    \"good-dep\",\n",
+            "    Dep { name: dynamic_name, source: .Blood },\n",
+            "    Dep { name: \"bad-path\", source: .Path { path: dynamic_path } },\n",
+            "    Dep { name: \"unknown-source\", source: .Registry },\n",
+            "    Dep { name: \"bad-git\", source: .Git { url: dynamic_url } },\n",
+            "    Dep { name },\n",
+            "    Other { name: \"x\" },\n",
+            "    Dep { name: \"spread\", source: .Blood, ..base },\n",
+            "    Dep { name: \"duplicate\", source: .Blood, source: .Blood },\n",
+            "    Dep { name: \"dup-path\", source: .Path { path: \"../widget\", path: dynamic_path } },\n",
+            "    Dep { name: \"dup-git\", source: .Git { url: \"repo\", branch: \"main\", branch: other } },\n",
+            "    Dep { name: \"invalid\\q\", source: .Blood },\n",
+            "    Dep { name: \"absent\", source: .Path { path: \"../absent\" } },\n",
+            "  ],\n",
+            "  test_deps: compute_deps(),\n",
+            "}\n",
+        ),
+    );
+    let analysis = analyze(&root, 1, 1);
+    let records = &analysis.records;
+
+    let widget = package_module_id(records, "bad-deps", "pkg/widget");
+    let good_dep = external_module_id(records, "good-dep");
+    let edges = edges_from(records, &widget, "depends-on");
+    assert_eq!(
+        edges.len(),
+        1,
+        "only the static dependency emits an edge: {edges:?}"
+    );
+    assert_eq!(edges[0].target, good_dep);
+
+    let unresolved: Vec<&lexicon::UnresolvedRecord> = records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Unresolved(value)
+                if value.source == widget
+                    && value.relation == "depends-on"
+                    && value.reason == "unsupported-form" =>
+            {
+                Some(value)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unresolved.len(), 12, "unsupported records: {unresolved:?}");
+    assert!(has_unresolved(
+        records,
+        &widget,
+        "depends-on",
+        "missing-target"
+    ));
+    assert!(
+        unresolved
+            .iter()
+            .any(|value| value.expression.contains("Dep { name: dynamic_name")),
+        "expected dynamic Dep record evidence"
+    );
 }
 
 #[test]

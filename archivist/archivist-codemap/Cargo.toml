@@ -12,7 +12,7 @@ arcana = { path = "../../arcana" }
 archivist-core = { path = "../archivist-core" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [lints]
 workspace = true

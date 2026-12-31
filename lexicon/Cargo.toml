@@ -16,7 +16,7 @@ anyhow = "1"
 base64 = "0.22"
 cargo_metadata = "0.18"
 ignore = "0.4"
-process-wrap = { version = "11.1", features = ["std"] }
+process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "process-group"] }
 regex = "1"
 rustpython-parser = { version = "0.4", default-features = false, features = ["all-nodes-with-ranges", "location", "num-bigint"] }
 serde = { version = "1", features = ["derive"] }

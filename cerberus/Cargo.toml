@@ -11,7 +11,7 @@ publish = false
 cap-fs-ext = "4"
 cap-std = "4.0.3"
 ctrlc = "3"
-process-wrap = { version = "11.1", features = ["std"] }
+process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "process-group"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

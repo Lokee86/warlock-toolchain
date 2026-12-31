@@ -22,8 +22,7 @@ arcana-index = { path = "index" }
 ctrlc = "3"
 humantime = "2"
 notify = "8"
-process-wrap = { version = "11.1", features = ["std"] }
-regex = "1"
+process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop", "process-group"] }
 warlock-cli-support.workspace = true
 serde = { version = "1", features = ["derive"] }
 atomicwrites = "0.4"

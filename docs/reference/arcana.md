@@ -23,6 +23,8 @@ arcana doctor --repo /path/to/repository
 
 Each successful publication identifies a semantic snapshot and a physical generation. The default state base is `.warlock/arcana`; Arcana stores managed state under its `v2` directory. `--state` or `ARCANA_STATE_DIR` selects another base. Keep generated state out of version control. Readers pin a generation for the duration of an operation. A failed publication leaves the previously selected generation available.
 
+Arcana enables only the `process-wrap` features it uses (`std`, `job-object`, `kill-on-drop`, and `process-group`) so managed child processes keep job-object cleanup and process-group termination without optional terminal/session features.
+
 An unchanged scan reuses the verified generation. If a replacement delta changes the owned node set, including file scope nodes without an owner path, Arcana reports `changed-node-set` and builds a complete graph. Input corruption and I/O errors remain failures.
 
 ## Query protocol

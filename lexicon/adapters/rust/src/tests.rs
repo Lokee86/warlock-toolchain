@@ -733,6 +733,332 @@ fn path_dependency_targets_only_the_importable_library() {
 }
 
 #[test]
+fn same_named_library_and_binary_targets_keep_distinct_identities() {
+    let dir = std::env::temp_dir().join(format!(
+        "lexicon-rust-same-named-targets-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let write = |relative: &str, text: &str| {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/probe\", \"crates/consumer\", \"crates/control\"]\nresolver = \"2\"\n",
+    );
+    write(
+        "crates/probe/Cargo.toml",
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write("crates/probe/src/lib.rs", "pub fn answer() -> i32 { 42 }\n");
+    write("crates/probe/src/main.rs", "fn main() {}\n");
+    write(
+        "crates/consumer/Cargo.toml",
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\n",
+    );
+    write(
+        "crates/consumer/src/lib.rs",
+        "pub fn use_probe() -> i32 { probe::answer() }\n",
+    );
+    write(
+        "crates/control/Cargo.toml",
+        "[package]\nname = \"control\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"control-cli\"\npath = \"src/main.rs\"\n",
+    );
+    write("crates/control/src/lib.rs", "pub fn control() {}\n");
+    write("crates/control/src/main.rs", "fn main() {}\n");
+    let repo = dir.canonicalize().unwrap();
+    let first = orchestrator::generate(&repo, None, None).unwrap();
+    let second = orchestrator::generate(&repo, None, None).unwrap();
+    assert_eq!(first, second);
+    let records: Vec<Value> = first
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let target_nodes = |package: &str| -> Vec<&Value> {
+        records
+            .iter()
+            .filter(|record| {
+                record["record"] == "node"
+                    && record["kind"] == "module"
+                    && record["path"] == format!("crates/{package}/Cargo.toml")
+            })
+            .collect()
+    };
+    fn target_kind(node: &Value) -> Option<&str> {
+        node["attributes"]["target_kind"].as_str()
+    }
+    let file_node = |path: &str| -> &Value {
+        records
+            .iter()
+            .find(|record| {
+                record["record"] == "node" && record["kind"] == "file" && record["path"] == path
+            })
+            .unwrap_or_else(|| panic!("missing file node {path}"))
+    };
+    let contains = |source: &str, target: &str| -> bool {
+        records.iter().any(|record| {
+            record["record"] == "edge"
+                && record["relation"] == "contains"
+                && record["source"] == source
+                && record["target"] == target
+        })
+    };
+
+    let probe_targets = target_nodes("probe");
+    assert_eq!(probe_targets.len(), 2);
+    let probe_lib = probe_targets
+        .iter()
+        .find(|node| target_kind(node) == Some("lib"))
+        .copied()
+        .expect("missing probe library target");
+    let probe_bin = probe_targets
+        .iter()
+        .find(|node| target_kind(node) == Some("bin"))
+        .copied()
+        .expect("missing probe binary target");
+    assert_ne!(probe_lib["id"], probe_bin["id"]);
+    assert_ne!(probe_lib["qualified_name"], probe_bin["qualified_name"]);
+    assert_eq!(probe_lib["qualified_name"], "probe::probe");
+    assert_eq!(probe_bin["name"], "probe");
+    let probe_lib_file = file_node("crates/probe/src/lib.rs");
+    let probe_bin_file = file_node("crates/probe/src/main.rs");
+    assert!(contains(
+        probe_lib["id"].as_str().unwrap(),
+        probe_lib_file["id"].as_str().unwrap()
+    ));
+    assert!(contains(
+        probe_bin["id"].as_str().unwrap(),
+        probe_bin_file["id"].as_str().unwrap()
+    ));
+    assert!(!contains(
+        probe_lib["id"].as_str().unwrap(),
+        probe_bin_file["id"].as_str().unwrap()
+    ));
+    assert!(!contains(
+        probe_bin["id"].as_str().unwrap(),
+        probe_lib_file["id"].as_str().unwrap()
+    ));
+
+    let answer = node_id(&records, "probe::probe::answer");
+    let bin_main = format!("{}::main", probe_bin["qualified_name"].as_str().unwrap());
+    let main = node_id(&records, &bin_main);
+    assert_ne!(answer, main);
+    let consumer = node_id(&records, "consumer::consumer");
+    assert!(records.iter().any(|record| {
+        record["record"] == "edge"
+            && record["relation"] == "depends-on"
+            && record["source"] == consumer
+            && record["target"] == probe_lib["id"]
+    }));
+    assert!(!records.iter().any(|record| {
+        record["record"] == "edge"
+            && record["relation"] == "depends-on"
+            && record["target"] == probe_bin["id"]
+    }));
+
+    let control_targets = target_nodes("control");
+    assert_eq!(control_targets.len(), 2);
+    let control_lib = control_targets
+        .iter()
+        .find(|node| target_kind(node) == Some("lib"))
+        .copied()
+        .expect("missing control library target");
+    let control_bin = control_targets
+        .iter()
+        .find(|node| target_kind(node) == Some("bin"))
+        .copied()
+        .expect("missing control binary target");
+    assert_eq!(control_lib["qualified_name"], "control::control");
+    assert_eq!(control_bin["qualified_name"], "control::control-cli");
+    assert!(contains(
+        control_lib["id"].as_str().unwrap(),
+        file_node("crates/control/src/lib.rs")["id"]
+            .as_str()
+            .unwrap()
+    ));
+    assert!(contains(
+        control_bin["id"].as_str().unwrap(),
+        file_node("crates/control/src/main.rs")["id"]
+            .as_str()
+            .unwrap()
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn same_named_library_dependency_chain_stays_connected_through_library() {
+    let dir = std::env::temp_dir().join(format!(
+        "lexicon-rust-dependency-chain-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let write = |relative: &str, text: &str| {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/foo\", \"crates/bar\", \"crates/consumer\"]\nresolver = \"2\"\n",
+    );
+    write(
+        "crates/bar/Cargo.toml",
+        "[package]\nname = \"bar\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write("crates/bar/src/lib.rs", "pub fn leaf() -> i32 { 1 }\n");
+    write(
+        "crates/foo/Cargo.toml",
+        "[package]\nname = \"foo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nbar = { path = \"../bar\" }\n",
+    );
+    write(
+        "crates/foo/src/lib.rs",
+        "pub fn mid() -> i32 { bar::leaf() }\n",
+    );
+    write("crates/foo/src/main.rs", "fn main() {}\n");
+    write(
+        "crates/consumer/Cargo.toml",
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nfoo = { path = \"../foo\" }\n",
+    );
+    write(
+        "crates/consumer/src/lib.rs",
+        "pub fn top() -> i32 { foo::mid() }\n",
+    );
+    let repo = dir.canonicalize().unwrap();
+    let records: Vec<Value> = orchestrator::generate(&repo, None, None)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    std::fs::remove_dir_all(dir).unwrap();
+    let target_nodes = |package: &str| -> Vec<&Value> {
+        records
+            .iter()
+            .filter(|record| {
+                record["record"] == "node"
+                    && record["kind"] == "module"
+                    && record["path"] == format!("crates/{package}/Cargo.toml")
+            })
+            .collect()
+    };
+    let foo_targets = target_nodes("foo");
+    assert_eq!(foo_targets.len(), 2);
+    let foo_lib = foo_targets
+        .iter()
+        .find(|node| node["attributes"]["target_kind"] == "lib")
+        .copied()
+        .expect("missing foo library target");
+    let foo_bin = foo_targets
+        .iter()
+        .find(|node| node["attributes"]["target_kind"] == "bin")
+        .copied()
+        .expect("missing foo binary target");
+    assert_eq!(foo_lib["qualified_name"], "foo::foo");
+    assert_eq!(foo_bin["qualified_name"], "foo::foo@bin");
+    assert!(
+        foo_bin["id"].as_str().unwrap() < foo_lib["id"].as_str().unwrap(),
+        "fixture must sort the binary before the library by node id"
+    );
+    let bar_targets = target_nodes("bar");
+    assert_eq!(bar_targets.len(), 1);
+    let bar_lib = bar_targets[0];
+    let consumer = node_id(&records, "consumer::consumer");
+    let foo_lib_id = foo_lib["id"].as_str().unwrap();
+    let foo_bin_id = foo_bin["id"].as_str().unwrap();
+    let bar_lib_id = bar_lib["id"].as_str().unwrap();
+    assert!(has_edge(&records, consumer, foo_lib_id, "depends-on"));
+    assert!(has_edge(&records, foo_lib_id, bar_lib_id, "depends-on"));
+    assert!(!records.iter().any(|record| {
+        record["record"] == "edge"
+            && record["relation"] == "depends-on"
+            && record["source"] == foo_bin_id
+    }));
+}
+
+#[test]
+fn cdylib_library_and_binary_targets_keep_library_base_identity() {
+    let dir = std::env::temp_dir().join(format!(
+        "lexicon-rust-cdylib-targets-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let write = |relative: &str, text: &str| {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"plugin\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n",
+    );
+    write("src/lib.rs", "pub fn exported() {}\n");
+    write("src/main.rs", "fn main() {}\n");
+    let repo = dir.canonicalize().unwrap();
+    let records: Vec<Value> = orchestrator::generate(&repo, None, None)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    std::fs::remove_dir_all(dir).unwrap();
+    let targets: Vec<&Value> = records
+        .iter()
+        .filter(|record| {
+            record["record"] == "node"
+                && record["kind"] == "module"
+                && record["path"] == "Cargo.toml"
+        })
+        .collect();
+    assert_eq!(targets.len(), 2);
+    let library = targets
+        .iter()
+        .find(|node| node["attributes"]["target_kind"] == "cdylib")
+        .copied()
+        .expect("missing cdylib library target");
+    let binary = targets
+        .iter()
+        .find(|node| node["attributes"]["target_kind"] == "bin")
+        .copied()
+        .expect("missing binary target");
+    assert_eq!(library["qualified_name"], "plugin::plugin");
+    assert_eq!(binary["qualified_name"], "plugin::plugin@bin");
+    assert_ne!(library["id"], binary["id"]);
+    assert!(has_edge(
+        &records,
+        library["id"].as_str().unwrap(),
+        node_id(&records, "src/lib.rs"),
+        "contains"
+    ));
+    assert!(has_edge(
+        &records,
+        binary["id"].as_str().unwrap(),
+        node_id(&records, "src/main.rs"),
+        "contains"
+    ));
+    assert!(!has_edge(
+        &records,
+        library["id"].as_str().unwrap(),
+        node_id(&records, "src/main.rs"),
+        "contains"
+    ));
+    assert!(!has_edge(
+        &records,
+        binary["id"].as_str().unwrap(),
+        node_id(&records, "src/lib.rs"),
+        "contains"
+    ));
+}
+
+#[test]
 fn unreferenced_file_keeps_library_identity_when_test_targets_change() {
     let dir = std::env::temp_dir().join(format!(
         "lexicon-rust-fallback-{}-{}",

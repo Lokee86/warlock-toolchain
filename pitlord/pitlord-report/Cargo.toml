@@ -7,9 +7,12 @@ repository.workspace = true
 description = "Text, JSON, SARIF 2.1.0, and Graphviz DOT report renderers for Pitlord"
 publish = false
 
+[features]
+docs = ["dep:pitlord-docguard"]
+
 [dependencies]
 pitlord-core = { path = "../pitlord-core" }
-pitlord-docguard = { path = "../pitlord-docguard" }
+pitlord-docguard = { path = "../pitlord-docguard", optional = true }
 pitlord-policy = { path = "../pitlord-policy" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

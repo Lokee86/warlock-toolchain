@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [features]
 default = ["docs"]
-docs = ["dep:pitlord-docguard"]
+docs = ["dep:pitlord-docguard", "pitlord-report/docs"]
 
 [dependencies]
 warlock-cli-support.workspace = true

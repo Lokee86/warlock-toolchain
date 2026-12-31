@@ -1,6 +1,7 @@
 pub mod analyze;
 pub mod check;
 pub mod diff;
+#[cfg(feature = "docs")]
 pub mod docs;
 mod format;
 pub mod inspect;
@@ -10,6 +11,7 @@ pub mod scan;
 pub use analyze::{write_area_analysis_dot, write_area_analysis_json, write_area_analysis_text};
 pub use check::{write_check_json, write_check_sarif, write_check_text, write_diagnostic_text};
 pub use diff::{write_diff_json, write_diff_sarif, write_diff_text};
+#[cfg(feature = "docs")]
 pub use docs::{write_docs_json, write_docs_text};
 pub use inspect::{write_architecture_json, write_architecture_text};
 pub use scan::{write_scan_json, write_scan_sarif, write_scan_text};
@@ -23,6 +25,7 @@ mod tests {
         Evidence as ScanEvidence, Finding as ScanFinding, Node, SCAN_SCHEMA, ScanResult, Scope,
         Severity, SourceSpan, Span, SuggestedFix, Summary as ScanSummary,
     };
+    #[cfg(feature = "docs")]
     use pitlord_docguard::{
         FINDING_DOCUMENTATION_NOT_CHANGED, FINDING_MISSING_CODEMAP, Finding as DocFinding,
         REPORT_SCHEMA as DOC_REPORT_SCHEMA, Report as DocReport,
@@ -592,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_and_docs_renderers_cover_text_and_json() {
+    fn inspect_renderers_cover_text_and_json() {
         let summary = ArchitectureSummary {
             path_prefix: "src".to_owned(),
             relations: vec!["calls".to_owned(), "imports".to_owned()],
@@ -641,7 +644,11 @@ mod tests {
         write_architecture_json(&mut inspect_json, &summary).unwrap();
         let inspect_val: Value = serde_json::from_slice(&inspect_json).unwrap();
         assert_eq!(inspect_val["node_count"], 10);
+    }
 
+    #[cfg(feature = "docs")]
+    #[test]
+    fn docs_renderers_cover_text_and_json() {
         let doc_report = DocReport {
             schema: DOC_REPORT_SCHEMA.to_owned(),
             changed_from: "HEAD~1".to_owned(),

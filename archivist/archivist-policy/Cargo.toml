@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 archivist-core = { path = "../archivist-core" }
-globset = "0.4"
+globset = { version = "0.4", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std"] }
 yaml_serde = "0.10"
 serde = { version = "1", features = ["derive"] }

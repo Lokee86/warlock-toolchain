@@ -647,6 +647,54 @@ fn structured_sources_distinguish_local_and_external_origins() {
 }
 
 #[test]
+fn ambiguous_names_need_an_explicit_path_and_escapes_resolve_before_lookup() {
+    let root = TestDirectory::new("blood-ambiguous-names");
+    for (dir, name) in [("a", "helpers"), ("b", "helpers"), ("x62", "wrong")] {
+        write(
+            &root.path,
+            &format!("pkg/{dir}/package.blood"),
+            &format!("Package {{ name: \"{name}\", entry: \"main.blood\" }}\n"),
+        );
+        write(
+            &root.path,
+            &format!("pkg/{dir}/main.blood"),
+            "fn data() {}\n",
+        );
+    }
+    write(&root.path, "pkg/widget/main.blood", "fn run() {}\n");
+    let manifest = "pkg/widget/package.blood";
+    for name in [r#""helpers""#, r#"Dep { name: "help\u{65}rs" }"#] {
+        write(
+            &root.path,
+            manifest,
+            &format!("Package {{ name: \"widget\", entry: \"main.blood\", deps: [{name}] }}\n"),
+        );
+        let records = analyze(&root, 1, 1).records;
+        let widget = package_module_id(&records, "widget", "pkg/widget");
+        assert!(edges_from(&records, &widget, "depends-on").is_empty());
+        assert!(has_unresolved(
+            &records,
+            &widget,
+            "depends-on",
+            "ambiguous-target"
+        ));
+    }
+    write(
+        &root.path,
+        manifest,
+        r#"Package { name: "widget", entry: "main.blood",
+            deps: [Dep { name: "helpers", source: .Path { path: "../\x62" } }]
+        }"#,
+    );
+    let records = analyze(&root, 1, 1).records;
+    let widget = package_module_id(&records, "widget", "pkg/widget");
+    let target = package_module_id(&records, "helpers", "pkg/b");
+    let edges = edges_from(&records, &widget, "depends-on");
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].target, target);
+}
+
+#[test]
 fn unsupported_dep_forms_emit_unresolved_evidence() {
     let root = TestDirectory::new("blood-unsupported-deps");
     write(
@@ -671,6 +719,9 @@ fn unsupported_dep_forms_emit_unresolved_evidence() {
             "    Other { name: \"x\" },\n",
             "    Dep { name: \"spread\", source: .Blood, ..base },\n",
             "    Dep { name: \"duplicate\", source: .Blood, source: .Blood },\n",
+            "    Dep { name: \"dup-path\", source: .Path { path: \"../widget\", path: dynamic_path } },\n",
+            "    Dep { name: \"dup-git\", source: .Git { url: \"repo\", branch: \"main\", branch: other } },\n",
+            "    Dep { name: \"invalid\\q\", source: .Blood },\n",
             "    Dep { name: \"absent\", source: .Path { path: \"../absent\" } },\n",
             "  ],\n",
             "  test_deps: compute_deps(),\n",
@@ -703,7 +754,7 @@ fn unsupported_dep_forms_emit_unresolved_evidence() {
             _ => None,
         })
         .collect();
-    assert_eq!(unresolved.len(), 9, "unsupported records: {unresolved:?}");
+    assert_eq!(unresolved.len(), 12, "unsupported records: {unresolved:?}");
     assert!(has_unresolved(
         records,
         &widget,

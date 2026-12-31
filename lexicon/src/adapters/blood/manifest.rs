@@ -2,6 +2,7 @@
 //!
 //! Manifests are `manifest_item` trees; the parser never executes anything.
 
+use std::collections::BTreeSet;
 use tree_sitter::{Node, Parser};
 
 use super::model::{
@@ -87,9 +88,7 @@ fn node_text(text: &str, node: Node) -> String {
 
 fn literal_values(text: &str, node: Node) -> Vec<String> {
     match node.kind() {
-        "string" | "raw_string" | "block_string" => {
-            vec![unquote(node.utf8_text(text.as_bytes()).unwrap_or_default())]
-        }
+        "string" | "raw_string" | "block_string" => static_string(text, node).into_iter().collect(),
         "list_expr" => {
             let mut cursor = node.walk();
             node.named_children(&mut cursor)
@@ -107,10 +106,6 @@ fn literal_values(text: &str, node: Node) -> Vec<String> {
         ],
         _ => Vec::new(),
     }
-}
-
-fn unquote(text: &str) -> String {
-    text.trim_matches('"').to_string()
 }
 
 /// Parses `deps` / `test_deps` entries, preserving structured `Dep` records
@@ -186,22 +181,45 @@ fn unwrap_primary(node: Node) -> Node {
     }
 }
 
+fn escape_character(token: &str) -> Option<char> {
+    match token {
+        "\\n" => Some('\n'),
+        "\\r" => Some('\r'),
+        "\\t" => Some('\t'),
+        "\\0" => Some('\0'),
+        "\\\\" | "\\\"" | "\\'" | "\\$" => token.chars().nth(1),
+        _ => {
+            let hex = token
+                .strip_prefix("\\x")
+                .or_else(|| token.strip_prefix("\\u{")?.strip_suffix('}'))?;
+            char::from_u32(u32::from_str_radix(hex, 16).ok()?)
+        }
+    }
+}
+
+// Decode before path normalization so an escape never becomes a separator.
+fn quoted_string(text: &str, node: Node) -> Option<String> {
+    let mut value = String::new();
+    for part in node.named_children(&mut node.walk()) {
+        let token = part.utf8_text(text.as_bytes()).ok()?;
+        match part.kind() {
+            "string_content" | "string_dollar_raw" => value.push_str(token),
+            "string_dollar" => value.push('$'),
+            "escape_sequence" => value.push(escape_character(token)?),
+            _ => return None,
+        }
+    }
+    Some(value)
+}
+
 /// Static string literal; interpolated strings are dynamic and rejected.
 fn static_string(text: &str, node: Node) -> Option<String> {
     let node = unwrap_primary(node);
+    if node.has_error() {
+        return None;
+    }
     match node.kind() {
-        "string" => {
-            let mut cursor = node.walk();
-            if node.named_children(&mut cursor).any(|child| {
-                matches!(
-                    child.kind(),
-                    "interpolation_name" | "interpolation_expression"
-                )
-            }) {
-                return None;
-            }
-            Some(unquote(&node_text(text, node)))
-        }
+        "string" => quoted_string(text, node),
         "raw_string" => {
             let raw = node_text(text, node);
             let raw = raw.strip_prefix('r')?;
@@ -277,6 +295,14 @@ fn structured_dependency(text: &str, node: Node) -> ManifestDependencyEntry {
     }
 }
 
+fn valid_source_fields(text: &str, fields: &[Node]) -> bool {
+    let mut names = BTreeSet::new();
+    fields.iter().all(|field| {
+        let name = field_name(text, *field);
+        field.kind() == "field_initializer" && !name.is_empty() && names.insert(name)
+    })
+}
+
 fn parse_dependency_source(text: &str, node: Node) -> Option<DependencySource> {
     let node = unwrap_primary(node);
     match node.kind() {
@@ -287,12 +313,7 @@ fn parse_dependency_source(text: &str, node: Node) -> Option<DependencySource> {
         "construct_expr" => {
             let children = constructor_children(node);
             let (head, fields) = children.split_first()?;
-            if head.kind() != "implicit_variant"
-                || fields.iter().any(|field| {
-                    field.kind() != "field_initializer"
-                        || field.child_by_field_name("name").is_none()
-                })
-            {
+            if head.kind() != "implicit_variant" || !valid_source_fields(text, fields) {
                 return None;
             }
             let variant = node_text(text, *head).trim_start_matches('.').to_string();

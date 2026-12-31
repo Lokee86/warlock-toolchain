@@ -351,12 +351,14 @@ pub(crate) fn emit_structure(
 
 /// Emits package module nodes, file membership, and depends-on edges.
 fn emit_packages(facts: &mut Facts, discovery: &Discovery, repo_id: &str) {
-    let mut package_by_name: BTreeMap<&str, &Package> = BTreeMap::new();
+    // A present key with no unique target is different from an external name.
+    let mut package_by_name: BTreeMap<&str, Option<&Package>> = BTreeMap::new();
     let mut package_by_dir: BTreeMap<&str, &Package> = BTreeMap::new();
     for package in &discovery.packages {
         package_by_name
             .entry(package.name.as_str())
-            .or_insert(package);
+            .and_modify(|target| *target = None)
+            .or_insert(Some(package));
         package_by_dir
             .entry(package.dir.as_str())
             .or_insert(package);
@@ -412,7 +414,7 @@ fn emit_dep_edges(
     package: &Package,
     manifest: &PackageManifest,
     module_id: &str,
-    package_by_name: &BTreeMap<&str, &Package>,
+    package_by_name: &BTreeMap<&str, Option<&Package>>,
     package_by_dir: &BTreeMap<&str, &Package>,
 ) {
     let owner = package.manifest_rel.as_deref();
@@ -442,11 +444,24 @@ fn emit_dep_edges(
             };
             let resolved = match &dependency.source {
                 None => match package_by_name.get(dependency.name.as_str()) {
-                    Some(target) => DepTarget {
+                    Some(Some(target)) => DepTarget {
                         id: target.node_id.clone(),
                         local: true,
                         path: false,
                     },
+                    Some(None) => {
+                        facts.add_unresolved(
+                            module_id,
+                            "depends-on",
+                            &dependency.name,
+                            "ambiguous-target",
+                            None,
+                            owner,
+                            Some(dependency.name.clone()),
+                            None,
+                        );
+                        continue;
+                    }
                     None => DepTarget {
                         id: external_package(facts, &dependency.name),
                         local: false,

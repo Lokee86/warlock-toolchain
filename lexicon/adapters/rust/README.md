@@ -30,7 +30,7 @@ Adapter version 0.5.0 emits:
 - explicit builtin, external, dynamic, missing, ambiguous, and unsupported classifications where a definite local target cannot be proven;
 - semantic fact contract v1 error-handler facts plus conservative `outcome-obligations` derived from definite resolved calls to repository call targets whose declared return type is `Result`; bare discarded calls remain unconsumed while assigned, propagated, nested, or explicitly discarded results receive `outcome-action:consume`.
 
-Canonical identities are based on Cargo package/target/module-qualified names and normalized repository-relative paths. Absolute checkout paths are never used in node identities or emitted paths.
+Canonical identities are based on Cargo package/target/module-qualified names and normalized repository-relative paths. Within one package, the library target (including `cdylib` and `staticlib` targets) keeps the base `package::target` identity; additional targets with the same name use a deterministic `@kind` suffix, so same-named library and binary targets bind to their own source roots. Packages with the same package and target names in one scan share a crate identity. Path dependency edges still resolve only to importable library and proc-macro targets. Absolute checkout paths are never used in node identities or emitted paths.
 
 Trait declarations are contracts and are never emitted as runtime call targets. A single proven concrete implementation emits `calls`; multiple concrete implementations or unconstrained generic/trait-object candidates emit `possible-calls`. Inherited/default trait methods resolve only through indexed repository-local implementations.
 

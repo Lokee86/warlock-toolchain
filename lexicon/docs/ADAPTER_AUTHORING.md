@@ -162,6 +162,8 @@ Canonical identities must survive different checkout paths, repeated scans, work
 
 Use normalized repository-relative forward-slash paths. Prefer semantic identities over raw source offsets.
 
+When one package has multiple same-named targets, keep them distinct with deterministic target-kind or ordinal disambiguation bound to each target's source root; do not collapse them onto one identity.
+
 ## Relationship policy
 
 Use `calls` only for one statically justified callable target.

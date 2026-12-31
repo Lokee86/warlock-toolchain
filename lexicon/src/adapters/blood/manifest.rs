@@ -134,6 +134,7 @@ fn dependency_values(text: &str, node: Node) -> Vec<ManifestDependencyEntry> {
         "list_expr" => {
             let mut cursor = node.walk();
             node.named_children(&mut cursor)
+                .filter(|child| !child.is_extra())
                 .map(|child| dependency_entry(text, child))
                 .collect()
         }
@@ -221,10 +222,20 @@ fn static_string(text: &str, node: Node) -> Option<String> {
     }
 }
 
-/// `Dep { name: "x", source: ... }` → declared dependency or unsupported entry.
-fn structured_dependency(text: &str, node: Node) -> ManifestDependencyEntry {
+fn constructor_children(node: Node) -> Vec<Node> {
     let mut cursor = node.walk();
-    let children = node.named_children(&mut cursor).collect::<Vec<_>>();
+    node.named_children(&mut cursor)
+        .filter(|child| !child.is_extra())
+        .collect()
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: Option<T>) -> bool {
+    let Some(value) = value else { return false };
+    slot.replace(value).is_none()
+}
+
+fn structured_dependency(text: &str, node: Node) -> ManifestDependencyEntry {
+    let children = constructor_children(node);
     let Some((head, fields)) = children.split_first() else {
         return unsupported_dependency(text, node, None);
     };
@@ -239,47 +250,30 @@ fn structured_dependency(text: &str, node: Node) -> ManifestDependencyEntry {
     }
     let mut name: Option<String> = None;
     let mut source: Option<DependencySource> = None;
-    let mut unsupported = false;
+    let mut supported = true;
     for field in fields {
-        if field.child_by_field_name("name").is_none() {
-            unsupported = true;
-            continue;
-        }
-        let key = field_name(text, *field);
-        if !matches!(key.as_str(), "name" | "source") {
-            continue;
-        }
-        let Some(value) = field.child_by_field_name("value") else {
-            unsupported = true;
-            continue;
+        let value = field.child_by_field_name("value");
+        // Keep reading after an unsupported field to retain the candidate name.
+        supported &= match field_name(text, *field).as_str() {
+            "name" => set_once(
+                &mut name,
+                value
+                    .and_then(|v| static_string(text, v))
+                    .filter(|s| !s.is_empty()),
+            ),
+            "source" => set_once(
+                &mut source,
+                value.and_then(|v| parse_dependency_source(text, v)),
+            ),
+            "" => false,
+            _ => true,
         };
-        match key.as_str() {
-            "name" => match static_string(text, value) {
-                Some(value) if !value.is_empty() => {
-                    if name.replace(value).is_some() {
-                        unsupported = true;
-                    }
-                }
-                _ => unsupported = true,
-            },
-            "source" => match parse_dependency_source(text, value) {
-                Some(parsed) => {
-                    if source.replace(parsed).is_some() {
-                        unsupported = true;
-                    }
-                }
-                None => unsupported = true,
-            },
-            _ => {}
-        }
-    }
-    let candidate_name = name.clone();
-    if unsupported {
-        return unsupported_dependency(text, node, candidate_name);
     }
     match name {
-        Some(name) => ManifestDependencyEntry::Declared(ManifestDependency { name, source }),
-        None => unsupported_dependency(text, node, None),
+        Some(name) if supported => {
+            ManifestDependencyEntry::Declared(ManifestDependency { name, source })
+        }
+        candidate => unsupported_dependency(text, node, candidate),
     }
 }
 
@@ -291,8 +285,7 @@ fn parse_dependency_source(text: &str, node: Node) -> Option<DependencySource> {
             (variant == "Blood").then_some(DependencySource::Blood)
         }
         "construct_expr" => {
-            let mut cursor = node.walk();
-            let children = node.named_children(&mut cursor).collect::<Vec<_>>();
+            let children = constructor_children(node);
             let (head, fields) = children.split_first()?;
             if head.kind() != "implicit_variant"
                 || fields.iter().any(|field| {

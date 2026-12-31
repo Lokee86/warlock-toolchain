@@ -2,7 +2,7 @@
 
 Lexicon owns its native Rust language adapters under `lexicon/src/adapters/`. This `lexicon/adapters/` directory contains the remaining active external runtimes (`go-semantic` for Go, `typescript` for JavaScript/TypeScript/Svelte, `csharp` for C#) and retained non-Go parity/fixture suites (`python`, `ruby`, `rust`). Legacy Go adapters (`c-family`, `gdscript`, `generic`, `java`, `kotlin`, `lotusscript`) and the legacy Go Lexicon engine (`cmd/`, `internal/`, `go.mod`) were retired in `0.2.0`.
 
-Both boundaries implement the same language semantics and facts-v1 meaning; they differ in execution mechanics.
+Both boundaries implement the same language semantics and facts-v1 meaning; they differ in execution mechanics. The retained standalone Rust parity adapter under `rust/` disables default Cargo features on `proc-macro2`, `quote`, and `syn`, keeping `proc-macro2`'s `span-locations` and `syn`'s `full`, `parsing`, `printing`, `visit`, and `clone-impls` features for source parsing.
 
 ## Purpose
 

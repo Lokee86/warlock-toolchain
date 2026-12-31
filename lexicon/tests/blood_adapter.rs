@@ -277,6 +277,100 @@ fn discovery_packages_files_and_dot_blood_exclusion() {
     assert!(has_edge(&analysis.records, &pkg_b, &lib_file, "contains"));
 }
 
+fn module_at_path<'a>(records: &'a [FactRecord], path: &str) -> &'a lexicon::NodeRecord {
+    let modules: Vec<_> = records
+        .iter()
+        .filter_map(|record| match record {
+            FactRecord::Node(node) if node.kind == "module" && node.path == path => Some(node),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        modules.len(),
+        1,
+        "expected one module at {path:?}, found {modules:?}"
+    );
+    modules.into_iter().next().unwrap()
+}
+
+fn assert_member_workspace_ownership(records: &[FactRecord], prefix: &str) {
+    let join = |relative: &str| {
+        if prefix.is_empty() {
+            relative.to_string()
+        } else {
+            format!("{prefix}/{relative}")
+        }
+    };
+    let root = module_at_path(records, ".");
+    let workspace = file_node(records, &join("workspace.blood")).unwrap();
+    assert!(has_edge(records, &root.id, &workspace, "contains"));
+
+    let widget = module_at_path(records, &join("pkg/widget"));
+    let helpers = module_at_path(records, &join("pkg/helpers"));
+    assert_eq!(widget.name, "widget");
+    assert_eq!(helpers.name, "helpers");
+    for module in [widget, helpers] {
+        assert_eq!(
+            module
+                .attributes
+                .as_ref()
+                .and_then(|attributes| attributes.get("inferred"))
+                .and_then(|value| value.as_bool()),
+            Some(true),
+            "member module {} should be inferred without a package.blood",
+            module.path
+        );
+    }
+
+    let widget_main = file_node(records, &join("pkg/widget/main.blood")).unwrap();
+    let helpers_lib = file_node(records, &join("pkg/helpers/helpers.blood")).unwrap();
+    assert!(has_edge(records, &widget.id, &widget_main, "contains"));
+    assert!(has_edge(records, &helpers.id, &helpers_lib, "contains"));
+    assert!(!has_edge(records, &root.id, &widget_main, "contains"));
+    assert!(!has_edge(records, &root.id, &helpers_lib, "contains"));
+}
+
+fn member_workspace_fixture(root: &std::path::Path, prefix: &str) {
+    let join = |relative: &str| {
+        if prefix.is_empty() {
+            relative.to_string()
+        } else {
+            format!("{prefix}/{relative}")
+        }
+    };
+    write(
+        root,
+        &join("workspace.blood"),
+        "Workspace {\n    members: [\"pkg/widget\", \"pkg/helpers\"],\n}\n",
+    );
+    write(
+        root,
+        &join("pkg/widget/main.blood"),
+        "namespace demo.core;\nfn plus(x: i32) -> i32 { x + 1 }\n",
+    );
+    write(
+        root,
+        &join("pkg/helpers/helpers.blood"),
+        "namespace helpers;\nfn data() -> i32 { 1 }\n",
+    );
+}
+
+#[test]
+fn workspace_root_members_without_manifests_keep_package_boundaries() {
+    let root = TestDirectory::new("blood-root-members");
+    member_workspace_fixture(&root.path, "");
+    let analysis = analyze(&root, 1, 1);
+    assert_member_workspace_ownership(&analysis.records, "");
+}
+
+#[test]
+fn workspace_nested_members_without_manifests_keep_package_boundaries() {
+    let root = TestDirectory::new("blood-nested-members");
+    member_workspace_fixture(&root.path, "demo");
+    let analysis = analyze(&root, 1, 1);
+    assert_member_workspace_ownership(&analysis.records, "demo");
+}
+
 #[test]
 fn package_deps_emit_depends_on_edges() {
     let root = TestDirectory::new("blood-deps");

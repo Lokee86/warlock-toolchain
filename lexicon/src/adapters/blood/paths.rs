@@ -20,8 +20,41 @@ pub(crate) fn relative_path(repo: &Path, path: impl AsRef<Path>) -> String {
 }
 
 pub(crate) fn normalize_path(path: &Path) -> String {
-    let value = path.to_string_lossy().replace('\\', "/");
-    if value.is_empty() { ".".into() } else { value }
+    use std::path::Component;
+
+    let mut prefix = String::new();
+    let mut rooted = false;
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(value) => {
+                prefix = value.as_os_str().to_string_lossy().replace('\\', "/");
+            }
+            Component::RootDir => rooted = true,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if parts.last().is_some_and(|part| part != "..") {
+                    parts.pop();
+                } else if !rooted {
+                    parts.push("..".into());
+                }
+            }
+            Component::Normal(value) => parts.push(value.to_string_lossy().into_owned()),
+        }
+    }
+    let joined = parts.join("/");
+    if rooted || !prefix.is_empty() {
+        let mut normalized = prefix;
+        if rooted {
+            normalized.push('/');
+        }
+        normalized.push_str(&joined);
+        normalized
+    } else if joined.is_empty() {
+        ".".into()
+    } else {
+        joined
+    }
 }
 
 fn comparable_path(path: &Path) -> String {
@@ -79,4 +112,24 @@ fn collect_into(directory: &Path, policy: &IgnorePolicy, output: &mut Vec<PathBu
 
 pub(crate) fn is_blood_file(name: &str) -> bool {
     name.ends_with(".blood") || name == "package.lock"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_path;
+    use std::path::Path;
+
+    #[test]
+    fn normalize_path_removes_leading_dot_and_resolves_parent_segments() {
+        assert_eq!(normalize_path(Path::new(".")), ".");
+        assert_eq!(normalize_path(Path::new("./pkg/widget")), "pkg/widget");
+        assert_eq!(normalize_path(Path::new("././pkg//widget/")), "pkg/widget");
+        assert_eq!(
+            normalize_path(Path::new("demo/pkg/widget")),
+            "demo/pkg/widget"
+        );
+        assert_eq!(normalize_path(Path::new("demo/../shared")), "shared");
+        assert_eq!(normalize_path(Path::new("../shared")), "../shared");
+        assert_eq!(normalize_path(Path::new("/demo/./pkg")), "/demo/pkg");
+    }
 }

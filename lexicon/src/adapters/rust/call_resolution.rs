@@ -149,7 +149,10 @@ fn qself_call(
     } else {
         resolve::value_from_type(context, &ty.spaced(), function)
     };
-    if let Some(trait_node) = ty.field("alias") {
+    // An explicit `as Trait` on a known type does not make dispatch dynamic.
+    if receiver.types.is_empty()
+        && let Some(trait_node) = ty.field("alias")
+    {
         receiver.traits.extend(resolve::resolve_trait_ids(
             context,
             &trait_node.normalized(),
@@ -170,20 +173,23 @@ fn method_targets(
     for type_id in &receiver.types {
         if let Some(values) = context.method_index.get(&(type_id.clone(), name.into())) {
             targets.extend(values.iter().cloned());
+            continue;
         }
-        if let Some(traits) = context.type_traits.get(type_id) {
-            for trait_id in traits {
-                if let Some(values) = context
-                    .trait_method_index
-                    .get(&(trait_id.clone(), name.into()))
-                {
-                    targets.extend(
-                        values
-                            .iter()
-                            .filter(|target| !context.trait_method_ids.contains(*target))
-                            .cloned(),
-                    );
-                }
+        // Only an inherited body can satisfy a missing concrete method.
+        for trait_id in context.type_traits.get(type_id).into_iter().flatten() {
+            if let Some(values) = context
+                .trait_method_index
+                .get(&(trait_id.clone(), name.into()))
+            {
+                targets.extend(
+                    values
+                        .iter()
+                        .filter(|target| {
+                            context.trait_method_ids.contains(*target)
+                                && context.functions.contains_key(*target)
+                        })
+                        .cloned(),
+                );
             }
         }
     }

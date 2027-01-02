@@ -6,7 +6,9 @@ use crate::{
     network, theme,
 };
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{Space, button, column, container, mouse_area, row, stack, text, text_input};
+use iced::widget::{
+    Space, button, column, container, mouse_area, operation, row, stack, text, text_input,
+};
 use iced::{Alignment, Element, Length, Subscription, Task};
 
 const INPUT: &str = "graph-find";
@@ -221,14 +223,14 @@ fn center(app: &mut App) {
 pub fn update(app: &mut App, action: Action) -> Task<Message> {
     let state = &mut app.finder;
     match action {
-        Action::Focus => return text_input::focus(INPUT).chain(text_input::select_all(INPUT)),
+        Action::Focus => return operation::focus(INPUT).chain(operation::select_all(INPUT)),
         Action::Query(q) => state.search(&app.snapshot.graph, q),
         Action::Move(by) => {
             state.cursor = state
                 .cursor
                 .saturating_add_signed(by)
                 .min(state.hits.len().saturating_sub(1));
-            return text_input::focus(INPUT);
+            return operation::focus(INPUT);
         }
         Action::Pick(pos) => {
             if state.pick(pos) {
@@ -438,8 +440,8 @@ pub fn surround<'a>(
         .width(Length::Fill)
         .height(Length::Fill);
     if !state.query.trim().is_empty() {
-        let dismiss =
-            mouse_area(Space::new(Length::Fill, Length::Fill)).on_press(msg(Action::Dismiss));
+        let dismiss = mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+            .on_press(msg(Action::Dismiss));
         let left = if narrow(app) { 14. } else { 296. };
         layers = layers
             .push(dismiss)

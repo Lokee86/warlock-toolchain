@@ -218,7 +218,11 @@ fn region_hover(
     let info = Column::new()
         .push(text(short(name, 42)).size(13).style(theme::gold))
         .push(text(summary).size(13))
-        .push_maybe(findings.map(|label| text(label).size(13).color(app.skin.colors().warn)));
+        .extend(
+            findings
+                .map(|label| text(label).size(13).color(app.skin.colors().warn))
+                .map(Element::from),
+        );
     Some((info, center))
 }
 
@@ -335,14 +339,14 @@ pub(crate) fn controls(app: &App) -> Element<'_, Message> {
         ));
     }
     if app.window_size.width > 1200. || app.explorer.expanded {
-        bar = bar.push(Space::with_width(6)).push(
+        bar = bar.push(Space::new().width(6)).push(
             text("Drag to orbit  ·  Right-drag to pan")
                 .size(12)
                 .style(theme::muted),
         );
     }
     bar = bar
-        .push(Space::with_width(Length::Fill))
+        .push(Space::new().width(Length::Fill))
         .push(orbit)
         .push(action(
             "-",
@@ -391,8 +395,8 @@ fn overview(app: &App) -> Element<'_, Message> {
             continue;
         }
         shown += count;
-        let swatch =
-            container(Space::new(9, 9)).style(theme::bar_style(constellation(i, app.skin)));
+        let swatch = container(Space::new().width(9).height(9))
+            .style(theme::bar_style(constellation(i, app.skin)));
         let name = text(&t.name).size(13).width(Length::Fill);
         list = list.push(
             button(

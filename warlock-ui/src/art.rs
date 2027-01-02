@@ -8,9 +8,9 @@ use crate::{
 };
 use iced::widget::{
     canvas::{Frame, Path, Stroke},
-    horizontal_rule, image, row, rule, svg,
+    container, image, row, rule, svg,
 };
-use iced::{Alignment, Color, Element, Point, Vector};
+use iced::{Alignment, Color, Element, Length, Point, Vector};
 
 pub fn portrait(skin: Skin) -> image::Handle {
     static WARLOCK: LazyLock<image::Handle> = LazyLock::new(|| {
@@ -39,12 +39,14 @@ pub fn finding_key<'a>() -> Element<'a, Message> {
 
 pub fn rule<'a>() -> Element<'a, Message> {
     let bar = || {
-        horizontal_rule(14).style(|t| rule::Style {
+        container(rule::horizontal(1).style(|t| rule::Style {
             color: alpha(colors(t).gold, 0.48),
-            width: 1,
             radius: 0.into(),
             fill_mode: rule::FillMode::Full,
-        })
+            snap: true,
+        }))
+        .width(Length::Fill)
+        .center_y(14)
     };
     let gem = svg::Handle::from_memory(br#"<svg xmlns="http://www.w3.org/2000/svg" width="34" height="14">
         <path d="M17 0L18.5 5.5 24 7 18.5 8.5 17 14 15.5 8.5 10 7 15.5 5.5Z M5 5L7 7 5 9 3 7Z M29 5L31 7 29 9 27 7Z"/>

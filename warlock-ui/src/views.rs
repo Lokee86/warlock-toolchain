@@ -67,7 +67,7 @@ pub fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a,
                     text(node.language_label()).size(12).style(|t| text::Style {
                         color: Some(theme::language_ink(&node.language, t))
                     }),
-                    Space::with_width(Length::Fixed(10.0)),
+                    Space::new().width(Length::Fixed(10.0)),
                     text(
                         node.line
                             .map(|l| format!("line {l}"))
@@ -169,7 +169,7 @@ pub fn render_node_details<'a>(app: &'a App, node: &'a GraphNode) -> Element<'a,
     details
         .push(impact_preview(app))
         .push(render_neighbors(app))
-        .push_maybe(file_findings_preview(app, node))
+        .extend(file_findings_preview(app, node).map(Element::from))
         .into()
 }
 
@@ -281,7 +281,7 @@ fn file_findings_preview<'a>(app: &'a App, node: &GraphNode) -> Option<Column<'a
                     text(&f.rule_id)
                         .size(12)
                         .color(severity_color(&f.severity, app.skin.colors())),
-                    crate::labels::finding_summary(f, 12),
+                    crate::labels::finding_summary(f, 12.0),
                 ]
                 .spacing(2),
             )
@@ -433,10 +433,10 @@ fn render_pitlord_view(app: &App) -> Element<'_, Message> {
                         text(finding.severity.to_uppercase())
                             .size(11)
                             .color(severity_color(&finding.severity, app.skin.colors())),
-                        Space::with_width(Length::Fixed(8.0)),
+                        Space::new().width(Length::Fixed(8.0)),
                         text(&finding.rule_id).size(13).style(theme::accent),
                     ],
-                    crate::labels::finding_summary(finding, 13),
+                    crate::labels::finding_summary(finding, 13.0),
                     text(loc).size(12).style(theme::muted),
                 ]
                 .spacing(3)
@@ -620,7 +620,7 @@ fn render_archivist_view(app: &App) -> Element<'_, Message> {
                         text(diag.severity.to_uppercase())
                             .size(11)
                             .color(severity_color(&diag.severity, app.skin.colors())),
-                        Space::with_width(Length::Fixed(8.0)),
+                        Space::new().width(Length::Fixed(8.0)),
                         text(&diag.code).size(13).style(theme::accent),
                     ],
                     text(&diag.message).size(13),
@@ -645,11 +645,15 @@ fn render_archivist_view(app: &App) -> Element<'_, Message> {
         .padding(8)
         .size(13),
     ]
-    .push_maybe((!needle.is_empty() || matches > 200).then(|| {
-        text(list_summary(matches, 200, "diagnostic"))
-            .size(13)
-            .style(theme::gold)
-    }))
+    .extend(
+        (!needle.is_empty() || matches > 200)
+            .then(|| {
+                text(list_summary(matches, 200, "diagnostic"))
+                    .size(13)
+                    .style(theme::gold)
+            })
+            .map(Element::from),
+    )
     .push(scrollable(list.padding(iced::Padding::default().right(14))).height(Length::Fill))
     .spacing(12)
     .padding(18)
@@ -678,8 +682,12 @@ fn render_status_view(app: &App) -> Element<'_, Message> {
                         color: Some(theme::language_ink(lang, t))
                     })
                     .width(Length::Fixed(80.0)),
-                container(Space::new(Length::Fixed(width), Length::Fixed(8.0)))
-                    .style(crate::theme::bar_style(language_color(lang))),
+                container(
+                    Space::new()
+                        .width(Length::Fixed(width))
+                        .height(Length::Fixed(8.0))
+                )
+                .style(crate::theme::bar_style(language_color(lang))),
                 text(number(*count)).size(12).style(theme::muted),
             ]
             .spacing(10)
@@ -910,7 +918,7 @@ fn territory_card<'a>(
                         .style(|t| text::Style {
                             color: Some(theme::language_ink(&territory.dominant_language, t))
                         }),
-                    Space::with_width(Length::Fixed(10.0)),
+                    Space::new().width(Length::Fixed(10.0)),
                     text(quantity(territory.count, "node"))
                         .size(12)
                         .style(theme::muted),

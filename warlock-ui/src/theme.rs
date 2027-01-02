@@ -111,6 +111,7 @@ impl Skin {
                 text: c.text,
                 primary: c.primary,
                 success: c.ok,
+                warning: c.warn,
                 danger: c.error,
             },
         )
@@ -265,7 +266,7 @@ pub fn bar_style(color: Color) -> impl Fn(&Theme) -> container::Style {
 }
 pub fn search_input_style(t: &Theme, status: text_input::Status) -> text_input::Style {
     let c = colors(t);
-    let stroke = if matches!(status, text_input::Status::Focused) {
+    let stroke = if matches!(status, text_input::Status::Focused { .. }) {
         c.accent
     } else {
         c.line
@@ -303,6 +304,7 @@ pub fn menu(t: &Theme) -> iced::widget::overlay::menu::Style {
         text_color: c.text,
         selected_text_color: c.gold,
         selected_background: c.hover.into(),
+        shadow: iced::Shadow::default(),
     }
 }
 

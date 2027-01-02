@@ -701,8 +701,8 @@ fn lettering(f: &mut Frame, p: Point, label: &str, ink: Color, skin: Skin, size:
             color: if x == 0. && y == 0. { ink } else { bg },
             size: size.into(),
             font: skin.map_font(),
-            horizontal_alignment: alignment::Horizontal::Center,
-            vertical_alignment: alignment::Vertical::Center,
+            align_x: iced::widget::text::Alignment::Center,
+            align_y: alignment::Vertical::Center,
             ..Default::default()
         });
     }

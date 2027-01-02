@@ -870,7 +870,8 @@ fn main() -> ExitCode {
             "sibling executables, then PATH"
         }
     ));
-    let result = iced::application("Warlock Toolchain", App::update, App::view)
+    let result = iced::application(move || App::boot(config.clone()), App::update, App::view)
+        .title("Warlock Toolchain")
         .antialiasing(true)
         .subscription(App::subscription)
         .theme(App::theme)
@@ -880,7 +881,7 @@ fn main() -> ExitCode {
             min_size: Some(Size::new(850., 620.)),
             ..Default::default()
         })
-        .run_with(move || App::boot(config));
+        .run();
     output.finish(result.is_ok());
     match result {
         Ok(()) => ExitCode::SUCCESS,

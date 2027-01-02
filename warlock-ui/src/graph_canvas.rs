@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use iced::border::Radius;
+use iced::event;
 use iced::mouse;
 use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Theme, Vector};
@@ -53,9 +54,10 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
             let bounds = Rectangle::new(Point::ORIGIN, bounds.size());
             self.paint(frame, bounds, theme);
         });
-        // Iced 0.13 translates the software canvas primitives but intersects
-        // their clip with the window-space layer before translating it. Adjust
-        // this draw's copy, even when a moved canvas reuses its cached frame.
+        // The tiny-skia renderer translates the software canvas primitives but
+        // intersects their clip with the window-space layer before translating
+        // it. Adjust this draw's copy, even when a moved canvas reuses its
+        // cached frame.
         if let Geometry::<Renderer>::Secondary(iced_tiny_skia::Geometry::Cache(cache)) =
             &mut geometry
         {
@@ -67,28 +69,29 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
     fn update(
         &self,
         state: &mut Self::State,
-        event: Event,
+        event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
-    ) -> (canvas::event::Status, Option<GraphEvent>) {
+    ) -> Option<canvas::Action<GraphEvent>> {
         let Some(cursor_position) = cursor.position_in(bounds) else {
             state.drag_button = None;
-            return (canvas::event::Status::Ignored, self.hover(None));
+            return action(event::Status::Ignored, self.hover(None));
         };
         let bounds = Rectangle::new(Point::ORIGIN, bounds.size());
-        match event {
+        let (status, message) = match event {
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
-                button_pressed(state, button, cursor_position)
+                button_pressed(state, *button, cursor_position)
             }
             Event::Mouse(mouse::Event::ButtonReleased(button)) => {
-                self.button_released(state, button, cursor_position, bounds)
+                self.button_released(state, *button, cursor_position, bounds)
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 self.cursor_moved(state, cursor_position, bounds)
             }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) => wheel_scrolled(delta),
-            _ => (canvas::event::Status::Ignored, None),
-        }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => wheel_scrolled(*delta),
+            _ => (event::Status::Ignored, None),
+        };
+        action(status, message)
     }
 
     fn mouse_interaction(
@@ -111,11 +114,27 @@ impl canvas::Program<GraphEvent> for GraphCanvas<'_> {
     }
 }
 
+fn action(
+    status: event::Status,
+    message: Option<GraphEvent>,
+) -> Option<canvas::Action<GraphEvent>> {
+    let action = match message {
+        Some(message) => canvas::Action::publish(message),
+        None if status == event::Status::Captured => canvas::Action::capture(),
+        None => return None,
+    };
+    Some(if status == event::Status::Captured {
+        action.and_capture()
+    } else {
+        action
+    })
+}
+
 fn button_pressed(
     state: &mut CanvasInteraction,
     button: mouse::Button,
     cursor: Point,
-) -> (canvas::event::Status, Option<GraphEvent>) {
+) -> (event::Status, Option<GraphEvent>) {
     if matches!(
         button,
         mouse::Button::Left | mouse::Button::Right | mouse::Button::Middle
@@ -123,24 +142,21 @@ fn button_pressed(
         state.drag_button = Some(button);
         state.drag_moved = false;
         state.last_cursor = Some(cursor);
-        return (canvas::event::Status::Captured, None);
+        return (event::Status::Captured, None);
     }
-    (canvas::event::Status::Ignored, None)
+    (event::Status::Ignored, None)
 }
 
-fn wheel_scrolled(delta: mouse::ScrollDelta) -> (canvas::event::Status, Option<GraphEvent>) {
+fn wheel_scrolled(delta: mouse::ScrollDelta) -> (event::Status, Option<GraphEvent>) {
     let scroll = match delta {
         mouse::ScrollDelta::Lines { y, .. } => y,
         mouse::ScrollDelta::Pixels { y, .. } => y / 60.0,
     };
     if scroll == 0. {
-        return (canvas::event::Status::Ignored, None);
+        return (event::Status::Ignored, None);
     }
     let factor = if scroll > 0.0 { 1.12 } else { 1.0 / 1.12 };
-    (
-        canvas::event::Status::Captured,
-        Some(GraphEvent::Zoom(factor)),
-    )
+    (event::Status::Captured, Some(GraphEvent::Zoom(factor)))
 }
 
 impl GraphCanvas<'_> {
@@ -150,14 +166,14 @@ impl GraphCanvas<'_> {
         button: mouse::Button,
         cursor: Point,
         bounds: Rectangle,
-    ) -> (canvas::event::Status, Option<GraphEvent>) {
+    ) -> (event::Status, Option<GraphEvent>) {
         if state.drag_button != Some(button) {
-            return (canvas::event::Status::Captured, None);
+            return (event::Status::Captured, None);
         }
         state.drag_button = None;
         if !state.drag_moved && button == mouse::Button::Left {
             return (
-                canvas::event::Status::Captured,
+                event::Status::Captured,
                 Some(if self.layer.is_some() {
                     GraphEvent::SelectRegion(self.hit_test(cursor, bounds))
                 } else {
@@ -165,7 +181,7 @@ impl GraphCanvas<'_> {
                 }),
             );
         }
-        (canvas::event::Status::Captured, None)
+        (event::Status::Captured, None)
     }
 
     fn cursor_moved(
@@ -173,14 +189,14 @@ impl GraphCanvas<'_> {
         state: &mut CanvasInteraction,
         cursor: Point,
         bounds: Rectangle,
-    ) -> (canvas::event::Status, Option<GraphEvent>) {
+    ) -> (event::Status, Option<GraphEvent>) {
         if let Some(button) = state.drag_button {
             let last = state.last_cursor.unwrap_or(cursor);
             let delta = Vector::new(cursor.x - last.x, cursor.y - last.y);
             // Keep the press origin until the whole gesture clears the
             // threshold. Pixel-by-pixel drags must not also select a node.
             if !state.drag_moved && last.distance(cursor) <= 1.5 {
-                return (canvas::event::Status::Captured, None);
+                return (event::Status::Captured, None);
             }
             state.drag_moved = true;
             state.last_cursor = Some(cursor);
@@ -189,10 +205,10 @@ impl GraphCanvas<'_> {
             } else {
                 GraphEvent::Pan(delta)
             };
-            return (canvas::event::Status::Captured, Some(event));
+            return (event::Status::Captured, Some(event));
         }
         let hovered = self.hit_test(cursor, bounds);
-        (canvas::event::Status::Ignored, self.hover(hovered))
+        (event::Status::Ignored, self.hover(hovered))
     }
 
     fn hover(&self, hovered: Option<usize>) -> Option<GraphEvent> {
@@ -801,8 +817,8 @@ fn tag(
         color: ink,
         size: 12.0.into(),
         font: skin.map_font(),
-        horizontal_alignment: alignment::Horizontal::Center,
-        vertical_alignment: alignment::Vertical::Center,
+        align_x: iced::widget::text::Alignment::Center,
+        align_y: alignment::Vertical::Center,
         ..Default::default()
     });
     true
@@ -926,17 +942,17 @@ mod tests {
             let left = mouse::Button::Left;
             map.update(
                 &mut state,
-                Event::Mouse(mouse::Event::ButtonPressed(left)),
+                &Event::Mouse(mouse::Event::ButtonPressed(left)),
                 bounds,
                 cursor,
             );
             map.update(
                 &mut state,
-                Event::Mouse(mouse::Event::ButtonReleased(left)),
+                &Event::Mouse(mouse::Event::ButtonReleased(left)),
                 bounds,
                 cursor,
             )
-            .1
+            .and_then(|action| action.into_inner().0)
         };
         assert_eq!(click(&map), Some(GraphEvent::SelectNode(Some(0))));
         let mut filtered = crate::finder::State::new(&graph);

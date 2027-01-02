@@ -52,11 +52,11 @@ scribe watch --repo . --once
 
 For graph-backed checks, take the `snapshot` directory from `arcana status --repo . --json` and pass it with `--arcana`. Archivist pins that committed generation for the duration of the query. An expired managed generation fails explicitly. Standalone imported graphs remain readable by directory. Archivist never scans or publishes the repository.
 
-Use `scribe check --no-write-cache` on a read-only checkout. It can read an existing validation cache and reports the same diagnostics without saving the cache. Plain `scribe check` still updates the cache.
+Use `scribe check --no-write-cache` on a read-only checkout. It can read an existing validation cache and reports the same diagnostics without saving the cache. Plain `scribe check` still updates the cache. Changes to `drift.retired_patterns` or `drift.ignore_paths` invalidate cached decisions in either mode.
 
 Only `sync` accepts `--dry-run`. The preview calculates proposed changes without creating state. With frontmatter enabled in `archivist.toml`, generated dates use UTC. A changed header can be reformatted. Markdown body bytes are preserved. Keep schema files inside the repository.
 
-An existing handwritten index needs managed markers before Archivist can edit its lists. Moves require a scanned source and an unused destination under the documentation root. Run `scribe undo` to revert the last recorded batch. Undoing a move restores the original document and inbound links. Later edits can block undo. A single sync can record separate frontmatter, index and link batches.
+An existing handwritten index needs managed markers before Archivist can edit its lists. Moves require a scanned source and an unused destination under the documentation root. Run `scribe undo` to revert the last recorded batch. Undoing a move restores the original document and inbound links. Later edits can block undo. A single sync can record separate frontmatter, index and link batches. Outside the documentation root, undo and recovery accept only the exact `reverse-index.md` destinations configured in `reverse_index.roots`.
 
 Run `scribe watch` to keep reconciling after edits. From another terminal, use `scribe demon status` to inspect it or `scribe demon stop` to request a stop at the next poll.
 
@@ -66,9 +66,9 @@ Default state lives under hidden `<repo>/.warlock/archivist/` (overridable via `
 
 ## Write modes and recovery
 
-In `[io]`, `write_mode = "auto"` uses in-place updates to existing single-link files on Windows with a recovery log. Other platforms default to atomic replacement. Use `"atomic"` to force replacement or `"inplace"` to request direct writes. New files, hard links, operations without a log, moves and undo always use atomic replacement. The writer caps `max_concurrent_writes` at 32, `retry_attempts` at 32 and `batch_yield_ms` at 60,000.
+In `[io]`, `write_mode = "auto"` uses in-place updates to existing single-link files on Windows with a recovery log. Other platforms default to atomic replacement. Use `"atomic"` to force replacement or `"inplace"` to request direct writes. New files, hard links, operations without a log and batches recorded for undo always use atomic replacement. The writer caps `max_concurrent_writes` at 32, `retry_attempts` at 32 and `batch_yield_ms` at 60,000.
 
-For `scribe mv` and `scribe undo`, the log covers new files, link edits and deletions. It includes hashes of the old and new `review/ledger.json`. Archivist publishes the new ledger last. A failed save triggers rollback. After an interruption, the next document writer restores the previous files if the old ledger is still present (or still absent on the first move). If the new ledger was published, the writer only clears the leftover log. Unexpected ledger contents stop recovery. Check the working tree before retrying an interrupted undo to avoid undoing an earlier batch.
+Every undoable batch logs document changes and deletions, including generated indexes, link repairs, codemap updates and watch reconciliation. It includes hashes of the old and new `review/ledger.json`. Archivist publishes the new ledger last. A failed save triggers rollback. After an interruption, the next document writer restores the previous files if the old ledger is still present (or still absent on the first batch). If the new ledger was published, the writer only clears the leftover log. Unexpected ledger contents stop recovery. Check the working tree before retrying an interrupted undo to avoid undoing an earlier batch.
 
 Before a document batch, Archivist saves original content and intended output hashes in `txn/pending.json` under the state directory. Before rollback, Archivist checks every entry under the documentation root. It restores matching outputs and skips unchanged originals. Unexpected edits or partial writes stop recovery and preserve the log. Back up both files and log, reconcile the conflicting contents manually, then retry. Keep the log private because it contains document text.
 

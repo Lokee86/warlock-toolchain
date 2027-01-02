@@ -316,3 +316,78 @@ fn interrupted_move_and_undo_recover_deletions_links_and_history() {
     assert!(!b.exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn check_invalidates_cached_decisions_on_drift_policy_changes() {
+    let root = temp_repo("drift-cache");
+    let repo = root.to_str().unwrap();
+    fs::write(root.join("docs/guide.md"), "# Operations\n\nOldName\n").unwrap();
+    let check = ["check", "--repo", repo, "--json"];
+    let readonly = ["check", "--repo", repo, "--json", "--no-write-cache"];
+    let policy = "[drift]\nretired_patterns = [\"OldName\"]\n";
+    let ignored = format!("{policy}ignore_paths = [\"docs/guide.md\"]\n");
+    for (config, code) in [("", 0), (policy, 1), (&ignored, 0), (policy, 1), ("", 0)] {
+        fs::write(root.join("archivist.toml"), config).unwrap();
+        let before = invoke(&readonly);
+        assert_eq!(before.0, code, "{before:?}");
+        assert_eq!(before.1.contains("DRIFT_RETIRED_PATTERN"), code == 1);
+        assert_eq!(invoke(&check), before);
+        assert_eq!(invoke(&readonly), before);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn blocked_ledger_rolls_back_generated_indexes_and_link_repairs() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for (command, flag) in [
+        ("sync", "--indexes"),
+        ("watch", "--once"),
+        ("sync", "--links"),
+    ] {
+        let root = temp_repo("blocked-sync");
+        let repo = root.to_str().unwrap();
+        let state = archivist_core::state_root(&root);
+        let ledger = state.join("review/ledger.json");
+        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+        let original = r#"{"entries":[]}"#;
+        fs::write(&ledger, original).unwrap();
+        let guide = root.join("docs/guide.md");
+        let index = root.join("docs/INDEX.md");
+        let text = if flag == "--links" {
+            "[a](moved/a.md)"
+        } else {
+            "# Guide"
+        };
+        fs::write(&guide, text).unwrap();
+        fs::write(root.join("docs/architecture/a.md"), "# A").unwrap();
+        let args = [command, flag, "--repo", repo];
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&ledger)
+            .unwrap();
+        let failed = invoke(&args);
+        assert_eq!(failed.0, 7, "{failed:?}");
+        drop(lock);
+        assert_eq!(fs::read_to_string(&ledger).unwrap(), original);
+        assert!(!state.join("txn/pending.json").exists());
+        assert!(!index.exists());
+        assert_eq!(fs::read_to_string(&guide).unwrap(), text);
+        assert_eq!(invoke(&args).0, 0);
+        if flag == "--links" {
+            assert!(
+                fs::read_to_string(&guide)
+                    .unwrap()
+                    .contains("architecture/a.md")
+            );
+        } else {
+            assert!(index.exists());
+        }
+        assert_eq!(invoke(&["undo", "--repo", repo]).0, 0);
+        assert!(!index.exists());
+        assert_eq!(fs::read_to_string(&guide).unwrap(), text);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

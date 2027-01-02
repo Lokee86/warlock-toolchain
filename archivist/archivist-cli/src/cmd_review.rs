@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use archivist_core::{StateLock, WriteOptions, apply_updates_with_options, state_root};
+use archivist_core::{StateLock, state_root};
 use archivist_links::{DeclinedDecisions, ReviewLedger, ReviewQueue, plan_link_rewrite};
 use serde_json::json;
 
@@ -221,21 +221,15 @@ fn apply_selected_update(
     description: String,
 ) -> Result<(), (ExitClass, String)> {
     let _lock = archivist_core::filetxn::lock_documents(repo, config, state).map_err(map_err)?;
-    let mut ledger = ReviewLedger::load(state).map_err(map_err)?;
-    let receipts = apply_updates_with_options(
+    ReviewLedger::apply_saved(
         repo,
+        config,
+        state,
         std::slice::from_ref(update),
-        &WriteOptions::from_io_config(&config.io),
-        Some(state),
+        &description,
     )
-    .map_err(map_err)?;
-    ledger.record(
-        description,
-        std::slice::from_ref(update),
-        &receipts,
-        config.review.undo_depth,
-    );
-    ledger.save(state).map_err(map_err)
+    .map(|_| ())
+    .map_err(map_err)
 }
 
 /// Rewrites the single ambiguous link matched by `--source` + `--link` to the

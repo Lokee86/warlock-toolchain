@@ -60,6 +60,9 @@ Arcana owns repository analysis and publication. Lexicon provides reusable langu
 | Flow | Canonical current owner |
 | --- | --- |
 | State selection, incremental scan, publication, recovery and current-source checks | [Arcana application](../../arcana/docs/APPLICATION.md), [State layout and migration](../reference/state-and-migration.md) |
+| Adapter exclusions, dispatch and manifest inputs | [Lexicon semantic acceptance](../../lexicon/docs/SEMANTIC_ACCEPTANCE.md) |
+| Live policy checks and filtered scan ratchets | [Warlock manual](../reference/warlock-manual.md), [Operations](../../warlock-operations/MANUAL.md) |
+| Documentation cache invalidation and undoable writes | [Archivist](../../archivist/docs/README.md) |
 | Combined build, protocol verification, packaging and installation of the [bundled commands](../reference/installation.md#overview) on Windows and Linux x86-64 and macOS Apple Silicon and Intel | [Release workflow](release-workflow.md) |
 | Higher-level agent/task/context orchestration | Warlock or another consumer; not owned by this repository |
 

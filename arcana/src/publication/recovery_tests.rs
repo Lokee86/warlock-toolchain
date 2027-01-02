@@ -642,7 +642,7 @@ fn retained_history_uses_a_readable_pair_in_either_order() {
         );
         let protected = BTreeSet::new();
         let plan = graph_deletions(root, &retained, &protected).unwrap();
-        assert_eq!(plan, [bad.clone()]);
+        assert_eq!(plan.as_slice(), std::slice::from_ref(bad));
         let guard = reclamation_guard(root).unwrap();
         assert_eq!(
             prune_graphs(root, &retained, &protected, &plan, &guard).unwrap(),

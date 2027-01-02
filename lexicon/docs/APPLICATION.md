@@ -23,7 +23,7 @@ Use [Arcana](../../arcana/docs/APPLICATION.md) for repository setup, scan, looku
 
 ## Watch behavior
 
-Arcana watch follows selected repository paths and applies `.lexiconignore`, language scope rules and default exclusions. Individual adapters apply their language-specific inventories. [Go adapter inventory](GO_ADAPTER.md#source-discovery)
+Arcana watch follows selected repository paths and applies `.lexiconignore`, language scope rules and default exclusions. Adapters apply exclusions during discovery so an ignored file cannot resolve a visible call or contribute a finding. The C# bridge passes permitted paths to its compiler helper. Editing an ignored file leaves the snapshot unchanged. After changing `.lexiconignore`, run `arcana scan` to refresh the inventory. See [Go adapter inventory](GO_ADAPTER.md#source-discovery) for Go-specific exclusions.
 
 ## Code map
 

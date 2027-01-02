@@ -2,7 +2,7 @@ use crate::repository_store::{CompactEdgeRecord, CompactRepositoryDelta, Reposit
 use crate::snapshot::OverlayChanges;
 use crate::synthetic::{Edge, EdgeKind};
 
-use super::incremental_diff::{edge_difference, key_difference};
+use super::incremental_diff::key_difference;
 use super::{
     EdgeFact, FactOwnershipError, IncrementalError, NodeKey, RepositoryCompileError,
     normalize_repository_path, relation_to_edge_kind,
@@ -35,8 +35,25 @@ pub(crate) fn compact_edge_changes_from_normalized_store(
 
     let base_facts = base_store.owned_facts(changed_paths)?;
     let base_edges = compile_fact_edges(base_store, &base_facts.edges)?;
-    let current_edges = compile_compact_edges(base_store, current_edges)?;
-    Ok(edge_difference(&base_edges, &current_edges))
+    let mut current_edges = compile_compact_edges(base_store, current_edges)?;
+    current_edges.dedup();
+    let mut changes = OverlayChanges::default();
+    for owners in base_edges.chunk_by(|a, b| a == b) {
+        let edge = owners[0];
+        if current_edges.binary_search(&edge).is_err()
+            && !base_store.has_edge_support_after(edge, owners.len())?
+        {
+            changes.removed.push(edge);
+        }
+    }
+    for edge in current_edges {
+        if base_edges.binary_search(&edge).is_err()
+            && !base_store.has_edge_support_after(edge, 0)?
+        {
+            changes.added.push(edge);
+        }
+    }
+    Ok(changes)
 }
 
 fn normalized_paths(paths: &[String]) -> Result<Vec<String>, FactOwnershipError> {
@@ -95,7 +112,6 @@ fn compile_edges(
         });
     }
     graph_edges.sort_unstable();
-    graph_edges.dedup();
     Ok(graph_edges)
 }
 

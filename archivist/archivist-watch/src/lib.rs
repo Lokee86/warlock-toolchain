@@ -117,6 +117,27 @@ pub fn reconcile_once_scoped(
     scope: &ReconcileScope,
 ) -> Result<WatchCycleReport, ArchivistError> {
     let _lock = lock_documents(repo_root, config, state_root)?;
+    let mut report = reconcile_documents(repo_root, config, ignore, state_root, scope)?;
+    if scope.search {
+        reconcile_search(repo_root, config, ignore, state_root, &mut report)?;
+    }
+    if scope.review {
+        reconcile_review(repo_root, config, ignore, state_root, &mut report)?;
+    }
+    if scope.links {
+        let tree = scan_docs_tree(repo_root, config, ignore)?;
+        report.diagnostics = validate_links(&tree)?;
+    }
+    Ok(report)
+}
+
+fn reconcile_documents(
+    repo_root: &Path,
+    config: &Config,
+    ignore: &IgnoreMatcher,
+    state_root: &Path,
+    scope: &ReconcileScope,
+) -> Result<WatchCycleReport, ArchivistError> {
     let mut report = WatchCycleReport::default();
     if scope.indexes {
         let tree = scan_docs_tree(repo_root, config, ignore)?;
@@ -139,16 +160,6 @@ pub fn reconcile_once_scoped(
             &plan.updates,
             "watch: repair links",
         )?;
-    }
-    if scope.search {
-        reconcile_search(repo_root, config, ignore, state_root, &mut report)?;
-    }
-    if scope.review {
-        reconcile_review(repo_root, config, ignore, state_root, &mut report)?;
-    }
-    if scope.links {
-        let tree = scan_docs_tree(repo_root, config, ignore)?;
-        report.diagnostics = validate_links(&tree)?;
     }
     Ok(report)
 }

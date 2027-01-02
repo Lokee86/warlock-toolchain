@@ -101,13 +101,11 @@ fn pyproject_dependencies(repository: &Repository) -> (Vec<Dependency>, bool) {
     let has_dependencies = project.contains_key("dependencies");
     let mut result = Vec::new();
     if let Some(values) = project.get("dependencies").and_then(toml::Value::as_array) {
-        for value in values {
-            let Some(value) = value.as_str() else {
-                continue;
-            };
-            let Some((name, constraint)) = literal_requirement(value) else {
-                continue;
-            };
+        for (name, constraint) in values
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .filter_map(literal_requirement)
+        {
             result.push(Dependency {
                 name,
                 constraint,
@@ -128,13 +126,11 @@ fn pyproject_dependencies(repository: &Repository) -> (Vec<Dependency>, bool) {
             let Some(values) = values.as_array() else {
                 continue;
             };
-            for value in values {
-                let Some(value) = value.as_str() else {
-                    continue;
-                };
-                let Some((name, constraint)) = literal_requirement(value) else {
-                    continue;
-                };
+            for (name, constraint) in values
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .filter_map(literal_requirement)
+            {
                 result.push(Dependency {
                     name,
                     constraint,

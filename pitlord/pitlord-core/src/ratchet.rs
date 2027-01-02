@@ -151,6 +151,112 @@ impl ScanRatchet {
         self.evaluate_scoped(findings, knot_edges, seed_missing, |_| true)
     }
 
+    fn evaluate_knots(
+        &mut self,
+        findings: &[Finding],
+        candidate_edges: &BTreeSet<CyclicEdge>,
+        seed_missing: bool,
+        outcome: &mut ScanRatchetOutcome,
+    ) {
+        let knot_finding_count = findings
+            .iter()
+            .filter(|f| f.detector == DETECTOR_DEPENDENCY_KNOTS)
+            .count();
+
+        if seed_missing {
+            let additions = candidate_edges
+                .difference(&self.dependency_knot_edges)
+                .count();
+            let removals = self
+                .dependency_knot_edges
+                .difference(candidate_edges)
+                .count();
+            let newly_tracked = !self.dependency_knots_tracked;
+            self.dependency_knots_tracked = true;
+            self.dependency_knot_edges = candidate_edges.clone();
+            outcome.added += additions + usize::from(newly_tracked && additions == 0);
+            outcome.removed += removals;
+            outcome.suppressed += knot_finding_count;
+        } else {
+            let additions: Vec<&CyclicEdge> = candidate_edges
+                .difference(&self.dependency_knot_edges)
+                .collect();
+            let removals_count = self
+                .dependency_knot_edges
+                .difference(candidate_edges)
+                .count();
+
+            if !additions.is_empty() {
+                let base_nodes: BTreeSet<&str> = self
+                    .dependency_knot_edges
+                    .iter()
+                    .flat_map(|e| [e.from.as_str(), e.to.as_str()])
+                    .collect();
+                let total_added = additions.len();
+                for edge in additions {
+                    let both_in_base = base_nodes.contains(edge.from.as_str())
+                        && base_nodes.contains(edge.to.as_str());
+                    let kind_note = if both_in_base {
+                        "newly cyclic dependency between files already in base knots"
+                    } else {
+                        "new cyclic file dependency"
+                    };
+                    let key = format!("{}\x00{}", edge.from, edge.to);
+                    outcome.regressions.push(Finding {
+                        id: finding_id(DETECTOR_DEPENDENCY_KNOTS, &key),
+                        rule_id: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
+                        analyzer: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
+                        detector: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
+                        language: String::new(),
+                        category: "architecture".to_owned(),
+                        disposition: Disposition::Guard,
+                        severity: Severity::High,
+                        scope: Scope {
+                            kind: "dependency-edge".to_owned(),
+                            id: String::new(),
+                            path: edge.from.clone(),
+                            name: format!("{} -> {}", edge.from, edge.to),
+                        },
+                        location: None,
+                        summary: format!(
+                            "new cyclic file dependency: {} -> {}",
+                            edge.from, edge.to
+                        ),
+                        rationale: "Every directed dependency inside a strongly connected component allows changes to circulate through the cycle; the ratchet rejects any addition to the cyclic edge set.".to_owned(),
+                        evidence: vec![
+                            Evidence {
+                                kind: "cyclic-edge-added".to_owned(),
+                                message: format!("{kind_note}: {} -> {}", edge.from, edge.to),
+                            },
+                            Evidence {
+                                kind: "cyclic-edge-regression-count".to_owned(),
+                                message: format!(
+                                    "{total_added} added cyclic file dependencies (base={}, candidate={})",
+                                    self.dependency_knot_edges.len(),
+                                    candidate_edges.len()
+                                ),
+                            },
+                        ],
+                        required_outcome: format!(
+                            "Remove or break the cyclic dependency {} -> {} so no new cyclic edges enter the dependency graph.",
+                            edge.from, edge.to
+                        ),
+                        recommended_action: "Break the return path or route the dependency through an acyclic boundary.".to_owned(),
+                        suggested_fix: None,
+                    });
+                }
+            } else {
+                outcome.suppressed += knot_finding_count;
+                if removals_count > 0 || !self.dependency_knots_tracked {
+                    self.dependency_knots_tracked = true;
+                    self.dependency_knot_edges = candidate_edges.clone();
+                    outcome.tightened += removals_count;
+                    outcome.removed += removals_count;
+                }
+            }
+        }
+    }
+
     /// Missing evidence is a resolution only inside the completed scan scope.
     pub fn evaluate_scoped(
         &mut self,
@@ -167,13 +273,13 @@ impl ScanRatchet {
                 .entries
                 .values()
                 .any(|entry| entry.detector == DETECTOR_DEPENDENCY_KNOTS);
-            if has_legacy_knot_entries && !seed_missing {
-                return Err(PitlordError::policy(
-                    "scan ratchet contains legacy dependency-knots entries without cyclic edges; \
+            if has_legacy_knot_entries {
+                if !seed_missing {
+                    return Err(PitlordError::policy(
+                        "scan ratchet contains legacy dependency-knots entries without cyclic edges; \
                      re-seed the ratchet from the trusted base with --ratchet-seed (unrelated detector entries will be preserved)",
-                ));
-            }
-            if seed_missing && has_legacy_knot_entries {
+                    ));
+                }
                 let before = self.entries.len();
                 self.entries
                     .retain(|_, entry| entry.detector != DETECTOR_DEPENDENCY_KNOTS);
@@ -182,103 +288,7 @@ impl ScanRatchet {
                 live_ids.extend(self.entries.keys().cloned());
             }
 
-            let knot_finding_count = findings
-                .iter()
-                .filter(|f| f.detector == DETECTOR_DEPENDENCY_KNOTS)
-                .count();
-
-            if seed_missing {
-                let additions = candidate_edges
-                    .difference(&self.dependency_knot_edges)
-                    .count();
-                let removals = self
-                    .dependency_knot_edges
-                    .difference(candidate_edges)
-                    .count();
-                let newly_tracked = !self.dependency_knots_tracked;
-                self.dependency_knots_tracked = true;
-                self.dependency_knot_edges = candidate_edges.clone();
-                outcome.added += additions + usize::from(newly_tracked && additions == 0);
-                outcome.removed += removals;
-                outcome.suppressed += knot_finding_count;
-            } else {
-                let additions: Vec<&CyclicEdge> = candidate_edges
-                    .difference(&self.dependency_knot_edges)
-                    .collect();
-                let removals_count = self
-                    .dependency_knot_edges
-                    .difference(candidate_edges)
-                    .count();
-
-                if !additions.is_empty() {
-                    let base_nodes: BTreeSet<&str> = self
-                        .dependency_knot_edges
-                        .iter()
-                        .flat_map(|e| [e.from.as_str(), e.to.as_str()])
-                        .collect();
-                    let total_added = additions.len();
-                    for edge in additions {
-                        let both_in_base = base_nodes.contains(edge.from.as_str())
-                            && base_nodes.contains(edge.to.as_str());
-                        let kind_note = if both_in_base {
-                            "newly cyclic dependency between files already in base knots"
-                        } else {
-                            "new cyclic file dependency"
-                        };
-                        let key = format!("{}\x00{}", edge.from, edge.to);
-                        outcome.regressions.push(Finding {
-                            id: finding_id(DETECTOR_DEPENDENCY_KNOTS, &key),
-                            rule_id: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
-                            analyzer: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
-                            detector: DETECTOR_DEPENDENCY_KNOTS.to_owned(),
-                            language: String::new(),
-                            category: "architecture".to_owned(),
-                            disposition: Disposition::Guard,
-                            severity: Severity::High,
-                            scope: Scope {
-                                kind: "dependency-edge".to_owned(),
-                                id: String::new(),
-                                path: edge.from.clone(),
-                                name: format!("{} -> {}", edge.from, edge.to),
-                            },
-                            location: None,
-                            summary: format!(
-                                "new cyclic file dependency: {} -> {}",
-                                edge.from, edge.to
-                            ),
-                            rationale: "Every directed dependency inside a strongly connected component allows changes to circulate through the cycle; the ratchet rejects any addition to the cyclic edge set.".to_owned(),
-                            evidence: vec![
-                                Evidence {
-                                    kind: "cyclic-edge-added".to_owned(),
-                                    message: format!("{kind_note}: {} -> {}", edge.from, edge.to),
-                                },
-                                Evidence {
-                                    kind: "cyclic-edge-regression-count".to_owned(),
-                                    message: format!(
-                                        "{total_added} added cyclic file dependencies (base={}, candidate={})",
-                                        self.dependency_knot_edges.len(),
-                                        candidate_edges.len()
-                                    ),
-                                },
-                            ],
-                            required_outcome: format!(
-                                "Remove or break the cyclic dependency {} -> {} so no new cyclic edges enter the dependency graph.",
-                                edge.from, edge.to
-                            ),
-                            recommended_action: "Break the return path or route the dependency through an acyclic boundary.".to_owned(),
-                            suggested_fix: None,
-                        });
-                    }
-                } else {
-                    outcome.suppressed += knot_finding_count;
-                    if removals_count > 0 || !self.dependency_knots_tracked {
-                        self.dependency_knots_tracked = true;
-                        self.dependency_knot_edges = candidate_edges.clone();
-                        outcome.tightened += removals_count;
-                        outcome.removed += removals_count;
-                    }
-                }
-            }
+            self.evaluate_knots(findings, candidate_edges, seed_missing, &mut outcome);
         }
 
         // Evaluate all non-knot findings (or all findings when knot_edges is None).

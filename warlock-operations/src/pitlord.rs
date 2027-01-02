@@ -167,25 +167,34 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
         }
         Err(error) => return Err(failure(error)),
     };
-    let text = stdout.text();
-    let warnings = stderr.text();
     if code != 0 && !(code == 1 && allow_gate) {
-        return Err(Error::new("command_failed", warnings.trim()));
+        return Err(Error::new("command_failed", stderr.text().trim()));
     }
     output["passed"] = json!(code == 0);
     output["exit_code"] = json!(code);
-    output["warnings"] = json!(warnings.lines().collect::<Vec<_>>());
+    output["warnings"] = json!(stderr.text().lines().collect::<Vec<_>>());
+    finish_report(workspace, &command, format, options, output, &stdout.text())
+}
+
+fn finish_report(
+    workspace: &Workspace,
+    command: &str,
+    format: &str,
+    options: &Fields,
+    mut output: Value,
+    text: &str,
+) -> Result<Value> {
     if options.enabled("save_report") {
         let artifact = workspace.artifact_dir("report-")?;
         let report = artifact.path().join(format!("{command}.{format}"));
-        fs::write(&report, &text)?;
+        fs::write(&report, text)?;
         let _ = artifact.keep();
         output["artifact"] = workspace.artifact(&report);
     }
     output["result"] = if command == "validate" || format == "dot" {
         json!(text.trim())
     } else {
-        serde_json::from_str(&text)?
+        serde_json::from_str(text)?
     };
     Ok(output)
 }

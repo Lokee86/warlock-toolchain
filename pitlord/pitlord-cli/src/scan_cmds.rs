@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +10,10 @@ use pitlord_calibrate::{
     verify_mutation, verify_revision, verify_worktree_diff, write_calibration_json,
     write_calibration_text, write_mutation_json, write_mutation_text,
 };
-use pitlord_core::{GraphSource, InspectOptions, PitlordError, ScanRatchet, finalize_scan_result};
+use pitlord_core::{
+    CyclicEdge, GraphSource, InspectOptions, PitlordError, ScanRatchet, ScanResult,
+    finalize_scan_result,
+};
 #[cfg(feature = "docs")]
 use pitlord_docguard::{
     ChangeDetector, CodemapProvider, DdocsCliProvider, GitCliChangeDetector, load_code_files,
@@ -38,9 +41,6 @@ pub fn run_scan(
         .opt_non_empty("guard-analyzers")
         .map(split_comma_list)
         .unwrap_or_default();
-    let ratchet_file = parsed.opt_non_empty("ratchet").map(PathBuf::from);
-    let ratchet_tighten = parsed.flag_bool("ratchet-tighten");
-    let ratchet_seed = parsed.flag_bool("ratchet-seed");
     let format = resolve_format(&parsed)?;
     let default_jobs = std::thread::available_parallelism()
         .map(usize::from)
@@ -79,7 +79,7 @@ pub fn run_scan(
         loader: Some(&source),
         analyzers: Some(analyzers),
     };
-    let (mut result, knot_edges) = engine.run_with_knot_edges(&ScanInput {
+    let (result, knot_edges) = engine.run_with_knot_edges(&ScanInput {
         repo_root: repo_path.to_path_buf(),
         snapshot_path: snapshot_path.to_path_buf(),
         path_prefix,
@@ -88,41 +88,7 @@ pub fn run_scan(
         timeout: Some(timeout),
     })?;
 
-    if let Some(ratchet_path) = ratchet_file {
-        output.verbose(format_args!(
-            "comparing {} findings with the ratchet",
-            result.findings.len()
-        ));
-        output.detail(format_args!(
-            "ratchet={ratchet_path:?} seed={ratchet_seed} tighten={ratchet_tighten}"
-        ));
-        let mut ratchet = ScanRatchet::load(&ratchet_path)?;
-        let prefix = &result.scope.path;
-        if prefix != "." && knot_edges.is_some() && (ratchet_seed || ratchet_tighten) {
-            return Err(PitlordError::invalid(
-                "dependency-knots ratchet updates require a full repository scan",
-            ));
-        }
-        let outcome = ratchet.evaluate_scoped(
-            &result.findings,
-            knot_edges.as_ref(),
-            ratchet_seed,
-            |entry| {
-                detectors.contains(&entry.detector)
-                    && pitlord_core::path::matches_path_prefixes(
-                        &entry.path,
-                        std::slice::from_ref(prefix),
-                    )
-            },
-        )?;
-        if (ratchet_seed || (ratchet_tighten && outcome.regressions.is_empty()))
-            && outcome.changed()
-        {
-            ratchet.save(&ratchet_path)?;
-        }
-        result.findings = outcome.regressions;
-        result = finalize_scan_result(result);
-    }
+    let result = apply_scan_ratchet(&parsed, &output, result, knot_edges.as_ref(), &detectors)?;
 
     output.verbose(format_args!(
         "{} findings, {} guard failures",
@@ -139,6 +105,43 @@ pub fn run_scan(
     )?;
 
     Ok(u8::from(result.summary.guard > 0))
+}
+
+fn apply_scan_ratchet(
+    parsed: &ParsedArgs,
+    output: &Output,
+    mut result: ScanResult,
+    knot_edges: Option<&BTreeSet<CyclicEdge>>,
+    detectors: &HashSet<String>,
+) -> Result<ScanResult, PitlordError> {
+    let Some(ratchet_path) = parsed.opt_non_empty("ratchet").map(Path::new) else {
+        return Ok(result);
+    };
+    let ratchet_tighten = parsed.flag_bool("ratchet-tighten");
+    let ratchet_seed = parsed.flag_bool("ratchet-seed");
+    output.verbose(format_args!(
+        "comparing {} findings with the ratchet",
+        result.findings.len()
+    ));
+    output.detail(format_args!(
+        "ratchet={ratchet_path:?} seed={ratchet_seed} tighten={ratchet_tighten}"
+    ));
+    let mut ratchet = ScanRatchet::load(ratchet_path)?;
+    let prefix = &result.scope.path;
+    if prefix != "." && knot_edges.is_some() && (ratchet_seed || ratchet_tighten) {
+        return Err(PitlordError::invalid(
+            "dependency-knots ratchet updates require a full repository scan",
+        ));
+    }
+    let outcome = ratchet.evaluate_scoped(&result.findings, knot_edges, ratchet_seed, |entry| {
+        detectors.contains(&entry.detector)
+            && pitlord_core::path::matches_path_prefixes(&entry.path, std::slice::from_ref(prefix))
+    })?;
+    if (ratchet_seed || (ratchet_tighten && outcome.regressions.is_empty())) && outcome.changed() {
+        ratchet.save(ratchet_path)?;
+    }
+    result.findings = outcome.regressions;
+    Ok(finalize_scan_result(result))
 }
 
 fn write_scan_report(

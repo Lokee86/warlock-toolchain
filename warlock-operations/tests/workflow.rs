@@ -315,13 +315,48 @@ fn native_index_graph_refactor_and_policy_workflow() {
         .unwrap();
     assert!(check.approval().is_none());
     assert_eq!(check.execute(false).unwrap()["passed"], true);
+    fs::write(repo.join("invalid.json"), r#"{"version":99}"#).unwrap();
+    let invalid = ws
+        .prepare("warlock_pitlord_check", &json!({"policy":"invalid.json"}))
+        .unwrap();
+    assert_eq!(invalid.execute(false).unwrap_err().code, "command_failed");
+
+    let tools = [
+        ("warlock_pitlord_check", json!({"policy":"cc.json"})),
+        ("warlock_pitlord_scan", json!({})),
+    ];
+    let assert_stale = || {
+        for (tool, args) in &tools {
+            let stale = call(&ws, tool, args.clone());
+            assert_eq!(stale["exit_code"], 3, "{stale}");
+            assert_eq!(stale["passed"], false);
+            assert!(
+                stale["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("stale")
+            );
+        }
+    };
+    let added = repo.join("src/unowned.rs");
+    fs::write(&added, "pub fn unowned() {}").unwrap();
+    assert_stale();
+    for (tool, mut args) in tools.clone() {
+        args["snapshot"] = before.clone();
+        assert_eq!(call(&ws, tool, args)["exit_code"], 0);
+    }
+    fs::remove_file(added).unwrap();
     // Same-length source edits invalidate the snapshot even if spans still fit.
     let indexed = fs::read_to_string(&entry).unwrap();
     fs::write(&entry, indexed.replace("route", "other")).unwrap();
-    let stale = call(&ws, "warlock_pitlord_check", json!({"policy":"cc.json"}));
-    assert_eq!(stale["passed"], false, "{stale}");
-    assert!(stale.to_string().contains("stale"), "{stale}");
+    assert_stale();
+    fs::remove_file(&entry).unwrap();
+    assert_stale();
     fs::write(&entry, indexed).unwrap();
+    let ignore = repo.join(".lexiconignore");
+    fs::write(&ignore, "src/lib.rs\n").unwrap();
+    assert_stale();
+    fs::remove_file(ignore).unwrap();
     call(&ws, "warlock_pitlord_baseline", json!({"policy":"cc.json"}));
     assert_eq!(
         fs::read_to_string(repo.join("limits.json")).unwrap(),

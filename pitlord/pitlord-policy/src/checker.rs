@@ -40,6 +40,15 @@ pub fn run_with_tightening(
     source: &dyn GraphSource,
     allow_tightening: bool,
 ) -> Result<CheckResult, PitlordError> {
+    run_with_options(request, source, allow_tightening, false)
+}
+
+pub fn run_with_options(
+    request: &CheckRequest,
+    source: &dyn GraphSource,
+    allow_tightening: bool,
+    verify_current: bool,
+) -> Result<CheckResult, PitlordError> {
     let policy_path = non_empty_path(request.policy_path.as_ref());
     let homunculus_path = non_empty_path(request.homunculus_manifest.as_ref());
     if policy_path.is_some() == homunculus_path.is_some() {
@@ -68,14 +77,12 @@ pub fn run_with_tightening(
     } else {
         request.repository.as_path()
     };
-    let snapshot_path = if requires_graph(&document) {
-        pitlord_arcana::resolve_snapshot(
-            repository_root,
-            non_empty_path(request.snapshot.as_ref()),
-        )?
-    } else {
-        pitlord_arcana::ResolvedSnapshot::default()
-    };
+    let snapshot_path = pitlord_arcana::snapshot::resolve_for_evaluation(
+        repository_root,
+        non_empty_path(request.snapshot.as_ref()),
+        verify_current,
+        requires_graph(&document),
+    )?;
 
     let mut result = evaluate(
         document,

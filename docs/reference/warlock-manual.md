@@ -183,6 +183,8 @@ pitlord scan --repo /path/to/repo --json
 pitlord scan --repo /path/to/repo --format sarif
 ```
 
+Warlock review and MCP policy operations verify automatically selected graphs against the current checkout. Stale inputs or a changed generation return state error `3`. Refresh with `arcana scan`. An explicit historical selection stays pinned. Use `--verify-current` with `--snapshot` to require a current graph in a Pitlord check or scan.
+
 For an external store, select the same `ARCANA_STATE_DIR` or supply `pitlord scan --repo . --snapshot "$GRAPH"` with the graph directory reported by Arcana.
 
 | Analyzer group | Analyzers included |
@@ -210,8 +212,10 @@ Define explicit area ownership, allowed import edges, and complexity limits in a
 ### Baselines, universal ratcheting, and snapshot diffs
 
 - **Policy baselines (`pitlord baseline`):** Capture existing violations into a reviewed baseline file, then enforce `pitlord check --baseline <FILE> --ratchet` so legacy debt can only shrink and new violations fail CI immediately.
-- **Scan ratchets (`pitlord scan --ratchet <FILE>`):** Seed (`--ratchet-seed`) or tighten (`--ratchet-tighten`) a universal ratchet across all 13 scan analyzers — including full directed cyclic-edge comparison for `dependency-knots`.
+- **Scan ratchets (`pitlord scan --ratchet <FILE>`):** Seed with `--ratchet-seed` or tighten with `--ratchet-tighten`. Filtered writes preserve ceilings outside the selected paths and detectors. Omit path filters when writing `dependency-knots` ceilings so every cyclic edge is included.
 - **Snapshot diffs (`pitlord diff`):** Compare diagnostics between a base and candidate snapshot (`--base`, `--candidate`, `--json`) to isolate newly introduced regressions in pull requests.
+
+Pitlord rejects unknown options, duplicate command flags and unexpected positional arguments with exit code `2` before evaluation or ratchet writes.
 
 **Pitlord exit codes (`warlock.diagnostic.v1`):**
 - `0` — clean pass (no blocking findings)

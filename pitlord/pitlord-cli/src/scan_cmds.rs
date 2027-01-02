@@ -29,10 +29,7 @@ pub fn run_scan(
     version: &str,
     output: Output,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(
-        args,
-        &["json", "ratchet-tighten", "ratchet-seed", "verify-current"],
-    )?;
+    let parsed = ParsedArgs::parse("scan", args)?;
     let repo = parsed.get_or("repo", ".");
     let path_prefix = parsed.get_or("path-prefix", ".");
     let explicit_analyzers = parsed.opt_non_empty("analyzers");
@@ -65,13 +62,19 @@ pub fn run_scan(
         "repo={repo:?} scope={path_prefix:?} analyzers={analyzers_spec:?} timeout={timeout:?}"
     ));
     let repo_path = Path::new(&repo);
-    let snapshot_path = scan_snapshot(&parsed, repo_path, analyzers_require_graph(&analyzers))?;
+    let snapshot_path = pitlord_arcana::snapshot::resolve_for_evaluation(
+        repo_path,
+        parsed.opt_non_empty("snapshot").map(Path::new),
+        parsed.flag_bool("verify-current"),
+        analyzers_require_graph(&analyzers),
+    )?;
     output.detail(format_args!(
         "snapshot={snapshot_path:?} verify-current={}",
         parsed.flag_bool("verify-current")
     ));
 
     let source = RepositoryGraphSource::new();
+    let detectors: HashSet<_> = analyzers.iter().map(|a| a.metadata().id).collect();
     let engine = ScanEngine {
         loader: Some(&source),
         analyzers: Some(analyzers),
@@ -94,10 +97,23 @@ pub fn run_scan(
             "ratchet={ratchet_path:?} seed={ratchet_seed} tighten={ratchet_tighten}"
         ));
         let mut ratchet = ScanRatchet::load(&ratchet_path)?;
-        let outcome = ratchet.evaluate_and_ratchet_with_knots(
+        let prefix = &result.scope.path;
+        if prefix != "." && knot_edges.is_some() && (ratchet_seed || ratchet_tighten) {
+            return Err(PitlordError::invalid(
+                "dependency-knots ratchet updates require a full repository scan",
+            ));
+        }
+        let outcome = ratchet.evaluate_scoped(
             &result.findings,
             knot_edges.as_ref(),
             ratchet_seed,
+            |entry| {
+                detectors.contains(&entry.detector)
+                    && pitlord_core::path::matches_path_prefixes(
+                        &entry.path,
+                        std::slice::from_ref(prefix),
+                    )
+            },
         )?;
         if (ratchet_seed || (ratchet_tighten && outcome.regressions.is_empty()))
             && outcome.changed()
@@ -123,24 +139,6 @@ pub fn run_scan(
     )?;
 
     Ok(u8::from(result.summary.guard > 0))
-}
-
-fn scan_snapshot(
-    parsed: &ParsedArgs,
-    repo: &Path,
-    needs_graph: bool,
-) -> Result<ResolvedSnapshot, PitlordError> {
-    let explicit = parsed.opt_non_empty("snapshot").map(Path::new);
-    if parsed.flag_bool("verify-current") {
-        let path = explicit
-            .ok_or_else(|| PitlordError::invalid("--verify-current requires --snapshot"))?;
-        return pitlord_arcana::snapshot::verify_current_snapshot(repo, path);
-    }
-    if needs_graph {
-        resolve_snapshot(repo, explicit)
-    } else {
-        Ok(ResolvedSnapshot::default())
-    }
 }
 
 fn write_scan_report(
@@ -170,7 +168,7 @@ fn write_scan_report(
 }
 
 pub fn run_inspect(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("inspect", args)?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let path_prefix = parsed.get_or("path-prefix", ".");
@@ -208,7 +206,7 @@ pub fn run_inspect(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlor
 
 #[cfg(feature = "docs")]
 pub fn run_docs(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("docs", args)?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let docs_root = parsed
@@ -245,7 +243,7 @@ pub fn run_docs(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordEr
 }
 
 pub fn run_calibrate(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["fail-on-mismatch", "json", "skip-revision-check"])?;
+    let parsed = ParsedArgs::parse("calibrate", args)?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let reference_raw = parsed.opt_non_empty("reference");
@@ -319,7 +317,7 @@ fn write_calibration(
 }
 
 pub fn run_verify_mutation(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("verify-mutation", args)?;
     let manifest_raw = parsed.opt_non_empty("manifest");
     let baseline_raw = parsed.opt_non_empty("baseline-snapshot");
     let mutated_raw = parsed

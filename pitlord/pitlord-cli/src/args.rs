@@ -3,71 +3,116 @@ use std::time::Duration;
 
 use pitlord_core::PitlordError;
 
-/// Minimal Go `flag`-compatible argument parser supporting `-flag`, `--flag`,
-/// `-flag=val`, `--flag=val`, boolean flags, and repeatable flags.
+/// Value-taking options shared by the process frontend and embedded CLI.
+pub fn value_flags(command: &str) -> &'static [&'static str] {
+    macro_rules! repository_flags {
+        ($($flag:literal),+) => {
+            &["--repo", "--snapshot", "--format", "--timeout", "--arcana", $($flag),+]
+        };
+    }
+    match command {
+        "validate" => &[
+            "--policy",
+            "--baseline",
+            "--homunculus-manifest",
+            "--homunculus-mutation",
+            "--format",
+        ],
+        "check" => repository_flags!("--policy", "--homunculus-manifest", "--baseline"),
+        "baseline" => repository_flags!("--policy", "--homunculus-manifest", "--output"),
+        "diff" => repository_flags!("--before-snapshot", "--after-snapshot", "--policy"),
+        "analyze" => repository_flags!(
+            "--policy",
+            "--scope",
+            "--scope-exclude",
+            "--ownership-kinds",
+            "--relations",
+            "--example-limit"
+        ),
+        "generate" => &["--homunculus-manifest", "--output"],
+        "scan" => repository_flags!("--analyzers", "--guard-analyzers", "--jobs"),
+        "inspect" => repository_flags!("--relations", "--min-community-size", "--limit"),
+        "docs" => repository_flags!("--docs-root", "--ddocs-root", "--changed-from", "--ddocs"),
+        "calibrate" => repository_flags!("--reference"),
+        "verify-mutation" => {
+            repository_flags!("--manifest", "--baseline-snapshot", "--mutated-snapshot")
+        }
+        _ => &[],
+    }
+}
+
+pub fn literal_value_flags(command: &str) -> &'static [&'static str] {
+    match command {
+        "scan" => &["--path-prefix", "--ratchet"],
+        "inspect" => &["--path-prefix"],
+        "schema" => &["--kind"],
+        _ => &[],
+    }
+}
+
+pub(crate) fn boolean_flag(command: &str, name: &str) -> bool {
+    name == "json"
+        || matches!(
+            (command, name),
+            ("check", "no-tighten" | "ratchet" | "verify-current")
+                | (
+                    "scan",
+                    "ratchet-seed" | "ratchet-tighten" | "verify-current"
+                )
+                | ("diff", "full")
+                | ("calibrate", "fail-on-mismatch" | "skip-revision-check")
+        )
+}
+
 #[derive(Debug, Default)]
 pub struct ParsedArgs {
-    pub flags: BTreeMap<String, Vec<String>>,
-    pub bools: BTreeMap<String, bool>,
-    pub positionals: Vec<String>,
+    flags: BTreeMap<String, String>,
+    bools: BTreeMap<String, bool>,
 }
 
 impl ParsedArgs {
-    pub fn parse(args: &[String], bool_flags: &[&str]) -> Result<Self, PitlordError> {
+    pub fn parse(command: &str, args: &[String]) -> Result<Self, PitlordError> {
         let mut out = Self::default();
-        let mut i = 0;
-        while i < args.len() {
-            let arg = &args[i];
-            if arg == "--" {
-                out.positionals.extend_from_slice(&args[i + 1..]);
+        let values = value_flags(command);
+        let literals = literal_value_flags(command);
+        let mut args = args.iter().map(String::as_str);
+        while let Some(arg) = args.next() {
+            if arg == "--" && args.len() == 0 {
                 break;
             }
-            if !arg.starts_with('-') || arg == "-" {
-                out.positionals.push(arg.clone());
-                i += 1;
-                continue;
-            }
-            let trimmed = arg.trim_start_matches('-');
-            if let Some((name, val)) = trimmed.split_once('=') {
-                if bool_flags.contains(&name) {
-                    let b = match val {
-                        "1" | "t" | "T" | "true" | "TRUE" | "True" => true,
-                        "0" | "f" | "F" | "false" | "FALSE" | "False" => false,
-                        _ => {
-                            return Err(PitlordError::invalid(format!(
-                                "invalid boolean value \"{val}\" for -{name}"
-                            )));
-                        }
-                    };
-                    out.bools.insert(name.to_owned(), b);
-                } else {
-                    out.flags
-                        .entry(name.to_owned())
-                        .or_default()
-                        .push(val.to_owned());
-                }
-                i += 1;
-            } else if bool_flags.contains(&trimmed) {
-                out.bools.insert(trimmed.to_owned(), true);
-                i += 1;
+            let raw = arg
+                .strip_prefix("--")
+                .or_else(|| arg.strip_prefix('-'))
+                .ok_or_else(|| PitlordError::invalid(format!("unexpected argument {arg}")))?;
+            let (name, value) = raw
+                .split_once('=')
+                .map_or((raw, None), |(k, v)| (k, Some(v)));
+            let duplicate = if boolean_flag(command, name) {
+                let enabled = parse_switch(name, value.unwrap_or("true"))?;
+                out.bools.insert(name.to_owned(), enabled).is_some()
             } else {
-                let Some(val) = args.get(i + 1) else {
+                let flag = format!("--{name}");
+                if !values.contains(&flag.as_str()) && !literals.contains(&flag.as_str()) {
                     return Err(PitlordError::invalid(format!(
-                        "flag needs an argument: -{trimmed}"
+                        "unknown flag {flag} for {command}"
                     )));
-                };
+                }
+                let value = value.or_else(|| args.next()).ok_or_else(|| {
+                    PitlordError::invalid(format!("flag needs an argument: -{name}"))
+                })?;
                 out.flags
-                    .entry(trimmed.to_owned())
-                    .or_default()
-                    .push(val.clone());
-                i += 2;
+                    .insert(name.to_owned(), value.to_owned())
+                    .is_some()
+            };
+            if duplicate {
+                return Err(PitlordError::invalid(format!("duplicate flag --{name}")));
             }
         }
         Ok(out)
     }
 
     pub fn last(&self, name: &str) -> Option<&str> {
-        self.flags.get(name)?.last().map(String::as_str)
+        self.flags.get(name).map(String::as_str)
     }
 
     pub fn opt_non_empty(&self, name: &str) -> Option<&str> {
@@ -95,6 +140,16 @@ impl ParsedArgs {
             )));
         }
         Ok(val)
+    }
+}
+
+fn parse_switch(name: &str, val: &str) -> Result<bool, PitlordError> {
+    match val {
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => Ok(true),
+        "0" | "f" | "F" | "false" | "FALSE" | "False" => Ok(false),
+        _ => Err(PitlordError::invalid(format!(
+            "invalid boolean value \"{val}\" for -{name}"
+        ))),
     }
 }
 
@@ -179,16 +234,16 @@ mod tests {
 
     #[test]
     fn parses_go_flags_and_durations() {
-        let raw: Vec<String> = ["-policy", "p.json", "--timeout=2m30s", "--strict"]
+        let raw: Vec<String> = ["-policy", "p.json", "--timeout=2m30s", "--no-tighten"]
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let parsed = ParsedArgs::parse(&raw, &["strict"]).unwrap();
+        let parsed = ParsedArgs::parse("check", &raw).unwrap();
         assert_eq!(parsed.last("policy"), Some("p.json"));
         assert_eq!(
             parse_go_duration(parsed.last("timeout").unwrap()).unwrap(),
             Duration::from_secs(150)
         );
-        assert!(parsed.flag_bool("strict"));
+        assert!(parsed.flag_bool("no-tighten"));
     }
 }

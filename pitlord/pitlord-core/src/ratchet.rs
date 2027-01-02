@@ -148,6 +148,17 @@ impl ScanRatchet {
         knot_edges: Option<&BTreeSet<CyclicEdge>>,
         seed_missing: bool,
     ) -> Result<ScanRatchetOutcome, PitlordError> {
+        self.evaluate_scoped(findings, knot_edges, seed_missing, |_| true)
+    }
+
+    /// Missing evidence is a resolution only inside the completed scan scope.
+    pub fn evaluate_scoped(
+        &mut self,
+        findings: &[Finding],
+        knot_edges: Option<&BTreeSet<CyclicEdge>>,
+        seed_missing: bool,
+        covered: impl Fn(&ScanRatchetEntry) -> bool,
+    ) -> Result<ScanRatchetOutcome, PitlordError> {
         let mut outcome = ScanRatchetOutcome::default();
         let mut live_ids = BTreeSet::new();
 
@@ -322,16 +333,10 @@ impl ScanRatchet {
             }
         }
 
-        let stale: Vec<String> = self
-            .entries
-            .keys()
-            .filter(|id| !live_ids.contains(*id))
-            .cloned()
-            .collect();
-        for id in stale {
-            self.entries.remove(&id);
-            outcome.removed += 1;
-        }
+        let before = self.entries.len();
+        self.entries
+            .retain(|id, entry| live_ids.contains(id) || !covered(entry));
+        outcome.removed += before - self.entries.len();
 
         Ok(outcome)
     }

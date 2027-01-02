@@ -46,7 +46,7 @@ If `warlock_arcana_set_languages` reports that the selection was saved before ca
 ## Architecture policies, complexity, and baselines
 
 - Inspect schemas and validate drafts with `warlock_pitlord_schema` and `warlock_pitlord_validate`.
-- Evaluate rules with `warlock_pitlord_check` (supports `forbid_dependency`, `require_ownership`, `forbid_area_cycles`, content/path rules, and `max_cyclomatic_complexity` with file/function ignores and auto-tightening ratchet files). A completed gate can return `passed: false` alongside its full diagnostic report.
+- Evaluate rules with `warlock_pitlord_check` (supports `forbid_dependency`, `require_ownership`, `forbid_area_cycles`, content/path rules, and `max_cyclomatic_complexity` with file/function ignores and auto-tightening ratchet files). Automatic graph selection for checks and scans verifies the pinned generation against the checkout. On state error `3`, refresh the graph before retrying. A completed gate can return `passed: false` alongside its full diagnostic report.
 - Inspect area coupling with `warlock_pitlord_analyze` and run structural/semantic detectors with `warlock_pitlord_scan`.
 - Preview baseline JSON with `warlock_pitlord_baseline`, then persist reviewed changes with `warlock_pitlord_save` (supplying the current file's SHA-256 when updating an existing file).
 

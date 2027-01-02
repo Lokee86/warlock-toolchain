@@ -180,3 +180,29 @@ fn extracts_metrics_and_ratchets_all_pitlord_scan_detectors() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn empty_scan_prunes_only_completed_detectors_and_paths() {
+    let mut ratchet = ScanRatchet::default();
+    let finding = |id: &str, detector: &str, path: &str| {
+        let mut f = make_finding(id, detector, "", vec![]);
+        f.scope.path = path.to_owned();
+        f
+    };
+    let findings = [
+        finding("one", "swallowed-error", "one/app.py"),
+        finding("two", "swallowed-error", "one-more/app.py"),
+        finding("cc", "cyclomatic-complexity", "one/app.py"),
+    ];
+    ratchet.evaluate_and_ratchet(&findings, true);
+    let outcome = ratchet
+        .evaluate_scoped(&[], None, false, |entry| {
+            entry.detector == "swallowed-error"
+                && pitlord_core::path::matches_path_prefixes(&entry.path, &["one".into()])
+        })
+        .unwrap();
+    assert_eq!(outcome.removed, 1);
+    assert!(ratchet.entries.contains_key("two"));
+    assert!(ratchet.entries.contains_key("cc"));
+    assert_eq!(ratchet.evaluate_and_ratchet(&[], false).removed, 2);
+}

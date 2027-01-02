@@ -927,6 +927,34 @@ fn initialization_returns_one_receipt_when_scribe_is_unavailable() {
 }
 
 #[test]
+fn review_verifies_the_implicit_pin_and_propagates_state_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let log = temp.path().join("invocations.log");
+    let bundle = make_bundle(&temp.path().join("bundle"), &["pitlord", "scribe"]);
+    let repo = temp.path().join("repo");
+    let adapters = bundle.join("adapters");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir_all(adapters.join("python")).unwrap();
+    fs::write(repo.join("base.py"), "def base(): pass\n").unwrap();
+    arcana::Arcana::initialize_with_languages(&repo, &adapters, &["python".into()]).unwrap();
+
+    let out = warlock()
+        .arg("--bundle")
+        .arg(bundle)
+        .args(["review", "--json", "--repo"])
+        .arg(repo)
+        .env("WARLOCK_STUB_LOG", &log)
+        .env("WARLOCK_STUB_EXIT_PITLORD", "3")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr_text(&out));
+    assert_eq!(stdout_json(&out)["pitlord"]["exit_code"], 3);
+    let calls = logged(&log);
+    let pitlord = calls.iter().find(|e| e.starts_with("pitlord")).unwrap();
+    assert!(pitlord.contains("--snapshot") && pitlord.contains("--verify-current"));
+}
+
+#[test]
 fn review_passes_one_explicit_graph_to_both_readers() {
     let temp = tempfile::tempdir().unwrap();
     let log = temp.path().join("invocations.log");
@@ -956,6 +984,7 @@ fn review_passes_one_explicit_graph_to_both_readers() {
             "{entry}"
         );
     }
+    assert!(!calls.iter().any(|a| a.contains("--verify-current")));
     let rejected = review(&["--snapshot", "one", "--snapshot=two"]);
     assert_eq!(rejected.status.code(), Some(2));
     assert_eq!(logged(&log), calls);

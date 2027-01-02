@@ -44,6 +44,25 @@ pub fn resolve_snapshot(
     resolve_current(repo, &state, None)
 }
 
+/// Hosts pin a graph across tools. An automatically selected pin is still live.
+pub fn resolve_for_evaluation(
+    repo: &Path,
+    explicit: Option<&Path>,
+    verify_current: bool,
+    needs_graph: bool,
+) -> Result<ResolvedSnapshot, PitlordError> {
+    if verify_current {
+        let path = explicit
+            .ok_or_else(|| PitlordError::invalid("--verify-current requires --snapshot"))?;
+        return verify_current_snapshot(repo, path);
+    }
+    if needs_graph {
+        resolve_snapshot(repo, explicit)
+    } else {
+        Ok(ResolvedSnapshot::default())
+    }
+}
+
 /// A live check of an explicitly selected graph must still refer to the
 /// current generation of its own store, even if a compaction retained S.
 pub fn verify_current_snapshot(

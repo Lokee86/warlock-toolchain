@@ -89,12 +89,7 @@ pub fn json_diagnostics_enabled(arguments: &[String]) -> bool {
         if arg.starts_with('-')
             && arg != "-"
             && !arg.contains('=')
-            && !matches!(
-                (command, arg.trim_start_matches('-')),
-                ("check", "no-tighten")
-                    | ("diff", "full")
-                    | ("calibrate", "fail-on-mismatch" | "skip-revision-check")
-            )
+            && !crate::args::boolean_flag(command, arg.trim_start_matches('-'))
         {
             iter.next();
         }

@@ -8,6 +8,7 @@ use super::source::LineIndex;
 
 #[derive(Debug)]
 pub struct Repository {
+    pub policy: crate::IgnorePolicy,
     pub root: PathBuf,
     pub name: String,
     pub directories: Vec<String>,

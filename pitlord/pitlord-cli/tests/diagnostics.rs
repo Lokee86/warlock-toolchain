@@ -12,6 +12,7 @@ fn pitlord(args: &[&str]) -> std::process::Output {
 fn command_help_distinguishes_ratchet_switch_and_file() {
     for args in [
         ["check", "--ratchet", "--help"],
+        ["check", "--verify-current", "--help"],
         ["scan", "--verify-current", "-h"],
     ] {
         let output = pitlord(&args);
@@ -20,6 +21,8 @@ fn command_help_distinguishes_ratchet_switch_and_file() {
         assert_eq!(output.stdout, pitlord(&["help", args[0]]).stdout);
         let help = String::from_utf8(output.stdout).unwrap();
         assert!(help.contains("--ratchet"));
+        assert!(help.contains("--verify-current"));
+        assert!(!help.lines().any(|line| line.trim() == "\\"));
         assert!(help.contains("--verbose"));
     }
     let value = pitlord(&["schema", "--kind", "--help"]);
@@ -108,4 +111,42 @@ fn last_pitlord_format_selects_diagnostics() {
             json
         );
     }
+}
+
+#[test]
+fn rejects_unrecognized_and_duplicate_flags_before_touching_the_ratchet() {
+    let ratchet = std::env::temp_dir().join(format!("pitlord-flags-{}.json", std::process::id()));
+    let original = r#"{"version":1,"entries":{}}"#;
+    std::fs::write(&ratchet, original).unwrap();
+    for invalid in [
+        vec!["--guard-analyzer", "swallowed-error"],
+        vec!["--guard-analyzer=swallowed-error"],
+        vec!["--analyzers=clippy", "--guard-analyzers=unknown"],
+        vec!["--ratchet-tighten=maybe"],
+        vec!["--no-tighten"],
+        vec!["--policy=x"],
+        vec!["extra"],
+        vec!["--", "extra"],
+        vec!["--ratchet-seed=false"],
+        vec!["--analyzers=semantic", "--analyzers", "architecture"],
+    ] {
+        let mut args = vec![
+            "scan",
+            "--ratchet",
+            ratchet.to_str().unwrap(),
+            "--ratchet-seed",
+        ];
+        args.extend(invalid);
+        let out = pitlord(&args);
+        assert_eq!(out.status.code(), Some(2), "{args:?} {out:?}");
+        assert_eq!(std::fs::read_to_string(&ratchet).unwrap(), original);
+    }
+    std::fs::remove_file(ratchet).unwrap();
+    assert_eq!(
+        pitlord(&["check", "--ratchet-tighten", "--policy=x"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(pitlord(&["schema", "--kind=policy"]).status.success());
 }

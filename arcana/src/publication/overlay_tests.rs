@@ -692,3 +692,61 @@ fn graph_export_uses_reported_file_languages_across_overlay_updates() {
     }
     assert_eq!(old.unwrap().source_languages().unwrap()["next.h"], "cpp");
 }
+
+#[test]
+fn overlay_tracks_first_and_last_implementation_support() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("v2");
+    let (value, convert) = (sha_id("Value"), sha_id("Convert"));
+    let shared = write_object(
+        &state,
+        None,
+        None,
+        vec![
+            node(&sha_id("repo"), "repository", ".lexicon-repository", "repo"),
+            node(&value, "type", "domain.go", "Value"),
+            node(&convert, "interface", "api.go", "Convert"),
+        ],
+    );
+    let owner = |path: &str, present: bool| {
+        let content = sha_id(&format!("{path}-{present}"));
+        let mut records = vec![node(&sha_id(path), "file", path, path)];
+        if present {
+            let mut implementation = edge(&value, &convert);
+            implementation["relation"] = json!("implements");
+            implementation["span"] =
+                json!({"path":path,"start_line":1,"start_column":1,"end_line":1,"end_column":2});
+            records.push(implementation);
+        }
+        let object = write_object(&state, Some(path), Some(&content), records);
+        (content, object)
+    };
+    for (step, (a, b)) in [
+        (true, true),
+        (false, true),
+        (false, false),
+        (true, false),
+        (true, true),
+        (true, false),
+        (false, false),
+        (false, true),
+        (true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (ac, ao) = owner("a.go", a);
+        let (bc, bo) = owner("b.go", b);
+        let snapshot = write_multi_file_snapshot(
+            &state,
+            &format!("revision-{step}"),
+            &shared,
+            &[("a.go", &ac, &ao), ("b.go", &bc, &bo)],
+        );
+        let updated = publish(&state, &snapshot, false, false, || Ok(())).unwrap();
+        if step > 0 {
+            assert_eq!(updated.mode, "overlay", "{step} {:?}", updated.fallback);
+            compare_clean(&state, &snapshot, &updated.pin.graph, None);
+        }
+    }
+}

@@ -12,8 +12,8 @@ use archivist_codemap::{
     rewrite_codemap_block, verify_against_arcana, verify_codemap_paths_on_disk,
 };
 use archivist_core::{
-    Config, DocsTree, FileUpdate, IgnoreMatcher, Severity, WriteOptions,
-    apply_updates_with_options, scan_docs_tree, state_root, verify_no_symlink_components,
+    Config, DocsTree, FileUpdate, IgnoreMatcher, Severity, scan_docs_tree, state_root,
+    verify_no_symlink_components,
 };
 use archivist_links::ReviewLedger;
 use serde_json::json;
@@ -295,27 +295,20 @@ fn cmd_fix(tail: &[String], stdout: &mut dyn Write) -> CmdResult {
 
     let state = state_root(&repo);
     let _lock = archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?;
-    let mut ledger = ReviewLedger::load(&state).map_err(map_err)?;
-    let receipts = apply_updates_with_options(
+    let updated = ReviewLedger::apply_saved(
         &repo,
+        &config,
+        &state,
         &updates,
-        &WriteOptions::from_io_config(&config.io),
-        Some(&state),
+        "codemap: fix stale targets",
     )
     .map_err(map_err)?;
-    ledger.record(
-        "codemap: fix stale targets",
-        &updates,
-        &receipts,
-        config.review.undo_depth,
-    );
-    ledger.save(&state).map_err(map_err)?;
     if json_mode {
         let _ = writeln!(
             stdout,
             "{}",
             serde_json::to_string_pretty(&json!({
-                "updated": receipts.len(),
+                "updated": updated,
                 "stale_targets": stale.len(),
             }))
             .unwrap()
@@ -324,7 +317,7 @@ fn cmd_fix(tail: &[String], stdout: &mut dyn Write) -> CmdResult {
         let _ = writeln!(
             stdout,
             "codemap fix: {} doc(s) rewritten, {} stale target(s) dropped",
-            receipts.len(),
+            updated,
             stale.len()
         );
     }
@@ -413,11 +406,7 @@ pub fn plan_reverse_index_updates(
     }
     let rev = ReverseIndex::build(entries);
     let text = rev.render_markdown("Reverse Code Index");
-    for root in &config.reverse_index.roots {
-        let rel = Path::new(root).join("reverse-index.md");
-        let Ok(abs) = verify_no_symlink_components(repo, &rel) else {
-            continue;
-        };
+    for abs in config.reverse_index_paths(repo) {
         let old_text = fs::read_to_string(&abs).ok();
         if old_text.as_deref() == Some(text.as_str()) {
             continue;

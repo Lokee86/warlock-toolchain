@@ -18,7 +18,7 @@ internal static class ProjectFiles
                     pending.Push(child);
                 }
             }
-            projects.AddRange(Directory.EnumerateFiles(directory, "*.csproj"));
+            projects.AddRange(Directory.EnumerateFiles(directory, "*.csproj").Where(file => !Discovery.IsIgnoredPath(root, file)));
         }
         return projects
             .Select(Path.GetFullPath)

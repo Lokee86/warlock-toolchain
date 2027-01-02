@@ -1,11 +1,12 @@
 mod args;
+pub use args::{literal_value_flags, value_flags};
 pub mod diagnostics;
 mod policy_cmds;
 mod scan_cmds;
 
 use std::io::{self, Write};
 
-use pitlord_core::PitlordError;
+pub use pitlord_core::PitlordError;
 use warlock_cli_support::Output;
 
 const VERSION: &str = match option_env!("PITLORD_VERSION") {

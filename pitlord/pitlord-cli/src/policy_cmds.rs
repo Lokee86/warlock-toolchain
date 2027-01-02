@@ -17,7 +17,7 @@ pub fn run_validate(
     stdout: &mut dyn Write,
     output: Output,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("validate", args)?;
     let policy = parsed.opt_non_empty("policy");
     let baseline = parsed.opt_non_empty("baseline");
     let manifest = parsed.opt_non_empty("homunculus-manifest");
@@ -170,7 +170,7 @@ pub fn run_schema(
     stdout: &mut dyn Write,
     output: Output,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("schema", args)?;
     let kind = parsed.get_or("kind", "policy");
     let bytes = pitlord_policy::schema_bytes(&kind)?;
     output.detail(format_args!(
@@ -191,7 +191,7 @@ pub fn run_check(
     version: &str,
     output: Output,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json", "no-tighten", "ratchet"])?;
+    let parsed = ParsedArgs::parse("check", args)?;
     let repo = parsed.get_or("repo", ".");
     let snapshot = parsed.opt_non_empty("snapshot").map(PathBuf::from);
     let policy = parsed.opt_non_empty("policy").map(PathBuf::from);
@@ -218,7 +218,7 @@ pub fn run_check(
         "repo={repo:?} policy={policy:?} manifest={manifest:?} snapshot={snapshot:?}"
     ));
     let source = RepositoryGraphSource::new();
-    let mut result = pitlord_policy::checker::run_with_tightening(
+    let mut result = pitlord_policy::checker::run_with_options(
         &CheckRequest {
             repository: PathBuf::from(&repo),
             snapshot,
@@ -227,6 +227,7 @@ pub fn run_check(
         },
         &source,
         tighten,
+        parsed.flag_bool("verify-current"),
     )?;
 
     if let Some(baseline_path) = baseline {
@@ -279,7 +280,7 @@ pub fn run_check(
 }
 
 pub fn run_baseline(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("baseline", args)?;
     let repo = parsed.get_or("repo", ".");
     let snapshot = parsed.opt_non_empty("snapshot").map(PathBuf::from);
     let policy = parsed.opt_non_empty("policy").map(PathBuf::from);
@@ -330,7 +331,7 @@ pub fn run_diff(
     stdout: &mut dyn Write,
     version: &str,
 ) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["full", "json"])?;
+    let parsed = ParsedArgs::parse("diff", args)?;
     let before_raw = parsed.opt_non_empty("before-snapshot");
     let repo = parsed.get_or("repo", ".");
     let after_raw = parsed
@@ -433,7 +434,7 @@ pub fn run_diff(
 }
 
 pub fn run_analyze(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("analyze", args)?;
     let repo = parsed.get_or("repo", ".");
     let explicit_snap = parsed.opt_non_empty("snapshot").map(Path::new);
     let policy_raw = parsed.opt_non_empty("policy");
@@ -500,7 +501,7 @@ pub fn run_analyze(args: &[String], stdout: &mut dyn Write) -> Result<u8, Pitlor
 }
 
 pub fn run_generate(args: &[String], stdout: &mut dyn Write) -> Result<u8, PitlordError> {
-    let parsed = ParsedArgs::parse(args, &["json"])?;
+    let parsed = ParsedArgs::parse("generate", args)?;
     let manifest_raw = parsed.opt_non_empty("homunculus-manifest");
     let output = parsed.opt_non_empty("output");
 

@@ -28,8 +28,13 @@ fn progress_label(command: &str) -> Option<&'static str> {
 
 fn main() -> ExitCode {
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
-    let flags = help::value_flags(&cli_args);
-    let literal_flags = help::literal_value_flags(&cli_args);
+    let command = cli_args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .map(String::as_str)
+        .unwrap_or_default();
+    let flags = pitlord_cli::value_flags(command);
+    let literal_flags = pitlord_cli::literal_value_flags(command);
     let invocation = match prepare(
         "pitlord",
         cli_args,

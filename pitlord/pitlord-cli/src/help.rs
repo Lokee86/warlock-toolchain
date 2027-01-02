@@ -1,67 +1,5 @@
 use warlock_cli_support::Topic;
 
-// --ratchet is a filename for scan but a switch for check.
-pub fn value_flags(args: &[String]) -> &'static [&'static str] {
-    let command = args
-        .iter()
-        .find(|arg| !arg.starts_with('-'))
-        .map(String::as_str);
-    match command {
-        Some("scan") => &[
-            "--repo",
-            "--snapshot",
-            "--analyzers",
-            "--guard-analyzers",
-            "--jobs",
-            "--format",
-            "--timeout",
-            "--arcana",
-        ],
-        _ => &[
-            "--repo",
-            "--snapshot",
-            "--format",
-            "--timeout",
-            "--arcana",
-            "--policy",
-            "--homunculus-manifest",
-            "--homunculus-mutation",
-            "--baseline",
-            "--output",
-            "--before-snapshot",
-            "--after-snapshot",
-            "--scope",
-            "--scope-exclude",
-            "--ownership-kinds",
-            "--relations",
-            "--example-limit",
-            "--limit",
-            "--min-community-size",
-            "--changed-from",
-            "--docs-root",
-            "--ddocs-root",
-            "--ddocs",
-            "--reference",
-            "--manifest",
-            "--baseline-snapshot",
-            "--mutated-snapshot",
-        ],
-    }
-}
-
-// --ratchet is a filename for scan but a switch for check.
-pub fn literal_value_flags(args: &[String]) -> &'static [&'static str] {
-    let command = args
-        .iter()
-        .find(|arg| !arg.starts_with('-'))
-        .map(String::as_str);
-    match command {
-        Some("scan") => &["--path-prefix", "--ratchet"],
-        Some("schema") => &["--kind"],
-        _ => &["--path-prefix"],
-    }
-}
-
 pub const TOPICS: &[Topic] = &[
     Topic::new(
         "",
@@ -100,6 +38,7 @@ pub const TOPICS: &[Topic] = &[
          --homunculus-manifest <file>  Derive policy from a Homunculus fixture instead\n\
          --repo <path>                 Checkout (default .)\n\
          --snapshot <dir>              Select an Arcana snapshot\n\
+         --verify-current              Check the pinned graph against the checkout\n\
          --no-tighten                  Disable automatic policy tightening\n\
          --baseline <file>             Suppress previously accepted findings\n\
          --ratchet                     Tighten the baseline after a clean check\n\

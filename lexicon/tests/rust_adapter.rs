@@ -2873,3 +2873,67 @@ fn rust_module_dependencies_use_implementation_files_and_keep_declarations() {
                 && edge.target == value.id
     )));
 }
+
+#[test]
+fn concrete_trait_calls_do_not_widen_to_other_receivers() {
+    let repo = TempRepository::new("rust-trait-receivers");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname=\"demo\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
+    );
+    repo.write(
+        "src/a.rs",
+        "pub struct A; impl crate::Worker for A { fn run(&self)->u8 {1} }",
+    );
+    repo.write(
+        "src/caller.rs",
+        r#"
+use crate::Worker;
+pub fn choose(value: &crate::a::A) -> u8 { value.run() }
+pub fn qualified(value: &crate::a::A) -> u8 { <crate::a::A as Worker>::run(value) }
+pub fn inherited(value: &crate::a::A) -> u8 { value.extra() }
+pub fn dynamic(value: &dyn crate::Worker) -> u8 { value.run() }
+"#,
+    );
+    let base =
+        "pub trait Worker {fn run(&self)->u8;fn extra(&self)->u8{0}} pub mod a;pub mod caller;";
+    for both in [false, true] {
+        repo.write(
+            "src/lib.rs",
+            &format!("{base}{}", if both { "pub mod b;" } else { "" }),
+        );
+        if both {
+            repo.write("src/b.rs","pub struct B; impl crate::Worker for B { fn run(&self)->u8 {2} fn extra(&self)->u8{3} }");
+        }
+        let records = analyze_repository(repo.0.canonicalize().unwrap(), 1, 1, 2).records;
+        let calls = |name: &str| {
+            let caller = node(&records, &format!("demo::demo::caller::{name}"));
+            let mut calls = Vec::new();
+            for record in &records {
+                if let FactRecord::Edge(e) = record
+                    && e.source == caller.id
+                    && matches!(e.relation.as_str(), "calls" | "possible-calls")
+                {
+                    let target = records
+                        .iter()
+                        .find_map(|r| match r {
+                            FactRecord::Node(n) if n.id == e.target => Some(n.path.as_str()),
+                            _ => None,
+                        })
+                        .unwrap();
+                    calls.push((e.relation.as_str(), target));
+                }
+            }
+            calls.sort_unstable();
+            calls
+        };
+        assert_eq!(calls("choose"), [("calls", "src/a.rs")]);
+        assert_eq!(calls("qualified"), [("calls", "src/a.rs")]);
+        assert_eq!(calls("inherited"), [("calls", "src/lib.rs")]);
+        let mut expected = vec![("possible-calls", "src/a.rs")];
+        if both {
+            expected.push(("possible-calls", "src/b.rs"));
+        }
+        assert_eq!(calls("dynamic"), expected);
+    }
+}

@@ -43,6 +43,7 @@ pub fn collect_sources(
     selected: &[String],
     incremental: bool,
 ) -> Result<Vec<String>, AdapterError> {
+    let policy = crate::IgnorePolicy::load(root)?;
     if incremental {
         let mut paths = BTreeSet::new();
         for requested in selected {
@@ -55,6 +56,9 @@ pub fn collect_sources(
                 continue;
             }
             let absolute = root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if policy.ignored(&absolute, false) {
+                continue;
+            }
             match fs::metadata(absolute) {
                 Ok(metadata) if metadata.is_file() => {
                     paths.insert(path);
@@ -68,7 +72,7 @@ pub fn collect_sources(
     }
 
     let mut result = Vec::new();
-    walk(root, root, extension, &mut result)?;
+    walk(&policy, root, root, extension, &mut result)?;
     result.sort();
     Ok(result)
 }
@@ -92,18 +96,13 @@ pub fn generated_source(content: &[u8]) -> bool {
 }
 
 fn walk(
+    policy: &crate::IgnorePolicy,
     root: &Path,
     current: &Path,
     extension: &str,
     result: &mut Vec<String>,
 ) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(current)
-        .map_err(AdapterError::from)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(AdapterError::from)?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
+    for entry in policy.entries(current)? {
         let kind = entry.file_type().map_err(AdapterError::from)?;
         let path = entry.path();
         if kind.is_dir() {
@@ -111,7 +110,7 @@ fn walk(
             if EXCLUDED.contains(&name.as_str()) {
                 continue;
             }
-            walk(root, &path, extension, result)?;
+            walk(policy, root, &path, extension, result)?;
         } else if kind.is_file()
             && path
                 .extension()

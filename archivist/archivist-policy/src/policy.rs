@@ -113,6 +113,8 @@ impl DocumentPolicy {
 
     pub fn fingerprint(&self, config: &Config) -> String {
         let payload = serde_json::json!({
+            "version": 2,
+            "drift": &config.drift,
             "policy": self,
             "frontmatter": &config.frontmatter,
             "parent_link": &config.parent_link,

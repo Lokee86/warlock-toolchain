@@ -41,7 +41,9 @@ pub(crate) fn graph_deletions(
         ));
     }
     let current = pointer(root)?.ok_or_else(no_current)?;
+    // The coordinator already validated CURRENT when it pinned the head.
     let mut represented = BTreeSet::from([generation_snapshot(root, &current)?]);
+    let mut unreadable = BTreeSet::new();
     validate_protected(root, retained_snapshots, protected_generations)?;
     let generations = collectible_generations(root, &current)?;
     let mut deletions = Vec::new();
@@ -52,10 +54,16 @@ pub(crate) fn graph_deletions(
             retained_snapshots,
             protected_generations,
             &mut represented,
+            &mut unreadable,
         )? {
             validate_deletion(root, &generation)?;
             deletions.push(generation);
         }
+    }
+    if let Some(id) = unreadable.difference(&represented).next() {
+        return Err(invalid(format!(
+            "no readable generation for retained snapshot {id}"
+        )));
     }
     Ok(deletions)
 }
@@ -94,14 +102,19 @@ fn should_delete(
     retained_snapshots: &BTreeSet<String>,
     protected_generations: &BTreeSet<String>,
     represented: &mut BTreeSet<String>,
+    unreadable: &mut BTreeSet<String>,
 ) -> io::Result<bool> {
     let (record, committed) = generation_record(root, generation)?;
     if committed
         && record.builder == BUILDER
         && retained_snapshots.contains(&record.snapshot_id)
-        && represented.insert(record.snapshot_id)
+        && !represented.contains(&record.snapshot_id)
     {
-        return Ok(false);
+        if super::manifest::load(root, generation).is_ok() {
+            represented.insert(record.snapshot_id);
+            return Ok(false);
+        }
+        unreadable.insert(record.snapshot_id);
     }
     Ok(!protected_generations.contains(generation))
 }

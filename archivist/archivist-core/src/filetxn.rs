@@ -124,7 +124,12 @@ pub fn lock_documents(
     let docs = verify_no_symlink_components(repo, Path::new(&config.docs_root))?;
     let lock = crate::StateLock::acquire(state)?;
     crate::ensure_state_dir_ignored(repo, state)?;
-    recover_pending_txn(&docs, state)?;
+    recover_pending_with(state, |wal| {
+        if wal.ledger.is_none() {
+            return docs.as_path();
+        }
+        config.transaction_root(repo, &docs, wal.entries.iter().map(|e| e.path.as_path()))
+    })?;
     Ok(lock)
 }
 
@@ -432,6 +437,13 @@ pub fn recover_pending_txn(
     trusted_root: &Path,
     state_root: &Path,
 ) -> Result<usize, ArchivistError> {
+    recover_pending_with(state_root, |_| trusted_root)
+}
+
+fn recover_pending_with<'a>(
+    state_root: &Path,
+    root_for: impl FnOnce(&PendingWal) -> &'a Path,
+) -> Result<usize, ArchivistError> {
     let wal_path = verify_no_symlink_components(state_root, Path::new(PENDING_TXN_REL))?;
     let Some(mut wal): Option<PendingWal> = crate::state::load_json(state_root, PENDING_TXN_REL)?
     else {
@@ -444,6 +456,7 @@ pub fn recover_pending_txn(
         fs::remove_file(wal_path)?;
         return Ok(0);
     }
+    let trusted_root = root_for(&wal);
     wal.preflight_rollback(trusted_root, &wal_path, &ledger)?;
     let mut restored = 0;
     // Restore deleted originals before removing any newly created copies.

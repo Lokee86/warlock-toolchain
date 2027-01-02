@@ -355,6 +355,9 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         .or(snapshot.as_deref());
     if let Some(path) = graph {
         pitlord_args.extend(["--snapshot".into(), path.as_os_str().to_owned()]);
+        if snapshot.is_none() {
+            pitlord_args.push("--verify-current".into());
+        }
     }
     pitlord_args.extend(extra);
     let progress = ProgressIndicator::start(
@@ -392,11 +395,10 @@ pub fn run_review(resolver: &ToolResolver, args: &[OsString]) -> ExitCode {
         println!("  pitlord:   {}", status_label(&pitlord));
         println!("  archivist: {}", status_label(&scribe));
     }
-    if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
+    if pitlord.exit_code == 3 {
+        return ExitCode::from(3);
     }
+    ExitCode::from(u8::from(!ok))
 }
 
 fn pin_review_graph(

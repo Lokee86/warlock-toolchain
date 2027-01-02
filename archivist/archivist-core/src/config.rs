@@ -441,4 +441,28 @@ impl Config {
     pub fn docs_root_path(&self, repo_root: &Path) -> PathBuf {
         repo_root.join(&self.docs_root)
     }
+
+    pub fn reverse_index_paths<'a>(&'a self, repo: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+        self.reverse_index.roots.iter().filter_map(move |root| {
+            let path = Path::new(root).join("reverse-index.md");
+            crate::verify_no_symlink_components(repo, &path).ok()
+        })
+    }
+
+    /// Reverse indexes are written in their own batch and can live outside the docs tree.
+    /// Only an exact match for every target permits a repository-relative transaction.
+    pub fn transaction_root<'a, 'b>(
+        &self,
+        repo: &'a Path,
+        docs: &'a Path,
+        mut paths: impl Iterator<Item = &'b Path>,
+    ) -> &'a Path {
+        if !self.reverse_index.roots.is_empty()
+            && paths.all(|path| self.reverse_index_paths(repo).any(|index| index == path))
+        {
+            repo
+        } else {
+            docs
+        }
+    }
 }

@@ -15,7 +15,18 @@ pub(super) type Graph = BTreeMap<String, BTreeSet<String>>;
 /// recorded unresolved candidates directly.
 pub(super) fn addition_candidates(language: &str, path: &str) -> Option<Vec<String>> {
     match language {
-        "python" => python_module_candidate(path).map(|name| vec![name]),
+        "python" => {
+            // From-imports record the parent as their unresolved candidate.
+            let module = python_module_candidate(path)?;
+            let parent = module.rsplit_once('.').map(|(base, _)| base);
+            Some(
+                std::iter::once(module.as_str())
+                    .chain(parent)
+                    .flat_map(lexicon::adapters::python::module_suffixes)
+                    .map(str::to_owned)
+                    .collect(),
+            )
+        }
         "rust" => rust_addition_candidates(path),
         "blood" => blood_addition_candidates(path),
         _ => None,
@@ -265,11 +276,11 @@ mod tests {
     fn python_addition_candidates_cover_module_names() {
         assert_eq!(
             addition_candidates("python", "pkg/new.py"),
-            Some(vec!["pkg.new".to_string()])
+            Some(vec!["pkg.new".to_string(), "new".into(), "pkg".into()])
         );
         assert_eq!(
             addition_candidates("python", "pkg/new/__init__.py"),
-            Some(vec!["pkg.new".to_string()])
+            Some(vec!["pkg.new".to_string(), "new".into(), "pkg".into()])
         );
         assert_eq!(addition_candidates("python", "README.md"), None);
     }

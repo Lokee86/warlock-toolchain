@@ -131,14 +131,18 @@ fn plan_incremental_scope(
     manifest: &SnapshotManifest,
     plan: &mut AnalysisPlan,
 ) -> Result<(), StorageError> {
-    if manifest.language(&plan.language).is_none() {
+    let Some(language) = manifest.language(&plan.language) else {
         plan.full = true;
         return Ok(());
-    }
+    };
     let removed = unique_sorted(&plan.removed_files);
     let mut roots = plan.changed_files.clone();
     roots.extend(removed.iter().cloned());
     let added = unique_sorted(&plan.added_files);
+    if plan.language == "python" && python_import_competition(language, &added, &removed) {
+        plan.full = true;
+        return Ok(());
+    }
     if plan.language == "go" {
         // Every `.go` file in a directory is one package: expand the roots
         // to surviving same-package siblings so package-node ownership,
@@ -196,6 +200,39 @@ fn plan_incremental_scope(
     context.extend(added);
     plan.context_files = without_paths(unique_sorted(&context), &removed);
     Ok(())
+}
+
+// An initializer or a competing suffix can change bindings that were
+// previously resolved, so they have no unresolved-candidate lookup key.
+fn python_import_competition(
+    language: &crate::LanguageEntry,
+    added: &[String],
+    removed: &[String],
+) -> bool {
+    let mut changed = BTreeSet::new();
+    for path in added.iter().chain(removed) {
+        if path == "__init__.py" || path.ends_with("/__init__.py") {
+            return true;
+        }
+        changed.insert(python_module_leaf(path, &language.repository));
+    }
+    !changed.is_empty()
+        && language.files.iter().flatten().any(|file| {
+            changed.contains(python_module_leaf(&file.path, &language.repository))
+                && removed.binary_search(&file.path).is_err()
+        })
+}
+
+// `tools.py` and `src/tools/__init__.py` both match `import tools`.
+fn python_module_leaf<'a>(path: &'a str, repository: &'a str) -> &'a str {
+    let module = match path {
+        "__init__.py" => repository,
+        _ => path
+            .strip_suffix("/__init__.py")
+            .or_else(|| path.strip_suffix(".py"))
+            .unwrap_or(path),
+    };
+    module.rsplit(['/', '.']).next().unwrap_or(module)
 }
 
 /// Whether any added `.go` file opens a package directory that held no

@@ -66,7 +66,8 @@ pub fn discover(root: &Path) -> Result<Repository, AdapterError> {
 
     let mut sources = Vec::new();
     let mut manifests = Vec::new();
-    walk(&root, &root, &mut sources, &mut manifests)?;
+    let policy = crate::IgnorePolicy::load(&root)?;
+    walk(&policy, &root, &root, &mut sources, &mut manifests)?;
     sources.sort_by(|left, right| left.path.cmp(&right.path));
     manifests.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(Repository {
@@ -77,18 +78,13 @@ pub fn discover(root: &Path) -> Result<Repository, AdapterError> {
 }
 
 fn walk(
+    policy: &crate::IgnorePolicy,
     root: &Path,
     current: &Path,
     sources: &mut Vec<SourceFile>,
     manifests: &mut Vec<ManifestFile>,
 ) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(current)
-        .map_err(AdapterError::from)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(AdapterError::from)?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
+    for entry in policy.entries(current)? {
         let kind = entry.file_type().map_err(AdapterError::from)?;
         let path = entry.path();
         if kind.is_symlink() {
@@ -97,7 +93,7 @@ fn walk(
         if kind.is_dir() {
             let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if !EXCLUDED.contains(&lower.as_str()) {
-                walk(root, &path, sources, manifests)?;
+                walk(policy, root, &path, sources, manifests)?;
             }
             continue;
         }

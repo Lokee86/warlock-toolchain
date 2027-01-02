@@ -1,5 +1,5 @@
 use crate::AdapterError;
-use std::{fs, path::Path};
+use std::path::Path;
 
 const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".arcana",
@@ -42,19 +42,19 @@ const SOURCE_EXTENSIONS: &[&str] = &[
 
 pub fn collect_sources(root: &Path) -> Result<Vec<String>, AdapterError> {
     let mut paths = Vec::new();
-    walk(root, root, &mut paths)?;
+    let policy = crate::IgnorePolicy::load(root)?;
+    walk(&policy, root, root, &mut paths)?;
     paths.sort();
     Ok(paths)
 }
 
-fn walk(root: &Path, directory: &Path, paths: &mut Vec<String>) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(directory)
-        .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
+fn walk(
+    policy: &crate::IgnorePolicy,
+    root: &Path,
+    directory: &Path,
+    paths: &mut Vec<String>,
+) -> Result<(), AdapterError> {
+    for entry in policy.entries(directory)? {
         let path = entry.path();
         let file_type = entry
             .file_type()
@@ -62,7 +62,7 @@ fn walk(root: &Path, directory: &Path, paths: &mut Vec<String>) -> Result<(), Ad
         if file_type.is_dir() {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if !EXCLUDED_DIRECTORIES.contains(&name.as_str()) {
-                walk(root, &path, paths)?;
+                walk(policy, root, &path, paths)?;
             }
             continue;
         }

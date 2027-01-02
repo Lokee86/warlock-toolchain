@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::languages::{for_path, language_enabled, owns_source};
+use crate::languages::{for_path, language_enabled, path_evidence};
 
 use super::{AnalysisPlan, Change, PlanningInput};
 
@@ -30,12 +30,13 @@ pub(super) fn add_change_plans(plans: &mut BTreeMap<String, AnalysisPlan>, input
 }
 
 fn add_deleted_path(plans: &mut BTreeMap<String, AnalysisPlan>, path: &str, input: &PlanningInput) {
-    for language in for_path(path) {
+    for input_path in path_evidence(path) {
+        let language = input_path.adapter;
         if !language_enabled(&language, &input.enabled_languages) {
             continue;
         }
         let plan = ensure_plan(plans, language.clone());
-        if owns_source(&language, path) && supports_incremental_structural(&language) {
+        if !input_path.configuration && supports_incremental_structural(&language) {
             plan.removed_files.push(path.to_owned());
         } else {
             plan.full = true;
@@ -49,11 +50,12 @@ fn add_incremental_path(
     added: bool,
     input: &PlanningInput,
 ) {
-    for language in for_path(path) {
+    for input_path in path_evidence(path) {
+        let language = input_path.adapter;
         if !language_enabled(&language, &input.enabled_languages) {
             continue;
         }
-        if !owns_source(&language, path) {
+        if input_path.configuration {
             if !added
                 && language == "python"
                 && path.replace('\\', "/") == "pyproject.toml"
@@ -81,19 +83,21 @@ fn add_rename(
     new_path: &str,
     input: &PlanningInput,
 ) {
-    let mut languages = std::collections::BTreeSet::new();
+    let mut languages = BTreeMap::new();
     for path in [old_path, new_path] {
-        languages.extend(for_path(path));
+        for evidence in path_evidence(path) {
+            let pair = languages.entry(evidence.adapter).or_insert(0);
+            if evidence.source && !evidence.configuration {
+                *pair += 1;
+            }
+        }
     }
-    for language in languages {
+    for (language, source_count) in languages {
         if !language_enabled(&language, &input.enabled_languages) {
             continue;
         }
         let plan = ensure_plan(plans, language.clone());
-        if supports_incremental_structural(&language)
-            && owns_source(&language, old_path)
-            && owns_source(&language, new_path)
-        {
+        if source_count == 2 && supports_incremental_structural(&language) {
             plan.removed_files.push(old_path.to_owned());
             plan.added_files.push(new_path.to_owned());
         } else {

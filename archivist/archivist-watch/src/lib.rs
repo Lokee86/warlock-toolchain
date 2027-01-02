@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use archivist_core::config::Config;
 use archivist_core::diagnostics::{ArchivistError, Diagnostic};
-use archivist_core::filetxn::{WriteOptions, apply_updates_with_options, lock_documents};
+use archivist_core::filetxn::lock_documents;
 use archivist_core::ignore::IgnoreMatcher;
 use archivist_core::pathutil::StateLock;
 use archivist_core::scan::scan_docs_tree;
@@ -117,31 +117,7 @@ pub fn reconcile_once_scoped(
     scope: &ReconcileScope,
 ) -> Result<WatchCycleReport, ArchivistError> {
     let _lock = lock_documents(repo_root, config, state_root)?;
-    let options = WriteOptions::from_io_config(&config.io);
-    let mut ledger = ReviewLedger::load(state_root)?;
-    let mut report = WatchCycleReport::default();
-    if scope.indexes {
-        reconcile_indexes(
-            repo_root,
-            config,
-            ignore,
-            state_root,
-            &options,
-            &mut ledger,
-            &mut report,
-        )?;
-    }
-    if scope.links {
-        reconcile_links(
-            repo_root,
-            config,
-            ignore,
-            state_root,
-            &options,
-            &mut ledger,
-            &mut report,
-        )?;
-    }
+    let mut report = reconcile_documents(repo_root, config, ignore, state_root, scope)?;
     if scope.search {
         reconcile_search(repo_root, config, ignore, state_root, &mut report)?;
     }
@@ -155,56 +131,37 @@ pub fn reconcile_once_scoped(
     Ok(report)
 }
 
-fn reconcile_indexes(
+fn reconcile_documents(
     repo_root: &Path,
     config: &Config,
     ignore: &IgnoreMatcher,
     state_root: &Path,
-    options: &WriteOptions,
-    ledger: &mut ReviewLedger,
-    report: &mut WatchCycleReport,
-) -> Result<(), ArchivistError> {
-    let tree = scan_docs_tree(repo_root, config, ignore)?;
-    let idx_plan = plan_indexes(&tree, config)?;
-    if !idx_plan.updates.is_empty() {
-        let receipts =
-            apply_updates_with_options(repo_root, &idx_plan.updates, options, Some(state_root))?;
-        report.indexes_updated = receipts.len();
-        ledger.record(
+    scope: &ReconcileScope,
+) -> Result<WatchCycleReport, ArchivistError> {
+    let mut report = WatchCycleReport::default();
+    if scope.indexes {
+        let tree = scan_docs_tree(repo_root, config, ignore)?;
+        let plan = plan_indexes(&tree, config)?;
+        report.indexes_updated = ReviewLedger::apply_saved(
+            repo_root,
+            config,
+            state_root,
+            &plan.updates,
             "watch: reconcile indexes",
-            &idx_plan.updates,
-            &receipts,
-            config.review.undo_depth,
-        );
-        ledger.save(state_root)?;
+        )?;
     }
-    Ok(())
-}
-
-fn reconcile_links(
-    repo_root: &Path,
-    config: &Config,
-    ignore: &IgnoreMatcher,
-    state_root: &Path,
-    options: &WriteOptions,
-    ledger: &mut ReviewLedger,
-    report: &mut WatchCycleReport,
-) -> Result<(), ArchivistError> {
-    let tree = scan_docs_tree(repo_root, config, ignore)?;
-    let repair_plan = plan_link_repairs(&tree)?;
-    if !repair_plan.updates.is_empty() {
-        let receipts =
-            apply_updates_with_options(repo_root, &repair_plan.updates, options, Some(state_root))?;
-        report.links_repaired = receipts.len();
-        ledger.record(
+    if scope.links {
+        let tree = scan_docs_tree(repo_root, config, ignore)?;
+        let plan = plan_link_repairs(&tree)?;
+        report.links_repaired = ReviewLedger::apply_saved(
+            repo_root,
+            config,
+            state_root,
+            &plan.updates,
             "watch: repair links",
-            &repair_plan.updates,
-            &receipts,
-            config.review.undo_depth,
-        );
-        ledger.save(state_root)?;
+        )?;
     }
-    Ok(())
+    Ok(report)
 }
 
 fn reconcile_search(

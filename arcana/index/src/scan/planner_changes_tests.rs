@@ -214,3 +214,28 @@ fn semantic_pyproject_change_requires_full_analysis() {
     add_change_plans(&mut plans, &input);
     assert!(plans.get("python").expect("python plan").full);
 }
+
+#[test]
+fn manifest_changes_refresh_all_enabled_readers_even_with_source_extensions() {
+    for (name, languages) in [
+        ("package.blood", vec!["blood"]),
+        ("workspace.blood", vec!["blood"]),
+        ("pom.xml", vec!["java", "kotlin"]),
+        ("build.gradle", vec!["java", "kotlin"]),
+        ("build.gradle.kts", vec!["java", "kotlin"]),
+    ] {
+        for event in [
+            change("A", "", name),
+            change("M", "", name),
+            change("D", name, ""),
+            change("R", name, &format!("app/{name}")),
+        ] {
+            let input = input_with_languages(vec![event], languages.clone());
+            let mut plans = BTreeMap::new();
+            add_change_plans(&mut plans, &input);
+            for lang in &languages {
+                assert!(plans[*lang].full, "{name} {lang}");
+            }
+        }
+    }
+}

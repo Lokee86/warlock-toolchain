@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::languages::{for_path, owns_source};
+use crate::languages::path_evidence;
 use crate::repository::IgnorePolicy;
 
 pub fn build_analysis_scope(
@@ -317,7 +317,9 @@ fn nearest_config(root: &Path, relative_dir: &Path, name: &str) -> PathBuf {
 }
 
 fn language_config(language: &str, path: &str) -> bool {
-    !owns_source(language, path) && for_path(path).iter().any(|candidate| candidate == language)
+    path_evidence(path)
+        .iter()
+        .any(|candidate| candidate.adapter == language && candidate.configuration)
 }
 
 fn extension_eq(path: &str, expected: &str) -> bool {

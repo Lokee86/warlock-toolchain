@@ -7,7 +7,7 @@ use rustpython_parser::{Mode, Parse, Tok, ast, lexer::lex};
 use super::discovery::module_name;
 use super::resolve::imports::absolute_module;
 
-pub(super) fn module_suffixes(name: &str) -> impl Iterator<Item = &str> {
+pub fn module_suffixes(name: &str) -> impl Iterator<Item = &str> {
     std::iter::once(name).chain(name.match_indices('.').map(|(i, _)| &name[i + 1..]))
 }
 

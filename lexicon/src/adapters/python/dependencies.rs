@@ -85,6 +85,9 @@ struct Dependency {
 
 fn pyproject_dependencies(repository: &Repository) -> (Vec<Dependency>, bool) {
     let path = repository.root.join("pyproject.toml");
+    if repository.policy.ignored(&path, false) {
+        return (Vec::new(), false);
+    }
     let Ok(source) = fs::read_to_string(path) else {
         return (Vec::new(), false);
     };
@@ -98,13 +101,11 @@ fn pyproject_dependencies(repository: &Repository) -> (Vec<Dependency>, bool) {
     let has_dependencies = project.contains_key("dependencies");
     let mut result = Vec::new();
     if let Some(values) = project.get("dependencies").and_then(toml::Value::as_array) {
-        for value in values {
-            let Some(value) = value.as_str() else {
-                continue;
-            };
-            let Some((name, constraint)) = literal_requirement(value) else {
-                continue;
-            };
+        for (name, constraint) in values
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .filter_map(literal_requirement)
+        {
             result.push(Dependency {
                 name,
                 constraint,
@@ -125,13 +126,11 @@ fn pyproject_dependencies(repository: &Repository) -> (Vec<Dependency>, bool) {
             let Some(values) = values.as_array() else {
                 continue;
             };
-            for value in values {
-                let Some(value) = value.as_str() else {
-                    continue;
-                };
-                let Some((name, constraint)) = literal_requirement(value) else {
-                    continue;
-                };
+            for (name, constraint) in values
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .filter_map(literal_requirement)
+            {
                 result.push(Dependency {
                     name,
                     constraint,
@@ -157,7 +156,8 @@ fn requirements_dependencies(repository: &Repository) -> Vec<Dependency> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
-            path.is_file()
+            !repository.policy.ignored(path, false)
+                && path.is_file()
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())

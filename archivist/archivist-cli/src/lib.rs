@@ -17,7 +17,7 @@ use archivist_codemap::{
 use archivist_core::filetxn::LedgerFile;
 use archivist_core::{
     ArchivistError, Config, Diagnostic, FileUpdate, IgnoreMatcher, Severity, WriteOptions,
-    apply_updates_with_options, scan_docs_tree, state_root, verify_no_symlink_components,
+    scan_docs_tree, state_root, verify_no_symlink_components,
 };
 use archivist_links::{ReviewLedger, plan_indexes, plan_link_repairs, plan_move, validate_links};
 use archivist_policy::{
@@ -596,13 +596,14 @@ fn cmd_sync(
     ));
     let _lock = archivist_core::filetxn::lock_documents(&repo, &config, &state).map_err(map_err)?;
     let updates = plan_frontmatter_updates(&repo, &config, &ignore, &selectors, fix_frontmatter)?;
-    let fm_fixed = apply_ledgered(
+    let fm_fixed = ReviewLedger::apply_saved(
         &repo,
         &config,
         &state,
         &updates,
         "sync: normalize frontmatter",
-    )?;
+    )
+    .map_err(map_err)?;
     drop(_lock);
     let report = reconcile_once_scoped(&repo, &config, &ignore, &state, &sync_scope(&selectors))
         .map_err(map_err)?;
@@ -670,29 +671,6 @@ fn plan_frontmatter_updates(
         }
     }
     Ok(updates)
-}
-
-fn apply_ledgered(
-    repo: &Path,
-    config: &Config,
-    state: &Path,
-    updates: &[FileUpdate],
-    description: &str,
-) -> Result<usize, (ExitClass, String)> {
-    if updates.is_empty() {
-        return Ok(0);
-    }
-    let mut ledger = ReviewLedger::load(state).map_err(map_err)?;
-    let receipts = apply_updates_with_options(
-        repo,
-        updates,
-        &WriteOptions::from_io_config(&config.io),
-        Some(state),
-    )
-    .map_err(map_err)?;
-    ledger.record(description, updates, &receipts, config.review.undo_depth);
-    ledger.save(state).map_err(map_err)?;
-    Ok(receipts.len())
 }
 
 fn sync_dry_run(
@@ -804,21 +782,7 @@ fn sync_reverse_index(
     }
     let state = state_root(repo);
     let _lock = archivist_core::filetxn::lock_documents(repo, config, &state)?;
-    let mut ledger = ReviewLedger::load(&state)?;
-    let receipts = apply_updates_with_options(
-        repo,
-        &updates,
-        &WriteOptions::from_io_config(&config.io),
-        Some(&state),
-    )?;
-    ledger.record(
-        "sync: render reverse index",
-        &updates,
-        &receipts,
-        config.review.undo_depth,
-    );
-    ledger.save(&state)?;
-    Ok(receipts.len())
+    ReviewLedger::apply_saved(repo, config, &state, &updates, "sync: render reverse index")
 }
 
 fn cmd_mv(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, String)> {
@@ -1095,10 +1059,8 @@ fn cmd_undo(args: &[String], stdout: &mut dyn Write) -> Result<i32, (ExitClass, 
     let (repo, _, json_mode) = parse_common_flags(args)?;
     let state = state_root(&repo);
     let (cfg, _) = Config::load(&repo).map_err(map_err)?;
-    let docs = verify_no_symlink_components(&repo, Path::new(&cfg.docs_root)).map_err(io_err)?;
     let _lock = archivist_core::filetxn::lock_documents(&repo, &cfg, &state).map_err(map_err)?;
-    let undone = ReviewLedger::undo_saved(&docs, &state, &WriteOptions::from_io_config(&cfg.io))
-        .map_err(map_err)?;
+    let undone = ReviewLedger::undo_configured(&repo, &cfg, &state).map_err(map_err)?;
     if json_mode {
         let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&undone).unwrap());
     } else if let Some(entry) = undone {

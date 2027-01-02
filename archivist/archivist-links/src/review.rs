@@ -45,6 +45,26 @@ impl ReviewLedger {
         Ok(archivist_core::state::load_json(state_root, REVIEW_LEDGER_REL)?.unwrap_or_default())
     }
 
+    /// Publish a planned batch and its undo history together under the document lock.
+    pub fn apply_saved(
+        repo: &Path,
+        config: &archivist_core::Config,
+        state: &Path,
+        updates: &[FileUpdate],
+        description: &str,
+    ) -> Result<usize, ArchivistError> {
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        let (file, mut ledger) = LedgerFile::open::<Self>(state)?;
+        let options = WriteOptions::from_io_config(&config.io);
+        let receipts = file.commit(repo, updates, &[], &options, |receipts| {
+            ledger.record(description, updates, receipts, config.review.undo_depth);
+            ledger
+        })?;
+        Ok(receipts.len())
+    }
+
     pub fn record(
         &mut self,
         description: impl Into<String>,
@@ -99,12 +119,36 @@ impl ReviewLedger {
         state: &Path,
         options: &WriteOptions,
     ) -> Result<Option<UndoEntry>, ArchivistError> {
+        Self::undo_saved_with(state, options, |_| docs)
+    }
+
+    pub fn undo_configured(
+        repo: &Path,
+        config: &archivist_core::Config,
+        state: &Path,
+    ) -> Result<Option<UndoEntry>, ArchivistError> {
+        let docs = verify_no_symlink_components(repo, Path::new(&config.docs_root))?;
+        let options = WriteOptions::from_io_config(&config.io);
+        Self::undo_saved_with(state, &options, |entry| {
+            if entry.moved_source.is_some() {
+                return docs.as_path();
+            }
+            config.transaction_root(repo, &docs, entry.backups.iter().map(|b| b.path.as_path()))
+        })
+    }
+
+    fn undo_saved_with<'a>(
+        state: &Path,
+        options: &WriteOptions,
+        root_for: impl FnOnce(&UndoEntry) -> &'a Path,
+    ) -> Result<Option<UndoEntry>, ArchivistError> {
         let (file, mut ledger) = LedgerFile::open::<Self>(state)?;
         let Some(entry) = ledger.entries.pop() else {
             return Ok(None);
         };
-        let plan = Self::plan_undo(&entry, docs)?;
-        file.commit(docs, &plan.updates, &plan.removals, options, |_| ledger)?;
+        let root = root_for(&entry);
+        let plan = Self::plan_undo(&entry, root)?;
+        file.commit(root, &plan.updates, &plan.removals, options, |_| ledger)?;
         Ok(Some(entry))
     }
 

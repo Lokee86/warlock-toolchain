@@ -32,6 +32,8 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
         "scan" | "check" | "diff" | "calibrate" | "verify-mutation"
     );
 
+    let requested = options.word("snapshot");
+    let verify_current = requested.is_none() && matches!(command.as_str(), "check" | "scan");
     let mut selections = Vec::new();
     match command.as_str() {
         "schema" => args.extend(["--kind".into(), options.word("kind").unwrap().into()]),
@@ -67,7 +69,10 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
                 ]);
                 selections.extend([before, after]);
             } else if command != "scan" || options.words("analyzers") != ["clippy"] {
-                let selected = workspace.graph_snapshot(options.word("snapshot"))?;
+                let selected = workspace.graph_snapshot(requested)?;
+                if verify_current {
+                    args.push("--verify-current".into());
+                }
                 output["snapshot"] = json!(selected.id);
                 args.extend(["--snapshot".into(), path_arg(&selected.directory)?]);
                 selections.push(selected);
@@ -151,26 +156,45 @@ pub(crate) fn run(workspace: &Workspace, name: &str, options: &Fields) -> Result
     }
     let mut stdout = Capture::default();
     let mut stderr = Capture::default();
-    let code = pitlord_cli::run_with_writers(&args, &mut stdout, &mut stderr).map_err(failure)?;
-    let text = stdout.text();
-    let warnings = stderr.text();
+    let code = match pitlord_cli::run_with_writers(&args, &mut stdout, &mut stderr) {
+        Ok(code) => code,
+        Err(error @ pitlord_cli::PitlordError::Snapshot(_)) if verify_current => {
+            let class = pitlord_cli::diagnostics::classify_error(&error);
+            output["passed"] = json!(false);
+            output["exit_code"] = json!(class.exit_code());
+            output["error"] = json!({"code":class.code(),"message":error.to_string()});
+            return Ok(output);
+        }
+        Err(error) => return Err(failure(error)),
+    };
     if code != 0 && !(code == 1 && allow_gate) {
-        return Err(Error::new("command_failed", warnings.trim()));
+        return Err(Error::new("command_failed", stderr.text().trim()));
     }
     output["passed"] = json!(code == 0);
     output["exit_code"] = json!(code);
-    output["warnings"] = json!(warnings.lines().collect::<Vec<_>>());
+    output["warnings"] = json!(stderr.text().lines().collect::<Vec<_>>());
+    finish_report(workspace, &command, format, options, output, &stdout.text())
+}
+
+fn finish_report(
+    workspace: &Workspace,
+    command: &str,
+    format: &str,
+    options: &Fields,
+    mut output: Value,
+    text: &str,
+) -> Result<Value> {
     if options.enabled("save_report") {
         let artifact = workspace.artifact_dir("report-")?;
         let report = artifact.path().join(format!("{command}.{format}"));
-        fs::write(&report, &text)?;
+        fs::write(&report, text)?;
         let _ = artifact.keep();
         output["artifact"] = workspace.artifact(&report);
     }
     output["result"] = if command == "validate" || format == "dot" {
         json!(text.trim())
     } else {
-        serde_json::from_str(&text)?
+        serde_json::from_str(text)?
     };
     Ok(output)
 }

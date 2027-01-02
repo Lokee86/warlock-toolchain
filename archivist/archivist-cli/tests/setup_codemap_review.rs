@@ -344,6 +344,46 @@ fn check_and_sync_selectors_scope_subsystems() {
 }
 
 #[test]
+fn reverse_index_recovery_and_undo_only_accept_configured_outputs() {
+    use archivist_core::filetxn::sha256_hex;
+
+    let root = temp_repo("reverse-undo");
+    let repo = root.to_str().unwrap();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    write_config(&root, "[reverse_index]\nroots = [\"indexes\"]\n");
+    let index = root.join("indexes/reverse-index.md");
+    let sibling = root.join("indexes/other.md");
+    let (code, _, err) = invoke(&["sync", "--repo", repo, "--reverse"]);
+    assert_eq!(code, 0, "{err}");
+
+    // Interrupted undo deleted the index before publishing the shortened ledger.
+    let state = archivist_core::state_root(&root);
+    let log = state.join("txn/pending.json");
+    let ledger = fs::read_to_string(state.join("review/ledger.json")).unwrap();
+    let text = fs::read_to_string(&index).unwrap();
+    fs::remove_file(&index).unwrap();
+    let pending = |path: &Path| {
+        serde_json::json!({
+            "entries": [{"path":path, "before_text":text, "expected_after_sha256":null}],
+            "ledger": {"before_sha256":sha256_hex(&ledger), "after_sha256":sha256_hex("next")}
+        })
+    };
+    let undo = ["undo", "--repo", repo];
+    fs::write(&log, pending(&sibling).to_string()).unwrap();
+    assert_ne!(invoke(&undo).0, 0);
+    assert!(!sibling.exists());
+    assert!(log.exists());
+
+    fs::write(&log, pending(&index).to_string()).unwrap();
+    let (code, out, err) = invoke(&undo);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("undid"), "{out}");
+    assert!(!index.exists());
+    assert!(!log.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn codemap_inspect_check_and_fix_rewrite_managed_blocks() {
     let root = temp_repo("codemap");
     fs::create_dir_all(root.join("docs")).unwrap();

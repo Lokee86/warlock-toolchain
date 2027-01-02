@@ -187,6 +187,40 @@ impl RepositoryStoreFile {
         CompactNodeRecord::decode(&bytes).map_err(Into::into)
     }
 
+    /// Canonical ordering groups all spans supporting a logical edge.
+    /// Skip the changed owners' contributions and probe for one more.
+    pub(crate) fn has_edge_support_after(
+        &mut self,
+        edge: crate::synthetic::Edge,
+        skip: usize,
+    ) -> Result<bool, RepositoryStoreReadError> {
+        let key = CompactEdgeRecord {
+            source: self.node_key(edge.source.0)?,
+            target: self.node_key(edge.target.0)?,
+            relation_code: edge.kind.0,
+            span: None,
+        };
+        let count = self.header.section(SectionKind::Edges).record_count;
+        let (mut low, mut high) = (0, count);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if super::build_indexes::compare_edges(&self.edge_record(mid)?, &key).is_lt() {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let index = low + skip as u64;
+        if index >= count {
+            return Ok(false);
+        }
+        let candidate = self.edge_record(index)?;
+        Ok(CompactEdgeRecord {
+            span: None,
+            ..candidate
+        } == key)
+    }
+
     pub(super) fn edge_record(
         &mut self,
         index: u64,

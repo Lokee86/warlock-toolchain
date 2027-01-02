@@ -18,7 +18,7 @@ pub use discovery::excluded_directory;
 use extract::{ExtractionMetrics, extract_repository};
 use facts::Facts;
 use resolve::resolve;
-pub use scope::expand_context;
+pub use scope::{expand_context, module_suffixes};
 
 pub const ADAPTER_VERSION: &str = "0.5.0";
 
@@ -60,8 +60,6 @@ impl PythonAdapter {
         shared: &[crate::FactRecord],
     ) -> Result<bool, AdapterError> {
         let repo = discover(root)?;
-        let policy = crate::IgnorePolicy::load(root)
-            .map_err(|error| AdapterError::new(error.to_string()))?;
         let dirs = shared
             .iter()
             .filter_map(|record| match record {
@@ -75,7 +73,7 @@ impl PythonAdapter {
             .directories
             .iter()
             .map(String::as_str)
-            .filter(|p| *p != "." && !policy.ignored(&root.join(p), true));
+            .filter(|p| *p != ".");
         Ok(repo.name == name && current.eq(dirs))
     }
 }

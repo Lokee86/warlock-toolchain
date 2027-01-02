@@ -5,41 +5,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const EXCLUDED: &[&str] = &[
-    ".git",
-    ".worktrees",
-    ".workingtrees",
-    ".ddocs",
-    ".lexicon",
-    ".arcana",
-    ".grimoire",
-    ".pitlord",
-    ".cantrip",
-    ".homunculus",
-    ".incubus",
-    ".ritual",
-    ".warlock",
-    ".bundle",
-    "vendor",
-    "target",
-    "node_modules",
-    "build",
-    "dist",
-    "tmp",
-    "log",
-    "coverage",
-];
-
 pub(super) fn add(
     root: &Path,
     records: &mut Vec<FactRecord>,
     parsed: &[(PathBuf, super::parser::SemanticLines)],
+    files: &[PathBuf],
 ) {
-    let mut files = Vec::new();
-    collect(root, root, &mut files);
-    files.sort();
-
-    for path in &files {
+    for path in files {
         let relative = rel(root, path);
         let source_id = ensure_file(records, path, &relative);
 
@@ -276,36 +248,6 @@ fn resolve_local(source_path: &str, target: &str) -> Option<String> {
         candidate.set_extension("rb");
     }
     Some(candidate.to_string_lossy().replace('\\', "/"))
-}
-
-fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        // Use the parser's directory boundary. Following directory symlinks here
-        // can introduce dependencies from outside the scan or recurse in cycles.
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() && path.is_dir() {
-            continue;
-        }
-        if kind.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !EXCLUDED.contains(&name.as_str()) {
-                collect(root, &path, out);
-            }
-        } else if path.file_name().is_some_and(|n| n == "Gemfile")
-            || path
-                .extension()
-                .is_some_and(|e| e == "gemspec" || e.eq_ignore_ascii_case("rb"))
-        {
-            out.push(path);
-        }
-    }
-    let _ = root;
 }
 
 fn rel(root: &Path, path: &Path) -> String {

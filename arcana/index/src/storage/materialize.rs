@@ -28,7 +28,7 @@ impl Store {
             .map(|source| source.len() as u64)
             .sum::<u64>();
         let allowed: BTreeSet<String> = sources.keys().map(|path| (*path).to_owned()).collect();
-        let groups = super::analysis::groups(analysis, Some(&allowed));
+        let groups = super::analysis::groups(analysis, Some(&allowed))?;
         let owned_records = groups
             .owned
             .values()
@@ -82,7 +82,7 @@ impl Store {
         }
         let source_bytes = source_hashes.values().map(|(_, size)| *size).sum::<u64>();
         let allowed: BTreeSet<String> = source_hashes.keys().cloned().collect();
-        let groups = super::analysis::groups(analysis, Some(&allowed));
+        let groups = super::analysis::groups(analysis, Some(&allowed))?;
         let owned_records = groups
             .owned
             .values()
@@ -163,7 +163,7 @@ impl Store {
         require_incremental_scope(analysis, changed_files, removed_files)?;
         let changed: BTreeSet<String> = normalized_paths(changed_files).into_iter().collect();
         let removed: BTreeSet<String> = normalized_paths(removed_files).into_iter().collect();
-        let groups = super::analysis::groups(analysis, None);
+        let groups = super::analysis::groups(analysis, None)?;
         validate_incremental_owners(groups.owned.keys(), &changed, &removed)?;
 
         let sources = source_map(changed_sources)?;

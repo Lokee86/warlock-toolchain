@@ -1,5 +1,5 @@
 use crate::fast_hash::FastHashMap;
-use crate::{Analysis, FactRecord};
+use crate::{Analysis, FactRecord, StorageError};
 pub(crate) use lexicon::normalize_owner_cow;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,23 +13,30 @@ pub(crate) struct RecordGroups<'a> {
 pub(crate) fn groups<'a>(
     analysis: &'a Analysis,
     allowed: Option<&BTreeSet<String>>,
-) -> RecordGroups<'a> {
+) -> Result<RecordGroups<'a>, StorageError> {
     let started = crate::perf::start();
     let mut owned_map: FastHashMap<Cow<'_, str>, Vec<&FactRecord>> =
         FastHashMap::with_capacity_and_hasher(allowed.map_or(0, BTreeSet::len), Default::default());
     let mut shared = Vec::new();
     for (record, owner) in analysis.owned_records() {
-        if let Some(owner) = owner
-            && allowed.is_none_or(|allowed| allowed.contains(owner.as_ref()))
-        {
-            if let Some(records) = owned_map.get_mut(owner.as_ref()) {
-                records.push(record);
-            } else {
-                owned_map.insert(owner, vec![record]);
-            }
+        let Some(owner) = owner else {
+            shared.push(record);
             continue;
+        };
+        if allowed.is_some_and(|paths| !paths.contains(owner.as_ref())) {
+            // A missing local source must not silently turn into shared evidence.
+            if crate::languages::owns_source(&analysis.header.language, &owner) {
+                return Err(super::materialize_support::materialization(format!(
+                    "{} adapter emitted a source outside its inventory: {owner}",
+                    analysis.header.language
+                )));
+            }
+            shared.push(record);
+        } else if let Some(records) = owned_map.get_mut(owner.as_ref()) {
+            records.push(record);
+        } else {
+            owned_map.insert(owner, vec![record]);
         }
-        shared.push(record);
     }
     let owned = owned_map
         .into_iter()
@@ -55,7 +62,7 @@ pub(crate) fn groups<'a>(
             ],
         );
     }
-    groups
+    Ok(groups)
 }
 
 pub(crate) fn normalized_paths(paths: &[String]) -> Vec<String> {

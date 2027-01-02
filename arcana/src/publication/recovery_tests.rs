@@ -49,7 +49,9 @@ fn older_builder_cannot_shadow_a_retained_rebuild() {
 
     let order = [old.into(), digest(&first.generation).unwrap().into()];
     assert_eq!(
-        history_match(root, &order, &first.snapshot_id).unwrap(),
+        history_match(root, &order, &first.snapshot_id)
+            .unwrap()
+            .generation,
         first.generation
     );
     assert_eq!(
@@ -606,5 +608,62 @@ fn abrupt_writer_exit_recovers_a_complete_pair() {
             );
         }
         check_recovery(root, &old, &next, point == "committed");
+    }
+}
+
+#[test]
+fn retained_history_uses_a_readable_pair_in_either_order() {
+    for damaged in 0..2 {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = commit(root, "old").pin;
+        let id = first.snapshot_id.clone();
+        let second = publish(root, &id, true, false, || Ok(())).unwrap().pin;
+        let mut generations = [first.generation.clone(), second.generation.clone()];
+        drop((first, second));
+        generations.sort();
+        let bad = &generations[damaged];
+        let good = &generations[1 - damaged];
+        let current = commit(root, "new").pin.snapshot_id.clone();
+        let retained = BTreeSet::from([id.clone(), current]);
+        let graph = |g: &str| {
+            generation_dir(root, g)
+                .unwrap()
+                .join("graph/repository.arcana")
+        };
+        fs::write(graph(bad), b"broken").unwrap();
+        assert!(pin(root, Some(bad)).is_err());
+        assert_eq!(lookup_snapshot(root, &id).unwrap().generation(), good);
+        assert_eq!(pin_snapshot(root, &id).unwrap().generation, *good);
+        assert!(
+            graph_deletions(root, &retained, &BTreeSet::from([bad.clone()]))
+                .unwrap()
+                .is_empty()
+        );
+        let protected = BTreeSet::new();
+        let plan = graph_deletions(root, &retained, &protected).unwrap();
+        assert_eq!(plan.as_slice(), std::slice::from_ref(bad));
+        let guard = reclamation_guard(root).unwrap();
+        assert_eq!(
+            prune_graphs(root, &retained, &protected, &plan, &guard).unwrap(),
+            1
+        );
+        drop(guard);
+        assert!(
+            graph_deletions(root, &retained, &protected)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(pin_snapshot(root, &id).unwrap().generation, *good);
+        fs::write(graph(good), b"broken").unwrap();
+        assert!(
+            pin_snapshot(root, &id)
+                .unwrap_err()
+                .to_string()
+                .contains(&id)
+        );
+        let err = graph_deletions(root, &retained, &BTreeSet::new()).unwrap_err();
+        assert!(err.to_string().contains(&id));
+        assert!(graph(good).exists());
     }
 }

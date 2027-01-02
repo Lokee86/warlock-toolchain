@@ -40,7 +40,7 @@ pub fn hint_at<'a>(
 }
 
 /// Give the same reading of a finding in the scan, source and inspector.
-pub fn finding_summary(finding: &crate::model::PitlordFinding, size: u16) -> Element<'_, Message> {
+pub fn finding_summary(finding: &crate::model::PitlordFinding, size: f32) -> Element<'_, Message> {
     let summary = text(&finding.summary).size(size);
     let help = match finding.rule_id.as_str() {
         "cyclomatic-complexity" => {

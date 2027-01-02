@@ -430,7 +430,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         toolbar = toolbar.push(control(name, Action::Mode(m), s.mode == m));
     }
     if crate::finder::narrow(app) {
-        toolbar = toolbar.push(Space::with_width(Length::Fill));
+        toolbar = toolbar.push(Space::new().width(Length::Fill));
     } else {
         toolbar = toolbar.push(crate::finder::bar(app));
     }
@@ -601,7 +601,7 @@ fn banner(app: &App) -> Element<'_, Message> {
         .style(theme::dropdown)
         .menu_style(theme::menu)
         .padding([6, 10]),
-        Space::with_width(Length::Fill),
+        Space::new().width(Length::Fill),
         hint(text(format!("{}  ·  {}  ·  {coverage}",
             quantity(s.architecture.blocks.len(), "region"),
             quantity(s.architecture.links.len(), "link")
@@ -708,7 +708,7 @@ fn change_options<'a>(s: &'a State, seed: &'a GraphNode) -> Column<'a, Message> 
             .unwrap_or_default();
         panel = panel.push(
             hint_at(row![
-                checkbox(label, checked)
+                checkbox(checked).label(label)
                     .width(Length::Fill)
                     .size(16)
                     .text_size(13)
@@ -740,7 +740,7 @@ fn change_options<'a>(s: &'a State, seed: &'a GraphNode) -> Column<'a, Message> 
 
 fn key(label: &str, color: iced::Color) -> Element<'_, Message> {
     row![
-        container(Space::new(8, 8)).style(theme::bar_style(color)),
+        container(Space::new().width(8).height(8)).style(theme::bar_style(color)),
         text(label).size(12)
     ]
     .spacing(5)
@@ -963,7 +963,7 @@ fn architecture_panel(app: &App) -> Column<'_, Message> {
     }
     panel = panel.push(art::rule()).push(row![
         text("REGIONS").size(11).style(theme::gold),
-        Space::with_width(Length::Fill),
+        Space::new().width(Length::Fill),
         text("NODES").size(11).style(theme::muted)
     ]);
     let mut regions: Vec<_> = g.blocks.iter().enumerate().collect();
@@ -982,7 +982,7 @@ fn architecture_panel(app: &App) -> Column<'_, Message> {
             .iter()
             .position(|t| t.name == v.name)
             .unwrap_or(0);
-        let swatch = container(Space::new(8, 8)).style(theme::bar_style(
+        let swatch = container(Space::new().width(8).height(8)).style(theme::bar_style(
             crate::graph_canvas::constellation(hue, app.skin),
         ));
         panel = panel.push(

@@ -1,5 +1,5 @@
 use iced::widget::{
-    Column, Space, button, column, container, horizontal_rule, row, scrollable, text,
+    Column, Space, button, column, container, operation, row, rule, scrollable, text,
 };
 use iced::{Alignment, Element, Font, Length};
 
@@ -16,10 +16,7 @@ const READER: &str = "source-reader";
 pub fn scroll_to_focus(file: &SourceFile) -> iced::Task<Message> {
     let row = file.focus_line.unwrap_or(1).saturating_sub(file.start_line);
     let y = row.saturating_sub(6) as f32 * LINE_HEIGHT;
-    scrollable::scroll_to(
-        scrollable::Id::new(READER),
-        scrollable::AbsoluteOffset { x: 0., y },
-    )
+    operation::scroll_to(READER, scrollable::AbsoluteOffset { x: 0., y })
 }
 
 fn code_line<'a>(line_no: u64, content: &'a str, focused: bool) -> Element<'a, Message> {
@@ -65,7 +62,7 @@ fn source_code_pane<'a>(source: &'a SourceFile) -> Element<'a, Message> {
         ));
     }
     scrollable(lines)
-        .id(scrollable::Id::new(READER))
+        .id(READER)
         .direction(scrollable::Direction::Both {
             vertical: Default::default(),
             horizontal: Default::default(),
@@ -198,7 +195,7 @@ fn source_finding_list<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
                     text(&finding.rule_id)
                         .size(11)
                         .color(severity_color(&finding.severity, app.skin.colors())),
-                    crate::labels::finding_summary(finding, 12),
+                    crate::labels::finding_summary(finding, 12.0),
                 ]
                 .spacing(2),
             )
@@ -222,13 +219,13 @@ fn source_side_pane<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
     let content = column![
         text("FILE SYMBOLS ON MAP").size(11).style(theme::accent),
         source_symbol_list(app, path),
-        horizontal_rule(1),
+        rule::horizontal(1),
         hint(text("CALLERS FROM OTHER FILES").size(11).style(theme::accent), "Distinct symbols outside this file that call something inside it. Includes possible calls."),
         source_call_list(app, path, true),
-        horizontal_rule(1),
+        rule::horizontal(1),
         hint(text("CALLED IN OTHER FILES").size(11).style(theme::accent), "Distinct symbols in other files called from this file. Includes possible calls."),
         source_call_list(app, path, false),
-        horizontal_rule(1),
+        rule::horizontal(1),
         text("PITLORD FINDINGS IN FILE").size(11).style(theme::accent),
         source_finding_list(app, path),
     ]
@@ -285,7 +282,7 @@ pub fn render_source_view(app: &App) -> Element<'_, Message> {
         row![
             hint(text(range).size(12).style(theme::muted),
                 "The reader shows up to 400 lines near the requested location. The side panel covers the whole file."),
-            Space::with_width(Length::Fill),
+            Space::new().width(Length::Fill),
             focus_btn,
         ].spacing(8).align_y(Alignment::Center)
     ].spacing(4);

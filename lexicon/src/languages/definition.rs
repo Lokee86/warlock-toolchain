@@ -55,6 +55,7 @@ const DEFINITIONS: &[StaticDefinition] = &[
         &[
             "pom.xml",
             "build.gradle",
+            "build.gradle.kts",
             "settings.gradle",
             "gradlew",
             "gradlew.bat",
@@ -67,7 +68,12 @@ const DEFINITIONS: &[StaticDefinition] = &[
         "kotlin",
         "kotlin",
         &[".kt", ".kts"],
-        &["build.gradle.kts", "settings.gradle.kts"],
+        &[
+            "pom.xml",
+            "build.gradle",
+            "build.gradle.kts",
+            "settings.gradle.kts",
+        ],
         false,
     ),
     def(

@@ -1294,3 +1294,235 @@ fn go_new_package_and_interface_additions_fail_closed() {
     }
     assert_incremental_parity(&lex, &oracle, &adapters, "go", "add-existing-package");
 }
+
+fn assert_scan_matches_rebuild(tool: &Arcana, languages: &[&str]) {
+    let scan = tool.scan().unwrap().snapshot_id;
+    let facts: Vec<_> = languages
+        .iter()
+        .map(|lang| canonical_records(tool, lang))
+        .collect();
+    let rebuild = tool.rebuild(&[]).unwrap().snapshot_id;
+    for (lang, expected) in languages.iter().zip(facts) {
+        assert_eq!(expected, canonical_records(tool, lang), "{lang}");
+    }
+    assert_eq!(scan, rebuild);
+}
+
+#[test]
+fn python_relative_import_add_remove_and_module_to_package() {
+    let root = TestDirectory::new("python-relative");
+    let repo = root.path.join("repo");
+    write(&repo, "pkg/__init__.py", "");
+    write(
+        &repo,
+        "pkg/main.py",
+        "from . import tools\ndef caller(): return tools.run()\n",
+    );
+    let (tool, _) = init_incremental(&repo, &root.path.join("adapters"), "python");
+    let source = "from . import main\ndef run(): return main.caller()\n";
+    write(&repo, "pkg/tools.py", source);
+    assert_scan_matches_rebuild(&tool, &["python"]);
+    assert_eq!(
+        load_records(&tool, "python")
+            .iter()
+            .filter(|r| matches!(r, FactRecord::Edge(e) if e.relation == "calls"))
+            .count(),
+        2
+    );
+    fs::remove_file(repo.join("pkg/tools.py")).unwrap();
+    assert_scan_matches_rebuild(&tool, &["python"]);
+    write(&repo, "pkg/tools.py", source);
+    tool.scan().unwrap();
+    fs::remove_file(repo.join("pkg/tools.py")).unwrap();
+    write(
+        &repo,
+        "pkg/tools/__init__.py",
+        "from .. import main\ndef run(): return main.caller()\n",
+    );
+    assert_scan_matches_rebuild(&tool, &["python"]);
+}
+
+#[test]
+fn python_addition_shadows_a_nested_package_and_removal_restores_it() {
+    let root = TestDirectory::new("python-shadow");
+    let repo = root.path.join("repo");
+    write(
+        &repo,
+        "main.py",
+        "import tools\ndef caller(): return tools.run()\n",
+    );
+    write(&repo, "a/tools/__init__.py", "def run(): return 1\n");
+    let (tool, _) = init_incremental(&repo, &root.path.join("adapters"), "python");
+    let initial = tool.store().current().unwrap().0;
+    write(&repo, "tools.py", "def run(): return 2\n");
+    assert_scan_matches_rebuild(&tool, &["python"]);
+    fs::remove_file(repo.join("tools.py")).unwrap();
+    assert_scan_matches_rebuild(&tool, &["python"]);
+    assert_eq!(tool.store().current().unwrap().0, initial);
+}
+
+#[test]
+fn blood_path_switch_finds_unchanged_same_named_package() {
+    let root = TestDirectory::new("blood-path");
+    let repo = root.path.join("repo");
+    write(
+        &repo,
+        "workspace.blood",
+        r#"Workspace { members: ["app","one","two"] }"#,
+    );
+    for pkg in ["app", "one", "two"] {
+        write(
+            &repo,
+            &format!("{pkg}/main.blood"),
+            &format!("namespace demo.{pkg};\nfn main() {{}}\n"),
+        );
+    }
+    let widget = r#"Package { name: "widget", entry: "main.blood" }"#;
+    for pkg in ["one", "two"] {
+        write(&repo, &format!("{pkg}/package.blood"), widget);
+    }
+    let app = r#"Package { name: "app", entry: "main.blood", deps: [Dep { name: "widget", source: .Path { path: "../one" } }] }"#;
+    write(&repo, "app/package.blood", app);
+    let (tool, _) = init_incremental(&repo, &root.path.join("adapters"), "blood");
+    write(&repo, "app/package.blood", &app.replace("../one", "../two"));
+    assert_scan_matches_rebuild(&tool, &["blood"]);
+    let records = load_records(&tool, "blood");
+    assert!(records.iter().any(|r| {
+        let FactRecord::Edge(edge) = r else {
+            return false;
+        };
+        edge.relation == "depends-on" && records.iter().any(|t| {
+            matches!(t, FactRecord::Node(n) if n.id == edge.target && n.path.starts_with("two"))
+        })
+    }));
+}
+
+#[test]
+fn jvm_manifest_edits_refresh_every_enabled_reader() {
+    for (languages, manifest) in [
+        (&["kotlin"][..], "pom.xml"),
+        (&["kotlin"][..], "build.gradle"),
+        (&["java"][..], "build.gradle.kts"),
+        (&["java", "kotlin"][..], "pom.xml"),
+        (&["java", "kotlin"][..], "build.gradle"),
+        (&["java", "kotlin"][..], "build.gradle.kts"),
+    ] {
+        let root = TestDirectory::new("jvm-readers");
+        let repo = root.path.join("repo");
+        let adapters = root.path.join("adapters");
+        for lang in languages {
+            fs::create_dir_all(adapters.join(lang)).unwrap();
+        }
+        write(&repo, "Main.java", "class Main {}\n");
+        write(&repo, "Other.kt", "class Other\n");
+        let body = if manifest == "pom.xml" {
+            "<project><dependencies><dependency><groupId>demo</groupId><artifactId>alpha</artifactId><version>1</version></dependency></dependencies></project>"
+        } else {
+            "dependencies {\n implementation(\"demo:alpha:1\")\n}\n"
+        };
+        let enabled: Vec<_> = languages.iter().map(|s| s.to_string()).collect();
+        let (tool, _) =
+            Arcana::initialize_with_host_and_languages(&repo, AdapterHost::new(adapters), &enabled)
+                .unwrap();
+        write(&repo, manifest, body);
+        assert_scan_matches_rebuild(&tool, languages);
+        write(&repo, manifest, &body.replace("alpha", "omega"));
+        assert_scan_matches_rebuild(&tool, languages);
+        for lang in languages {
+            let records = canonical_records(&tool, lang).join("\n");
+            assert!(
+                !records.contains("demo:alpha") && records.contains("demo:omega"),
+                "{lang} {manifest} {records}"
+            );
+        }
+        fs::create_dir_all(repo.join("module")).unwrap();
+        let renamed = repo.join("module").join(manifest);
+        fs::rename(repo.join(manifest), &renamed).unwrap();
+        assert_scan_matches_rebuild(&tool, languages);
+        fs::remove_file(&renamed).unwrap();
+        assert_scan_matches_rebuild(&tool, languages);
+    }
+}
+
+#[test]
+fn ignored_sources_never_enter_resolution_or_shared_facts() {
+    for (language, ext, source) in [
+        (
+            "python",
+            "py",
+            "def probe():\n    try: int('')\n    except ValueError: pass\n",
+        ),
+        ("ruby", "rb", "def probe\n  1\nend\n"),
+        ("java", "java", "class probe {}\n"),
+        ("kotlin", "kt", "fun probe() = 1\n"),
+        ("c-family", "c", "int probe(void){return 1;}\n"),
+        ("gdscript", "gd", "extends Node\nfunc probe():\n    pass\n"),
+        ("lotusscript", "lss", "Sub probe()\nEnd Sub\n"),
+        ("generic-sh", "sh", "probe() { echo ok; }\n"),
+        ("csharp", "cs", "class probe { public int Run() => 1; }\n"),
+    ] {
+        if language == "csharp" && std::env::var_os("LEXICON_CSHARP_ADAPTER").is_none() {
+            continue;
+        }
+        let root = TestDirectory::new("ignored-sources");
+        let repo = root.path.join("repo");
+        let adapters = root.path.join("adapters");
+        fs::create_dir_all(adapters.join(language)).unwrap();
+        let visible = if language == "python" {
+            "from ignored import ignored_probe\ndef visible_probe(): return ignored_probe()\n"
+                .to_owned()
+        } else {
+            source.replace("probe", "visible_probe")
+        };
+        write(&repo, &format!("visible.{ext}"), &visible);
+        let ignored = format!("ignored.{ext}");
+        let masked = format!("hidden/masked.{ext}");
+        write(&repo, &ignored, &source.replace("probe", "ignored_probe"));
+        write(&repo, &masked, &source.replace("probe", "masked_probe"));
+        write(&repo, ".lexiconignore", &format!("hidden/\n{ignored}\n"));
+        let enabled = if language == "generic-sh" {
+            "generic"
+        } else {
+            language
+        };
+        let (tool, _) = Arcana::initialize_with_host_and_languages(
+            &repo,
+            AdapterHost::new(adapters),
+            &[enabled.to_owned()],
+        )
+        .unwrap();
+        let records = load_records(&tool, language);
+        let paths: Vec<_> = records
+            .iter()
+            .filter_map(|r| match r {
+                FactRecord::Node(n) => Some(n.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            paths.contains(&format!("visible.{ext}").as_str()),
+            "{language} {paths:?}"
+        );
+        assert!(
+            !paths.contains(&ignored.as_str()) && !paths.contains(&masked.as_str()),
+            "{language}"
+        );
+        if language == "python" {
+            assert!(!records.iter().any(|r| {
+                matches!(r, FactRecord::Edge(e) if matches!(e.relation.as_str(), "calls" | "possible-calls"))
+            }));
+        }
+        let initial = tool.store().current().unwrap().0;
+        write(&repo, &masked, &source.replace("probe", "new_probe"));
+        assert_eq!(tool.scan().unwrap().snapshot_id, initial);
+        assert_eq!(tool.rebuild(&[]).unwrap().snapshot_id, initial);
+        write(&repo, ".lexiconignore", "hidden/\n");
+        assert_scan_matches_rebuild(&tool, &[language]);
+        assert!(
+            load_records(&tool, language)
+                .iter()
+                .any(|r| matches!(r, FactRecord::Node(n) if n.path == ignored)),
+            "{language}"
+        );
+    }
+}

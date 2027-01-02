@@ -137,9 +137,13 @@ impl LanguageAdapter for CSharpAdapter {
         command
             .args(self.command_arguments(request))
             .current_dir(&request.repository);
-        let output = super::frontend::process::output(command, cancelled).map_err(|error| {
-            AdapterError::new(format!("start C# adapter {:?}: {error}", self.executable))
-        })?;
+        let inventory = source_inventory(&request.repository)?;
+        command.arg("--inventory-stdin");
+        let output =
+            super::frontend::process::output_with_input(command, Some(inventory), cancelled)
+                .map_err(|error| {
+                    AdapterError::new(format!("start C# adapter {:?}: {error}", self.executable))
+                })?;
         if !output.status.success() {
             return Err(AdapterError::new(format!(
                 "C# adapter exited with {}{}",
@@ -152,6 +156,38 @@ impl LanguageAdapter for CSharpAdapter {
         })?;
         decode_output(&stdout)
     }
+}
+
+// Resolve Git-style exclusions once in Rust. Send paths over the existing
+// frontend pipe instead of translating ignore patterns to a second dialect.
+fn source_inventory(repo: &Path) -> Result<Vec<u8>, AdapterError> {
+    let root = repo.canonicalize()?;
+    let policy = crate::IgnorePolicy::load(&root)?;
+    let mut pending = vec![root.clone()];
+    let mut paths = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in policy.entries(&dir)? {
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            }
+            if kind.is_dir()
+                || (kind.is_file()
+                    && entry.path().extension().is_some_and(|e| {
+                        e.eq_ignore_ascii_case("cs") || e.eq_ignore_ascii_case("csproj")
+                    }))
+            {
+                let path = entry.path();
+                paths.push(normalize_path(
+                    &path
+                        .strip_prefix(&root)
+                        .expect("walked repository")
+                        .to_string_lossy(),
+                ));
+            }
+        }
+    }
+    serde_json::to_vec(&paths).map_err(|e| AdapterError::new(e.to_string()))
 }
 
 fn packaged_executable_name() -> &'static str {

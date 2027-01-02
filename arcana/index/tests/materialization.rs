@@ -213,3 +213,14 @@ fn incremental_stream() -> String {
     .replace("$SCOPED_REPO", SCOPED_REPO)
     .replace("$FILE_A_NEW", FILE_A_NEW)
 }
+
+#[test]
+fn full_materialization_rejects_an_untracked_local_source() {
+    let directory = TestDirectory::new("full-untracked");
+    let store = Store::new(&directory.path);
+    let analysis = Analysis::parse(&full_stream()).unwrap();
+    let err = store
+        .build_full_language(&analysis, &[], "python", "sha256:config", "sha256:adapter")
+        .unwrap_err();
+    assert!(err.to_string().contains("a.py"));
+}

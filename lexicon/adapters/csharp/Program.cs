@@ -16,7 +16,7 @@ internal static class Program
             WriteOutput(options.Output, facts.EmitJsonl(header));
             return 0;
         }
-        catch (ArgumentException error)
+        catch (Exception error) when (error is ArgumentException or System.Text.Json.JsonException)
         {
             Console.Error.WriteLine($"error: {error.Message}");
             return 2;
@@ -183,6 +183,9 @@ internal sealed class CommandLineOptions
                     break;
                 case "--project-loading":
                     projectLoading = ParseProjectLoading(ReadValue(args, ref index, "--project-loading"));
+                    break;
+                case "--inventory-stdin":
+                    Discovery.ReadInventory(Console.OpenStandardInput());
                     break;
                 case "--changed-file":
                     changedFiles.Add(ReadValue(args, ref index, "--changed-file"));

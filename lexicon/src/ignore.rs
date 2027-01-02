@@ -62,6 +62,7 @@ const IGNORED_DIRECTORIES: &[&str] = &[
     ".pytest_cache",
 ];
 
+#[derive(Debug)]
 pub struct IgnorePolicy {
     root: PathBuf,
     matcher: Option<Gitignore>,
@@ -125,6 +126,23 @@ impl IgnorePolicy {
             parent = value.parent();
         }
         matcher.matched(path, is_dir).is_ignore()
+    }
+
+    /// Enumerate a directory during top-down adapter discovery, before parsing or resolving names.
+    pub(crate) fn entries(&self, directory: &Path) -> io::Result<Vec<std::fs::DirEntry>> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            if !self.ignored_direct_child(
+                &entry.path(),
+                &entry.file_name().to_string_lossy(),
+                entry.file_type()?.is_dir(),
+            ) {
+                entries.push(entry);
+            }
+        }
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        Ok(entries)
     }
 
     /// Fast check for a direct child during a top-down traversal where every

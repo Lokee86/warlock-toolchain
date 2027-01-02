@@ -97,7 +97,9 @@ fn collect_sources(root: &Path) -> Result<(Vec<String>, Vec<String>, Vec<String>
     let mut files = Vec::new();
     let mut project_roots = Vec::new();
     let mut all_directories = BTreeSet::from([".".to_owned()]);
+    let policy = crate::IgnorePolicy::load(root)?;
     walk(
+        &policy,
         root,
         root,
         &mut files,
@@ -131,19 +133,14 @@ fn collect_sources(root: &Path) -> Result<(Vec<String>, Vec<String>, Vec<String>
 }
 
 fn walk(
+    policy: &crate::IgnorePolicy,
     root: &Path,
     current: &Path,
     files: &mut Vec<String>,
     project_roots: &mut Vec<String>,
     directories: &mut BTreeSet<String>,
 ) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(current)
-        .map_err(AdapterError::from)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(AdapterError::from)?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
+    for entry in policy.entries(current)? {
         let path = entry.path();
         let kind = entry.file_type().map_err(AdapterError::from)?;
         if kind.is_dir() {
@@ -152,7 +149,7 @@ fn walk(
                 continue;
             }
             directories.insert(relative(root, &path));
-            walk(root, &path, files, project_roots, directories)?;
+            walk(policy, root, &path, files, project_roots, directories)?;
             continue;
         }
         if !kind.is_file() {

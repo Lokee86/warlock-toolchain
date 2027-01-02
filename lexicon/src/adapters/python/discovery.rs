@@ -60,7 +60,8 @@ pub fn discover(root: &Path) -> Result<Repository, AdapterError> {
 
     let mut directories = vec![".".to_owned()];
     let mut paths = Vec::new();
-    walk(&root, &root, &mut directories, &mut paths)?;
+    let policy = crate::IgnorePolicy::load(&root)?;
+    walk(&policy, &root, &root, &mut directories, &mut paths)?;
     directories.sort();
     paths.sort();
 
@@ -69,6 +70,7 @@ pub fn discover(root: &Path) -> Result<Repository, AdapterError> {
         .map(|path| input(&root, &name, path))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Repository {
+        policy,
         root,
         name,
         directories,
@@ -129,18 +131,13 @@ fn input(root: &Path, repository: &str, path: PathBuf) -> Result<SourceInput, Ad
 }
 
 fn walk(
+    policy: &crate::IgnorePolicy,
     root: &Path,
     current: &Path,
     directories: &mut Vec<String>,
     files: &mut Vec<PathBuf>,
 ) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(current)
-        .map_err(|error| AdapterError::new(format!("read Python source tree: {error}")))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(AdapterError::from)?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
+    for entry in policy.entries(current)? {
         let path = entry.path();
         let kind = entry.file_type().map_err(AdapterError::from)?;
         if kind.is_dir() {
@@ -150,7 +147,7 @@ fn walk(
                 continue;
             }
             directories.push(relative(root, &path));
-            walk(root, &path, directories, files)?;
+            walk(policy, root, &path, directories, files)?;
         } else if kind.is_file()
             && path
                 .extension()

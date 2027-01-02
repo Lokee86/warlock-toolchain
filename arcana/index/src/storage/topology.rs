@@ -61,7 +61,7 @@ fn requires_full_for_relationships(
     analysis: &Analysis,
     previous: &BTreeMap<String, BTreeSet<String>>,
 ) -> Result<bool, StorageError> {
-    let groups = super::analysis::groups(analysis, None);
+    let groups = super::analysis::groups(analysis, None)?;
     for (owner, records) in groups.owned {
         let mut relationships = records
             .iter()

@@ -102,7 +102,8 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
         .to_owned();
     let mut out = Vec::new();
     let mut files = Vec::new();
-    walk(&root, &root, &mut files)?;
+    let policy = crate::IgnorePolicy::load(&root)?;
+    walk(&policy, &root, &mut files)?;
     files.sort();
     let repository_id = node_id("ruby", "repository", &repo);
     out.push(FactRecord::Node(NodeRecord {
@@ -159,18 +160,21 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
     }
     let mut parsed = Vec::with_capacity(files.len());
     let mut pending_superclasses = Vec::new();
-    for path in files {
-        let bytes = fs::read(&path).map_err(AdapterError::from)?;
+    for path in files
+        .iter()
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("rb")))
+    {
+        let bytes = fs::read(path).map_err(AdapterError::from)?;
         let lines = parse_file(
             &root,
             &repo,
-            &path,
+            path,
             &bytes,
             &mut out,
             &mut pending_superclasses,
         )?;
         if std::str::from_utf8(&bytes).is_ok() {
-            parsed.push((path, lines));
+            parsed.push((path.clone(), lines));
         }
     }
     // A declaration edit can rebind an unchanged subclass, including a formerly
@@ -185,7 +189,7 @@ pub fn analyze(root: &Path, request: &AdapterRequest) -> Result<Analysis, Adapte
         normalized(&paths)
     });
     resolve_superclasses(pending_superclasses, &mut out);
-    super::dependencies::add(&root, &mut out, &parsed);
+    super::dependencies::add(&root, &mut out, &parsed, &files);
     super::semantic::enrich(&root, &mut out, &parsed)?;
     let removed =
         (request.mode == AdapterMode::Incremental).then(|| normalized(&request.removed_files));
@@ -273,13 +277,12 @@ fn resolve_superclass_target(
     None
 }
 
-fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(dir)
-        .map_err(AdapterError::from)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(AdapterError::from)?;
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
+fn walk(
+    policy: &crate::IgnorePolicy,
+    dir: &Path,
+    files: &mut Vec<PathBuf>,
+) -> Result<(), AdapterError> {
+    for e in policy.entries(dir)? {
         let p = e.path();
         let n = e.file_name().to_string_lossy().to_string();
         let kind = e.file_type().map_err(AdapterError::from)?;
@@ -288,13 +291,15 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), Adapter
         }
         if kind.is_dir() {
             if !EXCLUDED.contains(&n.as_str()) {
-                walk(root, &p, files)?;
+                walk(policy, &p, files)?;
             }
-        } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("rb")) {
+        } else if n == "Gemfile"
+            || p.extension()
+                .is_some_and(|x| x == "gemspec" || x.eq_ignore_ascii_case("rb"))
+        {
             files.push(p);
         }
     }
-    let _ = root;
     Ok(())
 }
 

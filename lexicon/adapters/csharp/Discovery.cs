@@ -24,6 +24,18 @@ internal sealed record RepositoryModel(
 internal static class Discovery
 {
     private const int MaxFallbackCompilationFiles = 512;
+    private static HashSet<string>? inventory;
+
+    internal static void ReadInventory(Stream input)
+    {
+        var paths = System.Text.Json.JsonSerializer.Deserialize<string[]>(input)
+            ?? throw new ArgumentException("Missing source inventory");
+        inventory = new HashSet<string>(paths, OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    }
+
+    private static bool OutsideInventory(string relative) =>
+        inventory is not null && !inventory.Contains(relative.Replace('\\', '/'));
 
     private static readonly HashSet<string> StateDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -74,16 +86,18 @@ internal static class Discovery
         return LoadFiles(root);
     }
 
-    internal static bool IsStatePath(string root, string? path) =>
-        path is not null && RepositoryPaths.IsInside(root, path) && Path.GetRelativePath(
-            RepositoryPaths.FullPath(root), RepositoryPaths.FullPath(path))
-            .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+    internal static bool IsExcludedInput(string root, string? path)
+    {
+        if (path is null || !RepositoryPaths.IsInside(root, path)) return false;
+        var relative = Path.GetRelativePath(RepositoryPaths.FullPath(root), RepositoryPaths.FullPath(path));
+        return OutsideInventory(relative) || relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Any(StateDirectories.Contains);
+    }
 
     internal static bool IsIgnoredPath(string root, string path)
     {
         var relative = Path.GetRelativePath(RepositoryPaths.FullPath(root), RepositoryPaths.FullPath(path));
-        return relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+        return OutsideInventory(relative) || relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Any(IgnoredDirectories.Contains);
     }
 
@@ -213,7 +227,7 @@ internal static class Discovery
             foreach (var child in Directory.EnumerateDirectories(directory)
                          .OrderByDescending(path => path, StringComparer.Ordinal))
             {
-                if (!IgnoredDirectories.Contains(Path.GetFileName(child)))
+                if (!IsIgnoredPath(root, child))
                 {
                     pending.Push(child);
                 }
@@ -222,7 +236,7 @@ internal static class Discovery
             foreach (var file in Directory.EnumerateFiles(directory, "*.cs")
                          .OrderBy(path => path, StringComparer.Ordinal))
             {
-                yield return file;
+                if (!OutsideInventory(Path.GetRelativePath(root, file))) yield return file;
             }
         }
     }

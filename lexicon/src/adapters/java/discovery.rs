@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::AdapterError;
 
@@ -90,7 +90,8 @@ pub(super) fn discover_repository(repository: &Path) -> Result<RepositorySnapsho
         name,
         sources: Vec::new(),
     };
-    walk_directory(&root, &root, &mut snapshot)?;
+    let policy = crate::IgnorePolicy::load(&root)?;
+    walk_directory(&policy, &root, &root, &mut snapshot)?;
     snapshot.directories.sort();
     snapshot.sources.sort_by(|a, b| a.path.cmp(&b.path));
     snapshot.manifests.sort_by(|a, b| a.path.cmp(&b.path));
@@ -98,32 +99,21 @@ pub(super) fn discover_repository(repository: &Path) -> Result<RepositorySnapsho
 }
 
 fn walk_directory(
+    policy: &crate::IgnorePolicy,
     root: &Path,
     current: &Path,
     snapshot: &mut RepositorySnapshot,
 ) -> Result<(), AdapterError> {
-    let entries = fs::read_dir(current)
-        .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
-    let mut paths: Vec<(PathBuf, bool, String)> = Vec::new();
-    for entry in entries {
-        let entry =
-            entry.map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
-        let file_type = entry
-            .file_type()
-            .map_err(|error| AdapterError::new(format!("scan repository: {error}")))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        paths.push((entry.path(), file_type.is_dir(), name));
-    }
-    paths.sort_by(|a, b| a.2.cmp(&b.2));
-
-    for (path, is_dir, file_name) in paths {
-        if is_dir {
+    for entry in policy.entries(current)? {
+        let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir() {
             if is_excluded_directory(&file_name) {
                 continue;
             }
             let relative = normalized_relative(root, &path)?;
             snapshot.directories.push(relative);
-            walk_directory(root, &path, snapshot)?;
+            walk_directory(policy, root, &path, snapshot)?;
             continue;
         }
         let manifest = crate::adapters::jvm_manifest(&file_name);

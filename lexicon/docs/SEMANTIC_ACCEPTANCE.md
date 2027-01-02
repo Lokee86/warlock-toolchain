@@ -29,9 +29,13 @@ C and C++ share the C-family adapter but require fixture coverage for both gramm
 
 Each language must test the dispatch mechanisms it actually provides. Formal interface or trait languages must distinguish contract declarations from concrete runtime targets. Dynamic languages must retain unsupported reflection, monkey patching, and runtime mutation as unresolved evidence.
 
+For a known Rust receiver, select its implementation or the applicable trait default. A dynamic receiver can still have several possible implementations.
+
 A single proven target emits `calls`. Multiple sound concrete targets emit `possible-calls`. An interface or trait declaration must not be substituted for an implementation target merely because its method name matches.
 
 ## Dependencies
+
+Apply `.lexiconignore` during discovery, before resolving visible imports and calls. A local source file outside the input inventory cannot become shared evidence. Repository metadata and external dependencies can remain shared.
 
 Each ecosystem must test normal dependencies, development or test dependencies, local path dependencies where supported, malformed or dynamic declarations, and deterministic ordering. Manifest readers never execute project code.
 

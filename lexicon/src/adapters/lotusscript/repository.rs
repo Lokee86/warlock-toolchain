@@ -46,7 +46,8 @@ pub fn discover(root: &Path) -> Result<Repository, AdapterError> {
         .to_owned();
 
     let mut sources = Vec::new();
-    walk(&root, &root, &mut sources)?;
+    let policy = crate::IgnorePolicy::load(&root)?;
+    walk(&policy, &root, &root, &mut sources)?;
     sources.sort_by(|left, right| left.path.cmp(&right.path));
 
     Ok(Repository {
@@ -56,14 +57,13 @@ pub fn discover(root: &Path) -> Result<Repository, AdapterError> {
     })
 }
 
-fn walk(root: &Path, current: &Path, sources: &mut Vec<SourceFile>) -> Result<(), AdapterError> {
-    let mut entries = fs::read_dir(current)
-        .map_err(AdapterError::from)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(AdapterError::from)?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
+fn walk(
+    policy: &crate::IgnorePolicy,
+    root: &Path,
+    current: &Path,
+    sources: &mut Vec<SourceFile>,
+) -> Result<(), AdapterError> {
+    for entry in policy.entries(current)? {
         let path = entry.path();
         let kind = entry.file_type().map_err(AdapterError::from)?;
         if kind.is_dir() {
@@ -71,7 +71,7 @@ fn walk(root: &Path, current: &Path, sources: &mut Vec<SourceFile>) -> Result<()
             if EXCLUDED.contains(&name.as_str()) {
                 continue;
             }
-            walk(root, &path, sources)?;
+            walk(policy, root, &path, sources)?;
             continue;
         }
         if !kind.is_file() {

@@ -9,7 +9,15 @@ use process_wrap::std::{ChildWrapper, CommandWrap};
 const POLL: Duration = Duration::from_millis(5);
 
 pub(crate) fn output(command: Command, cancelled: &dyn Fn() -> bool) -> io::Result<Output> {
-    let captured = capture(command, None, read_all, read_all, cancelled)?;
+    output_with_input(command, None, cancelled)
+}
+
+pub(crate) fn output_with_input(
+    command: Command,
+    input: Option<Vec<u8>>,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<Output> {
+    let captured = capture(command, input, read_all, read_all, cancelled)?;
     let (status, stdout) = captured.result?;
     Ok(Output {
         status,

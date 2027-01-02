@@ -129,6 +129,10 @@ arcana export --repo . --snapshot CURRENT --output facts.jsonl
 arcana gc --repo . --dry-run
 ```
 
+A scan rechecks Python imports when a module or package can change their target. Changes to `package.blood` or `workspace.blood` refresh the Blood catalog. Maven and Gradle changes refresh every enabled Java or Kotlin reader.
+
+History lookup can use another readable generation of the same semantic snapshot. Garbage collection verifies the retained index and graph together before discarding alternatives. If no copy validates, it stops and reports the snapshot ID.
+
 `--no-refresh` keeps direct lookups on published facts. A named semantic `--snapshot S` selects retained index history where supported. Graph commands instead use `--generation G` for physical history and `--snapshot DIRECTORY` for explicit artifact paths. Status is read-only. Its `arcana.status.v2` JSON includes `initialized`, `stale`, `generation`, `snapshot_id`, the graph directory in `snapshot`, warnings, language selection and registered consumers.
 
 Managed `find` and `show` read packed symbols from the selected generation and verify the original fact objects for the returned nodes. A shared node emitted by multiple adapters exposes sorted `languages`; `language` remains the first sorted label, and `--language` matches any label. Use `arcana doctor` to verify all referenced fact objects in the current generation. If an earlier 0.8 build published the generation, run `arcana rebuild --repo .` to publish the lookup artifact. See [managed symbol lookups](repository-snapshots.md#managed-symbol-lookups).

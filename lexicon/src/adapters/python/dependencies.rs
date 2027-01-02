@@ -85,6 +85,9 @@ struct Dependency {
 
 fn pyproject_dependencies(repository: &Repository) -> (Vec<Dependency>, bool) {
     let path = repository.root.join("pyproject.toml");
+    if repository.policy.ignored(&path, false) {
+        return (Vec::new(), false);
+    }
     let Ok(source) = fs::read_to_string(path) else {
         return (Vec::new(), false);
     };
@@ -157,7 +160,8 @@ fn requirements_dependencies(repository: &Repository) -> Vec<Dependency> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
-            path.is_file()
+            !repository.policy.ignored(path, false)
+                && path.is_file()
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())

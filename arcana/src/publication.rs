@@ -32,7 +32,7 @@ pub(crate) fn lookup_snapshot(root: &Path, snapshot: &str) -> io::Result<SymbolL
     if snapshot.trim().is_empty() || snapshot.eq_ignore_ascii_case("CURRENT") {
         SymbolLookup::open(root, None)
     } else {
-        let (generation, lease) = select_snapshot(root, snapshot)?;
+        let (generation, lease, _) = select_snapshot(root, snapshot)?;
         let lookup = SymbolLookup::read(root, &generation, lease).map_err(damaged_if_missing)?;
         if lookup.snapshot_id() != snapshot {
             return Err(invalid("history does not match generation"));
@@ -177,8 +177,15 @@ fn pin_graph_path_inner(graph: &Path, retain_query: bool) -> io::Result<Option<P
 
 /// Resolve a semantic ID to the current pair first, then committed history.
 pub fn pin_snapshot(root: &Path, snapshot_id: &str) -> io::Result<Pin> {
-    let (generation, lease) = select_snapshot(root, snapshot_id)?;
-    let (head, _) = manifest::load(root, &generation).map_err(damaged_if_missing)?;
+    let (generation, lease, validated) = select_snapshot(root, snapshot_id)?;
+    let head = match validated {
+        Some(head) => head,
+        None => {
+            manifest::load(root, &generation)
+                .map_err(damaged_if_missing)?
+                .0
+        }
+    };
     if head.snapshot_id != snapshot_id {
         return Err(invalid("history does not match generation"));
     }
@@ -190,7 +197,7 @@ pub fn pin_snapshot(root: &Path, snapshot_id: &str) -> io::Result<Pin> {
     })
 }
 
-fn select_snapshot(root: &Path, snapshot_id: &str) -> io::Result<(String, File)> {
+fn select_snapshot(root: &Path, snapshot_id: &str) -> io::Result<(String, File, Option<Head>)> {
     digest(snapshot_id)?;
     let lease = reader_lease(root)?;
     let current = pointer(root)?.ok_or_else(no_current)?;
@@ -198,42 +205,43 @@ fn select_snapshot(root: &Path, snapshot_id: &str) -> io::Result<(String, File)>
     let directory = generation_dir(root, &current)?;
     let current_record =
         manifest::Manifest::read_for_rebuild(&directory, &current).map_err(damaged_if_missing)?;
-    let generation = if current_record.snapshot_id == snapshot_id {
-        current
-    } else {
-        let history = root.join("history");
-        reject_symlink_path(&history)?;
-        let mut names = fs::read_dir(history)?
-            .map(|e| e.map(|v| v.file_name()))
-            .collect::<io::Result<Vec<_>>>()?;
-        // An explicit physical generation is required for graph-local IDs.
-        // Equivalent semantic selections break ties deterministically.
-        names.sort_unstable();
-        history_match(root, &names, snapshot_id)?
-    };
-    Ok((generation, lease))
+    if current_record.snapshot_id == snapshot_id {
+        // Current symbol lookups need no graph. Historical selection below
+        // validates the graph, so return the head for pins to reuse.
+        return Ok((current, lease, None));
+    }
+    let history = root.join("history");
+    reject_symlink_path(&history)?;
+    let mut names = fs::read_dir(history)?
+        .map(|e| e.map(|v| v.file_name()))
+        .collect::<io::Result<Vec<_>>>()?;
+    // An explicit physical generation is required for graph-local IDs.
+    // Equivalent semantic selections break ties deterministically.
+    names.sort_unstable();
+    let head = history_match(root, &names, snapshot_id)?;
+    Ok((head.generation.clone(), lease, Some(head)))
 }
 
-fn history_match(
-    root: &Path,
-    names: &[std::ffi::OsString],
-    snapshot_id: &str,
-) -> io::Result<String> {
+fn history_match(root: &Path, names: &[std::ffi::OsString], snapshot_id: &str) -> io::Result<Head> {
+    let mut unreadable = false;
     for name in names {
         let g = format!("sha256:{}", name.to_string_lossy());
-        if digest(&g).is_ok() && check_history(root, &g)? == snapshot_id {
-            let directory = generation_dir(root, &g)?;
-            let record =
-                manifest::Manifest::read_for_rebuild(&directory, &g).map_err(damaged_if_missing)?;
-            if record.snapshot_id != snapshot_id {
-                return Err(invalid("history does not match generation"));
-            }
-            // A rebuild can publish the same semantic snapshot with a newer
-            // builder. Use the same representative eligibility rule as GC.
-            if record.builder == manifest::BUILDER {
-                return Ok(g);
-            }
+        if digest(&g).is_err() || check_history(root, &g)? != snapshot_id {
+            continue;
         }
+        // The history marker identifies candidates. Only a complete index and
+        // graph pair can represent the snapshot, just as in reclamation.
+        if let Ok((head, _)) = manifest::load(root, &g)
+            && head.snapshot_id == snapshot_id
+        {
+            return Ok(head);
+        }
+        unreadable = true;
+    }
+    if unreadable {
+        return Err(invalid(format!(
+            "no readable generation for retained snapshot {snapshot_id}"
+        )));
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
